@@ -5,9 +5,9 @@ description: Two live failures on D21 evening — a blocking command that never 
 milestone: null
 priority: P0
 status: in-progress
-status_note: D21 — strong speech clear landed (stream.close always fully closes; wait_played interruptible; clear verifies and logs leftovers) + moss_shell_clear ego tool (bypasses the __main__ queue). The dispatch stall itself is still unidentified.
+status_note: D21 — strong speech clear + moss_shell_clear escape hatch landed. D24 — root cause found and fixed (a proxied child scope's exit never closed the initiating runtime's scope copy, so the <all> held __main__ forever). One resolution attempt, not yet a closure: stays in-progress until real sessions stop showing the stall; if the phenomenon is gone, close it.
 title: Command Dispatch Stall — 命令卡在 pending 永不执行, 声音跟着一起死
-updated: '2026-10-21'
+updated: '2026-11-24'
 ---
 
 # Command Dispatch Stall — 命令卡在 pending 永不执行, 声音跟着一起死
@@ -67,18 +67,42 @@ Candidate culprits at `17:13:35.5`, when the stall begins — two blocking tasks
 Nothing else on `__main__` ran until `17:14:13.881` — and that was only a scope **compile** step
 (`open scope` / `commit scope` are done while parsing), not a dispatched task.
 
-## Reproduction attempts (both pass — the trigger is still unknown)
+## Reproduction attempts
 
 - `tests/ghoshell_moss/default/ctml/shell/test_scope_child_channel_scope.py`
   `<all><child:_><quick/></child:_><_><quick/><quick/></_></all>` — closes fine.
 - `tests/ghoshell_moss/default/ctml/shell/test_scope_proxy_child_scope.py`
-  same shape with a `create_thread_bridge` proxied child — closes fine.
+  same shape with a `create_thread_bridge` proxied child — closed fine **vacuously**; see below.
 
-So "an `<all>` containing a child-channel scope never closes" is **not** sufficient. What the live case had
-and the tests do not: 7 commands inside the child scope, 7 say commands in the sibling scope, and real
-speech streams whose `start_play` closes the previous stream. The next attempt should add those
-(especially the many-commands case, which is what `_sub_task_group` and `wait_close`'s
-`asyncio.gather(*wait_group)` are actually stressed by).
+So the *local* child-channel shape is not enough. The proxied shape was the right suspicion, but the
+test written for it could not fail: `wait_tasks()` defaults to `clear_undone=True`, which marks every
+still-pending task as done when its timeout is reached, so `assert not pending` held by construction.
+
+## D24 — root cause found (fix: `fix(ctml): end a scope when its exit task finishes, wherever it ran`)
+
+With `clear_undone=False` the reproduction fails exactly like the live session: the `<all>`'s
+`__scope_exit__` stays pending.
+
+Mechanism: a duplex proxy serialises `__scope_enter__` / `__scope_exit__` and sends them to the
+provider, where they execute against the provider's own scope copy. The initiating runtime's copy
+was closed only by `__scope_exit__` running locally (or by cancel / timeout); a successful exit
+returning over the wire did not end it. Its `_future` therefore never resolved, the parent `<all>`'s
+`wait_close` waited forever, and that blocking task held `__main__` — the observed stall, including
+the two `__scope_exit__` tasks 4 ms apart.
+
+Fix: a scope's lifecycle is bound to the two tasks that bracket it — the enter task's terminal state
+means "never started", the exit task's terminal state means "ended", wherever those tasks executed.
+`tick()` left the `ChannelScope` ABC: timing no longer rides on the enter command body, and the
+timeout is armed when the scope is opened (a wedged provider cannot deliver an "enter done" signal
+either). `until='any'` closes on an already-done task at bind time; the timeout task handle is kept,
+so `_clear_all_sub_tasks` can cancel it.
+
+Tests: `test_scope_proxy_child_scope.py` runs with `clear_undone=False`, plus a second test where a
+scope queued behind a blocking command must time out before it starts.
+
+Acceptance: this is one resolution attempt, not a closure. If the D21 shape — an `<all>` wrapping a
+proxied child scope — keeps closing across real sessions and no blocking task survives its scope,
+close this feature. Until then it stays in-progress.
 
 ## Proposal — make the failure name itself (needs thirdgerb's go-ahead)
 
@@ -143,5 +167,6 @@ Tests: `tests/.../core/speech/test_stream_tts_speech.py` (stuck-on-batch, never-
 stop while the first is still playing, then use `say replace="true"` — the queue must cut and the
 new line must be the one that plays.
 
-Still open: the dispatch stall itself (the watchdog and the scope ceiling above), and the
-`moss_wait_next` yield race.
+Still open: the `moss_wait_next` yield race, and the dispatch watchdog — a named failure beats a
+guess even now that one trigger is fixed. The scope ceiling (proposal 2) was aimed at this stall;
+keep it on the shelf as hardening, not as the fix.

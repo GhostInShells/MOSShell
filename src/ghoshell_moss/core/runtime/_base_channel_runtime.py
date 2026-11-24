@@ -23,7 +23,6 @@ from ghoshell_moss.core.concepts.channel import (
     ChannelFullPath,
     ChannelPaths,
     ChannelScope,
-    ChannelScopeType,
     ChannelScopeDefaultType,
     ChannelTree,
 )
@@ -72,11 +71,15 @@ class ChannelScopeImpl(ChannelScope):
         self._tick_until_done_task: asyncio.Task | None = None
         self._stop_reason: str | None = None
 
-        # 保证 task 和 scope 的生命周期同步.
+        # 一条 scope 的起点和终点各由一条任务代表: enter 与 exit. 它们可能被送到别的
+        # runtime 执行 (duplex proxy 会转给 provider), 所以 scope 不跟着命令体走 ——
+        # enter 的终态决定它是否开始过, exit 的终态就是它的结束.
         self._bind_task_to_scope(task)
-        # 保证 scope 能在 task 被取消时感知到.
-        task.add_done_callback(self._on_enter_and_exit_task_done_check)
+        task.add_done_callback(self._on_enter_task_done)
         task.scope_id = self._scope_id
+        # timeout 从 scope 开出时起算, 不等 enter 执行: provider 卡死时, enter 的完成
+        # 信号也回不来, 硬期限不能依赖执行侧.
+        self._start_timing()
 
     @staticmethod
     def parse_kwargs(kwargs: dict) -> tuple[str, float | None]:
@@ -92,13 +95,34 @@ class ChannelScopeImpl(ChannelScope):
         self.add_task(scope._future)
 
     # bind enter task
-    def _on_enter_and_exit_task_done_check(self, _task: CommandTask) -> None:
+    def _on_enter_task_done(self, task: CommandTask) -> None:
+        """enter 的终态: 取消或失败 = 这条 scope 从未开始.
+
+        不依赖 `__scope_enter__` 的函数体 —— duplex proxy 会在 provider 侧执行 enter,
+        本 runtime 只有这个任务的终态可依.
+        """
         if self.is_closed():
             return
-        if _task.cancelled():
+        if task.cancelled():
             self.close(stop_reason="Scope Cancelled")
-        elif _task.is_critical_failed():
+        elif task.exception() is not None:
             self.close("Scope failed to start")
+
+    def _start_timing(self) -> None:
+        """开始为 timeout 计时 —— 同一条 scope 只计一次."""
+        if self.is_closed() or self._tick_until_done_task is not None:
+            return
+        if self._timeout is None or self._timeout <= 0 or self._loop is None:
+            return
+
+        timeout = self._timeout
+
+        async def _tick_until_done() -> None:
+            await asyncio.sleep(timeout)
+            if not self.is_closed():
+                self.close("Scope Timeout")
+
+        self._tick_until_done_task = self._loop.create_task(_tick_until_done())
 
     @property
     def scope_id(self) -> str:
@@ -137,7 +161,10 @@ class ChannelScopeImpl(ChannelScope):
             self._future.fail(CommandErrorCode.CRITICAL.error("Sub Scope critical failed"))
 
     def _ensure_any_task_done_then_cancel_the_scope(self, task: CommandTask) -> None:
-        if task.done() or self.is_closed():
+        if self.is_closed():
+            return
+        if task.done():
+            self.close(stop_reason="Scope closed on task done")
             return
 
         def _on_any_sub_task_done(_task: CommandTask) -> None:
@@ -148,7 +175,9 @@ class ChannelScopeImpl(ChannelScope):
 
     def commit(self, task: CommandTask) -> CommandTask:
         if not self._committed:
-            task.add_done_callback(self._on_enter_and_exit_task_done_check)
+            # exit 任务结束 = scope 结束. 本地执行时 __scope_exit__ 已经等完并 close
+            # (这里是幂等补位); 被送到 provider 侧执行时, 这是本 runtime 唯一的收口信号.
+            task.add_done_callback(self._on_exit_task_done)
             task.scope_id = self._scope_id
             self._committed = True
         else:
@@ -157,34 +186,19 @@ class ChannelScopeImpl(ChannelScope):
         task.scope_id = self._scope_id
         return task
 
+    def _on_exit_task_done(self, task: CommandTask) -> None:
+        """exit 的终态: 任何一条都意味着这条 scope 结束."""
+        if self.is_closed():
+            return
+        if task.cancelled():
+            self.close("Scope Cancelled")
+        elif task.exception() is not None:
+            self.close("Scope failed to exit")
+        else:
+            self.close()
+
     def is_commited(self) -> bool:
         return self._committed
-
-    async def tick(self, *, until: ChannelScopeType, timeout: float | None = None) -> None:
-        """启动 scope 的生命周期检查. """
-        if not until in ['flow', 'all', 'any']:
-            raise ValueError(f"invalid argument until=`{until}`")
-        elif timeout is not None:
-            # raise type error or value error?
-            timeout = float(timeout)
-        # 完成赋值.
-        self._timeout = timeout
-        self._until = until
-        if self._until == 'any':
-            # 检查一下是否有已经完成的 task, 如果是直接 close.
-            for task in self._sub_task_group:
-                if task.done():
-                    self.close()
-                    return
-
-        if self._timeout is not None and self._timeout > 0:
-            async def _tick_until_done() -> None:
-                await asyncio.sleep(timeout)
-                if not self.is_closed():
-                    self.close("Scope Timeout")
-
-            # 正式开始计时.
-            asyncio.create_task(_tick_until_done())
 
     async def wait_close(self) -> str | None:
         """等待 scope 运行结束"""

@@ -479,6 +479,12 @@ class ChannelScope(ABC):
     """
     Channel scope syntax.
     Manages the lifecycle of all CommandTasks under the same scope group.
+
+    A scope belongs to the runtime that accepts it (``open_scope``) and is bracketed by
+    two tasks: the enter and the exit. Those tasks may execute somewhere else — a duplex
+    proxy forwards both to its provider — so the scope does not follow the command bodies:
+    the enter task's terminal state decides whether the scope ever started, and the exit
+    task's terminal state is where it ends.
     """
 
     @property
@@ -494,7 +500,10 @@ class ChannelScope(ABC):
 
     @abstractmethod
     def commit(self, task: CommandTask) -> CommandTask:
-        """End the scope's registration. Tasks bound to this scope afterwards will fail."""
+        """Bind the scope's exit task. Its terminal state ends the scope.
+
+        Tasks bound to this scope afterwards will fail.
+        """
         pass
 
     @abstractmethod
@@ -503,16 +512,6 @@ class ChannelScope(ABC):
 
     @abstractmethod
     def is_closed(self) -> bool:
-        pass
-
-    @abstractmethod
-    async def tick(
-            self,
-            *,
-            until: ChannelScopeType,
-            timeout: float | None = None,
-    ) -> None:
-        """Start the scope's timing logic."""
         pass
 
     @abstractmethod
@@ -1069,19 +1068,13 @@ class ChannelRuntime(ABC):
             until: ChannelScopeType = 'flow',
     ) -> None:
         """
-        scope enter command
+        scope enter command.
+
+        它是队列里的边界标记: 之前入队的 task 属于上一条 scope, 之后属于新的.
+        scope 的开始与计时以这条 task 的终态为准 (见 ChannelScopeImpl._on_enter_task_done),
+        命令体本身在哪里执行都一样 —— duplex proxy 会把这条命令送到 provider 侧执行.
         """
-        # 当 scope enter task 执行的时候, 正式开始为 Scope 计时.
-        # scope 中所有 task 的交织关系是在 "编译器" 确定的, 正式运行则在 command 执行时计算.
-        task = ChannelCtx.task()
-        if task is None:
-            return
-        if not task.scope_id:
-            return
-        scope = self.get_active_scope(task.scope_id, False)
-        if scope is not None:
-            await scope.tick(timeout=timeout, until=until)
-        return
+        return None
 
     async def __scope_exit__(self) -> str | None:
         task = ChannelCtx.task()
