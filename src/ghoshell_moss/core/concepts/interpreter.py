@@ -426,13 +426,16 @@ class Interpreter(ABC):
         """
         pass
 
-    async def interpret(self, deltas: AsyncIterable[str]) -> None:
+    async def interpret(self, deltas: AsyncIterable[str] | str) -> None:
         """
         Syntactic sugar: a complete interpretation pass that includes feed and commit.
         """
-        async for delta in deltas:
-            if not self.feed(delta):
-                break
+        if isinstance(deltas, str):
+            self.feed(deltas)
+        else:
+            async for delta in deltas:
+                if not self.feed(delta):
+                    break
         self.commit()
 
     @abstractmethod

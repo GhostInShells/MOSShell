@@ -182,6 +182,13 @@ const DOLORES_COMPACT = `${DOLORES_API_ROOT}/compact`
 const DOLORES_BYPASS_RUN = `${DOLORES_API_ROOT}/bypass/run`
 // read: ref 的 turn 区间 → 源 log 的原始事件切片 (live-or-cold). 折叠成文本归 MOSS 侧.
 const DOLORES_READ = `${DOLORES_API_ROOT}/read`
+// emanation: 与 ego 同一个 dsh 里的第二类 session. 它 fork 自 ego（或新建），有自己的
+// create/inject/close；ego 的 thinking/* 路由保持原样, 三类由 session id 分派.
+// 没有 gate: 应身的轮次由外层 loop 决定, 不由"人何时开闸"决定. inject 只把一帧排到
+// pre-step, turn 由 Python 侧 DshSession.run 驱动.
+const DOLORES_EMANATION_CREATE = `${DOLORES_API_ROOT}/emanation/create`
+const DOLORES_EMANATION_INJECT = `${DOLORES_API_ROOT}/emanation/inject`
+const DOLORES_EMANATION_CLOSE = `${DOLORES_API_ROOT}/emanation/close`
 const HARNESS_IDENTITY_TEXT = ''
 
 // ego workspace: project_home 上的 workspace, ego session 归组用, 模块级共享.
@@ -307,6 +314,101 @@ class ThinkingGate {
 const thinkingGate = new ThinkingGate()
 
 /**
+ * Per-emanation runtime state. In-memory only: an emanation is a runtime artifact, and a dsh
+ * restart clears this map while stale dsh sessions fall back to the bypass path (read-only).
+ *
+ * The ego keeps its module-level state (doloresEgoSessionId / thinkingGate / pendingMoments …)
+ * untouched: this record exists so a second kind of session can run beside it without sharing
+ * a pending queue or a turn number.
+ */
+interface EmanationRecord {
+  id: SessionId
+  token: string
+  instruction: string
+  pending: MomentFrame[]
+  activeTurn: number | null
+  cancelTurn: number | null
+  /** 已送达的 epoch 序号 — 与 ego 的 acceptEpochIndex 同职责, 只接受更新的 epoch. */
+  epochIndex: number | null
+  handle: { dispose: () => Promise<void> } | null
+}
+
+const emanationRecords = new Map<SessionId, EmanationRecord>()
+
+function emanationOf(id: SessionId | null | undefined): EmanationRecord | undefined {
+  if (id === null || id === undefined) return undefined
+  return emanationRecords.get(id)
+}
+
+/** Body shared by emanation inject/close — session-addressed, token-guarded. */
+interface EmanationInjectPayload {
+  sessionId?: unknown
+  thinkingToken?: unknown
+  moment?: {
+    context?: MomentContentPart[]
+    inputs?: MomentContentPart[]
+    percepts?: MomentContentPart[]
+    moment_id?: string
+  }
+  memory?: MomentContentPart[]
+  epoch?: MomentContentPart[]
+  epochIndex?: number | null
+  notices?: string[]
+}
+
+function requireEmanation(body: { sessionId?: unknown; thinkingToken?: unknown }): EmanationRecord {
+  const id = typeof body.sessionId === 'string' ? body.sessionId : ''
+  const record = emanationRecords.get(id)
+  if (record === undefined) {
+    throw new Error(`no emanation session ${id === '' ? '(missing sessionId)' : id}`)
+  }
+  if (body.thinkingToken !== record.token) {
+    throw new Error('invalid thinkingToken — rejected (non-emanation caller)')
+  }
+  return record
+}
+
+/**
+ * One frame → the emanation's pending queue. The single reader for every delivery path
+ * (inject / tool-result), so no path can carry a different set of slots. The epoch is one-shot
+ * per index: a late or duplicate frame must not re-send a surface the model already holds, while
+ * the rest of the frame still rides.
+ */
+async function queueEmanationFrame(
+  ctx: Context,
+  record: EmanationRecord,
+  body: EmanationInjectPayload,
+): Promise<void> {
+  const moment = body.moment
+  const memory = await durableMomentContent(ctx, body.memory ?? [])
+  const epoch = await durableMomentContent(ctx, body.epoch ?? [])
+  const context = await durableMomentContent(ctx, moment?.context ?? [])
+  const inputs = await durableMomentContent(ctx, moment?.inputs ?? [])
+  const percepts = await durableMomentContent(ctx, moment?.percepts ?? [])
+  const epochIndex = typeof body.epochIndex === 'number' ? body.epochIndex : undefined
+  let epochBlocks = epoch
+  if (epochIndex !== undefined) {
+    if (record.epochIndex !== null && epochIndex <= record.epochIndex) {
+      epochBlocks = []
+    } else {
+      record.epochIndex = epochIndex
+    }
+  }
+  const notices = Array.isArray(body.notices)
+    ? body.notices.filter((notice): notice is string => typeof notice === 'string' && notice !== '')
+    : []
+  const messages = buildMomentFrame(memory, epochBlocks, context, notices)
+  if (inputs.length > 0) {
+    messages.push(createUserMessage({
+      content: inputs,
+      source: { kind: `${name}:inputs` },
+    }))
+  }
+  messages.push(...perceptFrame(percepts))
+  if (messages.length > 0) record.pending.push({ messages })
+}
+
+/**
  * thinkingSeq — enter/exit 的配对序 (见 ThinkingGate).
  *
  * 缺失或非法一律拒绝: 配不上对就保证不了"exit 只关自己那一次", 而那正是这道门能把系统关死的路径.
@@ -327,11 +429,68 @@ function closeThinking(seq: number): boolean {
   return thinkingGate.close(seq)
 }
 
+/**
+ * The one write path for the ego's model / thinking-depth declaration. A declaration is
+ * one-shot, applied at the next turn boundary, never a pin. (Emanations do not call it: their
+ * turns are driven by a plain prompt, not an enter frame.)
+ */
+function applyModelSelection(
+  ctx: Context,
+  agent: Agent,
+  body: { effort?: string; provider?: string; model?: string },
+): void {
+  const wantEffort = THINKING_DEPTHS.includes(body.effort as (typeof THINKING_DEPTHS)[number]) ? body.effort as string : ''
+  const wantProvider = typeof body.provider === 'string' ? body.provider.trim() : ''
+  const wantModel = typeof body.model === 'string' ? body.model.trim() : ''
+  const switching = wantProvider !== '' && wantModel !== ''
+  if (wantEffort === '' && !switching) return
+  const controller = getSessionController(ctx)
+  if (controller === undefined) {
+    ctx.logger.error('dolores: sessionController 不可达 — 模型/档位声明送不出去, 界面上的选择也不会反映到这里')
+    return
+  }
+  const current = controller.agents.selectionFor(agent).current
+  const provider = switching ? wantProvider : current.provider
+  const model = switching ? wantModel : current.model
+  const effort = wantEffort !== '' ? wantEffort : current.reasoningEffort
+  if (
+    provider === current.provider &&
+    model === current.model &&
+    effort === current.reasoningEffort
+  ) {
+    return
+  }
+  // turn 边界生效 (下个请求重编 prompt), 不在 perStep 中途改 — 避免思考模式中途切换报错.
+  controller.agents.selectForNextRequest(agent, {
+    provider,
+    model,
+    ...(effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) }),
+  })
+}
+
 // tool 回调桥 (approach a): 需要 MOSS 侧 round-trip 的 tool (observe 等) execute 挂 pending
 // promise, 由 /tool-result RPC 按 callId 解锁. Map keyed by callId — 多 tool 各自 pending
 // 互不干扰. resolve 载荷 = 各 tool 的返回值 (observe = moment 文本 str).
 // turn 在 execute 时刻捕获: 结果协议里的 cancel flag 只作用于调用它的那一轮.
-const pendingCalls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; turn: number | null }>()
+const pendingCalls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; turn: number | null; agentId?: string }>()
+
+/** The turn a tool call belongs to — the ego's global, or the emanation record's own. */
+function turnOfAgent(agentId: string | undefined): number | null {
+  if (agentId === undefined || agentId === doloresEgoSessionId) return activeTurn
+  const record = emanationOf(agentId)
+  return record !== undefined ? record.activeTurn : activeTurn
+}
+
+/** Apply a closing tool's cancel flag to the turn that issued it, on the right session. */
+function requestCancel(agentId: string | undefined, turn: number): void {
+  if (agentId === undefined || agentId === doloresEgoSessionId) {
+    cancelTurn = turn
+    return
+  }
+  const record = emanationOf(agentId)
+  if (record !== undefined) record.cancelTurn = turn
+  else cancelTurn = turn
+}
 
 /**
  * 挂一个 tool 的 pending promise — execute 阶段调用, /tool-result RPC 按 callId 解锁.
@@ -341,16 +500,17 @@ const pendingCalls = new Map<string, { resolve: (value: unknown) => void; reject
  * 不会误 cancel 下一轮 (见 dolores-tool-surface.md 的 cancel flag 段).
  * abort 时 reject 并登记墓碑, 使随后迟到的 /tool-result 被安静吞掉.
  */
-function awaitToolResult(toolName: string, callId: string, signal: AbortSignal): Promise<JsonValue> {
+function awaitToolResult(toolName: string, callId: string, signal: AbortSignal, agentId?: string): Promise<JsonValue> {
   // 早到结果: 结果先于本 execute 到达 (见 earlyResults) — 直接兑现, 不进 pending.
-  // cancel 绑定到本 turn (activeTurn = 当前正在跑的 turn, 与 pending 路径同源).
+  // cancel 绑定到本 turn (按 agent 取当前 turn, 与 pending 路径同源).
+  const turn = turnOfAgent(agentId)
   const early = takeEarlyResult(callId)
   if (early !== undefined) {
-    if (early.cancel && activeTurn !== null) cancelTurn = activeTurn
+    if (early.cancel && turn !== null) requestCancel(agentId, turn)
     return Promise.resolve(early.result) as Promise<JsonValue>
   }
   return new Promise<unknown>((resolve, reject) => {
-    pendingCalls.set(callId, { resolve: resolve as (value: unknown) => void, reject, turn: activeTurn })
+    pendingCalls.set(callId, { resolve: resolve as (value: unknown) => void, reject, turn, agentId })
     signal.addEventListener('abort', () => {
       if (pendingCalls.delete(callId)) {
         rememberSettled(callId)
@@ -571,7 +731,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_interpret', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_interpret', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_reply_first',
@@ -585,7 +745,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_reply_first', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_reply_first', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_react',
@@ -599,7 +759,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_react', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_react', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_observe',
@@ -612,7 +772,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_observe', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_observe', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_wait_next',
@@ -624,7 +784,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_wait_next', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_wait_next', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_shell_status',
@@ -634,7 +794,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_shell_status', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_shell_status', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_shell_clear',
@@ -647,7 +807,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_shell_clear', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_shell_clear', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_channel_facade',
@@ -661,7 +821,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_channel_facade', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_channel_facade', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_reasoning',
@@ -676,7 +836,7 @@ const egoTools = [
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
-    execute: async (_args, exec) => awaitToolResult('moss_reasoning', String(exec.callId), exec.signal),
+    execute: async (_args, exec) => awaitToolResult('moss_reasoning', String(exec.callId), exec.signal, exec.agent?.id),
   }),
   defineTool({
     name: 'moss_emanation_task_response',
@@ -697,6 +857,93 @@ const egoTools = [
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     execute: async () => ({ ok: false, error: 'no pending request' }),
+  }),
+]
+
+// ── emanation tools ────────────────────────────────────────────────────
+// Same names as the ego's, slightly different semantics: an emanation has no human on the other
+// end of its turn, so `moss_interpret` is blocking and the two closing tools end the turn
+// without a record. The descriptions are separate on purpose — a tool menu that lies is where
+// drift starts.
+const emanationTools = [
+  defineTool({
+    name: 'moss_interpret',
+    description: 'Run one complete CTML unit in your own shell. Blocking: the call returns only after every command it started has finished, then you read the result as the next moment. There is no streaming here and no action survives across turns.',
+    parameters: {
+      ctml: { type: 'string', required: true, description: 'One complete CTML unit to execute.' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
+    },
+    execute: async (_args, exec) => awaitToolResult('moss_interpret', String(exec.callId), exec.signal, exec.agent?.id),
+  }),
+  defineTool({
+    name: 'moss_observe',
+    description: 'Wait for your shell to go idle, then read its freshest moment. Pass interrupt=true to clear the shell before waiting.',
+    parameters: {
+      interrupt: { type: 'boolean', default: false, description: 'true clears the shell before waiting; false just waits.' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
+    },
+    execute: async (_args, exec) => awaitToolResult('moss_observe', String(exec.callId), exec.signal, exec.agent?.id),
+  }),
+  defineTool({
+    name: 'moss_react',
+    description: 'Run one complete CTML unit, blocking, then close this turn without a record. Use it when the action is the whole turn.',
+    parameters: {
+      ctml: { type: 'string', required: true, description: 'One complete CTML unit to execute.' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
+    },
+    execute: async (_args, exec) => awaitToolResult('moss_react', String(exec.callId), exec.signal, exec.agent?.id),
+  }),
+  defineTool({
+    name: 'moss_wait_next',
+    description: 'Close this turn without a record, then wait for the next input. Use it when there is nothing worth recording — no final answer, no commit.',
+    parameters: {},
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    execute: async (_args, exec) => awaitToolResult('moss_wait_next', String(exec.callId), exec.signal, exec.agent?.id),
+  }),
+  defineTool({
+    name: 'moss_shell_status',
+    description: 'Read your shell running status now; produces no moment.',
+    parameters: {},
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    execute: async (_args, exec) => awaitToolResult('moss_shell_status', String(exec.callId), exec.signal, exec.agent?.id),
+  }),
+  defineTool({
+    name: 'moss_channel_facade',
+    description: 'Read your channel operating surface: recursive=true (default) lists channels under the path prefix (empty = all); recursive=false reads one channel\'s full surface.',
+    parameters: {
+      channel_path: { type: 'string', required: true, description: 'The channel path (a prefix when recursive).' },
+      recursive: { type: 'boolean', default: true, description: 'true lists channels under the path prefix; false reads one channel\'s full surface.' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    execute: async (_args, exec) => awaitToolResult('moss_channel_facade', String(exec.callId), exec.signal, exec.agent?.id),
+  }),
+  defineTool({
+    name: 'moss_shell_clear',
+    description: 'Clear your own shell: reset every channel runtime and stop the running interpretation. The turn stays open so you can look at what the clear left behind.',
+    parameters: {},
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    execute: async (_args, exec) => awaitToolResult('moss_shell_clear', String(exec.callId), exec.signal, exec.agent?.id),
   }),
 ]
 
@@ -763,17 +1010,25 @@ function installOfficialSelection(agent: Agent, ctx: Context): void {
  */
 function apply_ego_agent(agent: Agent, ctx: Context): void {
   const agentCtx = agent.ctx
+  // Three kinds share one preset: the ego, a registered emanation, and everything else
+  // (bypass — human forks, subagents). Only the emanation record is additional state; the ego
+  // stays on its module-level globals, untouched.
+  const record = emanationOf(agent.id)
+  const kind: 'ego' | 'emanation' | 'bypass' =
+    record !== undefined ? 'emanation' : agent.id === doloresEgoSessionId ? 'ego' : 'bypass'
+  const instruction = record !== undefined ? record.instruction : doloresInstruction
   // shadow 全局 harness:identity 成 GIS/MOSS 身份.
   agentCtx.effect(() => agentCtx.systemPrompt.section({
     name: 'harness:identity',
     order: agentCtx.systemPrompt.getSectionOrder('HARNESS_IDENTITY'),
     text: HARNESS_IDENTITY_TEXT,
   }), 'dolores-ego-identity.section()')
-  // shadow 全局 persona prefix 成 ghost instruction (ego/create 已写入 doloresInstruction).
+  // shadow 全局 persona prefix 成 ghost instruction (ego/create 已写入 doloresInstruction;
+  // emanation 用自己 create 时的 instruction).
   agentCtx.effect(() => agentCtx.systemPrompt.section({
     name: PERSONA_PREFIX_SECTION,
     order: agentCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
-    text: doloresInstruction,
+    text: instruction,
   }), 'dolores-ego-persona.section()')
   // shadow away standard 的 persona suffix (working directory 那句).
   agentCtx.effect(() => agentCtx.systemPrompt.section({
@@ -789,15 +1044,21 @@ function apply_ego_agent(agent: Agent, ctx: Context): void {
   }), 'dolores-ego-web-surface.section()')
   // 思考档: 装官方那一条 selection 链 (幂等). 不自己持有 —— thinking/enter 只往官方写一次.
   installOfficialSelection(agent, ctx)
-  // ego tools 注册到 agent scope (scoped) — 只有 ego agent 可见.
-  for (const tool of egoTools) {
+  // tools 注册到 agent scope (scoped): ego 与 bypass 走原路; emanation 拿同一批名字的
+  // 应身版描述 — 语义微调 (interpret 阻塞、两个收尾工具结束 turn 而不记录), 工具菜单必须诚实.
+  const tools = kind === 'emanation' ? emanationTools : egoTools
+  for (const tool of tools) {
     agentCtx.tools.register(tool)
   }
   // 旁路 tools: 只剥 shell 那几只 (黑名单), 其余按 dsh 默认. agent 一旦不再是主
   // (id ≠ doloresEgoSessionId), 这些调用在 dispatch 前被 guard 拒掉 (guard 经 agent.ctx 注册,
-  // 只对该 agent 生效). 主路 agent 不受影响.
+  // 只对该 agent 生效). 主路 agent 不受影响. Emanations are exempt: each owns its own shell and
+  // its own Python-side pump, so the same tool names are answered by a different driver.
   agentCtx.tools.guard((exec) => {
-    if (exec.agent !== undefined && exec.agent.id !== doloresEgoSessionId && BYPASS_TOOL_DENY.has(exec.name)) {
+    if (exec.agent === undefined) return undefined
+    if (exec.agent.id === doloresEgoSessionId) return undefined
+    if (emanationOf(exec.agent.id) !== undefined) return undefined
+    if (BYPASS_TOOL_DENY.has(exec.name)) {
       return 'This session is a bypass session: the CTML tools belong to the primary ego session and are not mounted here.'
     }
     return undefined
@@ -805,6 +1066,34 @@ function apply_ego_agent(agent: Agent, ctx: Context): void {
   // perStep 锁 (per-agent): 只有当前 ego 放行 (背压等 thinking/enter), 非主 ego 走旁路分支.
   // 挂在 agent 自己的 ctx 上 — 只拦这个 agent 的 pre-step, 不用全局预设过滤.
   agentCtx.on('agent/pre-step', async ({ agent: stepAgent, turn, signal }, next) => {
+    // emanation: its own pending / turn state; no gate, no epoch, no compact, no module globals.
+    // The turn is opened by the outer loop (a prompt on this session), not by a human opening a
+    // gate — so this branch never waits. Approvals never: an emanation runs without a human at
+    // the turn boundary. Re-asserted every step (last-wins log-only) for the same reason as
+    // bypass — a UI toggle must not put a human into this loop.
+    const record = emanationOf(stepAgent.id)
+    if (record !== undefined) {
+      stepAgent.session.append('approval/policy', { policy: 'never' })
+      record.activeTurn = turn
+      if (record.cancelTurn !== null && record.cancelTurn === turn) {
+        record.cancelTurn = null
+        stepAgent.cancel({ kind: 'hook', reason: 'moss cancel_turn' })
+        return { kind: 'reject' }
+      }
+      const decision = await next()
+      if (record.cancelTurn !== null && record.cancelTurn === turn) {
+        record.cancelTurn = null
+        stepAgent.cancel({ kind: 'hook', reason: 'moss cancel_turn' })
+        return { kind: 'reject' }
+      }
+      if (decision.kind === 'reject') return decision
+      if (record.pending.length > 0) {
+        const queued = record.pending.splice(0, record.pending.length)
+        const prefix = queued.flatMap(frame => frame.messages)
+        return { kind: 'enter', messages: [...prefix, ...decision.messages] }
+      }
+      return decision
+    }
     // 旁路分支 (纯身份判定, 不看 gate/token): 非主 ego session.
     if (stepAgent.id !== doloresEgoSessionId) {
       // 降级 (先降级再放行): 只读沙箱 + 审批永不为 ask. 两步都是 last-wins 的 log-only 事件,
@@ -853,14 +1142,17 @@ function apply_ego_agent(agent: Agent, ctx: Context): void {
   })
   // request-error 溢出兜底 (主动 compact 之外的最后一手): 模型窗口被冲爆时, 有损压掉当前 turn 之前
   // 的历史并重试一次. 只认 CONTEXT_WINDOW_EXCEEDED; 其它错误 delegate. 不可修 (无节点可压) 时退回原错误.
-  agentCtx.on('agent/request-error', async ({ agent: errAgent, failure, signal, turn }, next) => {
-    if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
-    if (compactLossily(errAgent, cachedMemory, turn)) {
-      ctx.logger.warn('dolores: context overflow recovered by lossy compact in turn %s', turn)
-      return { kind: 'retry' }
-    }
-    return next()
-  })
+  // Ego + bypass keep the fallback exactly as before; emanations have no `cachedMemory` to replay.
+  if (kind !== 'emanation') {
+    agentCtx.on('agent/request-error', async ({ agent: errAgent, failure, signal, turn }, next) => {
+      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
+      if (compactLossily(errAgent, cachedMemory, turn)) {
+        ctx.logger.warn('dolores: context overflow recovered by lossy compact in turn %s', turn)
+        return { kind: 'retry' }
+      }
+      return next()
+    })
+  }
 }
 
 /**
@@ -1092,35 +1384,7 @@ export function apply(ctx: Context) {
         // 不用 selectModel RPC: 它会顺手 saveSelection, 也就是 ghost 声明一次就把人类的全局
         // 默认改掉 —— 那条路已在 python 侧删除, 这里也不再引入第二个写口.
         // pending 的释放由官方在 request/header 事件上自己 consume —— 这里不持有任何状态.
-        {
-          const wantEffort = THINKING_DEPTHS.includes(body.effort) ? body.effort : ''
-          const wantProvider = typeof body.provider === 'string' ? body.provider.trim() : ''
-          const wantModel = typeof body.model === 'string' ? body.model.trim() : ''
-          const switching = wantProvider !== '' && wantModel !== ''
-          if (wantEffort !== '' || switching) {
-            const controller = getSessionController(ctx)
-            if (controller === undefined) {
-              ctx.logger.error('dolores: sessionController 不可达 — 模型/档位声明送不出去, 界面上的选择也不会反映到这里')
-            } else {
-              const current = controller.agents.selectionFor(agent).current
-              const provider = switching ? wantProvider : current.provider
-              const model = switching ? wantModel : current.model
-              const effort = wantEffort !== '' ? wantEffort : current.reasoningEffort
-              if (
-                provider !== current.provider ||
-                model !== current.model ||
-                effort !== current.reasoningEffort
-              ) {
-                // turn 边界生效 (下个请求重编 prompt), 不在 perStep 中途改 — 避免思考模式中途切换报错.
-                controller.agents.selectForNextRequest(agent, {
-                  provider,
-                  model,
-                  ...(effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) }),
-                })
-              }
-            }
-          }
-        }
+        applyModelSelection(ctx, agent, body)
         // moment 三槽 (python 侧映射): context (背景) + inputs (默认投递槽) + percepts
         // (带 role 的投递槽). 三槽**同等投递**: 槽位只决定模型看到的标签, 不决定这一帧能不能
         // 送达 —— 少读任何一槽都是静默丢弃 (2026-11-16 实测: initial 帧的 percepts 全丢,
@@ -1332,6 +1596,10 @@ export function apply(ctx: Context) {
         const body = await readJson(req)
         const callId = String(body.callId ?? '')
         const pending = pendingCalls.get(callId)
+        // Session-addressed: a pending call carries the agent that issued it; an early result
+        // carries the sessionId in the payload. The ego stays the default for old callers.
+        const bodySessionId = typeof body.sessionId === 'string' && body.sessionId !== '' ? body.sessionId : null
+        const agentId = pending?.agentId ?? bodySessionId ?? doloresEgoSessionId
         if (pending === undefined) {
           // 墓碑路径: 该调用已在 thinking/exit 被结算 (模型已收到普通结果), 这次回话是迟到的.
           // 静默吞掉 — 已结算的结果不被改写, 也绝不把"号已注销"变成 400 打穿 MOSS 侧这一轮.
@@ -1342,11 +1610,16 @@ export function apply(ctx: Context) {
           }
           // 早到路径: 号还没注册 (dsh 尚未派发该 tool 的 execute). 不阻塞、不等 — 就地暂存结果
           // (带 MOSS 侧随话带回的 turn), 由 execute 自取. 见 earlyResults 的注释.
-          if (hasMomentPayload(body.moment) && doloresEgoSessionId !== null) {
-            // moment 仍立即注入 (agent 已存在), 与正常路径"先 inject 后 resolve"同序.
-            const agent = resolveLiveAgent(ctx, { sessionId: doloresEgoSessionId })
-            // context/inputs 两半由 helper 一起投 — 见 injectMomentPayload 契约注释.
-            await injectMomentPayload(ctx, agent, body.moment)
+          if (hasMomentPayload(body.moment)) {
+            const record = emanationOf(agentId)
+            if (record !== undefined) {
+              await queueEmanationFrame(ctx, record, { moment: body.moment as EmanationInjectPayload['moment'] })
+            } else if (doloresEgoSessionId !== null) {
+              // moment 仍立即注入 (agent 已存在), 与正常路径"先 inject 后 resolve"同序.
+              const agent = resolveLiveAgent(ctx, { sessionId: doloresEgoSessionId })
+              // 三槽由 helper 一起投 — 见 injectMomentPayload 契约注释.
+              await injectMomentPayload(ctx, agent, body.moment)
+            }
           }
           earlyResults.set(callId, {
             result: body.result,
@@ -1358,23 +1631,29 @@ export function apply(ctx: Context) {
           res.end(JSON.stringify({ ok: true, buffered: 'early' }))
           return
         }
-        if (doloresEgoSessionId === null) {
+        if (agentId === null) {
           throw new Error('no ego session — call ego/create first')
         }
-        const agent = resolveLiveAgent(ctx, { sessionId: doloresEgoSessionId })
+        const record = emanationOf(agentId)
         pendingCalls.delete(callId)
         // moment 注入 (先 inject 后 resolve): 观察到的 moment 进下一个 step 的上下文.
         // context 与 inputs 两半都注 — 见 injectMomentPayload 的契约注释: 两条投递路 (enter /
         // tool-result) 走同一种 moment 数据协议, 少一半就是一次静默丢字.
         if (hasMomentPayload(body.moment)) {
-          await injectMomentPayload(ctx, agent, body.moment)
+          if (record !== undefined) {
+            // durable for an emanation: a cancelled step must not lose the observation.
+            await queueEmanationFrame(ctx, record, { moment: body.moment as EmanationInjectPayload['moment'] })
+          } else {
+            const agent = resolveLiveAgent(ctx, { sessionId: agentId })
+            await injectMomentPayload(ctx, agent, body.moment)
+          }
         }
         // result = tool 给模型的返回值 (observe 为 "{epoch}-{moment}" 短 id).
         pending.resolve(body.result)
         // cancel flag: 本调用所属那一轮的下一 step 立刻 cut. 只认 captured turn —— 迟到的回话
         // (已被 thinking/exit 结算) 不会误 cancel 下一轮. 见 awaitToolResult 的注释.
         if (body.cancel === true && pending.turn !== null) {
-          cancelTurn = pending.turn
+          requestCancel(agentId, pending.turn)
         }
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ ok: true }))
@@ -1540,6 +1819,149 @@ export function apply(ctx: Context) {
         appendReplace(agent.session, shadowed, message)
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ replaced: shadowed.length }))
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: String(error) }))
+      }
+    },
+  })
+
+  // ── emanation: a second session kind in the ego's own dsh ─────────────
+  // Forking requires the source session to live in this dsh: a session ref is only meaningful
+  // in the store that owns it, so an emanation cannot live in a separate dsh and still fork the
+  // ego. These routes are session-addressed; the ego's routes and globals are untouched.
+
+  // create: optional `source` is a SessionRangeRef — the same seed path the bypass run uses,
+  // which keeps the prompt prefix byte-identical to the source for prefix caching.
+  ctx.webServer.register({
+    kind: 'exact',
+    path: DOLORES_EMANATION_CREATE,
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'method not allowed' }))
+        return
+      }
+      try {
+        const body = await readJson(req)
+        const projectHome = body.project_home
+        const projectName = body.project_name
+        const title = body.title
+        const instruction = body.instruction
+        const permission = body.permission
+        if (typeof projectHome !== 'string' || projectHome === '') throw new Error('project_home must be a non-empty string')
+        if (typeof projectName !== 'string' || projectName === '') throw new Error('project_name must be a non-empty string')
+        if (typeof title !== 'string' || title === '') throw new Error('title must be a non-empty string')
+        if (typeof instruction !== 'string') throw new Error('instruction must be a string')
+        if (typeof permission !== 'string' || permission === '') throw new Error('permission must be a non-empty string')
+        const sessionId = randomUUID()
+        const token = randomUUID()
+        const record: EmanationRecord = {
+          id: sessionId,
+          token,
+          instruction,
+          pending: [],
+          activeTurn: null,
+          cancelTurn: null,
+          epochIndex: null,
+          handle: null,
+        }
+        // Register before create: session-start fires inside create, and the assembly reads the
+        // record (instruction + kind dispatch). On failure the record must not survive.
+        emanationRecords.set(sessionId, record)
+        try {
+          let seed: SessionEvent[] | undefined
+          if (body.source !== undefined && body.source !== null) {
+            const ref = parseSessionRangeRef(body.source)
+            const events = await loadSourceEvents(ctx, ref.session_id)
+            seed = seedPrefix(events, ref.end_turn, ref.end_seq)
+          }
+          let workspace = await ctx.workspaceRegistry.resolveByPath(projectHome)
+          if (workspace === undefined) workspace = await ctx.workspaceRegistry.create(projectHome)
+          // Do not rename the workspace: an emanation is a session inside it, not its owner
+          // (project_name is accepted for symmetry with ego/create and used only as a label).
+          const defaultSelection = ctx.agentDefaultModel.currentSelection()
+          const handle = await ctx.agents.create({
+            sessionId,
+            ...(seed === undefined ? {} : { seed }),
+            agentOptions: { provider: defaultSelection.provider, model: defaultSelection.model },
+            meta: {
+              cwd: projectHome,
+              agentPreset: DOLORES_EGO_PRESET,
+              ...(seed === undefined ? {} : { seedLength: seed.length }),
+            },
+            setup: async (agentCtx: Context) => {
+              await agentCtx.get('agentPresets').mount(agentCtx, DOLORES_EGO_PRESET)
+            },
+          })
+          record.handle = handle
+          handle.agent.session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } })
+          handle.agent.session.append('sandbox/mode', { mode: permission })
+          // Structural, not a UI default: an emanation has no human at the turn boundary.
+          handle.agent.session.append('approval/policy', { policy: 'never' })
+          await workspace.attachSession(handle.agent.id).catch((error: unknown) => {
+            ctx.logger.warn('dolores: emanation attach workspace failed: %s', String(error))
+          })
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ sessionId: handle.agent.id, thinkingToken: token }))
+        } catch (error) {
+          emanationRecords.delete(sessionId)
+          throw error
+        }
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: String(error) }))
+      }
+    },
+  })
+
+  // inject: queue one frame at the emanation's pre-step. No gate, no turn — the outer loop sends
+  // the input that opens the turn; this only makes sure the frame is mounted ahead of it.
+  // All three moment slots are read: a path that drops one is a silent delivery loss (the ego's
+  // enter carries the same invariant, see buildMomentFrame / perceptFrame).
+  ctx.webServer.register({
+    kind: 'exact',
+    path: DOLORES_EMANATION_INJECT,
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'method not allowed' }))
+        return
+      }
+      try {
+        const body = await readJson(req) as unknown as EmanationInjectPayload
+        const record = requireEmanation(body)
+        await queueEmanationFrame(ctx, record, body)
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ received: true }))
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: String(error) }))
+      }
+    },
+  })
+
+  // close: dispose the dsh session and drop the in-memory record. The record is a runtime
+  // artifact — a dsh restart empties it, and a stale session falls back to bypass (read-only).
+  ctx.webServer.register({
+    kind: 'exact',
+    path: DOLORES_EMANATION_CLOSE,
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'method not allowed' }))
+        return
+      }
+      try {
+        const body = await readJson(req) as unknown as EmanationInjectPayload
+        const record = requireEmanation(body)
+        try {
+          if (record.handle !== null) await record.handle.dispose()
+        } finally {
+          emanationRecords.delete(record.id)
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ closed: true }))
       } catch (error) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: String(error) }))
