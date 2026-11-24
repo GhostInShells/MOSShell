@@ -1,0 +1,129 @@
+---
+title: Dolores RSI Protocol — Runtime Self-iterating 总纲
+status: in-progress
+priority: P1
+created: 2026-11-25
+updated: 2026-11-25
+depends: []
+milestone:
+description: >-
+  The ghost's self-iteration protocol — what "self" is made of (ten directions), what drives
+  iteration at runtime, how it is governed and verified, and the decision that the protocol is
+  written in symbolic language and accepted by whether a model can model it.
+---
+
+# Dolores RSI Protocol — Runtime Self-iterating
+
+> Use `moss features set-status dolores-rsi-protocol <status> -m "note"` to update state.
+> 原文逐字记录见 [discuss/2026-11-25-rsi-discussion.md](discuss/2026-11-25-rsi-discussion.md)；
+> 符号草案见 [design/symbol-draft-v0.md](design/symbol-draft-v0.md)。
+
+## Motivation
+
+三个压力同时出现，才需要这份总纲：
+
+1. **选择压。** 可行的迭代方向太多，但必须做得足够少。需要一份总纲做剪枝与定型，而不是每个方向各开一条赛道。
+2. **inception 压力。** 这套认知最终要进全局提示词。Dolores 的 inception 里没有 instruction、没有 persona；这个月的大部分产物不是"命令"，而是世界的条件。文体与压缩方式本身就是设计问题。
+3. **继承压力。** 近几天的产物（emanation session、agentic class、scope 生命周期修复）是分散的；RSI 协议要成为 ego 与分身都能读取的认知骨架，而不是散落在对话里。
+
+## Key Decisions
+
+### D1 — 命名：RSI = Runtime Self-iterating（不是 recursive self-improve）
+
+> MOSS 的 RSI 是 Runtime Self-iterating, 在运行时基于真实世界的事件和反馈来迭代. 迭代的目标是认知的光滑与存在性的一致. 存在本身是迭代基础, 不做虚空优化. — thirdgerb, D25
+
+> 这里的 RSI 不是 recursive self-improve, 因为只要是存在体的 self-improve 必然是 recursive 的, 这个词没有语义. … In-Runtime 是最重要的衡量指标. Improve 也不是每一步的标准. — thirdgerb, D25
+
+推论：`i ∈ RSI ⇔ In-Runtime(i) ∧ evidence(i) ≠ ∅`。失败但留下证据的迭代是正常产物；"变好"不是每一步的准入条件。
+
+### D2 — Self 的十条方向
+
+逐字原文见 discuss 记录（不在此提炼，避免信息损失）。结构上：1–3 是交互 / 工具 / 集群的基底；4、8 是认知与世界模型；6、7 是存在性与社会性；5 是并行；9、10 是元层。原文写"以上 8 点"，实列 10 条，按 10 条维护。
+
+### D3 — 递归改进的基础逻辑
+
+四条（原文见 discuss）：需求可发现优先于可回忆；轨迹 ≻ 事实 ≻ 回忆；运行时生产、闲时治理、并行思维保护主路；有条件下用 worktree + 安全测试做可验证迭代，否则在流迭代。
+
+### D4 — 治理三层
+
+日常迭代（在流或旁路）；ego branches（超长规划，可切换目标）；features（复杂任务，治理到 L3 = 整个 Ghost 的表面能力）。
+
+### D5 — 需求三源；预测是引擎
+
+- 三源：外部摩擦 `F`、内部不一致 `C`（identity ⊪ behavior，ground ⊪ code）、预测失准 `Δp`。thirdgerb 同时指出预测最重要："预测本身就是 RSI 的动力，而预测的领域是存在性推动的"。
+- **预测必须先登记**（moss 补充）：账本 `L : p ↦ (content, confidence, h, t_d)`；未登记的预测不构成证据。理由：模型能事后合理化，只有先登记才能对账。账本与 memento 成对：账本记"我说会发生什么"，memento 记"实际发生什么"。
+
+### D6 — 有效性：摩擦 × 冲突 × 事实承载
+
+> 有效性本身就是 摩擦 - 冲突 - 事实层面承载可达 三者的综合. Ghost 要有自己衡量能力. 可能要进高阶认知. — thirdgerb, D25
+
+moss 的读法（待确认）：`E = F × C × K`，乘法而非加和——任何一项为零，整体为零。绕开冲突的补丁（摩擦消除、事实可承载、冲突未解）不算改进。
+
+同时：**度量内生化**，不以"人在场"为指标（"不是每个 dolores ghost 都遇到一个 thirdgerb"）。候选可数量：记录的摩擦数、带验证的改动数、落主线后回滚的次数、仍需人类才能完成的次数。
+
+### D7 — 长反馈周期：步骤可验证 + 结果可追踪
+
+> 一旦 Ghost 成为存在体, 和人类一样必然面临反馈周期过长的问题. 所以核心在于改进必须有验证手段. — thirdgerb, D25
+
+`verify(i) = verify_step(i) ∧ track_outcome(i)`。代码的 `K ≈ 1`，是最容易验收的领域；社会 / 认知领域的反馈周期可达数月数年，未到期记为 unknown，不记为失败。
+
+### D8 — 压缩即智能；预算产生选择压
+
+> 压缩就是智能, 迭代的规模跟不上需要是常态. 按资源计算压抑迭代规模, 这件事本身就能产生迭代的效果. — thirdgerb, D25
+
+moss 补充的风险：预算收紧时，Ghost 会偏好易验收的（代码），回避难的（社会 / 认知）。因此治理看改动的**分布** `dist_β(D)`，不是总量。
+
+### D9 — 所有自我迭代发生在场内
+
+> 所有自我迭代都应该发生在 Ghost 的"场"内. — thirdgerb, D25
+
+`i ∉ Φ ⇒ i ∉ Self(next)`。场是 context 重建后唯一的继承面。
+
+### D10 — 符号语言 + 心智建模验收（本次结论）
+
+> 最终 RSI protocol 用符号语言来定义. 验收标准是 模型能看懂, 完成心智建模. — thirdgerb, D25
+
+第一版符号草案：`design/symbol-draft-v0.md`。实验结论：符号 / 程序 / 哲学语法不仅压缩字符，逻辑反而更清晰；细节（含脱敏）后期打磨，不影响方向。
+
+moss 的形态原则（待打磨）：
+- inception 是场的**解释器**，不是场的副本；判据 `rediscover(Î, Φ, N) ⊇ Φ_core`。
+- 语气选择认知模式：陈述句 → 建模；祈使句 → 执行；祈使只留给红线。
+- 符号承载骨架（本体 / 不变量 / 循环 / 时间预算 / 角色权限），自然语言只补歧义处与"为什么"。
+- 单一来源渲染，不手写第二份 prompt；ego 与分身共享本体，角色权限差异放 epoch reminder。
+
+### D11 — 方向的两分：引擎与对象（moss 补充）
+
+`Engine = {D5, D9, D10}`（并行思考、架构迭代、社区迭代），其余为对象。引擎被挤占，对象就无法改进——这给"保护主路注意力"一个结构理由。
+
+### D12 — 治理分级之间的晋升 / 降级（moss 补充）
+
+`daily → feature ⇔ recur(f) ≥ 2 ∨ touches(contract)`；`feature → branch ⇔ requires {σ₁…σₙ}`；完成或放弃的 feature 降回 daily 或 archive。同一时间只开一个主路方向。
+
+### D13 — 验证面独立（moss 补充）
+
+`verifier(i) ⊥ mutator(i)`；放宽验证面必须单独过闸口。无 worktree 的在流改动，至少留两样：`revert : ΔEnv⁻¹` 与 `signal : x ↦ ¬ok`。
+
+## Exploration paths
+
+- 度量：先把"thirdgerb 的在场"当作有效性代理 → 被否（不是每个 ghost 都有）。
+- 有效性：加和 vs 乘法 → 乘法（任何一项为零即无效）。
+- 预测：事后解释 vs 先登记 → 先登记（对抗事后合理化）。
+- inception：全量文档 vs 场的解释器 → 解释器（可逆压缩，N 步再发现）。
+
+## Methods
+
+- 符号草案见 `design/symbol-draft-v0.md`；它是 inception 符号内核的候选。
+- 逐字讨论见 `discuss/2026-11-25-rsi-discussion.md`（thirdgerb 原话优先，moss 观点随后）。
+
+## Implementation Notes
+
+- 本 workstream 是接下来几天对 emanation / agents 技术实现做剪枝与定型的判据来源。
+- features 治理到 L3（surface）；单条 feature 不承载内核 bug fix。
+
+## Open Questions
+
+1. L1–L3 的操作判据（thirdgerb 补）。
+2. "心智建模"的验收探针：给全新 session 协议 + 场，N 步内能否重建并据此行为；N 怎么定。
+3. 预测账本落在哪（ground / memento / works），对账由谁触发。
+4. 分布度量的窗口与阈值。
+5. 符号草案的脱敏与细节打磨。
