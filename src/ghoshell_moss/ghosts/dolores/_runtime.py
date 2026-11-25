@@ -615,8 +615,11 @@ class Dolores(Ghost):
         try:
             await self._enter_lifecycle()
         except BaseException as error:
-            # A partially started ghost must not leak dsh/sessions/managers.
-            await self._exit_stack.__aexit__(type(error), error, error.__traceback__)
+            # A partially started ghost must not leak dsh/sessions/managers or the owner gate.
+            try:
+                await self._exit_stack.__aexit__(type(error), error, error.__traceback__)
+            finally:
+                self._close_ego_memento()
             raise
         self._entered = True
         return self
@@ -669,10 +672,10 @@ class Dolores(Ghost):
 
         branch_name = self._load_config().memento.branch_name
         dolores_mementos = self._container.force_fetch(DoloresMementos)
+        # The ego owner's write gate is a process-lifetime lease, not a stack-scoped resource.
+        # Acquire it here and release it in _close_ego_memento — the ghost's own enter/exit
+        # path owns the pair; nothing is hidden in an exit-stack callback.
         self._ego_memento = dolores_mementos.get(_EGO_OWNER, writable=True, or_create=True)
-        # The owner gate is process-lifetime; release it with the stack so a partial boot
-        # (and a same-process restart) cannot leak it.
-        self._exit_stack.push(lambda *_args: self._ego_memento.close())
         if self._ego_memento.get_branch(branch_name) is None:
             self._ego_memento.create_branch(branch_name)
             # 布局不在这里写: memento 根与 branch 由 new_local_memento 建。目录里不再种子
@@ -782,10 +785,24 @@ class Dolores(Ghost):
                 await close_agent_class_runtime()
             await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
         finally:
-            # The stack owns every unit it entered, including the memento gate; this flag is
-            # the single "entered" gate the public methods read.
+            # The stack owns every unit it entered; the ego owner is the ghost's own pair.
+            # Close it after the stack has unwound the ego and its manager — both may still
+            # write while they close.
+            self._close_ego_memento()
             self._entered = False
             self._ego = None
+
+    def _close_ego_memento(self) -> None:
+        """Release the ego owner's write gate — the pair of its acquisition in ``_enter_lifecycle``.
+
+        Idempotent and safe on every exit path: a failed boot, a normal shutdown, or a
+        same-process restart. The field is cleared before closing so a second call is a
+        no-op even if ``close`` ran once.
+        """
+        memento = self._ego_memento
+        self._ego_memento = None
+        if memento is not None:
+            memento.close()
 
     # ── startup (born) ───────────────────────────────
 

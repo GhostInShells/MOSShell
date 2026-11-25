@@ -113,7 +113,6 @@ class MementoReadonlyError(RuntimeError):
     """
 
 
-
 class BranchAddr(BaseModel):
     """A branch address — the half of a reference that says *who*.
 
@@ -946,6 +945,12 @@ class Memento(ABC):
     Under ``owner/``: ``branches.jsonl`` (the historical branch log), ``{branch_name}.ref.json``
     (the current pointer), ``branches/{branch_id}/`` (each branch's directory), and
     ``commits/{YYYY}/{MM}/cmt_{coord}/`` (the commit node space, created only by writers).
+
+    The write gate is a process-lifetime lease: a writable owner holds it from open to
+    ``close``. Ownership is explicit — the component that opened the owner releases it on
+    every shutdown path (normal exit, cancellation, failed start). A scope-bounded caller
+    may use ``with``; a long-lived owner pairs the open with an explicit ``close`` in its
+    own lifecycle instead of stretching a ``with`` across methods.
     """
 
     @property
@@ -963,9 +968,23 @@ class Memento(ABC):
     def close(self) -> None:
         """Release whatever the owner holds — the filesystem owner releases its write gate.
 
-        A no-op by default; closing a read-only owner does nothing. Callers that opened the
-        owner writable call this at shutdown.
+        The release half of the owner lease. Idempotent; a no-op for a read-only owner. The
+        component that opened the owner calls this on every shutdown path (normal exit,
+        cancellation, failed start).
         """
+
+    def __enter__(self) -> "Memento":
+        """Enter a scope-bounded owner lifetime.
+
+        The write gate is taken when the owner is opened writable; entering does not
+        re-acquire it. ``with`` is the short-lived form of the lease — its exit calls
+        ``close``. A long-lived owner closes explicitly in its own lifecycle instead.
+        """
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        """Leave a scope-bounded owner lifetime — release the write gate (idempotent)."""
+        self.close()
 
     @abstractmethod
     def create_branch(

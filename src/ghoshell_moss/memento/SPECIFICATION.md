@@ -73,7 +73,9 @@ owner
 
 1. **Open an owner.** One process opens it writable and keeps it; readers may open it
    read-only, and a read-only owner performs no write at all — it does not initialize,
-   repair, or create anything.
+   repair, or create anything. The opener owns the release: it closes the owner on every
+   shutdown path (normal exit, cancellation, failed start). A scope-bounded caller may use
+   ``with``; a component whose lifetime spans methods closes explicitly in its own lifecycle.
 
 2. **Create a branch.** A name and a description; identity and position are assigned. The
    name must not exist. The name is a label and may later move; the identity never does.
