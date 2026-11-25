@@ -31,7 +31,6 @@ __all__ = [
 # The memento home under a ghost home: one directory per owner name.
 DOLORES_MEMENTO_ROOT = ".memento"
 
-
 class DoloresMementos(ABC):
     """Resolve an owner name to its memento, inside one memento home."""
 

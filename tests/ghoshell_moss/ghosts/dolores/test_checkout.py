@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ._support import _OfflineConnection
+from ._support import _OfflineConnection, _ego as _make_ego
 
 
 def _manager(tmp_path: Path):
@@ -27,20 +27,7 @@ def _manager(tmp_path: Path):
 
 
 def _ego(manager):
-    from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoContext
-
-    return DoloresEgo(
-        launcher=SimpleNamespace(),
-        ctx=DoloresEgoContext(
-            project_home=Path("."),
-            project_name="pytest",
-            name="dolores",
-            mode="pytest",
-            instruction=lambda: "i",
-            facade=None,
-        ),
-        memento_manager=manager,
-    )
+    return _make_ego(launcher=SimpleNamespace(), memento_manager=manager)
 
 
 class TestCheckoutRequest:

@@ -26,15 +26,15 @@ import asyncio
 import contextlib
 import dataclasses
 import html
+import logging
 import re
 from datetime import datetime
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
 
-from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
+from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.core.blueprint.moment import Moment
 from ghoshell_moss.core.blueprint.mindflow import Signal, Thinking
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
@@ -60,6 +60,7 @@ from ._ego_memento import (
     validate_branch_name,
 )
 from ._prompts import dolores_model_notice
+from ._context import DoloresContext
 from .constants import ALIVE_EGO_SESSION, ARCHIVED_EGO_SESSION
 from .mindset.ego_lifecycle import StepEndEvent, ThinkingExitEvent, ThinkingStartEvent
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
@@ -69,7 +70,7 @@ if TYPE_CHECKING:
     from ._run import DoloresRun
     from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
 
-__all__ = ["DoloresConfig", "DoloresEgo", "DoloresEgoConfig", "DoloresEgoContext", "EgoState"]
+__all__ = ["DoloresConfig", "DoloresEgo", "DoloresEgoConfig", "DoloresContext", "EgoState", "CompactOutcome"]
 
 # Route constants — cross-language contract with the dsh plugin.
 _DOLORES_EGO_CREATE = "/moss-api/ghost/dolores/ego/create"
@@ -114,12 +115,15 @@ class CheckoutOutcome(BaseModel):
 
 @dataclasses.dataclass(frozen=True)
 class CompactOutcome:
-    """What one compact produced — the supplement the next epoch must carry.
+    """What one compact produced — the next epoch's opening.
 
-    The supplement is a message record, not a summary: the last session span whose commit
-    note has not landed yet. Empty is the normal case.
+    ``memento`` is the ``<memento>`` rendered to the compact cut **before** the surface was
+    replaced (a render failure aborts the compact; trading a live surface for a stale view is
+    worse than not compacting). ``supplement`` is a raw message record, not a summary: the last
+    session span whose commit note has not landed yet. Empty is the normal case.
     """
 
+    memento: Message | None
     supplement: list[Message]
 
 
@@ -299,37 +303,10 @@ class DoloresConfig(BaseModel):
     )
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class DoloresEgoContext:
-    """Static context captured before the ego enters its lifecycle — assembled by the ghost, injected to avoid a back-ref.
-
-    Locations are read once; the two topological interfaces (instruction and memories) are
-    injected as callables and read at their boundaries — a session or epoch gets the ghost's
-    current face, never a copy captured at construction. No back-ref is held.
-
-    - project_home: working dir of the ego session.
-    - project_name: workspace title (`{name} @ {project}`).
-    - name: ghost name, used for title/identity.
-    - mode: mode name, used for the session title.
-    - instruction: callable returning the assembled system prompt — read at session creation,
-      not frozen here, so a re-entrant session sees the ghost's current instruction.
-    - facade: shell context surface (used to refresh meta on interleaved_ctml).
-    - ghost_home: ghost home dir — 旁路 (note/chat) session 归组的 home workspace; None = 不建 home workspace.
-    """
-
-    project_home: Path
-    project_name: str
-    name: str
-    mode: str
-    instruction: Callable[[], str]
-    facade: "MShellContextFacade"
-    ghost_home: Path | None = None
-
-
 class EgoState:
-    """Live ego state shared through IoC — the mutable counterpart of ``DoloresEgoContext``.
+    """Live ego state shared through IoC — the mutable counterpart of ``DoloresContext``.
 
-    ``DoloresEgoContext`` is captured once before the ego enters and never written again
+    ``DoloresContext`` is captured once before the ego enters and never written again
     (its docstring promises no back-ref). This object is the opposite: the ego updates it
     at session creation and at every turn boundary, and whoever needs "where is the ego
     right now" reads it instead of reaching into the ego.
@@ -358,46 +335,39 @@ class DoloresEgo:
             self,
             *,
             launcher: "DshLauncher",
-            ctx: DoloresEgoContext,
-            config: DoloresEgoConfig | None = None,
-            logger: LoggerItf | None = None,
-            memories: Callable[[], list[Message]] | None = None,
-            memory_refresh: Callable[[str | None], Awaitable[None]] | None = None,
-            memento_manager: EgoMementoManager | None = None,
-            lifecycle: EgoLifecycleBus | None = None,
-            state: EgoState | None = None,
+            ctx: DoloresContext,
+            config: DoloresEgoConfig,
+            facade: 'MShellContextFacade',
+            memento_manager: EgoMementoManager,
+            lifecycle: EgoLifecycleBus,
+            state: EgoState,
+            logger: logging.Logger | None = None,
             default_thinking_effort: str = "",
     ) -> None:
         """Construct before the ghost enters its lifecycle; side-effect free (no httpx / session / matrix.processes).
 
-        All dependencies are injected via typed objects (launcher/config/logger), variables (ctx), or
-        closures (memories / bind_signal_broadcast) — no ghost back-ref, no private-member access.
+        All dependencies are typed objects the ghost builds and injects — the ego never reaches
+        back into the ghost. The three topological interfaces (instruction / memories /
+        refresh_memory) ride ``ctx`` as callables and are read at their boundaries.
 
         :param launcher: dsh reasoning-core launcher, used for ego create and thinking enter/exit RPCs.
-        :param ctx: one-shot session context (home/name/instruction/project_name).
-        :param config: ego session config; None uses all defaults.
+        :param ctx: one-shot session context (home/name/instruction/memories/refresh_memory).
+        :param config: ego session config.
+        :param facade: shell context surface (refresh meta on interleaved_ctml).
+        :param memento_manager: ghost-held memento service; anchors and compact go through it.
+        :param lifecycle: the ego lifecycle bus.
+        :param state: live ego state shared through IoC.
         :param logger: logger; None falls back to the MOSS logger.
-        :param memories: closure returning the ghost's dynamic memory (existential layer); called at
-            each epoch opening for the freshest value. Clones share the same closure. None = no memory.
-        :param memory_refresh: async re-render of that memory, called with the compact cut coordinate
-            before the surface is replaced. ``memories`` is a **cache read**; this is the only writer
-            of that cache after boot. Without it a compact would re-deliver the boot snapshot and
-            every commit made since boot would vanish from the model's view.
-        :param memento_manager: ghost-held memento 旁路服务; 锚点写入与阈值判定都过它. None = 无 memento.
-        :param lifecycle: the ego lifecycle bus; None = no lifecycle listeners (embedded tests).
-        :param state: live ego state shared through IoC; None = a private one (embedded tests).
         :param default_thinking_effort: boot-time thinking depth declaration (from startup doc). Empty =
             declare nothing — the depth stays whatever dsh/UI holds.
         """
         self._launcher = launcher
         self._ctx = ctx
-        self._facade = ctx.facade
-        self._config = config or DoloresEgoConfig()
-        self._memories = memories
-        self._memory_refresh = memory_refresh
+        self._facade = facade
+        self._config = config
         self._memento_manager = memento_manager
         self._lifecycle = lifecycle
-        self._state = state or EgoState()
+        self._state = state
         self._session: "DshSession | None" = None
         self._ego_session_id: str | None = None
         # anti-bypass token: returned by ego/create, carried by thinking enter/exit, verified by the plugin to reject non-ego calls.
@@ -406,7 +376,7 @@ class DoloresEgo:
         self._thinking_seq: int = 0
         self._exit_stack = contextlib.AsyncExitStack()
         # logger: prefer the injected one (MOSS runtime logger), else fall back.
-        self._logger = logger or get_moss_logger()
+        self._logger: logging.Logger = logger or get_moss_logger()
         # self-wake gate: whether a thinking transaction is running; the turn/start watcher reads this.
         self._thinking_event = asyncio.Event()
         # self-wake signal outlet — injected by host/mindflow after bus wiring; this side never touches the nucleus directly.
@@ -415,6 +385,8 @@ class DoloresEgo:
         # whether to carry an <cognition_epoch> container. Stamped only after the enter RPC succeeds.
         self._moment_epoch: str | None = None
         self._moment_epoch_index: int = -1
+        # whether the current ego session has opened its cognition epoch; reset at session create.
+        self._epoch_opened: bool = False
         # 待采用的思考档声明: startup 的 boot 声明 (或 moss_reasoning 的现场声明) 放这里,
         # 由下一个**真正带上它**的思考帧下发, 采用即置回 None —— 没被采用的声明不会凭空蒸发.
         # 声明只被消费一次, 但档位本身不会一轮即丢: plugin 把它写进 request/header 的持久配置,
@@ -429,9 +401,9 @@ class DoloresEgo:
         # commit 运行时状态 (ego 持有; manager 不托管). 增长用**增量**记账: 首条 usage 只建立
         # 基线 (seed 不计入), 之后每步累加窗口增量; commit 后归零 —— 这就是"提交后预算重算".
         self._last_turn: int = 0
-        self._window_size: int = 0             # 最近一次调用的 prompt 大小 (绝对窗口; compact 读它)
-        self._last_window: int | None = None   # 上一次观测到的窗口; None = 尚未观测 (seed 作基线)
-        self._growth: int = 0                  # 自上次 commit 以来的新增 token
+        self._window_size: int = 0  # 最近一次调用的 prompt 大小 (绝对窗口; compact 读它)
+        self._last_window: int | None = None  # 上一次观测到的窗口; None = 尚未观测 (seed 作基线)
+        self._growth: int = 0  # 自上次 commit 以来的新增 token
         self._warned: bool = False
         # 待落锚: commit 是请求, 不是写 —— 轮中登记, turn/end 才落地 (边界不切在脚下).
         self._pending_commit: bool = False
@@ -465,15 +437,20 @@ class DoloresEgo:
         self._self_wake_unwired_warned: bool = False
 
     @property
-    def logger(self) -> LoggerItf:
-        return self._logger or get_moss_logger()
+    def logger(self) -> logging.Logger:
+        return self._logger
 
     # ── long-lived: lifecycle ────────────────────────────────────────
 
     async def __aenter__(self) -> Self:
         """Enter the ghost lifecycle and create the ego session."""
         await self._exit_stack.__aenter__()
-        await self.create_session()
+        try:
+            await self.create_session()
+        except BaseException as error:
+            # A partially entered ego must not leak its session/exit stack.
+            await self._exit_stack.__aexit__(type(error), error, error.__traceback__)
+            raise
         return self
 
     async def close_previous_sessions(self) -> None:
@@ -548,6 +525,11 @@ class DoloresEgo:
         # Close the sessions this boot replaces before opening the new one; the roster stays at
         # exactly one live Ψ even after a crash of the previous process.
         await self.close_previous_sessions()
+        # A session is a fresh cognitive span: the first thinking opens epoch 1, and every
+        # later compact opens the next one.
+        self._epoch_opened = False
+        self._moment_epoch = None
+        self._moment_epoch_index = -1
         payload = {
             "project_home": str(self._ctx.project_home),
             "project_name": self._ctx.project_name,
@@ -557,10 +539,9 @@ class DoloresEgo:
             ),
             "instruction": self._ctx.instruction(),
             "permission": self._config.permission,
+            "ghost_home": str(self._ctx.ghost_home),
+            "home_title": f"{self._ctx.name} @ home",
         }
-        if self._ctx.ghost_home is not None:
-            payload["ghost_home"] = str(self._ctx.ghost_home)
-            payload["home_title"] = f"{self._ctx.name} @ home"
         result = await self._launcher.call(_DOLORES_EGO_CREATE, payload)
         self._ego_session_id = result["sessionId"]
         self._state.session_id = self._ego_session_id
@@ -758,6 +739,63 @@ class DoloresEgo:
             logger=self._logger,
         )
 
+    # ── cognition epoch (the ego's own boundary) ─────────────────────
+
+    async def prepare_cognition(self, thinking: "Thinking") -> None:
+        """Open the cognition epoch this run will deliver — called by ``DoloresRun.__aenter__``.
+
+        The compact decided by the previous valid run is executed first; its ``<memento>`` was
+        rendered to the cut **before** the surface replace. A mid-flight cancellation leaves the
+        outcome here, and the next frame completes the epoch opening with it.
+
+        This is the ego's lifecycle, not the ghost's: the ghost only supplies the shared units
+        (context, memento manager, facade). The run calls this before its first frame, so the
+        epoch, the memory snapshot and the opening are strictly ordered.
+        """
+        outcome = self.take_compact_outcome()
+        if outcome is None:
+            outcome = await self.compact_if_pending()
+        if outcome is None and self._epoch_opened:
+            return
+        # The shared <memory> face is a snapshot at the epoch boundary; refresh it before the
+        # frame is built. A render failure leaves the previous snapshot in place.
+        try:
+            await self._ctx.refresh_memory()
+        except Exception:
+            self._logger.exception("cognition epoch: memory refresh failed — using the last snapshot")
+        if outcome is not None:
+            self._open_cognition_epoch(
+                thinking, memento=outcome.memento, supplement=outcome.supplement,
+            )
+            return
+        try:
+            memento = await self._memento_manager.aview_message()
+        except Exception:
+            self._logger.exception("cognition epoch: memento view failed — opening without it")
+            memento = None
+        self._open_cognition_epoch(thinking, memento=memento, supplement=[])
+
+    def _open_cognition_epoch(
+            self,
+            thinking: "Thinking",
+            *,
+            memento: Message | None,
+            supplement: list[Message],
+    ) -> None:
+        """Register the epoch's buckets and open it.
+
+        Both values are captured before ``new_epoch`` because provider funcs run inside it and
+        swallow their exceptions — a closure reading mutable state would fail silently.
+        """
+        observer = thinking.observer
+        observer.with_epoch_context("memento", lambda: [memento] if memento is not None else [])
+        observer.with_epoch_context(
+            "supplement",
+            lambda: [Message.new(tag="supplement").with_messages(*supplement)] if supplement else [],
+        )
+        observer.new_epoch()
+        self._epoch_opened = True
+
     # ── context assembly ─────────────────────────────────────────────
 
     def _epoch_memory(self) -> list[Message]:
@@ -766,9 +804,7 @@ class DoloresEgo:
         The closure is the same one a re-entrant session would get from ``Ghost.memories()``;
         the ego does not hold a private copy. Empty when the ghost has no memory organ.
         """
-        if self._memories is None:
-            return []
-        return [msg for msg in self._memories() if not msg.is_empty()]
+        return [msg for msg in self._ctx.memories() if not msg.is_empty()]
 
     # ── background watcher (long-lived) ──────────────────────────────
 
@@ -841,8 +877,6 @@ class DoloresEgo:
             self._last_final_answer = text
             # 折叠 notice 只带这一轮的最后一句; 没有文本的轮次留空, 下一轮 TurnStart 清零.
             self._turn_last_line = _last_line(text)
-        if self._memento_manager is None:
-            return
         if message.usage is None:
             # 首帧 (warm-up) 的 usage 是收尾才补的, live 流里常缺一条, 属预期瞬态, 不当故障.
             # 连续两条都缺 usage 才说明窗口增量真的喂不进来 (K/T 阈值会静默失效), 此时才告警.
@@ -914,7 +948,7 @@ class DoloresEgo:
         event's log position, which is what a per-step reader anchors on.
         """
         step_end = model_from_event(StepEnd, event)
-        if step_end is None or self._lifecycle is None:
+        if step_end is None:
             return
         self._lifecycle.fire_step_end(StepEndEvent(
             turn=step_end.turn,
@@ -925,8 +959,6 @@ class DoloresEgo:
     def _maybe_commit(self) -> None:
         """阈值判定: 到 T 强制 commit (封一段), 到 K 提醒一次 (notice 排队列, 下次 enter 注入)."""
         manager = self._memento_manager
-        if manager is None:
-            return
         decision = manager.evaluate(self._growth, self._warned)
         if decision is CommitDecision.FORCE:
             self._commit()
@@ -942,9 +974,6 @@ class DoloresEgo:
         时上一锚点就落在同一个 turn) → 不落锚点, 返回 None.
         """
         manager = self._memento_manager
-        if manager is None:
-            self._logger.warning("commit requested but no memento manager is wired — nothing anchored")
-            return None
         if self._ego_session_id is None:
             self._logger.warning("commit requested before the ego session exists — nothing anchored")
             return None
@@ -969,7 +998,7 @@ class DoloresEgo:
     async def _run_checkout(self, request: CheckoutRequest) -> None:
         """Run one queued switch at turn/end — identity moves only if the whole record landed."""
         manager = self._memento_manager
-        if manager is None or self._ego_session_id is None:
+        if self._ego_session_id is None:
             self._logger.warning("checkout requested with no ego session — staying on the current line")
             return
         outcome = await run_checkout(
@@ -1032,8 +1061,6 @@ class DoloresEgo:
         what the digest later reads its title from.
         """
         note = note.strip()
-        if self._memento_manager is None:
-            return "[memento] no memento manager is wired — nothing can be anchored"
         if self._ego_session_id is None:
             return "[memento] the ego session is not started — nothing can be anchored"
         self._replan_pending = self._replan_pending or replan
@@ -1054,8 +1081,6 @@ class DoloresEgo:
         which line it actually asked for.
         """
         manager = self._memento_manager
-        if manager is None:
-            raise CheckoutRejected("checkout is not wired: this ego has no memento manager")
         target = validate_branch_name(name)
         current = manager.active_branch
         if target == current:
@@ -1108,8 +1133,6 @@ class DoloresEgo:
             self._compact_no_tail = False
             return
         manager = self._memento_manager
-        if manager is None:
-            return
         if self._compact_no_tail:
             # replan 不看窗口阈值, 也不需要两个锚点的 SCS —— 它切在自己的 end_turn 上.
             self._pending_compact = True
@@ -1120,11 +1143,13 @@ class DoloresEgo:
     async def compact_if_pending(self) -> CompactOutcome | None:
         """run 启动前调用：有 pending 就原地 compact，无则 no-op.
 
-        Returns the supplement the next epoch must carry, or None when nothing was compacted.
-        The supplement is a raw message record — the last session span the memento's last
-        summarized commit cannot cover — captured before the RPC so a cancelled compact can be
-        completed on the next frame. Nothing waits for a note to be produced: the new epoch opens
-        immediately, and the raw span rides along.
+        Returns the opening the next epoch must carry, or None when nothing was compacted.
+        The ``<memento>`` is rendered **before** the surface replace — a render failure aborts
+        the compact, because trading a live surface for a stale view loses data. The supplement
+        is a raw message record — the last session span the memento's last summarized commit
+        cannot cover — captured before the RPC so a cancelled compact can be completed on the
+        next frame. Nothing waits for a note to be produced: the new epoch opens immediately,
+        and the raw span rides along.
         """
         if not self._pending_compact:
             return None
@@ -1135,21 +1160,17 @@ class DoloresEgo:
         fold_last = self._fold_last_line
         self._fold_last_line = ""
         manager = self._memento_manager
-        if manager is None:
-            return None
         cut = manager.compact_cut(keep_tail=keep_tail)
         if cut is None:
             return None
         cut_turn, tip_coord = cut
-        # 先把 memento 重渲染到切点 —— 缓存里那份是**开机时**拍的. threshold 切在 tip 之前,
-        # tip 的 span 留在 surface; replan 整段不留, memento 渲到 tip, 差的原文由 supplement 补.
-        if self._memory_refresh is not None:
-            try:
-                await self._memory_refresh(tip_coord if keep_tail else None)
-            except Exception:
-                # 重渲染失败就放弃本次压缩: 拿旧快照去换 surface 才是真的丢数据.
-                self._logger.exception("dolores compact skipped — memory refresh failed")
-                return None
+        # Render the memento to the cut before touching the surface: if this fails, skip the
+        # compact entirely. A stale view in place of the live tail is worse than no compact.
+        try:
+            memento = await manager.aview_message(until=tip_coord if keep_tail else None)
+        except Exception:
+            self._logger.exception("dolores compact skipped — memento view failed")
+            return None
         supplement: list[Message] = []
         if not keep_tail:
             try:
@@ -1161,7 +1182,7 @@ class DoloresEgo:
         notice = self._compact_notice(
             reason="threshold" if keep_tail else "replan", coord=tip_coord, last=fold_last,
         )
-        outcome = CompactOutcome(supplement=supplement)
+        outcome = CompactOutcome(memento=memento, supplement=supplement)
         # 请求发出前先暂存: 取消落在 RPC 中间时, 插件可能已经换了 surface, 而调用方还没拿到返回值.
         self._compact_outcome = outcome
         try:
@@ -1230,7 +1251,7 @@ class DoloresEgo:
         (`(0,1] (1,2]`), 下界逐字抄旧的 ``end_turn``, 不需要 +1.
         """
         manager = self._memento_manager
-        previous = manager.latest_ref() if manager is not None else None
+        previous = manager.latest_ref()
         if previous is not None and previous.session_id == self._ego_session_id:
             return previous.end_turn
         return 0
@@ -1360,10 +1381,9 @@ class DoloresEgo:
             self.default_thinking_effort = None
         else:
             effort = ""
-        if self._lifecycle is not None:
-            await self._lifecycle.fire_thinking_start(
-                ThinkingStartEvent(seq=thinking_seq, turn=self._last_turn, effort=effort)
-            )
+        await self._lifecycle.fire_thinking_start(
+            ThinkingStartEvent(seq=thinking_seq, turn=self._last_turn, effort=effort)
+        )
         # 模型声明与档位同一条路: 一次性, 由下一帧带走. 帧上没有与之竞争的第二来源, 所以任何
         # 一帧 (含 'none' 背景帧) 带上它都是有效的 —— 插件在判定 turn 驱动之前就把它写掉了.
         provider = ""
@@ -1425,10 +1445,9 @@ class DoloresEgo:
             ok = False
             self._logger.exception("thinking/exit failed — degraded; state may be stale")
         finally:
-            if self._lifecycle is not None:
-                self._lifecycle.fire_thinking_exit(
-                    ThinkingExitEvent(seq=thinking_seq, ok=ok)
-                )
+            self._lifecycle.fire_thinking_exit(
+                ThinkingExitEvent(seq=thinking_seq, ok=ok)
+            )
 
     def _context_message(self, moment: Moment, moment_id: str) -> Message | None:
         """context slot — as_moment_message excluding percept/hint (echoes/dynamic/executing).

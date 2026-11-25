@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ._support import FakeDispatchEgo, FakeRunEgo, FakeRunSession, FakeRunThinking, _NoopShellFacade, dsh_tool_call
+from ._support import FakeDispatchEgo, FakeRunEgo, FakeRunSession, FakeRunThinking, _NoopShellFacade, _ego as _make_ego, dsh_tool_call
 
 class _RecordingHandler(logging.Handler):
     """收 'moss' 下任意 logger 的记录 —— 生产的 logger 名由调用方传入, 传播不可假设."""
@@ -294,35 +294,27 @@ class TestEgoSilentFailureSurfaces:
     """ego 侧同一纪律: 降级路径与"阈值说要落锚但什么都没落"都必须留痕."""
 
     @pytest.mark.asyncio
-    async def test_commit_without_manager_is_logged(self):
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoConfig, DoloresEgoContext
+    async def test_commit_before_session_is_logged(self):
+        from ghoshell_moss.ghosts.dolores._ego import DoloresEgoConfig
 
-        ego = DoloresEgo(
+        ego = _make_ego(
             launcher=None,
-            ctx=DoloresEgoContext(
-                project_home=Path("/tmp"), project_name="t", name="t", mode="t",
-                instruction=lambda: "", facade=None,
-            ),
             config=DoloresEgoConfig(),
-            memento_manager=None,
+            memento_manager=object(),
         )
         with captured_logs(ego._logger) as logs:
             assert ego._commit() is None
-        assert any("nothing anchored" in m for m in logs.messages(logging.WARNING)), logs.messages()
+        assert any("before the ego session exists" in m for m in logs.messages(logging.WARNING)), logs.messages()
 
     @pytest.mark.asyncio
     async def test_missing_usage_warns_once(self):
         """usage 一直缺失 = 自动落锚整体静默失效. 报一次, 不逐帧刷屏."""
         from ghoshell_moss.deepseek_harness.v0_2_0 import SessionEvent, SessionEventMeta
 
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoConfig, DoloresEgoContext
+        from ghoshell_moss.ghosts.dolores._ego import DoloresEgoConfig
 
-        ego = DoloresEgo(
+        ego = _make_ego(
             launcher=None,
-            ctx=DoloresEgoContext(
-                project_home=Path("/tmp"), project_name="t", name="t", mode="t",
-                instruction=lambda: "", facade=None,
-            ),
             config=DoloresEgoConfig(),
             memento_manager=object(),  # 只要非 None: 走到 usage 判定即可
         )
@@ -339,16 +331,9 @@ class TestEgoSilentFailureSurfaces:
     @pytest.mark.asyncio
     async def test_self_wake_without_broadcast_warns_once(self):
         """没接广播 = 自醒整体哑掉. 一次告警把它从"静默失效"变成"看得见的失效"."""
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoConfig, DoloresEgoContext
+        from ghoshell_moss.ghosts.dolores._ego import DoloresEgoConfig
 
-        ego = DoloresEgo(
-            launcher=None,
-            ctx=DoloresEgoContext(
-                project_home=Path("/tmp"), project_name="t", name="t", mode="t",
-                instruction=lambda: "", facade=None,
-            ),
-            config=DoloresEgoConfig(),
-        )
+        ego = _make_ego(launcher=None, config=DoloresEgoConfig())
         with captured_logs(ego._logger) as logs:
             ego._emit_self_wake()
             ego._emit_self_wake()

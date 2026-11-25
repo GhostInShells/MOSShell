@@ -7,7 +7,6 @@ from ghoshell_moss.core.blueprint.ghost import Ghost, GhostMeta
 from ghoshell_moss.core.blueprint.host import MossSystemPrompter
 from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.blueprint.mindflow import NucleusMeta
-from ghoshell_moss.core.blueprint.session import Session
 from ghoshell_moss.core.concepts.shell import MOSShell
 
 from .nucleus import DoloresEgoNucleusMeta
@@ -167,28 +166,30 @@ class DoloresMeta(GhostMeta):
     # ── factory ─────────────────────────────────────
 
     def factory(self, container: IoCContainer) -> Ghost:
-        """Fetch paths/dependencies only — no side effects.
+        """Fetch the composition root's dependencies only — no side effects.
 
         Stub sync (file IO + session.output) and dsh startup (matrix.processes) are deferred to
-        Dolores.__aenter__, so tests can pass a tmp home and construct without touching the disk.
+        ``Dolores.__aenter__``. A missing matrix/home/shell/prompter is a broken host, not a
+        test shape: fail here instead of constructing a ghost whose layers must guard for None.
         """
         from ._runtime import Dolores
 
-        home: Path | None = None
-        if container is None:
-            raise RuntimeError(f"IoCContainer {container} is invalid")
         matrix = container.get(Matrix)
-        if matrix is not None:
-            home = matrix.ghost_home
-        session = container.get(Session)
+        if matrix is None:
+            raise RuntimeError("Dolores requires a host Matrix — none is registered")
+        home = matrix.ghost_home
+        if home is None:
+            raise RuntimeError("Dolores requires a ghost home — the Matrix exposes none")
         shell = container.get(MOSShell)
+        if shell is None:
+            raise RuntimeError("Dolores requires the host MOSShell — none is registered")
         prompter = container.get(MossSystemPrompter)
+        if prompter is None:
+            raise RuntimeError("Dolores requires MossSystemPrompter — none is registered")
         return Dolores(
             meta=self,
             moss_prompter=prompter,
             home=home,
-            session=session,
             matrix=matrix,
             shell=shell,
-            container=container,
         )

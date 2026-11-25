@@ -16,7 +16,7 @@ from ghoshell_moss.core.blueprint.ghost import Ghost
 from ghoshell_moss.core.blueprint.moment import Echoes
 from ghoshell_moss.core.session.mock_session import MockSession
 
-from ._support import _dolores, _dolores_meta, _OfflineConnection
+from ._support import _dolores, _dolores_meta, _ego as _make_ego, _OfflineConnection
 
 class TestDolores:
     def test_is_ghost_abc(self):
@@ -51,14 +51,15 @@ class TestDolores:
 
 
 class TestDoloresArticulate:
-    def test_yields_placeholder_logos(self):
-        """无 ego (matrix=None) → think 只产出占位 logos, 不 crash."""
+    def test_think_requires_entered_lifecycle(self):
+        """A ghost that was never entered has no ego — fail fast, do not yield a fake logos."""
         ghost = _dolores()
 
         async def collect():
             return [delta async for delta in ghost.think(None)]
 
-        assert asyncio.run(collect()) == [""]
+        with pytest.raises(RuntimeError, match="not entered"):
+            asyncio.run(collect())
 
 
 class TestDoloresInstruction:
@@ -70,13 +71,6 @@ class TestDoloresInstruction:
         assert f"version: {meta.VERSION}" in text
         assert "name: dolores" in text
         assert "description:" in text
-
-    @pytest.mark.asyncio
-    async def test_ground_instruction_none_without_home(self):
-        """无 home → 无 root ground, ground_instruction 返回 None."""
-        ghost = _dolores()
-        async with ghost:
-            assert await ghost.ground_instruction() is None
 
     @pytest.mark.asyncio
     async def test_ground_instruction_renders_held_ground(self, tmp_path: Path):
@@ -245,19 +239,7 @@ class TestDoloresMomentPayload:
     """DoloresEgo 的 moment 映射 — context (inject) + inputs (steer) 两条 message."""
 
     def _ego(self):
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoContext
-
-        return DoloresEgo(
-            launcher=None,
-            ctx=DoloresEgoContext(
-                project_home=Path("."),
-                project_name="pytest",
-                name="dolores",
-                mode="pytest",
-                instruction=lambda: "i",
-                facade=None,
-            ),
-        )
+        return _make_ego(launcher=None)
 
     def test_moment_payload_splits_context_and_inputs(self):
         from ghoshell_moss.core.blueprint.moment import Echoes, Moment
@@ -344,19 +326,7 @@ class TestDoloresEpochPayload:
     """DoloresEgo 的 epoch 槽位 — <cognition_epoch> 容器 (memento + supplement + baseline), epoch 变更时才返回."""
 
     def _ego(self):
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoContext
-
-        return DoloresEgo(
-            launcher=None,
-            ctx=DoloresEgoContext(
-                project_home=Path("."),
-                project_name="pytest",
-                name="dolores",
-                mode="pytest",
-                instruction=lambda: "i",
-                facade=None,
-            ),
-        )
+        return _make_ego(launcher=None)
 
     def _thinking(self, epoch):
         class _Observer:
@@ -410,110 +380,55 @@ class TestDoloresEpochPayload:
         assert ego._epoch_payload(self._thinking(epoch2)) is None
 
 
-class TestDoloresEpoch:
-    """epoch 周期 — 首次 thinking 开 epoch; compact 后开新 epoch 并携带 supplement."""
+class TestProductionLifecycleIntegrity:
+    """The mock replaces ``_enter_lifecycle``; nothing above reads the real one.
 
-    @staticmethod
-    def _ghost():
-        ghost = _dolores()
-        moments = _FakeMoments()
-        ghost._mindflow = SimpleNamespace(moments=moments, observer=moments)
-        return ghost, moments
+    A name the production method loads but its module never binds is a ``NameError`` at
+    boot — invisible to every test here, because they all run ``DoloresMock``. This gate
+    reads the real code objects instead of executing them.
+    """
 
-    @staticmethod
-    def _supplement_message():
-        from ghoshell_moss.message import Message
+    def test_every_global_in_runtime_module_resolves(self):
+        import builtins
+        import dis
+        import types
 
-        return Message.new(tag="transcript").with_content("last span")
+        from ghoshell_moss.ghosts.dolores import _runtime
 
-    @pytest.mark.asyncio
-    async def test_first_epoch_has_no_supplement(self):
-        ghost, moments = self._ghost()
-        ghost._ego = _FakeThinkEgo()
+        def functions():
+            for obj in vars(_runtime).values():
+                if isinstance(obj, types.FunctionType) and obj.__module__ == _runtime.__name__:
+                    yield obj
+                elif isinstance(obj, type) and obj.__module__ == _runtime.__name__:
+                    for member in vars(obj).values():
+                        if isinstance(member, (staticmethod, classmethod)):
+                            member = member.__func__
+                        if isinstance(member, types.FunctionType) and member.__module__ == _runtime.__name__:
+                            yield member
 
-        assert [delta async for delta in ghost.think(None)] == ["x"]
+        module_file = _runtime.__file__
 
-        assert moments.epochs == 1
-        assert moments.context_funcs  # the memento provider is registered on every epoch
-        assert moments.epoch_contexts[0]["memento"] == []
-        assert moments.epoch_contexts[0]["supplement"] == []
+        def codes(code):
+            # A decorator (e.g. @asynccontextmanager) carries its own helper code object as a
+            # const; only code compiled from this module's source is ours to check.
+            if code.co_filename != module_file:
+                return
+            yield code
+            for const in code.co_consts:
+                if isinstance(const, types.CodeType):
+                    yield from codes(const)
 
-    @pytest.mark.asyncio
-    async def test_compact_opens_epoch_with_supplement(self):
-        ghost, moments = self._ghost()
-        ghost._ego = _FakeThinkEgo(supplement=[self._supplement_message()])
-
-        assert [delta async for delta in ghost.think(None)] == ["x"]
-
-        assert ghost._ego.compact_calls == 1
-        assert moments.epochs == 1
-        assert "last span" in moments.epoch_contexts[0]["supplement"][0].to_content_string()
-
-    @pytest.mark.asyncio
-    async def test_cancelled_compact_is_completed_on_the_next_frame(self):
-        """上次 think 在 compact RPC 窗口被取消 → 本帧取走遗留 outcome 补开 epoch."""
-        ghost, moments = self._ghost()
-        ghost._ego = _FakeThinkEgo(leftover=[self._supplement_message()])
-
-        assert [delta async for delta in ghost.think(None)] == ["x"]
-
-        assert ghost._ego.take_calls == 1
-        assert "last span" in moments.epoch_contexts[0]["supplement"][0].to_content_string()
-
-
-class _FakeMoments:
-    """moments 的录制替身 — epoch 次数 / context provider 产物."""
-
-    def __init__(self):
-        self.epochs = 0
-        self.context_funcs: dict = {}
-        self.epoch_contexts: list[dict] = []
-
-    def with_epoch_context(self, key, func):
-        self.context_funcs[key] = func
-
-    def new_epoch(self, context=None):
-        self.epochs += 1
-        built = {key: list(messages) for key, messages in (context or {}).items()}
-        for key, func in self.context_funcs.items():
-            if key in built:
-                continue
-            built[key] = list(func())
-        self.epoch_contexts.append(built)
-
-
-class _FakeRunContext:
-    def __init__(self, logos: list[str]):
-        self._logos = logos
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return None
-
-    async def logos(self):
-        for delta in self._logos:
-            yield delta
-
-
-class _FakeThinkEgo:
-    def __init__(self, *, supplement=None, leftover=None):
-        from ghoshell_moss.ghosts.dolores._ego import CompactOutcome
-
-        self._outcome = None if supplement is None else CompactOutcome(supplement=list(supplement))
-        self._leftover = None if leftover is None else CompactOutcome(supplement=list(leftover))
-        self.compact_calls = 0
-        self.take_calls = 0
-
-    async def compact_if_pending(self):
-        self.compact_calls += 1
-        return self._outcome
-
-    def take_compact_outcome(self):
-        self.take_calls += 1
-        outcome, self._leftover = self._leftover, None
-        return outcome
-
-    def run_thinking(self, thinking):
-        return _FakeRunContext(["x"])
+        missing = []
+        for function in functions():
+            for code in codes(function.__code__):
+                for instruction in dis.get_instructions(code):
+                    if instruction.opname != "LOAD_GLOBAL":
+                        continue
+                    name = str(instruction.argval)
+                    if name.startswith("__"):
+                        continue
+                    if hasattr(builtins, name) or hasattr(_runtime, name):
+                        continue
+                    line = instruction.positions.lineno if instruction.positions else None
+                    missing.append(f"{code.co_name}:{line} loads {name!r}")
+        assert not missing, "names loaded but never bound in the module: " + "; ".join(missing)

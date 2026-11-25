@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import re
 from collections.abc import Callable
 from datetime import datetime
 from xml.sax.saxutils import escape
 
-from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
+from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.core.blueprint.mindflow import Signal
 from ghoshell_moss.core.mindflow.mind_delivery_nucleus import new_mind_delivery_signal
 from ghoshell_moss.deepseek_harness.v0_2_0 import ContentBlock, DshSession, DshSessionAnchor
@@ -83,7 +84,7 @@ class BesideRuntime:
             send_signal: Callable[[Signal], None],
             config_source: Callable[[], EgoBesideMindConfig],
             prompt_manager: PromptManager | None = None,
-            logger: LoggerItf | None = None,
+            logger: logging.Logger | None = None,
     ) -> None:
         self._lifecycle = lifecycle
         self._session_source = session_source

@@ -12,7 +12,7 @@ __all__ = [
 MOSS_FILE_HANDLER_NAME = 'moss_file_handler'
 
 
-def get_moss_logger() -> LoggerItf:
+def get_moss_logger() -> logging.Logger:
     return logging.getLogger('moss')
 
 

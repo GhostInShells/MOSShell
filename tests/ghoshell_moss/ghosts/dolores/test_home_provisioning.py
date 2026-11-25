@@ -261,16 +261,10 @@ class TestStubsSync:
         assert (tmp_path / "GROUND.md").read_text() == "already here"
         assert session.outputs == []
 
-    def test_home_none_is_noop(self):
-        session = MockSession()
-        ghost = _dolores(home=None, session=session)
-
-        async def run():
-            async with ghost:
-                pass
-
-        asyncio.run(run())
-        assert session.outputs == []
+    def test_home_is_required(self):
+        """A Dolores always has a home; the mock materializes one instead of accepting None."""
+        ghost = _dolores(home=None)
+        assert ghost.home().exists() or ghost.home().parent.exists()
 
 
 class TestDoloresDefaultModel:

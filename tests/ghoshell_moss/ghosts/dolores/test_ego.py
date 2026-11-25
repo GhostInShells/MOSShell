@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from ghoshell_container import Container
-from ._support import _OfflineConnection
+from ._support import _OfflineConnection, _ego as _make_ego, _ego_context
 from ghoshell_moss.core.blueprint.moment import Echoes
 
 class TestDoloresEgoObserveContinuation:
@@ -43,20 +43,7 @@ class TestDoloresEgoReasoningEffort:
 
     @staticmethod
     def _ego(launcher, *, default_thinking_effort=""):
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoContext
-
-        return DoloresEgo(
-            launcher=launcher,
-            ctx=DoloresEgoContext(
-                project_home=Path("."),
-                project_name="pytest",
-                name="dolores",
-                mode="pytest",
-                instruction=lambda: "i",
-                facade=None,
-            ),
-            default_thinking_effort=default_thinking_effort,
-        )
+        return _make_ego(launcher=launcher, default_thinking_effort=default_thinking_effort)
 
     @staticmethod
     def _thinking(effort):
@@ -271,8 +258,15 @@ class _FakeCompactManager:
         self.config = SimpleNamespace(compact_tokens=compact_tokens)
         self._cut_turn = cut_turn
         self.keep_tail_seen: list[bool] = []
+        self.view_calls: list[str | None] = []
         self._supplement = list(supplement or [])
         self.supplement_calls = 0
+
+    async def aview_message(self, *, until=None):
+        from ghoshell_moss.message import Message
+
+        self.view_calls.append(until)
+        return Message.new(tag="memento").with_content("trail")
 
     def compact_cut_turn(self):
         return self._cut_turn
@@ -306,22 +300,13 @@ class _CancellingLauncher:
         raise asyncio.CancelledError()
 
 
-def _compact_ego(*, memories=None, memento_manager=None, launcher=None, memory_refresh=None):
-    from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoContext
-
-    ego = DoloresEgo(
+def _compact_ego(*, memento_manager=None, launcher=None, **legacy):
+    # ``memories`` / ``memory_refresh`` used to be constructor knobs; the context owns both
+    # now. Keep accepting them so older call sites fail only if they assert the old behavior.
+    del legacy
+    ego = _make_ego(
         launcher=launcher,
-        ctx=DoloresEgoContext(
-            project_home=Path("."),
-            project_name="pytest",
-            name="dolores",
-            mode="pytest",
-            instruction=lambda: "i",
-            facade=None,
-        ),
-        memories=memories,
-        memory_refresh=memory_refresh,
-        memento_manager=memento_manager,
+        memento_manager=memento_manager or _FakeCompactManager(),
     )
     ego._ego_session_id = "s1"
     return ego
@@ -428,30 +413,22 @@ class TestDoloresEgoCompact:
         Threshold compact stops before the tip (its span stays); a no-tail compact renders
         to the tip and the raw gap rides the supplement.
         """
-        calls: list[str | None] = []
-
-        async def refresh(until: str | None = None) -> None:
-            calls.append(until)
-
         launcher = _FakeCompactLauncher(replaced=1)
-        ego = _compact_ego(
-            memory_refresh=refresh,
-            memento_manager=_FakeCompactManager(cut_turn=7),
-            launcher=launcher,
-        )
+        manager = _FakeCompactManager(cut_turn=7)
+        ego = _compact_ego(memento_manager=manager, launcher=launcher)
         ego._pending_compact = True
 
         outcome = await ego.compact_if_pending()
 
         assert outcome is not None
-        assert calls == ["1-9"]          # the cut commit, exclusive upper bound
-        assert launcher.calls             # and it happened before the replace RPC
+        assert manager.view_calls == ["1-9"]  # the cut commit, exclusive upper bound
+        assert launcher.calls                 # and it happened before the replace RPC
 
-        calls.clear()
+        manager.view_calls.clear()
         ego._pending_compact = True
         ego._compact_no_tail = True
         await ego.compact_if_pending()
-        assert calls == [None]            # no-tail: render the whole trajectory
+        assert manager.view_calls == [None]   # no-tail: render the whole trajectory
 
     @pytest.mark.asyncio
     async def test_nothing_shadowed_is_not_a_compact(self):
@@ -622,20 +599,8 @@ class TestDoloresEgoSelfWake:
     """DoloresEgo 的 self-wake gate — articulate flag 决定 turn/start 是否自醒."""
 
     def _ego(self):
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoContext
-
         # gate 路径不触 dsh / 不读 ghost 反参 — ctx/launcher 传最小 dummy 即可.
-        return DoloresEgo(
-            launcher=None,
-            ctx=DoloresEgoContext(
-                project_home=Path("."),
-                project_name="pytest",
-                name="dolores",
-                mode="pytest",
-                instruction=lambda: "i",
-                facade=None,
-            ),
-        )
+        return _make_ego(launcher=None)
 
     @pytest.mark.asyncio
     async def test_turn_start_self_wakes_when_idle(self):
@@ -703,7 +668,6 @@ class TestDoloresEgoCommit:
 
     @staticmethod
     def _set_up(tmp_path: Path, *, force_tokens: int = 0, warn_tokens: int = 50_000, lifecycle=None):
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoContext
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
         from ghoshell_moss.memento import new_local_memento
 
@@ -713,16 +677,8 @@ class TestDoloresEgoCommit:
             connection=_OfflineConnection(), memento=memento,
             config=EgoMementoConfig(force_tokens=force_tokens, warn_tokens=warn_tokens),
         )
-        ego = DoloresEgo(
+        ego = _make_ego(
             launcher=None,  # commit 路径不触 dsh
-            ctx=DoloresEgoContext(
-                project_home=Path("."),
-                project_name="pytest",
-                name="dolores",
-                mode="pytest",
-                instruction=lambda: "i",
-                facade=None,
-            ),
             memento_manager=manager,
             lifecycle=lifecycle,
         )
@@ -1116,18 +1072,11 @@ class TestDoloresEgoClosePreviousSessions:
 
     @staticmethod
     def _ego(launcher, *, k: int = 10):
-        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoConfig, DoloresEgoContext
+        from ghoshell_moss.ghosts.dolores._ego import DoloresEgoConfig
 
-        return DoloresEgo(
+        return _make_ego(
             launcher=launcher,
-            ctx=DoloresEgoContext(
-                project_home=Path("/proj"),
-                project_name="pytest",
-                name="dolores",
-                mode="pytest",
-                instruction=lambda: "i",
-                facade=None,
-            ),
+            ctx=_ego_context(project_home=Path("/proj")),
             config=DoloresEgoConfig(session_archive_rename_k=k),
         )
 
@@ -1204,3 +1153,61 @@ class TestDoloresEgoClosePreviousSessions:
         asyncio.run(self._ego(launcher).close_previous_sessions())
 
         assert launcher.archived_calls == ["s1"]
+
+
+class _RecordingObserver:
+    """The epoch boundary's observer face — records providers and their products."""
+
+    def __init__(self):
+        self.context_funcs: dict = {}
+        self.epochs = 0
+        self.contexts: list[dict] = []
+
+    def with_epoch_context(self, key, func):
+        self.context_funcs[key] = func
+
+    def new_epoch(self):
+        self.epochs += 1
+        self.contexts.append({key: list(func()) for key, func in self.context_funcs.items()})
+
+
+class TestDoloresEgoCognitionEpoch:
+    """The epoch boundary belongs to the ego: compact → memento render → journal refresh → new_epoch."""
+
+    @pytest.mark.asyncio
+    async def test_first_epoch_registers_memento_and_supplement(self):
+        from types import SimpleNamespace
+
+        manager = _FakeCompactManager()
+        ego = _compact_ego(memento_manager=manager, launcher=None)
+        observer = _RecordingObserver()
+
+        await ego.prepare_cognition(SimpleNamespace(observer=observer))
+
+        assert ego._epoch_opened is True
+        assert observer.epochs == 1
+        assert observer.contexts[0]["memento"]  # rendered from the manager
+        assert observer.contexts[0]["supplement"] == []
+        assert manager.view_calls == [None]
+
+    @pytest.mark.asyncio
+    async def test_leftover_compact_opens_epoch_with_its_memento_and_supplement(self):
+        from types import SimpleNamespace
+
+        from ghoshell_moss.ghosts.dolores._ego import CompactOutcome
+        from ghoshell_moss.message import Message
+
+        ego = _compact_ego(memento_manager=_FakeCompactManager(), launcher=None)
+        ego._compact_outcome = CompactOutcome(
+            memento=Message.new(tag="memento").with_content("cut view"),
+            supplement=[Message.new(tag="transcript").with_content("last span")],
+        )
+        observer = _RecordingObserver()
+
+        await ego.prepare_cognition(SimpleNamespace(observer=observer))
+
+        assert observer.epochs == 1
+        memento_text = "".join(m.to_content_string() for m in observer.contexts[0]["memento"])
+        supplement_text = "".join(m.to_content_string() for m in observer.contexts[0]["supplement"])
+        assert "cut view" in memento_text
+        assert "last span" in supplement_text

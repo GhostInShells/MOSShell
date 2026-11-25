@@ -17,32 +17,34 @@ import yaml
 from ghoshell_container import Contracts, IoCContainer
 from typing_extensions import Self
 
-from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.core.blueprint.ghost import Ghost, GhostEvent, GhostMeta, Logos
 from ghoshell_moss.core.blueprint.host import MossSystemPrompter
 from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.blueprint.mindflow import Mindflow, Thinking
-from ghoshell_moss.core.blueprint.session import Session
+from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
 from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.ground import DefaultGroundSet
 from ghoshell_moss.message import Message
+from ghoshell_moss.memento import Memento
 
+from ._startup import StartupDoc
 from ._meta import DoloresProviderSpec
+from ._ego import DoloresEgo, DoloresContext, EgoState
+from ._ego_memento import EgoMementoManager
+from .mementos import DoloresMementos
 from .constants import DOLORES_META_DIRECTORY
+from .journal.contract import DoloresJournal
+from .channel import build_dolores_channel
+from .configs import DoloresConfigStore
+from .mindset.beside import BesideRuntime, EgoBesideMindConfig
+from .mindset.emanation_task import EmanationTasks
+from .mindset.prompter import PromptManager
+from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 
 if TYPE_CHECKING:
     from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
-    from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshLauncher
-    from ghoshell_moss.memento import FsMemento
-
-    from ._ego import CompactOutcome, DoloresConfig, DoloresEgo, DoloresEgoConfig
-    from ._ego_memento import EgoMementoManager
     from ._meta import DoloresMeta
-    from ._startup import StartupDoc
-    from .journal.contract import DoloresJournal
-    from .mindset.beside.runtime import BesideRuntime
-    from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 
 __all__ = ["Dolores"]
 
@@ -277,31 +279,27 @@ class Dolores(Ghost):
             self,
             *,
             meta: "DoloresMeta",
-            home: Path | None = None,
-            session: Session | None = None,
-            matrix: Matrix | None = None,
-            shell: MOSShell | None = None,
-            moss_prompter: "MossSystemPrompter | None" = None,
-            base_instruction: str | None = None,
-            container: IoCContainer | None = None,
+            home: Path,
+            matrix: Matrix,
+            shell: MOSShell,
+            moss_prompter: "MossSystemPrompter",
     ):
         self._moss_prompter: MossSystemPrompter = moss_prompter
         self._meta = meta
         self._home = home
-        self._session = session
         self._matrix = matrix
+        self._session = matrix.session
         self._shell = shell
-        self._base_instruction = base_instruction
         # The container the ghost's providers registered into is the matrix's own; never a
         # separate one, or the contracts it publishes land where nothing looks for them.
-        self._container = self._matrix.container if self._matrix is not None else container
+        self._container = self._matrix.container
         # launcher / ground are lazy — __init__ touches no httpx / matrix.processes / shell (side-effect free).
         self._dsh_launcher: DshLauncher | None = None
         self._ground_set: DefaultGroundSet | None = None
         # ghost home root frame — rendered once at boot, carried by the instruction slot.
         self._ground_text: str | None = None
         # memento: ego 轨迹索引 + 旁路服务. manager 由 ghost 持有, 同时注入 ego.
-        self._memento: FsMemento | None = None
+        self._ego_memento: Memento | None = None
         self._memento_manager: EgoMementoManager | None = None
         # ego lifecycle bus — ghost-owned; modules see only the EgoLifecycle registry in IoC.
         self._lifecycle: EgoLifecycleBus | None = None
@@ -311,16 +309,17 @@ class Dolores(Ghost):
         # beside: the first parallel-thought organ. Built only when config enables it; the
         # channel factory reads the same config and mounts nothing when it is absent.
         self._beside_runtime: BesideRuntime | None = None
-        # opening-context caches — rendered async in __aenter__ and before every compact.
-        # ``_memento_view`` is the epoch's <memento>; ``_journal_view`` is the <journal> that
-        # rides <memory>. Both are snapshots at the moment they are formed.
-        self._memento_view: Message | None = None
+        # opening-context cache — rendered async by the ego at every epoch boundary through
+        # ``refresh_memory`` and read synchronously by ``memories()``. ``_journal_view`` is the
+        # ``<journal>`` that rides ``<memory>``; the memento is the ego's ``<memento>`` epoch
+        # opening and never lives here.
         self._journal: DoloresJournal | None = None
         self._journal_view: str | None = None
         # <memory instanced_at> — the snapshot's absolute anchor, stored/rendered in UTC.
         self._memory_instanced_at: datetime | None = None
         self._exit_stack = contextlib.AsyncExitStack()
         self._ego: DoloresEgo | None = None
+        self._ego_state: EgoState | None = None
         self._facade: MShellContextFacade | None = None
         # Held by the ghost (not the runtime) so the ghost can wire faculties onto it and
         # hand the same instance to controllers. Materialized on first mindflow() call.
@@ -329,8 +328,9 @@ class Dolores(Ghost):
         self._channel: MutableChannel | None = None
         # startup doc (StartupDoc) — loaded once in __aenter__, read by channel() and startup().
         self._startup_doc: StartupDoc | None = None
-        # the cognition epoch is opened on the first thinking and again after every compact (see think()).
-        self._epoch_opened: bool = False
+        # one gate for every unit built in __aenter__; public methods require it instead of
+        # re-checking each field on every call.
+        self._entered: bool = False
         # the plugin bundles' patches, installed in __aenter__ — the launcher applies each with
         # --patch. Order matters: the ghost's own plugin, then the session-verb service.
         self._plugin_patches: list[Path] = []
@@ -342,19 +342,21 @@ class Dolores(Ghost):
         return self._meta
 
     def home(self) -> Path:
-        """The ghost home — the instance's persistent directory.
-
-        Raises when this ghost was constructed without one (tests / embedded ghosts); a
-        consumer that needs persistence should resolve ``GhostHome`` from the IoC and treat
-        the missing home as a configuration error.
-        """
-        if self._home is None:
-            raise RuntimeError("this ghost was constructed without a home")
+        """The ghost home — the instance's persistent directory."""
         return self._home
 
     def home_meta_dir(self) -> Path:
         """The mechanism directory under the home — prompts, configs, and other meta assets."""
         return self.home() / DOLORES_META_DIRECTORY
+
+    def _require_entered(self) -> None:
+        """One gate for every unit built in ``__aenter__``.
+
+        Public methods call this instead of re-checking each field on every use: before the
+        ghost is entered the units do not exist, and after it they must.
+        """
+        if not self._entered:
+            raise RuntimeError("Dolores ghost is not entered — call __aenter__ first")
 
     def system_prompt(self) -> str:
         """instruction = moss meta + inception + ego instruction + prototype meta + identity + ground.
@@ -366,8 +368,7 @@ class Dolores(Ghost):
         not steered (tail), not injected per frame.
         """
         parts: list[str] = []
-        if self._moss_prompter is not None:
-            parts.append(self._moss_prompter.moss_meta_instruction())
+        parts.append(self._moss_prompter.moss_meta_instruction())
 
         parts.append(self._dolores_inception())
         parts.append(self._ego_instruction())
@@ -379,12 +380,9 @@ class Dolores(Ghost):
         # only. Rendered once at boot (see __aenter__).
         if self._ground_text:
             parts.append("<!-- ground: ghost home -->\n" + self._ground_text.strip())
-        if self._base_instruction:
-            parts.append(self._base_instruction)
 
-        if self._moss_prompter is not None:
-            parts.append("<!-- current moss project -->\n" + self._moss_prompter.project_instruction())
-            parts.append("<!-- current moss mode -->\n" + self._moss_prompter.mode_instruction())
+        parts.append("<!-- current moss project -->\n" + self._moss_prompter.project_instruction())
+        parts.append("<!-- current moss mode -->\n" + self._moss_prompter.mode_instruction())
 
         parts.append(DOLORES_INSTRUCTION_END)
         return "\n---\n".join([part.strip() for part in parts]) + "\n<!-- deepseek harness instruction -->"
@@ -392,31 +390,30 @@ class Dolores(Ghost):
     def _dolores_inception(self) -> str:
         """The dolores persona/etiquette layer — replaced by a template file if the ego config has one; slots carry runtime paths."""
         template: str | None = None
-        if self._home is not None:
-            rel = self._load_ego_config().inception_template
-            if rel:
-                path = self._home / rel
-                if path.exists():
-                    template = path.read_text(encoding="utf-8")
-                else:
-                    self.logger.warning(
-                        "inception_template %s not found in ghost home; using default", rel
-                    )
-        env = self._matrix.env if self._matrix is not None else None
+        rel = self._load_ego_config().inception_template
+        if rel:
+            path = self._home / rel
+            if path.exists():
+                template = path.read_text(encoding="utf-8")
+            else:
+                self.logger.warning(
+                    "inception_template %s not found in ghost home; using default", rel
+                )
+        env = self._matrix.env
         return dolores_inception(
-            ghost_home=str(self._home) if self._home is not None else "",
-            project_home=str(env.project_path) if env is not None else "",
-            mode_home=str(env.mode_home) if env is not None else "",
+            ghost_home=str(self._home),
+            project_home=str(env.project_path),
+            mode_home=str(env.mode_home),
             template=template,
         )
 
     def _ego_instruction(self) -> str:
         """The ego's operational instruction — workspace paths, tool primitives, loops, etiquette."""
-        env = self._matrix.env if self._matrix is not None else None
+        env = self._matrix.env
         return dolores_ego_instruction(
-            ghost_home=str(self._home) if self._home is not None else "",
-            project_home=str(env.project_path) if env is not None else "",
-            mode_home=str(env.mode_home) if env is not None else "",
+            ghost_home=str(self._home),
+            project_home=str(env.project_path),
+            mode_home=str(env.mode_home),
         )
 
     async def ground_instruction(self) -> str | None:
@@ -462,20 +459,19 @@ class Dolores(Ghost):
         """
         from .model_channel import ModelOrgan
 
+        self._require_entered()
+        ego = self._ego
+        if ego is None:  # narrowed by _require_entered; kept for the type checker
+            raise RuntimeError("model organ asked before the ego session was created")
+
         async def read_catalog():
-            if self._ego is None:
-                raise RuntimeError("model catalog asked before the ego session was created")
-            return await self._ego.session.models()
+            return await ego.session.models()
 
         def read_identity():
-            if self._ego is None:
-                return None
-            return self._ego.model_identity
+            return ego.model_identity
 
         def declare(provider: str, model: str, effort: str) -> str:
-            if self._ego is None:
-                raise RuntimeError("model declared before the ego session was created")
-            return self._ego.declare_model(provider, model, effort)
+            return ego.declare_model(provider, model, effort)
 
         return ModelOrgan(
             read_catalog=read_catalog,
@@ -491,26 +487,12 @@ class Dolores(Ghost):
         gets the same instance: the channel closes over live resources (shared GroundSet, memento
         manager), and rebuilding it would hand out a second view of the same organs.
         """
-        if self._home is None or self._ground_set is None:
-            return None
+        self._require_entered()
         if self._channel is None:
-            from .channel import build_dolores_channel
-            from .journal.contract import DoloresJournal
-            from .mindset.prompter import PromptManager
-
-            prompt_manager = (
-                self._container.force_fetch(PromptManager)
-                if self._container is not None else None
-            )
-            journal = (
-                self._container.force_fetch(DoloresJournal)
-                if self._container is not None else None
-            )
-            project_ground = None
-            if self._matrix is not None:
-                candidate = Path(self._matrix.env.project_path)
-                if (candidate / "GROUND.md").is_file():
-                    project_ground = candidate
+            prompt_manager = self._container.force_fetch(PromptManager)
+            journal = self._container.force_fetch(DoloresJournal)
+            candidate = Path(self._matrix.env.project_path)
+            project_ground = candidate if (candidate / "GROUND.md").is_file() else None
             self._channel = build_dolores_channel(
                 project_ground=project_ground,
                 memento_manager=self._memento_manager,
@@ -524,14 +506,12 @@ class Dolores(Ghost):
             # container, not this one; binding here keeps the dependency explicit instead of
             # relying on parent-scope lookup that a raw container would not provide.
             if self._beside_runtime is not None:
-                from .configs import DoloresConfigStore
                 from .mindset.beside import BesideRuntime
 
                 self._channel.build.with_binding(BesideRuntime, self._beside_runtime)
-                if self._container is not None:
-                    self._channel.build.with_binding(
-                        DoloresConfigStore, self._container.force_fetch(DoloresConfigStore)
-                    )
+                self._channel.build.with_binding(
+                    DoloresConfigStore, self._container.force_fetch(DoloresConfigStore)
+                )
         return self._channel
 
     def memories(self) -> list[Message]:
@@ -539,9 +519,9 @@ class Dolores(Ghost):
 
         Child: the journal's ``<journal>`` view — the trajectory every session shares. The
         container is the contract; the journal is its first child, and future memory organs
-        append here without changing the caller. The memento is not here: it is the epoch's
-        ``<memento>`` opening, rebuilt at every epoch boundary (see ``_open_cognition_epoch``).
-        The ground stays in the instruction.
+        append here without changing the caller. The memento is not here: it is the ego's
+        ``<memento>`` epoch opening, rebuilt at every epoch boundary (see
+        ``DoloresEgo._open_cognition_epoch``). The ground stays in the instruction.
 
         ``instanced_at`` is when *this* memory instance was formed — the anchor every time
         inside it is read against. It is not "now": the block is a snapshot, and the number
@@ -557,30 +537,19 @@ class Dolores(Ghost):
             attributes["instanced_at"] = self._memory_instanced_at.strftime("%Y-%m-%dT%H:%M:%SZ")
         return [Message.new(tag="memory", attributes=attributes).with_content(self._journal_view)]
 
-    async def refresh_memory(self, until: str | None = None) -> None:
-        """Re-render the opening context — the **only** writer of the caches the epoch reads.
+    async def refresh_memory(self) -> None:
+        """Re-render the shared ``<memory>`` face — the only writer of the cache ``memories()`` reads.
 
-        Two caches, one boundary:
+        One cache, one boundary: ``_journal_view`` is the ``<journal>`` block that rides
+        ``<memory>``. Its boundary is the day, not the compact cut: a journal render failure is
+        logged and the memory block is simply absent; it must not take a compaction down.
+        The memento is not here — the ego renders it as the epoch's ``<memento>`` opening.
 
-        - ``_memento_view`` — the ``<memento>`` rendered to ``until`` (a commit coordinate,
-          exclusive). At boot it renders the whole trajectory; at a threshold compact it stops
-          before the tip commit whose span stays in the surface; at a replan it renders to the
-          tip and the raw gap is carried by the epoch supplement.
-        - ``_journal_view`` — the ``<journal>`` block that rides ``<memory>``. Its boundary is
-          the day, not the cut: a journal render failure is logged and the memory block is
-          simply absent; it must not take a compaction down.
-
-        Why caches at all: ``memories()`` is a sync closure handed to dsh, while the views need
-        an async render. The async side owns the render; the sync side only reads what it left.
+        Why a cache at all: ``memories()`` is a sync closure handed to dsh, while the view needs
+        an async render. The ego calls this at every epoch boundary; the sync side only reads
+        what it left.
         """
-        if self._memento_manager is not None:
-            memento, journal = await asyncio.gather(
-                self._memento_manager.aview_message(until=until),
-                self._render_journal(),
-            )
-        else:
-            memento, journal = None, await self._render_journal()
-        self._memento_view = memento
+        journal = await self._render_journal()
         self._journal_view = journal
         self._memory_instanced_at = datetime.now(timezone.utc)
 
@@ -609,83 +578,50 @@ class Dolores(Ghost):
         return self._mindflow
 
     async def think(self, thinking: Thinking) -> AsyncIterator[Logos | GhostEvent]:
-        """Delegate to ego.run_thinking() to drive dsh reasoning — lifecycle/ending/CTML parsing all live in the run.
+        """Delegate to ego.run_thinking() to drive dsh reasoning.
 
-        This side only holds the async-with boundary and passes the stream through: ``GhostEvent``
-        (the forwarded dsh events) reaches the observability output, ``Logos`` the mindflow broadcast.
-        Errors (enter/consume/cancel) propagate naturally through async-with, governed by run.__aexit__.
-
-        Opening the cognition epoch happens here, on the first thinking: the epoch's baseline comes
-        from the shell facade, wired by the runtime *after* ghost.__aenter__ (ghost_runtime step 5),
-        so opening it earlier would snapshot an empty baseline. The epoch is then delivered by the
-        ego's own epoch slot on the first frame.
-
-        A compact decided by the previous valid run is executed first, and a new epoch is opened
-        right after it: compaction rewrites the model-visible head, so the cognition must restart on
-        a new epoch too. The epoch frame carries ``<memory>`` (the ghost's shared face) and then
-        ``<cognition_epoch>`` (memento → supplement → baseline); the old pair is replaced by the
-        compact, never duplicated.
+        The ghost is the adapter: it holds the async-with boundary and passes the stream through.
+        ``GhostEvent`` (forwarded dsh events) reaches observability output, ``Logos`` the mindflow
+        broadcast. The cognition epoch, the compact, and the memory snapshot are the ego's own
+        lifecycle — the run prepares them at its enter boundary, before its first frame.
         """
-        outcome: CompactOutcome | None = None
-        if self._ego is not None:
-            # 遗留优先: 它意味着「上次 compact 可能已经换了 surface、epoch 还没开」, 比本帧再压
-            # 一次更急. 先取走它, 取不到才发起本帧的 compact.
-            outcome = self._ego.take_compact_outcome()
-            if outcome is not None:
-                # 上次 compact 在 RPC 中间被取消, 本帧补上: 这是一条可观测的恢复路径, 不能静默.
-                self.logger.warning(
-                    "dolores: completing a compact cancelled mid-flight — opening epoch with "
-                    "%d supplement messages",
-                    len(outcome.supplement),
-                )
-            else:
-                outcome = await self._ego.compact_if_pending()
-        if outcome is not None:
-            self._epoch_opened = True
-            self._open_cognition_epoch(supplement=outcome.supplement)
-        elif not self._epoch_opened:
-            self._epoch_opened = True
-            self._open_cognition_epoch()
-        if self._ego is not None:
-            async with self._ego.run_thinking(thinking) as run:
-                async for delta in run.logos():
-                    yield delta
-        else:
-            yield ""
-
-    def _open_cognition_epoch(self, supplement: "list[Message] | None" = None) -> None:
-        """Open a new cognition epoch — both buckets re-registered at this boundary.
-
-        The ``<supplement>`` container is built here, not by the renderer: the epoch
-        concatenates context values as they are, and the memento view already carries its
-        own ``<memento>`` tag.
-
-        Both are captured **before** ``new_epoch`` because provider funcs run inside it and
-        swallow their exceptions.
-        """
-        observer = self.mindflow().observer
-        memento = self._memento_view
-        extra = list(supplement or [])
-        observer.with_epoch_context("memento", lambda: [memento] if memento is not None else [])
-        observer.with_epoch_context(
-            "supplement",
-            lambda: [Message.new(tag="supplement").with_messages(*extra)] if extra else [],
-        )
-        observer.new_epoch()
+        self._require_entered()
+        ego = self._ego
+        if ego is None:  # narrowed by _require_entered; kept for the type checker
+            raise RuntimeError("Dolores ego is not running.")
+        async with ego.run_thinking(thinking) as run:
+            async for delta in run.logos():
+                yield delta
 
     def runtime_contracts(self) -> Contracts:
         """Non-lifecycle contracts the ghost needs; the runtime instantiates them at boot."""
         from .configs import DoloresConfigStore
         from .journal.contract import DoloresJournal
         from .mementos import DoloresMementos
-        from .mindset.emanation_task import EmanationTasks
         from .mindset.prompter import PromptManager
         return Contracts.new(
             DoloresConfigStore, PromptManager, EmanationTasks, DoloresJournal, DoloresMementos,
         )
 
     async def __aenter__(self) -> Self:
+        """Start the whole lifecycle, unwinding cleanly if any step fails.
+
+        The ghost is the composition root: it builds the shared units and injects them; the ego
+        owns the cognition/session lifecycle from there. Every dependency here is either a
+        constructor invariant or a unit this method creates — no ``None`` branches for
+        mandatory objects.
+        """
         await self._exit_stack.__aenter__()
+        try:
+            await self._enter_lifecycle()
+        except BaseException as error:
+            # A partially started ghost must not leak dsh/sessions/managers.
+            await self._exit_stack.__aexit__(type(error), error, error.__traceback__)
+            raise
+        self._entered = True
+        return self
+
+    async def _enter_lifecycle(self) -> None:
         # file IO is offloaded to a thread; session.output stays on the main loop (avoid cross-thread).
         action = await asyncio.to_thread(self._sync_stubs)
         # DOLORES capabilities live under <ghost_home>/python/src; register before any module
@@ -693,12 +629,10 @@ class Dolores(Ghost):
         self._register_ghost_python_path()
         # env first: the dsh home below is provisioned and the plugin installed by way of the
         # dsh binary, which the ghost home's .env is where we learn about.
-        if self._home is not None:
-            self._load_env()
+        self._load_env()
         # the dsh home and this ghost's plugin bundle — initialized on every start, no parameters.
-        if self._matrix is not None:
-            await asyncio.to_thread(self._prepare_dsh_home)
-        if action is not None and self._session is not None:
+        await asyncio.to_thread(self._prepare_dsh_home)
+        if action is not None:
             self._session.output(
                 "system",
                 f"dolores ghost home {action} (VERSION={self._meta.VERSION})",
@@ -715,8 +649,7 @@ class Dolores(Ghost):
         # the GroundSet lifecycle is managed by the exit stack.
         # 这一层正在重做 (ghost-ground-governance FEATURE): ghost home 只作为 cognition 渲染,
         # 不挂 channel; project home 的场等 step 5 以新的 channel 形态回来, 现在不构造.
-        if self._home is not None:
-            self._ground_set = DefaultGroundSet(root=self._home)
+        self._ground_set = DefaultGroundSet(root=self._home)
         # render the ground text, cached for synchronous read by memories() (ego create_session consumes it via closure).
         self._ground_text = await self.ground_instruction()
         # ego lifecycle: the concrete bus is ghost-owned; the IoC surface is the registry only.
@@ -726,153 +659,118 @@ class Dolores(Ghost):
         self._lifecycle = await self._exit_stack.enter_async_context(
             EgoLifecycleBus(logger=self.logger)
         )
-        if self._container is not None:
-            self._container.set(EgoLifecycle, self._lifecycle)
-        if self._matrix is not None:
-            await self._exit_stack.enter_async_context(self._dsh())
-            # memento: the ego trajectory index at ghost_home/.memento/ego; the branch is the ego line.
-            if self._home is not None:
-                from ghoshell_moss.ghosts.dolores.mementos import DoloresMementos
+        self._container.set(EgoLifecycle, self._lifecycle)
 
-                branch_name = self._load_config().memento.branch_name
-                self._memento = self._container.force_fetch(DoloresMementos).get(
-                    _EGO_OWNER, or_create=True, writable=True,
-                )
-                # Same rule as the connection: opened and closed here, so published here. The
-                # debug surface resolves coordinates through it.
-                from ghoshell_moss.memento import Memento
+        if not self._matrix.is_running():
+            raise RuntimeError("Host Matrix not running.")
 
-                self._container.set(Memento, self._memento)
-                if self._memento.get_branch(branch_name) is None:
-                    self._memento.create_branch(branch_name)
-                # 布局不在这里写: memento 根与 branch 由 new_local_memento 建。目录里不再种子
-                # ground 或进程 hook —— 那套文件即契约的机制已整体移除。
-            # ego wiring: create and hold the ego session (via plugin RPC), after dsh is ready.
-            # dependency inversion: the ego does not back-ref the ghost; runtime context is injected via ctx/launcher/memories closure.
-            from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
+        await self._exit_stack.enter_async_context(self._dsh())
+        # memento: the ego trajectory index at ghost_home/.memento/ego; the branch is the ego line.
 
-            from ._ego import DoloresEgo, DoloresEgoContext, EgoState
+        branch_name = self._load_config().memento.branch_name
+        dolores_mementos = self._container.force_fetch(DoloresMementos)
+        self._ego_memento = dolores_mementos.get(_EGO_OWNER, writable=True, or_create=True)
+        # The owner gate is process-lifetime; release it with the stack so a partial boot
+        # (and a same-process restart) cannot leak it.
+        self._exit_stack.push(lambda *_args: self._ego_memento.close())
+        if self._ego_memento.get_branch(branch_name) is None:
+            self._ego_memento.create_branch(branch_name)
+            # 布局不在这里写: memento 根与 branch 由 new_local_memento 建。目录里不再种子
+            # ground 或进程 hook —— 那套文件即契约的机制已整体移除。
 
-            # live ego state: the ego writes it at session-create / every turn boundary, and
-            # anything that needs "where is the ego now" reads it from IoC instead of reaching
-            # in. The scheduler recaller provider consumes it; the runtime binds no concrete
-            # recaller here — that implementation lives behind DoloresMeta.providers().
-            self._ego_state = EgoState()
-            if self._container is not None:
-                self._container.set(EgoState, self._ego_state)
+        # live ego state: the ego writes it at session-create / every turn boundary, and
+        # anything that needs "where is the ego now" reads it from IoC instead of reaching
+        # in. The scheduler recaller provider consumes it; the runtime binds no concrete
+        # recaller here — that implementation lives behind DoloresMeta.providers().
+        self._ego_state = EgoState()
+        self._container.set(EgoState, self._ego_state)
 
-            self._facade = MShellContextFacade(self._shell)
-            ctx = DoloresEgoContext(
-                project_home=self._matrix.env.project_path,
-                project_name=f"{self._meta.name()} @ {self._matrix.env.project_name}",
-                name=self._meta.name(),
-                mode=self._matrix.env.mode_name,
-                instruction=self.instruction,
+        self._facade = MShellContextFacade(self._shell)
+        # The journal contract is materialized before its export and before the memory face:
+        # its prompt dependency is materialized first so the singleton keeps a usable
+        # specification.
+        prompt_manager = self._container.force_fetch(PromptManager)
+        emanation_tasks = self._container.force_fetch(EmanationTasks)
+        self._journal = self._container.force_fetch(DoloresJournal)
+        try:
+            await self._journal.export()
+        except Exception:
+            self.logger.exception("journal: cannot export the root AGENTS.md")
+        await self.refresh_memory()
+
+        ctx = DoloresContext(
+            project_home=self._matrix.env.project_path,
+            project_name=f"{self._meta.name()} @ {self._matrix.env.project_name}",
+            name=self._meta.name(),
+            mode=self._matrix.env.mode_name,
+            instruction=self.instruction,
+            memories=self.memories,
+            refresh_memory=self.refresh_memory,
+            ghost_home=self._home,
+        )
+        self._container.set(DoloresContext, ctx)
+
+        self._memento_manager = await self._exit_stack.enter_async_context(
+            EgoMementoManager(
+                connection=self.dsh_launcher,
+                memento=self._ego_memento,
+                config=self._load_config().memento,
+                prompt_manager=prompt_manager,
+                emanation_tasks=emanation_tasks,
+                mementos=self._container.force_fetch(DoloresMementos),
+                seed_ground=self._home / ".dolores/seeds/branch_ground",
+                on_note_ready=self._lifecycle.fire_commit_note,
+                on_commit=self._lifecycle.fire_commit,
+                logger=self.logger,
+            )
+        )
+        self._ego = await self._exit_stack.enter_async_context(
+            DoloresEgo(
+                launcher=self.dsh_launcher,
+                ctx=ctx,
+                config=self._load_ego_config(),
+                memento_manager=self._memento_manager,
+                lifecycle=self._lifecycle,
                 facade=self._facade,
-                ghost_home=self._home,
+                state=self._ego_state,
+                # logger 逐层传下去: ghost → ego → run → 每个 tool 调用. 不传 = ego 掉回兜底的
+                # get_moss_logger(), 整个 ghost 的日志就从当前 node 的语境里漂走了.
+                logger=self.logger,
+                # boot 思考档声明: 来自 startup doc, 空 = 不表态 (档位归 dsh/UI).
+                default_thinking_effort=(
+                    self._startup_doc.default_thinking_effort if self._startup_doc is not None else ""
+                ),
             )
-            # memento 旁路服务: ghost 级持有, 注入 ego (锚点写入 / 阈值判定都过它).
-            # 生命周期入 exit stack —— 旁路任务归它治理, ghost 关停时随栈取消.
-            if self._memento is not None:
-                from ._ego_memento import EgoMementoManager
-                from .mementos import DoloresMementos
-                from .mindset.emanation_task import EmanationTasks
-                from .mindset.prompter import PromptManager
-
-                prompt_manager = (
-                    self._container.force_fetch(PromptManager)
-                    if self._container is not None else None
-                )
-                emanation_tasks = (
-                    self._container.force_fetch(EmanationTasks)
-                    if self._container is not None else None
-                )
-                self._memento_manager = await self._exit_stack.enter_async_context(
-                    EgoMementoManager(
-                        connection=self.dsh_launcher,
-                        memento=self._memento,
-                        config=self._load_config().memento,
-                        prompt_manager=prompt_manager,
-                        emanation_tasks=emanation_tasks,
-                        mementos=self._container.force_fetch(DoloresMementos),
-                        seed_ground=self._home / ".dolores/seeds/branch_ground",
-                        on_note_ready=self._lifecycle.fire_commit_note,
-                        on_commit=self._lifecycle.fire_commit,
-                        logger=self.logger,
-                    )
-                )
-            # opening-context 的唯一写入点 (开机这一次 + 每次 compact 前一次): memories() 是
-            # 同步闭包, 只能读缓存. The journal contract is fetched here — before the contracts
-            # loop later — because the memory face needs it at boot; its prompt dependency is
-            # materialized first so the singleton keeps a usable specification.
-            if self._container is not None:
-                from .journal.contract import DoloresJournal
-                from .mindset.prompter import PromptManager
-
-                self._container.force_fetch(PromptManager)
-                self._journal = self._container.force_fetch(DoloresJournal)
-            await self.refresh_memory()
-            self._ego = await self._exit_stack.enter_async_context(
-                DoloresEgo(
-                    launcher=self.dsh_launcher,
-                    ctx=ctx,
-                    config=self._load_ego_config(),
-                    memories=self.memories,
-                    memory_refresh=self.refresh_memory,
-                    memento_manager=self._memento_manager,
+        )
+        # bind the self-wake signal outlet to the MOSS session — matrix.session.add_signal routes to mindflow.
+        self._ego.bind_signal_broadcast(self._matrix.session.add_signal)
+        # beside: built here because it needs three things that exist only now — the live ego
+        # session (a checkout replaces it, so it is asked each time), the lifecycle bus, and the
+        # config store. The ghost channel only mounts it when the same config says enabled.
+        store = self._container.force_fetch(DoloresConfigStore)
+        _config = store.get_or_create(EgoBesideMindConfig())
+        if _config.enabled:
+            self._beside_runtime = await self._exit_stack.enter_async_context(
+                BesideRuntime(
                     lifecycle=self._lifecycle,
-                    state=self._ego_state,
-                    # logger 逐层传下去: ghost → ego → run → 每个 tool 调用. 不传 = ego 掉回兜底的
-                    # get_moss_logger(), 整个 ghost 的日志就从当前 node 的语境里漂走了.
+                    session_source=self._ego.current_session,
+                    send_signal=self._matrix.session.add_signal,
+                    config_source=lambda: store.get_or_create(EgoBesideMindConfig()),
+                    prompt_manager=self._container.force_fetch(PromptManager),
                     logger=self.logger,
-                    # boot 思考档声明: 来自 startup doc, 空 = 不表态 (档位归 dsh/UI).
-                    default_thinking_effort=(
-                        self._startup_doc.default_thinking_effort if self._startup_doc is not None else ""
-                    ),
                 )
             )
-            # bind the self-wake signal outlet to the MOSS session — matrix.session.add_signal routes to mindflow.
-            self._ego.bind_signal_broadcast(self._matrix.session.add_signal)
-            # beside: built here because it needs three things that exist only now — the live ego
-            # session (a checkout replaces it, so it is asked each time), the lifecycle bus, and the
-            # config store. The ghost channel only mounts it when the same config says enabled.
-            if self._container is not None:
-                from .configs import DoloresConfigStore
-                from .mindset.beside import BesideRuntime, EgoBesideMindConfig
-                from .mindset.prompter import PromptManager
-
-                store = self._container.force_fetch(DoloresConfigStore)
-                _config = store.get_or_create(EgoBesideMindConfig())
-                if _config.enabled:
-                    self._beside_runtime = await self._exit_stack.enter_async_context(
-                        BesideRuntime(
-                            lifecycle=self._lifecycle,
-                            session_source=self._ego.current_session,
-                            send_signal=self._matrix.session.add_signal,
-                            config_source=lambda: store.get_or_create(EgoBesideMindConfig()),
-                            prompt_manager=self._container.force_fetch(PromptManager),
-                            logger=self.logger,
-                        )
-                    )
-                    self._container.set(BesideRuntime, self._beside_runtime)
-            # Declaring a contract is not the promise; constructing it is. Everything its
-            # providers need has been published by now (dsh connection, memento, config store),
-            # so a broken dependency fails the boot here instead of at first use.
-            contracts = self.runtime_contracts()
-            contracts.validate(self._container)
-            for contract in contracts.contracts:
-                self._container.force_fetch(contract)
-            # The journal's root AGENTS.md is a projection of the spec: exported at boot and
-            # overwritten each time. A failed export must not take the boot down — the journal
-            # still reads; the node just lacks its law page.
-            from .journal.contract import DoloresJournal
-
-            journal = self._container.get(DoloresJournal)
-            if journal is not None:
-                try:
-                    await journal.export()
-                except Exception:
-                    self.logger.exception("journal: cannot export the root AGENTS.md")
+            self._container.set(BesideRuntime, self._beside_runtime)
+        # Declaring a contract is not the promise; constructing it is. Everything its
+        # providers need has been published by now (dsh connection, memento, config store),
+        # so a broken dependency fails the boot here instead of at first use.
+        contracts = self.runtime_contracts()
+        contracts.validate(self._container)
+        for contract in contracts.contracts:
+            self._container.force_fetch(contract)
+        # The journal's root AGENTS.md is a projection of the spec: exported at boot and
+        # overwritten each time. A failed export must not take the boot down — the journal
+        # still reads; the node just lacks its law page.
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -884,10 +782,10 @@ class Dolores(Ghost):
                 await close_agent_class_runtime()
             await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
         finally:
-            # The owner gate is process-lifetime, but a clean release makes a same-process
-            # restart (tests, re-entry) possible without waiting for GC.
-            if self._memento is not None:
-                self._memento.close()
+            # The stack owns every unit it entered, including the memento gate; this flag is
+            # the single "entered" gate the public methods read.
+            self._entered = False
+            self._ego = None
 
     # ── startup (born) ───────────────────────────────
 
@@ -901,11 +799,8 @@ class Dolores(Ghost):
         # Activation, not registration: providers populated the catalog during bootstrap;
         # the born hook is where the ghost is ready for the modules to run. It sits before
         # ``fire_startup`` so a module can subscribe to the startup phase itself.
-        if (
-                not self._lifecycle_modules_started
-                and self._container is not None
-                and self._lifecycle is not None
-        ):
+        self._require_entered()
+        if not self._lifecycle_modules_started:
             from .mindset.ego_lifecycle_module import EgoLifecycleRegistry
 
             registry = self._container.get(EgoLifecycleRegistry)
@@ -913,14 +808,11 @@ class Dolores(Ghost):
                 self._lifecycle_modules_started = True
                 await registry.start(self._lifecycle)
                 self._exit_stack.push_async_callback(registry.stop)
-        if self._matrix is None:
-            return
-        if self._lifecycle is not None:
-            from .mindset.ego_lifecycle import StartupEvent
+        from .mindset.ego_lifecycle import StartupEvent
 
-            await self._lifecycle.fire_startup(
-                StartupEvent(mode=self._matrix.env.mode_name)
-            )
+        await self._lifecycle.fire_startup(
+            StartupEvent(mode=self._matrix.env.mode_name)
+        )
         # The surface is an organ, not a reading of the startup doc: it is announced
         # whether or not a boot doc exists.
         await self._serve_dsh_webview()
@@ -989,10 +881,8 @@ class Dolores(Ghost):
 
     def _resolve_startup_doc(self) -> Path | None:
         """Resolve the current mode's startup doc, falling back to the default."""
-        if self._home is None:
-            return None
         startup_dir = self._home / "startup"
-        mode_name = self._matrix.env.mode_name if self._matrix is not None else ""
+        mode_name = self._matrix.env.mode_name
         if mode_name:
             doc = startup_dir / f"{mode_name}.startup.yml"
             if doc.exists():
@@ -1008,7 +898,6 @@ class Dolores(Ghost):
         Returns ``None`` when there is no doc or the file fails to parse — a broken
         startup should never crash the ghost boot; missing fields default to empty.
         """
-        from ._startup import StartupDoc
 
         doc = self._resolve_startup_doc()
         if doc is None:
@@ -1031,10 +920,8 @@ class Dolores(Ghost):
 
     @property
     def logger(self) -> logging.Logger:
-        """MOSS runtime logger — taken via matrix (current node); falls back when there is no matrix."""
-        if self._matrix is not None:
-            return self._matrix.logger
-        return get_moss_logger()
+        """MOSS runtime logger — taken via the matrix (the current node's logger)."""
+        return self._matrix.logger
 
     def _build_dsh_launcher(self) -> "DshLauncher":
         from ghoshell_moss.deepseek_harness.v0_2_0 import DshLauncher
@@ -1064,22 +951,18 @@ class Dolores(Ghost):
         self._container.set(DshConnection, launcher)
         self._container.set(DshLauncher, launcher)
         launcher.on_exit(self._on_dsh_exit)
-        if self._session is not None:
-            self._session.output("system", log="starting dsh")
+        self._session.output("system", log="starting dsh")
         async with launcher:
             url = launcher.web_url() or f"{launcher.config.base_url}/?token={launcher.token()}"
             self._publish_agentic_class_environment(url)
-            if self._session is not None:
-                self._session.output(
-                    "system",
-                    f"dsh ready at {url}",
-                    log="dsh ready",
-                )
+            self._session.output(
+                "system",
+                f"dsh ready at {url}",
+                log="dsh ready",
+            )
             yield
 
     def _on_dsh_exit(self, exit_info) -> None:
-        if self._session is None:
-            return
         if exit_info.self_shutdown or exit_info.exit_code in (0, None):
             self._session.output("system", log="dsh exited")
         else:
@@ -1097,8 +980,6 @@ class Dolores(Ghost):
         cannot shadow them. ``invalidate_caches`` covers a source tree edited after a
         ``DOLORES`` module was first imported.
         """
-        if self._home is None:
-            return
         source = self._home / "python" / "src"
         source.mkdir(parents=True, exist_ok=True)
         if str(source) not in sys.path:
@@ -1111,8 +992,6 @@ class Dolores(Ghost):
         The driver owns the write path; this runtime only supplies the URL, the
         workspace/project/ghost paths, and the dsh pid for its liveness probe.
         """
-        if self._matrix is None:
-            return
         from .agentic_class_driver import DoloresAgentClassDriver
 
         process = getattr(getattr(self._dsh_launcher, "_dsh_process", None), "process", None)
@@ -1142,8 +1021,6 @@ class Dolores(Ghost):
         normal way to reset an instance (delete the dir, restart -> re-seed), so every write below
         must find its parent in place rather than fail on a missing path.
         """
-        if self._home is None:
-            return None
         self._home.mkdir(parents=True, exist_ok=True)
         target = self._meta.VERSION
         current = self._load_config().version
@@ -1247,8 +1124,6 @@ class Dolores(Ghost):
         4. **seed what is genuinely ours** into that profile layer: the host-plane
            suppressions (when absent), then the provider block (when absent).
         """
-        if self._home is None:
-            return
         from ghoshell_moss.deepseek_harness.v0_2_0 import (
             bundle_dir,
             installed_patch,
@@ -1339,8 +1214,6 @@ class Dolores(Ghost):
         seed the section belongs to the ghost home (dsh web Models page can rewrite it live);
         later Python-side changes to ``default_model`` do **not** chase an existing home.
         """
-        if self._home is None:
-            return None
         pair = self._meta.default_model
         if pair is None:
             return None

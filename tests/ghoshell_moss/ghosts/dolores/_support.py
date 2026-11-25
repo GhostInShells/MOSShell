@@ -40,16 +40,10 @@ def _dolores_meta(**kwargs):
 
 
 def _dolores(meta=None, *, home=None, session=None, matrix=None, shell=None, base_instruction=None):
-    from ghoshell_moss.ghosts.dolores._runtime import Dolores
-
-    return Dolores(
-        meta=meta or _dolores_meta(),
-        home=home,
-        session=session,
-        matrix=matrix,
-        shell=shell,
-        base_instruction=base_instruction,
-    )
+    # ``base_instruction`` is kept as a no-op keyword for older tests; the base prompt now
+    # comes from the ghost's prompter, not a constructor override.
+    del base_instruction
+    return DoloresMock(meta=meta, home=home, session=session, matrix=matrix, shell=shell)
 
 
 class _OfflineConnection:
@@ -123,6 +117,7 @@ class FakeRunEgo:
         self.logger = logging.getLogger("pytest.dolores")
         self.enter_calls = 0
         self.exit_calls = 0
+        self.prepare_calls = 0
         self.enter_error: Exception | None = None
         self.run_exits: list[bool] = []
         # 自驱 fold 的下一帧判据 (生产 ego 的同名方法); 用例按需置 True.
@@ -141,6 +136,10 @@ class FakeRunEgo:
     def next_thinking_seq(self):
         self.enter_seq = getattr(self, 'enter_seq', 0) + 1
         return self.enter_seq
+
+    async def prepare_cognition(self, thinking):
+        # production ego opens/refreshes the epoch here; the run only needs the seam.
+        self.prepare_calls += 1
 
     async def enter_thinking(self, thinking, thinking_seq):
         self.enter_calls += 1
@@ -363,3 +362,353 @@ class FakeDispatchEgo(FakeRunEgo):
             "inputs": [],
             "moment_id": moment_id,
         }
+
+
+# --- DoloresMock: the host-facing edges pre-wired ---------------------------
+#
+# The production contract is: a Dolores always has a home, a Matrix, a shell and a
+# prompter. Unit tests should not re-open a `None` door to dodge that contract; instead
+# this subclass keeps the real lifecycle and replaces only the host edges (dsh spawn,
+# stub/env file IO, contract providers) with in-process stand-ins.
+
+class _MockPrompter:
+    def moss_meta_instruction(self) -> str:
+        return ""
+
+    def project_instruction(self) -> str:
+        return ""
+
+    def mode_instruction(self) -> str:
+        return ""
+
+
+class _MockMatrix:
+    """The smallest Matrix-shaped object the ghost's constructor reads.
+
+    It is intentionally *not* a second production implementation: it only fills the fields
+    Dolores touches, and ``is_running`` keeps the enter gate honest.
+    """
+
+    def __init__(self, *, home, session, container, logger):
+        from types import SimpleNamespace
+
+        self.ghost_home = home
+        self.session = session
+        self.container = container
+        self.logger = logger
+        self.env = SimpleNamespace(
+            project_path=home,
+            project_name="dolores-mock",
+            mode_name="mock",
+            mode_home=home,
+            workspace_path=home,
+            ghost_home=home,
+        )
+        self.processes = SimpleNamespace()
+
+    def is_running(self) -> bool:
+        return True
+
+
+class _MockDshSession:
+    """A session-shaped object: subscriptions are no-ops; no dsh, no turns."""
+
+    def on_session_event(self, name, handler):
+        return lambda: None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+class _MockLauncher:
+    """The dsh launcher face the ego/manager actually call — no process, no HTTP."""
+
+    def __init__(self):
+        from types import SimpleNamespace
+
+        self.config = SimpleNamespace(base_url="http://dolores-mock")
+        self._session = _MockDshSession()
+        self._archived: set[str] = set()
+
+    def on_exit(self, callback) -> None:
+        return None
+
+    def web_url(self) -> str:
+        return "http://dolores-mock"
+
+    def token(self) -> str:
+        return "mock-token"
+
+    async def call(self, path, payload=None, timeout=None):
+        if path.endswith("/ego/create"):
+            return {"sessionId": "mock-ego", "thinkingToken": "mock-token"}
+        return {}
+
+    def attach_session(self, session_id, logger=None, *, follow=True):
+        return self._session
+
+    async def list_sessions(self):
+        return []
+
+    async def archived_session_ids(self):
+        return set(self._archived)
+
+    async def rename_session(self, session_id, title):
+        return None
+
+    async def archive_session(self, session_id):
+        self._archived.add(session_id)
+
+
+class _FakeJournal:
+    def __init__(self, text: str = ""):
+        self._text = text
+
+    async def render(self):
+        return self._text or None
+
+    async def export(self):
+        return None
+
+
+def _ego_context(
+        *,
+        project_home=None,
+        project_name: str = "pytest",
+        name: str = "dolores",
+        mode: str = "pytest",
+        instruction=None,
+        memories=None,
+        ghost_home=None,
+):
+    """A DoloresContext with the topological callables wired to in-process values."""
+    from pathlib import Path
+
+    from ghoshell_moss.ghosts.dolores._context import DoloresContext
+
+    async def _refresh():
+        return None
+
+    return DoloresContext(
+        project_home=project_home or Path("."),
+        project_name=project_name,
+        name=name,
+        mode=mode,
+        instruction=instruction or (lambda: "i"),
+        memories=memories or (lambda: []),
+        refresh_memory=_refresh,
+        ghost_home=ghost_home or project_home or Path("."),
+    )
+
+
+class _NullMementoManager:
+    """An inert manager for egos whose test does not exercise commit/compact.
+
+    It answers the verbs the ego may call on any turn boundary, so the test never has to
+    branch on "is there a manager" — production does not have that branch either.
+    """
+
+    def __init__(self):
+        from types import SimpleNamespace
+
+        self.config = SimpleNamespace(compact_tokens=0)
+        self.active_branch = "main"
+
+    def evaluate(self, growth, warned):
+        from ghoshell_moss.ghosts.dolores._ego_memento import CommitDecision
+
+        return CommitDecision.NONE
+
+    def warn_notice(self, growth):
+        from ghoshell_moss.message import Message
+
+        return Message.new(tag="notice").with_content("warn")
+
+    def window_size(self, usage):
+        return 0
+
+    def commit(self, **kwargs):
+        return None
+
+    def schedule_note(self, anchor_id):
+        return None
+
+    def latest_ref(self):
+        return None
+
+    def compact_cut(self, *, keep_tail: bool = True):
+        return None
+
+    def compact_cut_turn(self):
+        return None
+
+    async def aview_message(self, **kwargs):
+        return None
+
+    async def asupplement(self):
+        return []
+
+    def list_branches(self):
+        return []
+
+
+def _ego(
+        *,
+        launcher=None,
+        ctx=None,
+        config=None,
+        facade=None,
+        memento_manager=None,
+        lifecycle=None,
+        state=None,
+        logger=None,
+        default_thinking_effort: str = "",
+):
+    """Construct a DoloresEgo with every mandatory dependency present.
+
+    Tests that care about one dependency pass it; the rest get an inert stand-in. This is
+    the ego-side twin of DoloresMock: no production path gets a `None` to guard.
+    """
+    from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, DoloresEgoConfig, EgoState
+    from ghoshell_moss.ghosts.dolores.mindset.ego_lifecycle_bus import EgoLifecycleBus
+
+    return DoloresEgo(
+        launcher=launcher,
+        ctx=ctx or _ego_context(),
+        config=config or DoloresEgoConfig(),
+        facade=facade or _NoopShellFacade(),
+        memento_manager=memento_manager or _NullMementoManager(),
+        lifecycle=lifecycle or EgoLifecycleBus(logger=logging.getLogger("dolores-test")),
+        state=state or EgoState(),
+        logger=logger,
+        default_thinking_effort=default_thinking_effort,
+    )
+
+
+from ghoshell_moss.ghosts.dolores._runtime import Dolores
+
+
+class DoloresMock(Dolores):
+    """A Dolores subclass with matrix/dsh/journal pre-wired for unit tests.
+
+    It keeps the real constructor contract (home/matrix/shell/prompter are all present) and
+    the real ego lifecycle; only the host edges are replaced: no dsh process, no stub/env
+    file IO, no contract providers. Construct it, enter it, then drive the public surfaces.
+    """
+
+    def __init__(
+            self,
+            *,
+            meta=None,
+            home=None,
+            session=None,
+            matrix=None,
+            shell=None,
+            moss_prompter=None,
+            journal=None,
+            memento=None,
+    ) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from ghoshell_container import Container
+        from ghoshell_moss.core.session.mock_session import MockSession
+
+        home = Path(home) if home is not None else Path(tempfile.mkdtemp(prefix="dolores-mock-"))
+        session = session or MockSession()
+        container = Container(name="dolores-mock")
+        matrix = matrix or _MockMatrix(
+            home=home, session=session, container=container,
+            logger=logging.getLogger("dolores-test"),
+        )
+        super().__init__(
+            meta=meta or _dolores_meta(),
+            home=home,
+            matrix=matrix,
+            shell=shell or SimpleNamespace(),
+            moss_prompter=moss_prompter or _MockPrompter(),
+        )
+        self._test_journal = journal or _FakeJournal()
+        self._test_memento = memento
+        self._test_launcher = _MockLauncher()
+
+    async def _enter_lifecycle(self) -> None:
+        """The real lifecycle with the host edges replaced by in-process stand-ins."""
+        from ghoshell_moss.ghosts.dolores._context import DoloresContext
+        from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, EgoState
+        from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
+        from ghoshell_moss.ghosts.dolores.mindset.ego_lifecycle import EgoLifecycle
+        from ghoshell_moss.ghosts.dolores.mindset.ego_lifecycle_bus import EgoLifecycleBus
+        from ghoshell_moss.ground import DefaultGroundSet
+        from ghoshell_moss.memento import new_local_memento
+
+        action = await asyncio.to_thread(self._sync_stubs)
+        if action is not None:
+            self._session.output(
+                "system",
+                f"dolores ghost home {action} (VERSION={self._meta.VERSION})",
+                log=f"dolores stubs {action}",
+            )
+        # The settings seed is pure file IO at the ghost home; keep it so the provisioning
+        # tests exercise the real sync. Host process edges (env load, dsh home, dsh spawn)
+        # stay replaced.
+        await asyncio.to_thread(self._sync_default_model)
+        self._ground_set = DefaultGroundSet(root=self._home)
+        self._ground_text = await self.ground_instruction()
+        self._lifecycle = await self._exit_stack.enter_async_context(
+            EgoLifecycleBus(logger=self.logger)
+        )
+        self._container.set(EgoLifecycle, self._lifecycle)
+        self._ego_state = EgoState()
+        self._container.set(EgoState, self._ego_state)
+
+        self._facade = _NoopShellFacade()
+        self._journal = self._test_journal
+        await self.refresh_memory()
+
+        ctx = DoloresContext(
+            project_home=self._home,
+            project_name="dolores-mock",
+            name=self._meta.name(),
+            mode="mock",
+            instruction=self.instruction,
+            memories=self.memories,
+            refresh_memory=self.refresh_memory,
+            ghost_home=self._home,
+        )
+        self._container.set(DoloresContext, ctx)
+
+        memento = self._test_memento
+        if memento is None:
+            memento = new_local_memento(self._home / ".memento/ego", owner="ego", writable=True)
+        if memento.get_branch("main") is None:
+            memento.create_branch("main")
+        self._ego_memento = memento
+        self._exit_stack.push(lambda *_args: memento.close())
+        self._memento_manager = await self._exit_stack.enter_async_context(
+            EgoMementoManager(
+                connection=_OfflineConnection(),
+                memento=memento,
+                config=EgoMementoConfig(),
+                logger=self.logger,
+            )
+        )
+        self._ego = await self._exit_stack.enter_async_context(
+            DoloresEgo(
+                launcher=self._test_launcher,
+                ctx=ctx,
+                config=self._load_ego_config(),
+                facade=self._facade,
+                memento_manager=self._memento_manager,
+                lifecycle=self._lifecycle,
+                state=self._ego_state,
+                logger=self.logger,
+            )
+        )
+        self._ego.bind_signal_broadcast(self._matrix.session.add_signal)

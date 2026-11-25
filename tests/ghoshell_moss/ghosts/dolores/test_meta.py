@@ -45,18 +45,34 @@ class TestDoloresMeta:
         assert stubs.is_dir()
         assert (stubs / "GROUND.md").exists()
 
-    def test_factory_returns_dolores(self):
+    def test_factory_returns_dolores(self, tmp_path):
+        import logging
+        from types import SimpleNamespace
+
+        from ghoshell_moss.core.blueprint.host import MossSystemPrompter
+        from ghoshell_moss.core.blueprint.matrix import Matrix
+        from ghoshell_moss.core.concepts.shell import MOSShell
+        from ghoshell_moss.core.session.mock_session import MockSession
         from ghoshell_moss.ghosts.dolores._runtime import Dolores
 
+        from ._support import _MockMatrix, _MockPrompter
+
+        container = Container()
+        matrix = _MockMatrix(
+            home=tmp_path, session=MockSession(), container=container,
+            logger=logging.getLogger("dolores-test"),
+        )
+        container.set(Matrix, matrix)
+        container.set(MOSShell, SimpleNamespace())
+        container.set(MossSystemPrompter, _MockPrompter())
+
         meta = _dolores_meta()
-        ghost = meta.factory(Container())
+        ghost = meta.factory(container)
         assert isinstance(ghost, Dolores)
         assert isinstance(ghost, Ghost)
         assert ghost.meta is meta
-        # 空 container 无 GhostWorkspace/Session/Matrix → 均为 None, 无副作用.
-        assert ghost._home is None
-        assert ghost._session is None
-        assert ghost._matrix is None
+        assert ghost._home == tmp_path
+        assert ghost._matrix is matrix
         assert ghost._dsh_launcher is None
 
     def test_dsh_plugin_bundle_is_a_package(self):

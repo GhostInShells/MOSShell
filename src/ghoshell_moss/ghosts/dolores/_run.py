@@ -25,13 +25,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Union, AsyncGenerator
 from typing_extensions import Self
 from ghoshell_moss.core.blueprint.ghost import GhostEvent
 from ghoshell_moss.types.topics.ghost import GHOST_THINKING
 from ghoshell_moss.core.blueprint.mindflow import ActionExitedException, Thinking
 from ghoshell_moss.core.concepts.errors import InterpretError
-from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
+from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
     AssistantChunk,
     AssistantMessageEvent,
@@ -321,7 +322,7 @@ class DoloresRun:
             thinking: "Thinking",
             thinking_event: asyncio.Event,
             facade: "MShellContextFacade",
-            logger: LoggerItf | None = None,
+            logger: logging.Logger | None = None,
     ) -> None:
         self._ego = ego
         self._thinking = thinking
@@ -367,9 +368,10 @@ class DoloresRun:
         """Open the transaction. Bind the listener first (so no enter broadcast is lost), then start the enter task."""
         # 序在起 enter 任务**之前**铸: enter 会被取消, 而 exit 必须能带上同一个序.
         self._thinking_seq = self._ego.next_thinking_seq()
+        # 认知 epoch 归 ego: 上一有效 run 决定的 compact 与随之而来的新 epoch 在这里开,
+        # 严格早于本 run 的第一帧. 两个动作必须按序发生, 不能藏进请求之后.
+        await self._ego.prepare_cognition(self._thinking)
         self._thinking_event.set()
-        # 上一有效 run 决定的 compact 由 runtime 在进入本 run 之前执行 (见 Dolores.think): 它同时要开
-        # 新 epoch 让 memory 与 opening 同帧交付, 两个动作必须按序发生在请求之前.
         self._dispose_listener = self._ego.session.on_session_event("*", self._on_event)
         self._dispose_percepts = self._thinking.observer.on_percepts_injected(
             self._on_percepts_injected

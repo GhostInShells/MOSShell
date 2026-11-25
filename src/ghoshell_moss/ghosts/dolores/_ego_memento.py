@@ -27,6 +27,7 @@ import asyncio
 import contextlib
 import dataclasses
 import itertools
+import logging
 import shutil
 from collections.abc import Callable
 from datetime import datetime
@@ -38,7 +39,7 @@ from xml.sax.saxutils import escape
 from pydantic import BaseModel, Field
 from typing_extensions import Self
 
-from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
+from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
     ContentBlock,
     DshSessionAnchor,
@@ -83,6 +84,7 @@ __all__ = [
     "BrokenCommitError", "BypassCommit", "BypassState",
     "CommitDecision", "CommitDigest", "EgoMementoConfig", "EgoMementoManager",
     "SourceUnreadableError",
+    "validate_branch_name",
 ]
 
 # metadata 约定 (memento 只存不解析).
@@ -319,7 +321,7 @@ class EgoMementoManager:
             seed_ground: Path | None = None,
             on_note_ready: Callable[[CommitNoteEvent], None] | None = None,
             on_commit: Callable[[CommitEvent], None] | None = None,
-            logger: LoggerItf | None = None,
+            logger: logging.Logger | None = None,
     ) -> None:
         self._connection = connection
         self._memento = memento
