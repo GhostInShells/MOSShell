@@ -1,26 +1,28 @@
 """The emanation nucleus — the matrix adapter between emanation signals and the runtime.
 
-The nucleus owns no signal definitions: the input/output envelopes live in
-``emanation.signals`` and are referenced here, so the loop/runtime and the nucleus never
-form an import cycle.
+Two directions, two rules:
 
-- An **input** signal is addressed by ``kind/name``; the nucleus hands it to the runtime,
-  which dispatches it to the live loop (queue / interrupt).
-- An **output** signal is produced by the runtime and sent through the matrix; the nucleus
-  wraps it into an ``Impulse`` for the ghost's mindflow.
+- **into an emanation** — an input signal addressed by ``kind/name`` goes straight to the
+  runtime, which routes it to the live loop (queue / interrupt). Nothing else is involved.
+- **out of an emanation** — the runtime produces an output signal and hands it to this
+  nucleus through its output hook; the nucleus's own consumer turns it into an ``Impulse``
+  for the ghost. It is *not* broadcast back into the matrix: an output is the ghost's
+  notification, not a signal other nuclei should parse.
 
 The runtime, not the nucleus, is the IoC singleton. The nucleus factory creates it on
-demand (once) and sets it into the container; the nucleus only holds it for the signal
-direction. The nucleus owns the runtime's async lifecycle when it is the creator.
+demand (once) and sets it into the container; the nucleus owns the runtime's async lifecycle
+when it is the creator, and it is the only thing that ever calls ``runtime.on_output``.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterable
 from typing import Self
 
 from ghoshell_container import IoCContainer
 
+from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.core.blueprint.mindflow import (
     Impulse,
     Nucleus,
@@ -78,8 +80,9 @@ class EmanationNucleusMeta(NucleusMeta):
 class EmanationNucleus(Nucleus):
     """Signal adapter over the emanation runtime.
 
-    Input signals go to the runtime's queue; output signals become impulses. The nucleus
-    does not own the runtime's loops and does not decide their policy.
+    The consumer task is the heart of the output direction: the runtime's hook only enqueues,
+    and one ordered consumer turns each signal into an impulse (so delivery order is the
+    production order, and a slow impulse sink never blocks a loop).
     """
 
     def __init__(self, runtime: EmanationRuntime) -> None:
@@ -89,6 +92,9 @@ class EmanationNucleus(Nucleus):
         self._fire_impulse: Callable[[Impulse], None] | None = None
         self._running = False
         self._owns_runtime = False
+        self._outbox: asyncio.Queue[Signal] = asyncio.Queue()
+        self._consumer: asyncio.Task | None = None
+        self._logger = get_moss_logger()
 
     @property
     def runtime(self) -> EmanationRuntime:
@@ -114,6 +120,11 @@ class EmanationNucleus(Nucleus):
     # ── signal direction ──────────────────────────────────────────────
 
     def add_signal(self, signal: Signal) -> None:
+        """Every signal in the matrix passes here; only this nucleus's two types matter.
+
+        Inputs go to the runtime's queue; outputs (e.g. from a remote cell) take the same
+        path as the runtime's own hook — one consumer, one order.
+        """
         if not self._running:
             return
         input_meta = EmanationInputSignalMeta.from_signal(signal)
@@ -124,12 +135,31 @@ class EmanationNucleus(Nucleus):
                 op=input_meta.op,
             ))
             return
-        output_meta = EmanationOutputSignalMeta.from_signal(signal)
-        if output_meta is not None:
-            impulse = self._output_impulse(signal, output_meta)
-            self._pending[impulse.id] = impulse
-            if self._fire_impulse is not None:
-                self._fire_impulse(impulse)
+        if EmanationOutputSignalMeta.from_signal(signal) is not None:
+            self._enqueue(signal)
+
+    def _enqueue(self, signal: Signal) -> None:
+        """Put one output into the consumer's queue — safe from any thread."""
+        loop = asyncio.get_running_loop()
+        try:
+            loop.call_soon_threadsafe(self._outbox.put_nowait, signal)
+        except RuntimeError:
+            # No running loop (shutdown); dropping is correct — nobody would consume it.
+            self._logger.debug("emanation output dropped: the event loop is closed")
+
+    async def _consume(self) -> None:
+        while True:
+            signal = await self._outbox.get()
+            try:
+                meta = EmanationOutputSignalMeta.from_signal(signal)
+                if meta is None:
+                    continue
+                impulse = self._output_impulse(signal, meta)
+                self._pending[impulse.id] = impulse
+                if self._fire_impulse is not None:
+                    self._fire_impulse(impulse)
+            except Exception:  # a bad envelope must not kill the consumer
+                self._logger.exception("emanation nucleus could not deliver an output")
 
     def _output_impulse(
             self,
@@ -140,6 +170,10 @@ class EmanationNucleus(Nucleus):
         if not messages and signal.description:
             messages = [Message.new(tag=OUTPUT_ROLE).with_content(signal.description)]
         description = meta.emanation_name
+        if meta.coord:
+            # The impulse has no metadata field: the coordinate must ride the short description,
+            # or the ego receives a "done" it cannot follow back to the branch.
+            description = f"{description} @ {meta.owner or 'ego'}:{meta.coord}"
         if meta.final:
             description = f"{description} (final)"
         return Impulse(
@@ -192,11 +226,31 @@ class EmanationNucleus(Nucleus):
         else:
             self._owns_runtime = False
         self._running = True
+        # The one wiring that makes outputs reach the ghost. The runtime never sends by itself.
+        self._runtime.on_output(self._enqueue_async)
+        self._consumer = asyncio.create_task(
+            self._consume(), name="emanation-nucleus-outputs",
+        )
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         self._running = False
         self.clear()
+        self._runtime.on_output(None)
+        if self._consumer is not None:
+            self._consumer.cancel()
+            try:
+                await self._consumer
+            except (asyncio.CancelledError, Exception):  # shutdown path
+                self._logger.debug("emanation nucleus: consumer task ended during shutdown")
+            self._consumer = None
+        # Whatever is still queued has no reader left; drop it explicitly.
+        while not self._outbox.empty():
+            self._outbox.get_nowait()
         if self._owns_runtime:
             self._owns_runtime = False
             await self._runtime.__aexit__(exc_type, exc_val, exc_tb)
+
+    async def _enqueue_async(self, signal: Signal) -> None:
+        """The runtime's output hook: awaited by the emitting task, never blocking it."""
+        self._outbox.put_nowait(signal)

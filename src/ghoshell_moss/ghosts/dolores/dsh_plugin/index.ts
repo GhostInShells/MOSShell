@@ -2036,6 +2036,10 @@ function seedPrefix(
   let end = cut
   for (let i = cut + 1; i < events.length; i++) {
     if (events[i].type === 'turn/start') break
+    // 未被消费的输入不属于过去: 它在 turn/end 之后、turn/start 之前落盘, 但源 session
+    // 还没回答它. 吞进 seed 会让副本一开场就回答一句"别人还没回答的话" (D26 实测:
+    // 副本把人的上一句话记成了自己的第一个 step). 切在最后一条 turn/end 是诚实边界.
+    if (events[i].type === 'user/message') break
     end = i
   }
   return events.slice(0, end + 1)

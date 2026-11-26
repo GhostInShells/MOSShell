@@ -47,6 +47,7 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
 from ghoshell_moss.message import Message
 
 __all__ = [
+    "EmanationForeignTurnError",
     "EmanationInfo",
     "EmanationName",
     "EmanationRun",
@@ -98,6 +99,35 @@ class EmanationInfo(BaseModel):
     @property
     def unique_name(self) -> EmanationName:
         return f"{self.kind}/{self.name}"
+
+
+class EmanationForeignTurnError(RuntimeError):
+    """A steer settled on a turn this prompt did not open — refuse to commit its answer."""
+
+
+def _run_opened_by(events: list[SessionEvent], text: str) -> bool:
+    """Whether the turn's own input contains this prompt.
+
+    dsh's run() settles on the first turn/end it sees; when someone else was speaking into the
+    session, that turn belongs to them. The prompt's own user/message is the only proof of
+    ownership the wire offers today (session/prompt does not return a message id).
+    """
+    needle = " ".join(text.split())[:80]
+    if not needle:
+        return True
+    for event in events:
+        try:
+            if event.meta.type != "user/message":
+                continue
+            blocks = (event.data or {}).get("content") or []
+            content = " ".join(
+                str(block.get("text") or "") for block in blocks if isinstance(block, dict)
+            )
+        except Exception:  # an unreadable event is simply not our proof
+            continue
+        if needle in " ".join(content.split()):
+            return True
+    return False
 
 
 @dataclass
@@ -473,6 +503,13 @@ class EmanationSession:
             # CTML is only its private scratch, wrong for one that must act on channels.
             main_channel: PrimeChannel | None = None,
             anchor: DshSessionAnchor | None = None,
+            # The dsh session title. Empty = the instance's unique name. A kind with an owner
+            # should pass its own face, e.g. "Δ deep_reasoning/<thread>" — the title is the only
+            # session-level label dsh v0.2.0 carries (there is no recap field).
+            title: str = "",
+            # Thinking depth for this session, when the caller needs a fixed one (e.g. a
+            # deep-reasoning thread). Empty = inherit whatever the session was created with.
+            effort: str = "",
             # Per-turn safety; the loop owns the overall task budget.
             turn_timeout: float = DEFAULT_TURN_TIMEOUT,
             logger: logging.Logger | None = None,
@@ -492,6 +529,8 @@ class EmanationSession:
         self._workspace = Path(workspace)
         self._writable = Path(writable) if writable is not None else None
         self._anchor = anchor
+        self._title = title
+        self._effort = effort
         self._turn_timeout = turn_timeout
         self._logger = logger or logging.getLogger(__name__)
         self._stack = contextlib.AsyncExitStack()
@@ -587,6 +626,8 @@ class EmanationSession:
                 logger=self._logger,
             )
             self._pump.start()
+            if self._effort:
+                await self._apply_effort()
         except BaseException:
             self._running = False
             if self._session_id is not None:
@@ -723,16 +764,43 @@ class EmanationSession:
         ).strip()
         if not text:
             raise ValueError("steer needs at least one non-empty message")
+        # A session already mid-turn would swallow this prompt into the *next* turn, and run()
+        # would settle on the unfinished turn it saw first — the caller would commit an answer
+        # it never asked for. Start from idle and verify the turn afterwards (D26 live run:
+        # the whole step log was shifted by one for exactly this reason).
+        await session.when_idle()
         result = await session.run(text, mode="queue", timeout=timeout or self._turn_timeout)
+        if not _run_opened_by(result.events, text):
+            raise EmanationForeignTurnError(
+                f"emanation session {self._info.unique_name}: turn {result.turn} was not opened "
+                f"by this prompt — another writer spoke into the session"
+            )
         session_id = self._session_id or ""
         return EmanationRun(
             session_id=session_id,
-            turn=self._last_turn,
+            turn=result.turn,
             final_response=result.final_response,
             stop_reason=result.finish_reason,
             usage=self._usage(),
             events=result.events,
         )
+
+    async def _apply_effort(self) -> None:
+        """Pin the session's thinking depth. A failure is logged, never fatal: the thread can
+        still think at the inherited depth, and the caller sees the session come up."""
+        session = self._require_session()
+        try:
+            selection = await session.model_selection()
+            await session.select_model(
+                provider=selection.provider,
+                model=selection.model,
+                reasoning_effort=self._effort,
+            )
+        except Exception:
+            self._logger.warning(
+                "emanation session %s could not set effort %r",
+                self._info.unique_name, self._effort, exc_info=True,
+            )
 
     async def archive(self) -> None:
         """Archive the dsh session — an explicit act by the ego, never part of ordinary close."""
@@ -753,7 +821,7 @@ class EmanationSession:
         payload: dict[str, Any] = {
             "project_home": str(self._workspace),
             "project_name": f"emanation:{self._info.unique_name}",
-            "title": self._info.unique_name,
+            "title": self._title or self._info.unique_name,
             "instruction": instruction,
             # Approvals never: an emanation runs without a human at the turn boundary. The
             # permission mode still bounds what its tools may write.

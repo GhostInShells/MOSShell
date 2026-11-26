@@ -1078,10 +1078,13 @@ class FsMemento(Memento):
         self._branches[branch_id] = branch
         return branch
 
-    def get_branch(self, name: str) -> Branch | None:
+    def get_branch(self, name: str, *, archived: bool = True) -> Branch | None:
         data = _read_json(self._ref_path(name))
         if data is None:
-            return None
+            # Archive removes the name pointer, not the line. A reader asking for that name
+            # still gets the last row carrying it — otherwise "archived" means "unreadable",
+            # which the contract explicitly denies.
+            return self._archived_branch(name) if archived else None
         ref = BranchRef(**data)
         existing = self._branches.get(ref.branch_id)
         if existing is not None:
@@ -1090,6 +1093,33 @@ class FsMemento(Memento):
                           parent_id=ref.parent_id)
         self._branches[ref.branch_id] = branch
         return branch
+
+    def _archived_branch(self, name: str) -> "Branch | None":
+        """The latest archived line that carried ``name`` — read-only by convention.
+
+        Only rows whose pointer is gone count: a row with a live pointer is the active line,
+        and that is what ``get_branch`` returns first. Name reuse therefore resolves to the
+        active line; the archived one stays reachable by index in the branch log.
+        """
+        for position, row in enumerate(self._branch_rows(), start=1):
+            if (row.get("name") or "") != name:
+                continue
+            try:
+                ref = BranchRef(**row)
+            except Exception:  # noqa: BLE001 — a corrupt row is not a branch to read
+                continue
+            if not ref.branch_id:
+                continue
+            branch = self._branches.get(ref.branch_id)
+            if branch is not None:
+                return branch
+            branch = FsBranch(
+                self, ref.branch_id, ref.name, ref.description, ref.created,
+                index=position, parent_id=ref.parent_id,
+            )
+            self._branches[ref.branch_id] = branch
+            return branch
+        return None
 
     def list_branches(self) -> list[BranchRef]:
         return [ref for _, ref in self.list_branch_entries()]

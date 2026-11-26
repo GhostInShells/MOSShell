@@ -93,6 +93,13 @@ class EmanationOutputSignalMeta(SignalMeta):
     emanation_name: str = Field(
         description="kind/name of the source loop",
     )
+    owner: str = Field(
+        default="",
+        description=(
+            "the memento owner holding the producing branch; empty = the ghost's own owner. "
+            "The ego reads the span with this owner and ``coord``."
+        ),
+    )
     turn: int = Field(
         default=0,
         description="the loop turn that produced this output",
@@ -121,6 +128,7 @@ class EmanationOutputSignalMeta(SignalMeta):
             emanation_name: str,
             messages: list[Message] | None = None,
             description: str = "",
+            owner: str = "",
             turn: int = 0,
             coord: str = "",
             final: bool = False,
@@ -128,6 +136,7 @@ class EmanationOutputSignalMeta(SignalMeta):
         """The emanation output envelope — the dedicated send path, not the generic sugar."""
         meta = cls(
             emanation_name=emanation_name,
+            owner=owner,
             turn=turn,
             coord=coord,
             final=final,

@@ -1003,8 +1003,13 @@ class Memento(ABC):
         """
 
     @abstractmethod
-    def get_branch(self, name: str) -> Branch | None:
-        """Take a branch by name; None when it does not exist."""
+    def get_branch(self, name: str, *, archived: bool = True) -> Branch | None:
+        """Take a branch by name; None when it does not exist.
+
+        With ``archived=True`` (the read default) a name whose pointer was removed still
+        resolves to its last archived line — archiving is not deletion. Pass ``archived=False``
+        where the question is "is this name free to use" (e.g. before creating a branch).
+        """
 
     @abstractmethod
     def list_branches(self) -> list[BranchRef]:

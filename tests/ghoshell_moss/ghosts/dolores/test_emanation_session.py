@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from ghoshell_dsh.blueprint.models.session_events import Message as DshMessage
-from ghoshell_dsh.blueprint.models.session_events import SessionEventMeta
+from ghoshell_dsh.blueprint.models.session_events import SessionEvent, SessionEventMeta
 from ghoshell_dsh.v0_2_0.session import DshRunResult
 
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
@@ -81,10 +81,18 @@ class _FakeDshSession:
             for handler in list(self.handlers.get(name, [])):
                 await handler(event)
 
+    async def when_idle(self):
+        return None
+
     async def run(self, content, *, mode="queue", timeout=None):
         self.runs.append(content)
         self._turn += 1
         turn = self._turn
+        # The prompt's own user/message rides the turn — steer verifies ownership with it.
+        prompt_event = SessionEvent(
+            meta=SessionEventMeta(type="user/message", seq=1, time=1),
+            data={"content": [{"type": "text", "text": content}]},
+        )
         await self.emit(_envelope(TurnStart, turn=turn))
         await self.emit(_envelope(
             AssistantMessageEvent,
@@ -95,7 +103,8 @@ class _FakeDshSession:
         ))
         await self.emit(_envelope(TurnEnd, turn=turn, reason=TurnEndReason(kind="completed")))
         return DshRunResult(
-            session_id="s-1", final_response="done", finish_reason="completed", events=[],
+            session_id="s-1", turn=turn, final_response="done", finish_reason="completed",
+            events=[prompt_event],
         )
 
     async def archive_session(self, *, stop=False):

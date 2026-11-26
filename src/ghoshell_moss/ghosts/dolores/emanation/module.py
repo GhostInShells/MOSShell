@@ -185,6 +185,15 @@ class EmanationInstance(ABC):
         """The memento branch holding this instance's trajectory; may be shared."""
 
     @property
+    def owner(self) -> str:
+        """The memento owner holding ``branch``; empty means the ghost's own owner.
+
+        It rides every output signal so the ego can read the producing span with
+        ``owner`` + ``coord`` — a separate owner is not reachable otherwise.
+        """
+        return ""
+
+    @property
     def session(self) -> EmanationSession | None:
         """The harness session, when this kind has one. Mechanical kinds return None."""
         return None
@@ -249,8 +258,12 @@ class EmanationRuntime(ABC):
         """Stop every instance now, keeping the runtime entered (ghost shutdown)."""
 
     @abstractmethod
-    def on_output(self, callback: Callable[[Signal], Awaitable[None]]) -> None:
-        """Install the output hook — the only way an instance's result reaches the matrix."""
+    def on_output(self, callback: Callable[[Signal], Awaitable[None]] | None) -> None:
+        """Install (or clear, with None) the output hook.
+
+        This is the only way an instance's result reaches the ghost: the runtime produces
+        signals, and the nucleus — its owner — decides how they become impulses.
+        """
 
     @abstractmethod
     def submit(self, input: EmanationInput) -> None:
@@ -343,6 +356,22 @@ class EmanationModule:
             )
         return connection
 
+    def memento_owner(self, owner: str, *, writable: bool = True) -> Memento:
+        """Open one trajectory scope by name — not the ego's.
+
+        A kind with its own owner (e.g. ``deep_reasoning``) reads/writes its branches here.
+        The returned object is weakly held by the manager, so the caller keeps a strong
+        reference for as long as it needs the owner open.
+        """
+        from ..mementos import DoloresMementos
+
+        mementos = self._container.get(DoloresMementos)
+        if mementos is None:
+            raise RuntimeError(
+                "emanation module requires DoloresMementos — none is registered"
+            )
+        return mementos.get(owner, or_create=True, writable=writable)
+
     # ── instance construction ────────────────────────────────────────
 
     def new_info(self, name: str, description: str = "") -> EmanationInfo:
@@ -377,28 +406,34 @@ class EmanationModule:
             self,
             info: EmanationInfo,
             *,
+            instruction: str | None = None,
             main_channel: PrimeChannel | None = None,
             workspace: Path | None = None,
             writable: Path | None = None,
             anchor: DshSessionAnchor | None = None,
+            title: str = "",
+            effort: str = "",
             turn_timeout: float = DEFAULT_TURN_TIMEOUT,
     ) -> EmanationSession:
         """Open the harness transport for one instance.
 
-        ``main_channel`` is the instance's own organ tree: when given, the emanation's body
-        has channels it can actually drive, instead of a bare shell. The instruction and the
-        default workspace come from the shared ghost context, read at this boundary — never
-        captured earlier.
+        ``instruction`` overrides the ghost's own prompt for kinds that must not carry it
+        (a read-only thinking thread is not the ego). ``main_channel`` is the instance's own
+        organ tree: when given, the emanation's body has channels it can actually drive
+        instead of a bare shell. The default workspace comes from the shared ghost context,
+        read at this boundary — never captured earlier.
         """
         ctx = self.ctx
         return EmanationSession(
             self.connection,
             info=info,
-            instruction=ctx.instruction(),
+            instruction=instruction if instruction is not None else ctx.instruction(),
             workspace=workspace if workspace is not None else ctx.project_home,
             writable=writable,
             anchor=anchor,
             main_channel=main_channel,
+            title=title,
+            effort=effort,
             turn_timeout=turn_timeout,
         )
 
@@ -422,8 +457,15 @@ class EmanationModule:
         return f"stopped {unique_name}"
 
     def notice(self) -> str:
-        """The kind's live listing — the text its named notice carries."""
-        instances = self.instances()
+        """The kind's live listing — the text its named notice carries.
+
+        A notice is read during every meta refresh, including before the runtime is wired;
+        absence of the runtime means "nothing running", not an error on the ego's face.
+        """
+        try:
+            instances = self.instances()
+        except RuntimeError:
+            return ""
         if not instances:
             return ""
         return "\n".join(
@@ -451,12 +493,12 @@ def new_emanation_channel(
     if instruction is not None:
         chan.build.instruction(instruction)
 
-    @chan.build.command
+    @chan.build.command()
     async def instances() -> str:
         """List this kind's running emanations: name, description, and what each is."""
         return module.notice() or f"no running {module.kind} emanation"
 
-    @chan.build.command
+    @chan.build.command()
     async def stop(name: str, reason: str = "") -> str:
         """Stop one running emanation of this kind.
 
@@ -535,6 +577,7 @@ def build_emanation_channel(
         )
 
     virtual: dict[str, Channel] = {}
+    built = 0
     for meta in metas:
         try:
             kind_chan = meta.factory(container)
@@ -549,6 +592,10 @@ def build_emanation_channel(
             root.import_channels(kind_chan)
         else:
             virtual[meta.kind()] = kind_chan
+        built += 1
+    if built == 0:
+        # Every enabled kind failed to build: do not leave an empty organ on the ego's face.
+        return None
     if virtual:
         root.build.virtual_children(lambda: virtual)
     return root

@@ -122,6 +122,7 @@ class DshRunResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     session_id: str = Field(default="")
+    turn: int = Field(default=0, description="本轮 turn 号 — 由本轮第一个 turn/start 锚定; 0 = 未见 turn/start.")
     final_response: str = Field(default="", description="本轮最后一条 assistant/message 的 text 块拼接.")
     finish_reason: str = Field(default="", description="本轮 turn/end 的 data.reason.kind; 无 turn/end 时为空串.")
     events: list[SessionEvent] = Field(default_factory=list, description="本轮 turn 区间内收集的原始事件.")
@@ -377,6 +378,7 @@ class DshSession:
         reason = state["reason"]
         return DshRunResult(
             session_id=self._session_id,
+            turn=int(state["turn"] or 0),
             final_response=_final_response(state["events"]),
             finish_reason=reason.kind if reason is not None else "",
             events=state["events"],

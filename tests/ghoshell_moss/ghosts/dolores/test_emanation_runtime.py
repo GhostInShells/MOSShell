@@ -287,9 +287,17 @@ async def test_runtime_stop_all_clears_every_instance():
 class _FakeRuntime:
     def __init__(self) -> None:
         self.submitted: list[EmanationInput] = []
+        self.output = None
 
     def is_running(self) -> bool:
         return True
+
+    def on_output(self, callback) -> None:
+        self.output = callback
+
+    async def deliver(self, signal) -> None:
+        assert self.output is not None, "the nucleus must install its output hook"
+        await self.output(signal)
 
     def describe(self) -> str:
         return "no running emanation"
@@ -314,12 +322,14 @@ async def test_nucleus_routes_input_to_runtime_and_output_to_impulse():
     assert runtime.submitted[0].emanation_name == "test/one"
     assert runtime.submitted[0].op == "inject"
 
-    nucleus.add_signal(EmanationOutputSignalMeta.build(
+    # The runtime's own produce path — the hook the nucleus must have installed.
+    await runtime.deliver(EmanationOutputSignalMeta.build(
         emanation_name="test/one",
         messages=[Message.new().with_content("pong")],
         description="pong",
         final=True,
     ))
+    await asyncio.sleep(0)
     assert len(fired) == 1
     impulse = fired[0]
     assert impulse.role == "emanation"

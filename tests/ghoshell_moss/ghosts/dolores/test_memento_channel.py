@@ -453,7 +453,11 @@ class TestMementoChannel:
             receipt = await runtime.execute_command("archive", args=("idea",))
         assert "archived 2 line(s)" in receipt
         assert receipt.index("leaf") < receipt.index("idea")
-        assert memento.get_branch("idea") is None
+        # The name is released (not free to reuse), while the line stays readable: archiving
+        # is not deletion, and `view`/`read` must still resolve the name.
+        assert memento.get_branch("idea", archived=False) is None
+        archived = memento.get_branch("idea")
+        assert archived is not None and archived.ref.name == "idea"
 
     @pytest.mark.asyncio
     async def test_branches_pages_the_roster_and_marks_archived(self, tmp_path: Path):

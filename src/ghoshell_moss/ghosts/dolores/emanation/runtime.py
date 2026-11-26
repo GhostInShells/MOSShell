@@ -204,6 +204,7 @@ class LocalEmanationRuntime(EmanationRuntime):
                 emanation_name=instance.info.unique_name,
                 messages=output.messages,
                 description=output.description or instance.info.description,
+                owner=instance.owner,
                 turn=turn,
                 coord=output.coord,
                 final=output.final,
@@ -268,7 +269,7 @@ class LocalEmanationRuntime(EmanationRuntime):
 
     # ── output ────────────────────────────────────────────────────────
 
-    def on_output(self, callback: OutputHandler) -> None:
+    def on_output(self, callback: OutputHandler | None) -> None:
         self._output = callback
 
     # ── input routing ─────────────────────────────────────────────────
