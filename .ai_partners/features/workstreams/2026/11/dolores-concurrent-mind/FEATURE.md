@@ -16,7 +16,9 @@ status_note: >-
   D20: the lifecycle module registry landed — EgoLifecycleModule/EgoLifecycleRegistry separate
   registration (providers at bootstrap) from activation (runtime at the born hook); on_commit
   carries the anchor's ref.created; the journal module is the first consumer. The shutdown
-  phases (on_sleep/on_shutdown) are a separate workstream (dolores-shutdown).
+  phases (on_sleep/on_shutdown) are a separate workstream (dolores-shutdown). D25 16:29:
+  superego is reframed as a phenomenon (rsi D14), not an owner; emanation scope narrowed to
+  parallel task offload (D29).
 title: Dolores Concurrent Mind — one ghost, several attentions at once
 updated: '2026-11-20'
 ---
@@ -90,7 +92,7 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D9 | judgement must be **isomorphic**, acceptance must be **independent** | 我推 | bypasses grading each other | r2 |
 | D10 | accounting unit is **attention**, not tokens; the metric must sit at an interior optimum | 他 | every monotone metric (they all get pushed to zero) | r2 |
 | D11 | **record before intelligence**: full indexed `signal → impulse` log with rule version | 我推 | building stations before the bench | r2 |
-| D12 | a clone is **ego's clone**: one memento owner, so a fork inside it is not a second identity; **SuperEgo is the only separate owner** | 他 | "clone = split personality", orphan-continuation worry | r2 |
+| D12 | a clone is **ego's clone**: one memento owner, so a fork inside it is not a second identity; **SuperEgo is the only separate owner** (D25 correction: superego is not an owner at all — see D28; only the memento-owner distinction stands) | 他 | "clone = split personality", orphan-continuation worry | r2 |
 | D13 | **checkout is abandoned** — moving context costs too much. Three-level return = summary → follow up (a2a chat) → read by coordinate | 他 | "carry the main path's epoch into a branch and back" | r2 |
 | D14 | clone communication is a **global queue + pull by the clone's own task**, not push to a clone | 他 | push (loses signals when the clone is busy) | r2 |
 | D15 | broadcast topology: **the parent is the dispatcher**; groups are the exception (direct inside a group) | 他 | siblings broadcasting to each other | r2 |
@@ -106,6 +108,11 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D25 | **ground outranks memory**: law belongs in the system prompt; memory carries only the trajectory | 他 | ground duplicated in memory and in notices | D12 |
 | D26 | the system prompt is **slot-ized**, synced to the plugin before ego opens, replaced only at session creation | 他 | re-rendering the prompt mid-session (dirty logs, cold cache) | D12 |
 | D27 | retrieval is staged — **L0/L1 in program, L2 an `LLMFunc`**; a result page never re-enters the context | 他 | "search returns everything and lets the model re-read" | D12 |
+| D28 | **superego is a phenomenon, not an independent owner** — the invariant/attractor of the ego's domain-local RSI iterations, with causal efficacy (consistency, decision tendencies) but no session / identity / branch | 他 (D25 16:16) + rsi D14 | a separate Σ session/owner; reifying the governor | D25 |
+| D29 | **emanation this generation = ego's parallel thinking tool / bounded task offload** — direction 1 (fork → run → commit → confluence) is the primitive, direction 2 is a branch policy, direction 3 + projection / prediction are next-gen | 他 + 我 (D25 16:29) + rsi D17 | building the general actor / inbox now | D25 |
+| D30 | **a kind is an `EmanationMeta(ConfigType)` whose `factory` builds one control channel** — the meta is the manifest, the config, and the channel factory; instances are runtime-hosted objects, never channels | 他 (D26) | the kind owning an async-iterator loop policy; per-spawn channel-tree mutation | discuss/2026-11-26-emanation-as-module.md |
+| D31 | **`enabled` decides existence; `autostart` decides sustain vs. virtual child** — a disabled kind is not mounted at all; a non-autostart kind is a closed child the ego mounts on demand | 他 (D26) | an "always mounted, sometimes disabled" channel | same |
+| D32 | **no import restriction on ghost-authored kinds** — the file edit is the audit surface (a globally visible action), so loading code from the ghost's own tree needs no extra gate | 他 (D26) | sandboxing the ghost's own Python tree | same |
 
 ## Plan
 
@@ -118,6 +125,10 @@ in what sequence. Four candidate vertical cuts; D is a substrate, not a competin
 | B | `signal → impulse` full indexed log | that recording can carry replay + evaluation | schema |
 | C | superego's first job: batch-patch ground from friction points | that batch beats editing in place | seam ⑤ |
 | D | prompt manifest + commit-prompt bench | that a prompt is evaluable from an anchor; that manifest/files/versions are enough for RSI | superego motivation & scoring (deferred); the registry itself is buildable now |
+
+> **D25 note:** wherever this plan says "superego" as an actor/owner, read it as the governance
+> *phenomenon* (D28), not a session. The functional requirements (govern ground, integrate,
+> prune) stand; the entity does not. The same note applies to `emanation-surface.md` §1.
 
 我推: **A first** — it is the only cut that can falsify *this workstream's proposition* (does
 concurrency make the main path cheaper). B is an instrument whose value is later; C needs the

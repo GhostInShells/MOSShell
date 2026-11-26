@@ -16,6 +16,7 @@ description: >-
 
 > Use `moss features set-status dolores-rsi-protocol <status> -m "note"` to update state.
 > 原文逐字记录见 [discuss/2026-11-25-rsi-discussion.md](discuss/2026-11-25-rsi-discussion.md)；
+> superego 讨论（D25 16:16–16:29）见 [discuss/2026-11-25-superego-phenomenon.md](discuss/2026-11-25-superego-phenomenon.md)；
 > 符号草案见 [design/symbol-draft-v0.md](design/symbol-draft-v0.md)。
 
 ## Motivation
@@ -103,6 +104,34 @@ moss 的形态原则（待打磨）：
 
 `verifier(i) ⊥ mutator(i)`；放宽验证面必须单独过闸口。无 worktree 的在流改动，至少留两样：`revert : ΔEnv⁻¹` 与 `signal : x ↦ ¬ok`。
 
+### D14 — superego 是现象，不是实体
+
+> 实际上是前几天, 我发现 superego 不应该被定义出来, 它就是存在本身. 也就是 ego 进入某个领域任务时, 它会把它迭代成什么样子, 本身就是 superego . 我只要让每个可迭代领域都有正确的 RSI 协议展示, 并且能正常运行, 实际上 ego 本身就寄宿 superego, superego 是现象 (并行组成一致性更强, 决策有倾向性)  不是实体 — thirdgerb, D25
+
+`ground` = 状态；`RSI 协议` = 更新规则；`ego` = 执行过程；`superego` = 不变式 / 吸引子（跨领域一致性 + 决策倾向）。它不是 session / identity / branch；ego 寄宿它，ground 是它的面，协议是它的法。pruning 分布式；superego 是 pruning 之后的残差，不是 pruner。inception 里把 Σ 写成「治理 session / 独立 owner」的表述需要改写成「现象」。
+
+详见 [discuss/2026-11-25-superego-phenomenon.md](discuss/2026-11-25-superego-phenomenon.md)。
+
+### D15 — 两个命题、三个阶段；进步不由工程约束定义
+
+> 可以迭代, 与 迭代会往进步方向收敛, 实际上是两个命题. 我的判断是要先做可以迭代, 然后推进收敛, 然后推进进步. 尽可能不靠 工程约束 去定义进步, 这样就是两个命题, 三个阶段. — thirdgerb, D25
+
+命题 1（可迭代）与命题 2（收敛到进步）不可互相推出。阶段：可迭代 → 收敛 → 进步。前两个可工程化；第三个留给二阶选择与人的判断。设计原则：一阶完整，二阶留空——协议把「怎么迭代、怎么验证收敛」说清楚，不把「什么是进步」写死。
+
+### D16 — Σ 只在二阶选择上可见；choice ledger
+
+> 而 Σ 没有实体, 和人类一样, 只有在 二阶问题 (选择) 上才能 "看见" 它. — thirdgerb, D25
+
+一阶执行不显性格；二阶选择暴露 Σ。Σ 不是 chooser，是选择的模式。观测面：真选择 + choice ledger（选项 / 决定 / 理由 / 预期 / 结果）+ 镜子（ego 周期反思 / 人的反馈）。emanation 是 option generator，不是 Σ 的载体。
+
+### D17 — Emanation 这一代：并行任务卸载 + 并行思考工具
+
+> 从这个角度看, 需要把 emanation 彻底定义为 ego 的并行思考工具. 先特化, 再通用. — thirdgerb, D25
+
+> 都按下一代迭代来隔离吧. emanation 这一代核心解决并行任务卸载为好. — thirdgerb, D25
+
+方向 1 是 primitive：fork → run → commit → confluence → archive；方向 2 是 branch policy（分支保留、run 可恢复、checkpoint）；方向 3（实体化 + inbox）与 projection / prediction 拆到下一代。emanation 的第一性定义是 ego 的并行思考工具；第一个 specialization 从具体用例长（reviewer / critic 候选），不先造通用框架。primitive 为下一代留三个钩子：投影 context、结构化 commit、persistent branch。
+
 ## Exploration paths
 
 - 度量：先把"thirdgerb 的在场"当作有效性代理 → 被否（不是每个 ghost 都有）。
@@ -127,3 +156,5 @@ moss 的形态原则（待打磨）：
 3. 预测账本落在哪（ground / memento / works），对账由谁触发。
 4. 分布度量的窗口与阈值。
 5. 符号草案的脱敏与细节打磨。
+6. choice ledger 落在哪；与预测账本是否同一本、对账由谁触发。
+7. emanation 第一个 specialization 的判据：reviewer / task worker / explorer 谁先上，怎么算收敛。

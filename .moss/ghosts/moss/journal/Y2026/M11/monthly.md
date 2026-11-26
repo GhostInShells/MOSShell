@@ -28,4 +28,5 @@ created: 2026-11-19T05:39:25+00:00
 
 ## Agent 形态
 
-11-21 从 GhostOS 考古里把 ghost_func 原型接回来，再落到 agent_func：函数级代理第一次真机，旧的 harness 代际删除。11-23 把协作闸口前移，agentic class 的方向定在类级。11-24 agentic class 真机：一个实例一个 session，method 是阻塞 op；组合、取消、反射/debug 都过；英文 blueprint 自评“一眼能看懂”；agent_func/ghost_func 删除，class driver 自带 runtime 与环境声明。下一步是 matrix stdin 与 emanation class。
+11-21 从 GhostOS 考古里把 ghost_func 原型接回来，再落到 agent_func：函数级代理第一次真机，旧的 harness 代际删除。11-23 把协作闸口前移，agentic class 的方向定在类级。11-24 agentic class 真机：一个实例一个 session，method 是阻塞 op；组合、取消、反射/debug 都过；英文 blueprint 自评“一眼能看懂”；agent_func/ghost_func 删除，class driver 自带 runtime 与环境声明。11-26 应身的形状从 loop 挪到 kind：kind 是一个 ConfigType 加 channel factory，实例由 runtime 托管；
+channel 成了控制语言，不再是运行单位。下一步是 matrix stdin 与 emanation 的第一个 specialization。
