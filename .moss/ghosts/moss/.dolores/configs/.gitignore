@@ -1,7 +1,8 @@
 # .dolores/configs — typed runtime configs (YAML, one file per ConfigType).
 #
-# Tracked: *.yml — the manifest and active pointers belong to the ghost's durable state.
-# Ignored: scratch and write artifacts only. Do not use `*`: it would hide the manifest.
-*.tmp
-*.bak
-*.lock
+# Nothing here is tracked (D26): these files are the ghost's runtime state, materialized
+# from the code seed on first use. A committed copy silently pins a stale default, and every
+# local experiment becomes a diff. The code default is the source of truth; this directory
+# only carries what this machine currently runs with.
+*
+!.gitignore
