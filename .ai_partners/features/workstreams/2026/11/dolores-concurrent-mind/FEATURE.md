@@ -113,6 +113,7 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D30 | **a kind is an `EmanationMeta(ConfigType)` whose `factory` builds one control channel** — the meta is the manifest, the config, and the channel factory; instances are runtime-hosted objects, never channels | 他 (D26) | the kind owning an async-iterator loop policy; per-spawn channel-tree mutation | discuss/2026-11-26-emanation-as-module.md |
 | D31 | **`enabled` decides existence; `autostart` decides sustain vs. virtual child** — a disabled kind is not mounted at all; a non-autostart kind is a closed child the ego mounts on demand | 他 (D26) | an "always mounted, sometimes disabled" channel | same |
 | D32 | **no import restriction on ghost-authored kinds** — the file edit is the audit surface (a globally visible action), so loading code from the ghost's own tree needs no extra gate | 他 (D26) | sandboxing the ghost's own Python tree | same |
+| D33 | **the first specialization is `deep_reasoning`** — a read-only thread whose branch is the step machine (`open` + `step(name)` / `rewind(name)`); steps are untyped `{name, prompt}` | 他 + 我 (D26) | typed step enums; a separate plan store | discuss/2026-11-26-emanation-as-module.md |
 
 ## Plan
 

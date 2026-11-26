@@ -55,3 +55,60 @@ description: D26 — 应身实现策略定形：kind 是 ConfigType + channel fa
 ## 状态
 
 代码落地在 `emanation/module.py`、`discovery.py`、`runtime.py`，`nucleus.py` 最小适配，`channel.py` 挂 `emanation` 根，`session.py` 加 `main_channel` 参数。Dolores 套件 444 通过；`loop.py` 未动（只加了一行 superseded 说明）。未提交。
+
+## 第一个 specialization：deep_reasoning（D26 下午–傍晚）
+
+- owner = `deep_reasoning`，thread = 一条 branch；session 从 `EgoState`（session_id + 最后一个
+  完成 turn）fork，read-only，effort 固定 high（可配 max）。一次 thread 的计划是若干 meta step
+  ——`{name, prompt}`，无类型约束；每轮只发一步。
+- 分支就是状态机：`open`（出生记录：问题、计划、fork 点）+ 两个转换 op——
+  `step(name)` / `rewind(name)`，走 `CommitMessage` 已有的 op-line 语法。重放最后一条 op 就知道
+  下一站。
+- 每轮结束：final answer 第一行作 title、其余作 body，提交 `step(name): title`，再取下一步。
+- `rewind` 只能指向当前或更早的 step；由 loop 在轮末写 commit（一个写者，日志顺序 = 生效顺序），
+  命令只排队。这个是我对他「channel 提交 rewind commit」的落地方式：动作归 channel，落笔归 loop，
+  否则 in-flight 的 step commit 会盖掉 rewind，日志不再可信。
+- 空答案：提交 `step(name): (no final answer)` 并收尾；异常：runtime 发 final 信号，branch 在
+  finally 里 archive（同步调用，避免取消路径上的 await 吞掉清理）。
+- 通道：`start` / `threads` / `read` / `rewind` + 继承的 `instances` / `stop`；归档后的读与聊
+  走 memento 面（`owner="deep_reasoning"` + coord）。
+- 出货默认 `enabled=true, autostart=true`——第一个 specialization 先上真机；yml 可关。
+- 信号：开始 / 每步 / rewind / 结束；description 带 `@ owner:coord`（Impulse 没有 metadata 字段，
+  坐标必须进摘要，否则 ego 拿到「done」却追不回去）。
+- 未做：channel 内 chat（与运行中 turn 的并发没定）；崩溃后 resume（branch 是状态，但 session
+  要重开）；stuck thread 的 close。
+
+## D26 夜 — 第一次真机（22:52–22:57）
+
+一条 thread 起在 `d26-emanation-2` 上，第一次 `step` 就崩了。三处一起暴露：
+
+1. **seed 把活的 inbox 抄进了副本。** 副本是 ego session 的拷贝，切在 turn 3；seq 66 是一条
+   `agent/inbox/spliced`（`target: next-turn`，内容正是第三人那一刻刚发的话），seq 67 才是
+   `session/end-seed`。`seedPrefix` 的拦截只认 `user/message`，没有认 `agent/inbox/spliced`。
+2. **副本一出生就 pending。** 那条未消费的 next-turn 输入让 session 永远不 idle，`waitState`
+   300 秒超时，第一步根本没有跑（`running=false, pending=true`）。
+3. **Δ 被当成 Ω 归档。** 副本创建时 title 从 seed 继承了 ego 的 `Ψ · 26-11-26 22:48:40`，
+   之后才改成 `Δ deep_reasoning/...`；开机清理只看标题前缀，改名之前被扫到就会被当 ego 处理。
+
+更根本的一条：**上下文治理在过程中丢了。** `EmanationSession` 有 `inject_epoch(memory, epoch,
+notices)` 与 `inject(messages)`，`emanation/` 里零调用者；deep_reasoning 每步只发
+`steer([reminder, step])`。所以 loop 的逻辑对它自己不可见，复制来的对话被当成了上下文本身。
+
+**fork 是设计初衷，这一点没有错。**（他 22:57 纠正：问题不是 fork，而是过程中的上下文治理。）
+
+## 两条已验证的硬事实
+
+- **dsh 从任意 seq 都能 fork。** `@deepseek-ai/dsh-session` 导出 `buildForkSeed(events,
+  boundary)`（`lib/index.js:908`）：取 `0..boundary` 的 verbatim 前缀，追加
+  `session/end-seed {inherited:true}`，再用 `openTurnClosers(prefix, {kind:'forked'})` 补齐——
+  悬空 tool call 合成 result（文本明确说「别盲重试」）、补 `step/end`、补 `turn/end`。我们的
+  `seedPrefix` 没走它，自己切并要求边界必须是 `turn/end`。
+- **step 拿得到。** `agent/pre-step` 的 payload 是 `{agent, messages, turn, step, signal}`
+  （`dsh-agent/lib/types/runtime-types.d.ts`），插件只解构了 `{agent, turn, signal}`；
+  `tool/call` / `tool/result` 的 data 也带 `{turn, step, callId, ...}`。捕获方式与现有
+  `turnOfAgent` 同构，但必须在 execute 同步时刻捕获。
+
+于是「turn fork 还是 step fork」在物理层不再是个问题：两者都合法。选择只在于语义——要不要让
+副本看到一段被 `forked` 关闭的父 turn，以及那些悬空工具的「outcome unknown」提示。
+
+明天的治理清单在 ghost home 的 `journal/Y2026/M11/D26/handoff.md`。
