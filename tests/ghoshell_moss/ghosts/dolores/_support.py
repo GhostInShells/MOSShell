@@ -490,7 +490,7 @@ def _ego_context(
     """A DoloresContext with the topological callables wired to in-process values."""
     from pathlib import Path
 
-    from ghoshell_moss.ghosts.dolores._context import DoloresContext
+    from ghoshell_moss.ghosts.dolores.context import DoloresContext
 
     async def _refresh():
         return None
@@ -640,7 +640,7 @@ class DoloresMock(Dolores):
 
     async def _enter_lifecycle(self) -> None:
         """The real lifecycle with the host edges replaced by in-process stand-ins."""
-        from ghoshell_moss.ghosts.dolores._context import DoloresContext
+        from ghoshell_moss.ghosts.dolores.context import DoloresContext
         from ghoshell_moss.ghosts.dolores._ego import DoloresEgo, EgoState
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
         from ghoshell_moss.ghosts.dolores.mindset.ego_lifecycle import EgoLifecycle

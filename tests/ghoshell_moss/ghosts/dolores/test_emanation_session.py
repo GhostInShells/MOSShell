@@ -101,6 +101,10 @@ class _FakeDshSession:
     async def archive_session(self, *, stop=False):
         self.archived = True
 
+    async def cancel(self):
+        self.cancelled = getattr(self, "cancelled", 0) + 1
+        return {"cancelled": True}
+
 
 class _FakeConnection:
     def __init__(self) -> None:
@@ -120,6 +124,8 @@ class _FakeConnection:
             return {"sessionId": "s-1", "thinkingToken": "t-1"}
         if path.endswith("/inject"):
             return {"received": True}
+        if path.endswith("/emanation/compact"):
+            return {"replaced": 2}
         if path.endswith("/close"):
             return {"closed": True}
         if path.endswith("/tool-result"):
@@ -133,7 +139,7 @@ class _FakeConnection:
 def _session(conn: _FakeConnection, **kwargs) -> EmanationSession:
     return EmanationSession(
         conn,
-        info=EmanationInfo(name="journal", kind="dreamer", task="write the daily"),
+        info=EmanationInfo(name="journal", kind="dreamer", description="test session"),
         instruction="you are a worker",
         workspace=Path("/tmp"),
         **kwargs,
@@ -160,7 +166,7 @@ async def test_body_starts_before_session_and_one_turn_lands():
         index, epoch = session.epoch_payload()
         epoch_text = "\n".join(block.get("text", "") for block in epoch)
         assert '<channel path="__main__">' in epoch_text
-        await session.inject(epoch=epoch, epoch_index=index)
+        await session.inject_epoch(epoch=epoch, epoch_index=index)
         run = await session.steer([Message.new().with_content("work")])
 
     assert (run.turn, run.final_response, run.stop_reason) == (1, "done", "completed")
@@ -237,3 +243,40 @@ async def test_anchor_becomes_a_source_range():
         "end_turn": 7,
         "end_seq": 42,
     }
+
+
+@pytest.mark.asyncio
+async def test_public_inject_queues_messages_without_the_moment_protocol():
+    conn = _FakeConnection()
+    session = _session(conn)
+    async with session:
+        await session.inject([Message.new(tag="inputs").with_content("hello")])
+
+    inject = conn.by_route("/inject")[0]
+    text = json.dumps(inject["moment"]["inputs"], ensure_ascii=False)
+    assert "hello" in text
+    assert inject["moment"]["moment_id"] == "1-1"
+
+
+@pytest.mark.asyncio
+async def test_compact_is_a_session_addressed_rpc():
+    conn = _FakeConnection()
+    session = _session(conn)
+    async with session:
+        result = await session.compact(cut_turn=3, notice="folded")
+
+    assert result == {"replaced": 2}
+    payload = conn.by_route("/emanation/compact")[0]
+    assert payload["sessionId"] == "s-1"
+    assert payload["cut_turn"] == 3
+    assert payload["notice"] == "folded"
+
+
+@pytest.mark.asyncio
+async def test_cancel_cancels_the_current_turn():
+    conn = _FakeConnection()
+    session = _session(conn)
+    async with session:
+        await session.cancel()
+
+    assert conn.session.cancelled == 1

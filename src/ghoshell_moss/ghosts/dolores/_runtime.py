@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
-from ghoshell_container import Contracts, IoCContainer
+from ghoshell_container import Contracts
 from typing_extensions import Self
 
 from ghoshell_moss.core.blueprint.ghost import Ghost, GhostEvent, GhostMeta, Logos
@@ -24,26 +24,29 @@ from ghoshell_moss.core.blueprint.mindflow import Mindflow, Thinking
 from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
 from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.ground import DefaultGroundSet
-from ghoshell_moss.message import Message
 from ghoshell_moss.memento import Memento
+from ghoshell_moss.message import Message
 
-from ._startup import StartupDoc
-from ._meta import DoloresProviderSpec
-from ._ego import DoloresEgo, DoloresContext, EgoState
+from ._ego import DoloresEgo, EgoState
 from ._ego_memento import EgoMementoManager
-from .mementos import DoloresMementos
-from .constants import DOLORES_META_DIRECTORY
-from .journal.contract import DoloresJournal
+from ._meta import DoloresProviderSpec
+from ._startup import StartupDoc
 from .channel import build_dolores_channel
 from .configs import DoloresConfigStore
+from .constants import DOLORES_META_DIRECTORY
+from .context import DoloresContext
+from .journal.contract import DoloresJournal
+from .mementos import DoloresMementos
 from .mindset.beside import BesideRuntime, EgoBesideMindConfig
+from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 from .mindset.emanation_task import EmanationTasks
 from .mindset.prompter import PromptManager
-from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 
 if TYPE_CHECKING:
     from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
+    from ghoshell_moss.core.concepts.channel import Channel
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshLauncher
+
     from ._meta import DoloresMeta
 
 __all__ = ["Dolores"]
@@ -501,6 +504,7 @@ class Dolores(Ghost):
                 checkout_hook=self._checkout_hook,
                 model=self._model_organ(),
                 journal=journal,
+                emanation=self._emanation_channel(),
             )
             # Bind what the beside factory resolves from IoC. The factory sees the channel's
             # container, not this one; binding here keeps the dependency explicit instead of
@@ -513,6 +517,23 @@ class Dolores(Ghost):
                     DoloresConfigStore, self._container.force_fetch(DoloresConfigStore)
                 )
         return self._channel
+
+    def _emanation_channel(self) -> "Channel | None":
+        """Assemble the emanation root from discovered, enabled kinds.
+
+        Optional organ: a broken kind must not block the ego's boot, so the failure is
+        logged and the ghost simply wakes without an ``emanation`` channel. The builder
+        returns None when nothing is enabled, which is the ordinary state today.
+        """
+        from .emanation.module import build_emanation_channel
+
+        try:
+            return build_emanation_channel(self._container)
+        except Exception:
+            self.logger.exception(
+                "emanation channel assembly failed; booting without the emanation organ"
+            )
+            return None
 
     def memories(self) -> list[Message]:
         """The ghost's dynamic memory — one ``<memory>`` container, not loose messages.
@@ -783,6 +804,13 @@ class Dolores(Ghost):
 
             with contextlib.suppress(Exception):
                 await close_agent_class_runtime()
+            # Emanation loops hold dsh sessions: stop them before the stack closes dsh.
+            from .emanation.runtime import EmanationRuntime
+
+            runtime = self._container.get(EmanationRuntime)
+            if runtime is not None and runtime.is_running():
+                with contextlib.suppress(Exception):
+                    await runtime.stop_all("ghost shutdown")
             await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
         finally:
             # The stack owns every unit it entered; the ego owner is the ghost's own pair.

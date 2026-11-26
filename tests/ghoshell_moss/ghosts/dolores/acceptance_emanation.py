@@ -86,7 +86,7 @@ def anchor_of(ref: dict) -> DshSessionAnchor:
 
 
 async def run_turn(conn: DshConnection, label: str, anchor: DshSessionAnchor | None) -> str:
-    info = EmanationInfo(name=label, kind="acceptance", task="reply with one word")
+    info = EmanationInfo(name=label, kind="acceptance", description="acceptance check")
     session = EmanationSession(
         conn,
         info=info,
@@ -98,7 +98,7 @@ async def run_turn(conn: DshConnection, label: str, anchor: DshSessionAnchor | N
     )
     async with session:
         epoch_index, epoch = session.epoch_payload()
-        await session.inject(
+        await session.inject_epoch(
             memory=[
                 Message.new(tag="memory").with_messages(
                     Message.new(tag="inception").with_content(

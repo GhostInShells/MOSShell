@@ -9,6 +9,7 @@ from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.blueprint.mindflow import NucleusMeta
 from ghoshell_moss.core.concepts.shell import MOSShell
 
+from .emanation.nucleus import EmanationNucleusMeta
 from .nucleus import DoloresEgoNucleusMeta
 
 __all__ = ["DoloresMeta", "DoloresProviderSpec"]
@@ -66,9 +67,11 @@ class DoloresMeta(GhostMeta):
         self._description = description
         # optional one-line social identity ("how others know it"); None means no identity line.
         self._identity = identity
-        # Default to the ego self-wake nucleus; an explicit nuclei_metas fully replaces it.
+        # Default to the ego self-wake nucleus plus the emanation signal adapter; an explicit
+        # nuclei_metas fully replaces them.
         self._nuclei_metas = (
-            nuclei_metas if nuclei_metas is not None else [DoloresEgoNucleusMeta()]
+            nuclei_metas if nuclei_metas is not None
+            else [DoloresEgoNucleusMeta(), EmanationNucleusMeta()]
         )
         # Per-ghost dsh provider seed — projected **once** into ghost_home's cordis.patch.yml on
         # first boot. After the ghost home is materialized the patch file belongs to the ghost

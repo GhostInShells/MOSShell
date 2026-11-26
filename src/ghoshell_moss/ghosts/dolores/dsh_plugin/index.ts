@@ -188,6 +188,7 @@ const DOLORES_READ = `${DOLORES_API_ROOT}/read`
 // pre-step, turn 由 Python 侧 DshSession.run 驱动.
 const DOLORES_EMANATION_CREATE = `${DOLORES_API_ROOT}/emanation/create`
 const DOLORES_EMANATION_INJECT = `${DOLORES_API_ROOT}/emanation/inject`
+const DOLORES_EMANATION_COMPACT = `${DOLORES_API_ROOT}/emanation/compact`
 const DOLORES_EMANATION_CLOSE = `${DOLORES_API_ROOT}/emanation/close`
 const HARNESS_IDENTITY_TEXT = ''
 
@@ -1770,7 +1771,31 @@ export function apply(ctx: Context) {
     },
   })
 
-  // ── compact: 原地把 (surface 头, cut_turn) 折叠成一条说明, 保留 protected head 与其后原文 tail ─
+/** Replace (surface head, cut) with one notice; shared by ego and emanation compact. */
+function compactSurface(
+  agent: Agent,
+  sessionId: SessionId,
+  cutTurn: number,
+  notice: string,
+): number {
+  const events = agent.session.snapshotEvents()
+  const cut = resolveCut(events, { session_id: sessionId, start_turn: 0, end_turn: cutTurn })
+  // surface 头 (system/message) 是 protected head, 不参与折叠: dsh v4 规定 replace 只有在
+  // 「移除范围恰好是这一个节点、且替换体也是 system/message」时才允许动它; compact 的替换体是
+  // 一条 user/message. 所以折叠范围从头的下一个节点起, 头原地保留.
+  const nodes = agent.session.surface.nodes
+  const head = nodes[0]
+  const shadowed = nodes.filter(seq => seq < cut && seq !== head)
+  if (shadowed.length === 0) return 0
+  const message = createUserMessage({
+    content: [{ type: 'text', text: notice }],
+    source: { kind: `${name}:compact` },
+  })
+  appendReplace(agent.session, shadowed, message)
+  return shadowed.length
+}
+
+// ── compact: 原地把 (surface 头, cut_turn) 折叠成一条说明, 保留 protected head 与其后原文 tail ─
   // 入参 {notice, cut_turn}. surface 替换内容只有说明; memory 与新的 opening 由下一帧的 epoch
   // 槽交付 (memory 在前, epoch 在后). 由 MOSS 在下一个 run 之前调用 (surface idle), 语义化 cut
   // 由 MOSS 给 (SCS = 倒数第二个 commit 的 end_turn), turn→seq 解析 + replace 形状都留在这里.
@@ -1795,30 +1820,9 @@ export function apply(ctx: Context) {
         if (cutTurn === undefined) throw new Error('cut_turn must be a non-negative integer')
         const notice = typeof body.notice === 'string' ? body.notice : ''
         if (notice === '') throw new Error('notice must be a non-empty string')
-        // surface 替换内容只有说明; memory/opening 由下一帧的 epoch 槽交付, 不在这里缓存.
-        const events = agent.session.snapshotEvents()
-        const cut = resolveCut(events, { session_id: sessionId, start_turn: 0, end_turn: cutTurn })
-        // surface 头 (system/message) 是 protected head, **不参与折叠**: dsh v4 规定 replace 只有在
-        // 「移除范围恰好是这一个节点、且替换体也是 system/message」时才允许动它 (否则
-        // "surface replacement cannot shadow the protected system head"), 而 compact 的替换体是
-        // 一条说明 user/message. 所以折叠范围从头的下一个节点起, 头原地保留.
-        // 头的语义也因此定死: 它是会话不变量 (指令 + identity/persona), 可变量 (memory / epoch /
-        // supplement) 全部走可压缩层, 由新 epoch 帧重发.
-        const nodes = agent.session.surface.nodes
-        const head = nodes[0]
-        const shadowed = nodes.filter(seq => seq < cut && seq !== head)
-        if (shadowed.length === 0) {
-          res.writeHead(200, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ replaced: 0 }))
-          return
-        }
-        const message = createUserMessage({
-          content: [{ type: 'text', text: notice }],
-          source: { kind: `${name}:compact` },
-        })
-        appendReplace(agent.session, shadowed, message)
+        const replaced = compactSurface(agent, sessionId, cutTurn, notice)
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ replaced: shadowed.length }))
+        res.end(JSON.stringify({ replaced }))
       } catch (error) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: String(error) }))
@@ -1962,6 +1966,41 @@ export function apply(ctx: Context) {
         }
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ closed: true }))
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: String(error) }))
+      }
+    },
+  })
+
+  // compact: session-addressed surface replacement for one emanation; the cut policy stays in
+  // Python (the loop decides when and where), this route only performs the replace.
+  ctx.webServer.register({
+    kind: 'exact',
+    path: DOLORES_EMANATION_COMPACT,
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'method not allowed' }))
+        return
+      }
+      try {
+        const body = await readJson(req) as unknown as EmanationInjectPayload & {
+          cut_turn?: unknown
+          notice?: unknown
+        }
+        const record = requireEmanation(body)
+        const agent = ctx.agents.get(record.id)
+        if (agent === undefined) throw new Error('no live emanation session to compact')
+        const cutTurn = typeof body.cut_turn === 'number' && Number.isInteger(body.cut_turn) && body.cut_turn >= 0
+          ? body.cut_turn
+          : undefined
+        if (cutTurn === undefined) throw new Error('cut_turn must be a non-negative integer')
+        const notice = typeof body.notice === 'string' ? body.notice : ''
+        if (notice === '') throw new Error('notice must be a non-empty string')
+        const replaced = compactSurface(agent, record.id, cutTurn, notice)
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ replaced }))
       } catch (error) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: String(error) }))

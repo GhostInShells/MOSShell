@@ -12,8 +12,7 @@ Lifecycle (the order is load-bearing):
 The body starts first: the trajectory requires a running shell, and the epoch's baseline is the
 shell facade. A session created before its shell would answer tool calls nobody can execute.
 
-The body lives in this module while the loop layer is not written yet; ``_Body`` is the seam that
-will move out once the emanation runtime lands.
+The body lives in this module; it can move out once the shell seam earns a separate module.
 """
 
 from __future__ import annotations
@@ -22,13 +21,14 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from pydantic import BaseModel, Field
 
-from ghoshell_moss.core.blueprint.moment import BaseMomentsObserver, Moment
+from ghoshell_moss.core.blueprint.moment import BaseMomentsObserver, Moment, Observer
 from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade, MShellTrajectory
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.ctml import new_ctml_shell
@@ -58,6 +58,7 @@ EmanationName = str
 _EMANATION_API = "/moss-api/ghost/dolores/emanation"
 _CREATE_ROUTE = f"{_EMANATION_API}/create"
 _INJECT_ROUTE = f"{_EMANATION_API}/inject"
+_COMPACT_ROUTE = f"{_EMANATION_API}/compact"
 _CLOSE_ROUTE = f"{_EMANATION_API}/close"
 _TOOL_RESULT_ROUTE = "/moss-api/ghost/dolores/tool-result"
 
@@ -82,9 +83,17 @@ DEFAULT_TURN_TIMEOUT = 600.0
 class EmanationInfo(BaseModel):
     """What an emanation is, before it has a session — the address the runtime routes by."""
 
-    name: str = Field(...)
-    kind: str = Field(...)
-    task: str = Field(...)
+    name: str = Field(
+        description="name of the emanation",
+    )
+    # name + description are the instance-level listing pair; neither may be empty.
+    description: str = Field(
+        min_length=1,
+        description="description of the emanation",
+    )
+    kind: str = Field(
+        description="driver kind of the emanation",
+    )
 
     @property
     def unique_name(self) -> EmanationName:
@@ -99,7 +108,7 @@ class EmanationRun:
     turn: int
     final_response: str
     stop_reason: str
-    usage: dict[str, Any] = field(default_factory=dict)
+    usage: TokenUsage = field(default_factory=TokenUsage)
     events: list[SessionEvent] = field(default_factory=list)
 
 
@@ -178,7 +187,7 @@ class _Body:
         self._observer: BaseMomentsObserver | None = None
         self._disposers: list[Callable[[], None]] = []
 
-    async def __aenter__(self) -> "_Body":
+    async def __aenter__(self) -> _Body:
         try:
             self._shell = new_ctml_shell(
                 self._name,
@@ -331,7 +340,7 @@ class _ToolPump:
             session: DshSession,
             session_id: str,
             body: _Body,
-            emanation: "EmanationSession",
+            emanation: EmanationSession,
             logger: logging.Logger,
     ) -> None:
         self._connection = connection
@@ -373,7 +382,7 @@ class _ToolPump:
         try:
             async with self._lock:
                 value, cancel = await self._handle(call)
-        except Exception as exc:  # noqa: BLE001 — an unanswered tool holds the turn forever
+        except Exception as exc:
             self._logger.exception("emanation tool %s failed", call.name)
             value, cancel = f"{call.name} failed: {exc}", False
         payload = {
@@ -435,17 +444,18 @@ class _ToolPump:
         moment_ref = f"{self._body.observer.epoch.index}-{moment.index}"
         try:
             # Inject before answering the tool: the next step must read the observation.
-            await self._emanation.inject(moment=moment, moment_id=moment_ref)
+            await self._emanation._inject_frame(moment=moment, moment_id=moment_ref)
         except Exception:
             self._logger.exception("emanation moment injection failed (session %s)", self._session_id)
         return {"moment_ref": moment_ref}
 
 
 class EmanationSession:
-    """A dsh session for one emanation — create, steer, inject, close. No loop policy.
+    """A dsh session for one emanation run — create, inject, steer, compact, close.
 
-    The body is started and torn down here while the runtime layer is not written yet; the
-    session itself stays transport-only: it never decides when to commit or compact.
+    The body is started and torn down here; the session is one run's transport. The loop
+    owns commit and compact policy; this layer only exposes the compact RPC. A session is
+    one-shot: the loop creates a new one per run.
     """
 
     def __init__(
@@ -453,27 +463,43 @@ class EmanationSession:
             connection: DshConnection,
             *,
             info: EmanationInfo,
-            instruction: str = "",
+            # The loop/meta passes ctx.instruction() here; the session never holds the context.
+            instruction: str,
+            # The loop/meta passes ctx.project_home (or an explicit workspace); required here.
             workspace: Path,
+            # None means a read-only session (the create payload's permission).
             writable: Path | None = None,
-            anchor: DshSessionAnchor | None = None,
+            # The emanation's own organ tree. None keeps a bare shell — fine for a kind whose
+            # CTML is only its private scratch, wrong for one that must act on channels.
             main_channel: PrimeChannel | None = None,
+            anchor: DshSessionAnchor | None = None,
+            # Per-turn safety; the loop owns the overall task budget.
             turn_timeout: float = DEFAULT_TURN_TIMEOUT,
-            with_ctml_meta: bool = True,
             logger: logging.Logger | None = None,
     ) -> None:
+        """
+        :param connection: the connection that emanation live on
+        :param info: the identity of the emanation session
+        :param instruction: the instruction from the ghost
+        :param workspace: the readable workspace path
+        :param writable: the writable path of the emanation session, /tmp is already included.
+        :param main_channel: the emanation's own organs, mounted into its body; None means a
+            bare shell with only the ``__main__`` primitives.
+        """
         self._connection = connection
         self._info = info
         self._base_instruction = instruction
         self._workspace = Path(workspace)
         self._writable = Path(writable) if writable is not None else None
         self._anchor = anchor
-        self._main_channel = main_channel
         self._turn_timeout = turn_timeout
-        self._with_ctml_meta = with_ctml_meta
         self._logger = logger or logging.getLogger(__name__)
         self._stack = contextlib.AsyncExitStack()
-        self._body: _Body | None = None
+        self._body: _Body = _Body(
+            self._info.unique_name,
+            main_channel=main_channel,
+            logger=self._logger,
+        )
         self._session: DshSession | None = None
         self._session_id: str | None = None
         self._token: str | None = None
@@ -481,6 +507,7 @@ class EmanationSession:
         self._disposers: list[Callable[[], None]] = []
         self._last_turn = 0
         self._last_final_answer = ""
+        self._inject_index = 0
         self._running = False
 
     # ── read surface ──────────────────────────────────────────────────
@@ -495,11 +522,16 @@ class EmanationSession:
 
     @property
     def shell(self) -> Any:
-        return self._body.shell if self._body is not None else None
+        return self._body.shell
 
     @property
-    def observer(self) -> BaseMomentsObserver | None:
-        return self._body.observer if self._body is not None else None
+    def main_channel(self) -> PrimeChannel:
+        """build sub channels before running"""
+        return self.shell.main_channel
+
+    @property
+    def observer(self) -> Observer:
+        return self._body.observer
 
     @property
     def is_running(self) -> bool:
@@ -523,21 +555,16 @@ class EmanationSession:
     def with_epoch_context(
             self, key: str, provider: Callable[[], list[Message]]
     ) -> Callable[[], None]:
-        return self._body.with_epoch_context(key, provider)
+        return self._body.observer.with_epoch_context(key, provider)
 
     # ── lifecycle ─────────────────────────────────────────────────────
 
-    async def __aenter__(self) -> "EmanationSession":
+    async def __aenter__(self) -> EmanationSession:
         if self._running:
             return self
         self._running = True
         await self._stack.__aenter__()
         try:
-            self._body = _Body(
-                self._info.unique_name,
-                main_channel=self._main_channel,
-                logger=self._logger,
-            )
             await self._stack.enter_async_context(self._body)
             result = await self._connection.call(
                 _CREATE_ROUTE, self._create_payload(self._instruction())
@@ -606,7 +633,56 @@ class EmanationSession:
 
     # ── verbs ─────────────────────────────────────────────────────────
 
-    async def inject(
+    async def inject(self, messages: list[Message], *, description: str = "") -> None:
+        """Queue messages at the session's pre-step — the public input surface.
+
+        No moment protocol leaks here: the session builds the frame from the messages.
+        The loop uses this for inputs; ``inject_epoch`` carries the session-level frame.
+        """
+        self._require_session()
+        self._inject_index += 1
+        moment_id = f"{self._body.observer.epoch.index}-{self._inject_index}"
+        moment = Moment(id=moment_id, index=self._inject_index)
+        moment.with_inputs("inputs", list(messages))
+        if description:
+            moment.hint = description
+        await self._inject_frame(moment=moment, moment_id=moment_id)
+
+    async def inject_epoch(
+            self,
+            *,
+            memory: list[Message] | None = None,
+            epoch: list[dict[str, Any]] | None = None,
+            epoch_index: int | None = None,
+            notices: list[str] | None = None,
+    ) -> None:
+        """Queue the session-level frame (memory + ``<cognition_epoch>``) at the pre-step."""
+        await self._inject_frame(
+            memory=memory,
+            epoch=epoch,
+            epoch_index=epoch_index,
+            notices=notices,
+        )
+
+    async def compact(self, *, cut_turn: int, notice: str) -> dict[str, Any]:
+        """Replace the session surface up to ``cut_turn`` with ``notice`` — the compact RPC.
+
+        The loop decides the cut and refreshes the shared memory before calling this; the
+        session only performs the surface replacement.
+        """
+        self._require_session()
+        return await self._connection.call(_COMPACT_ROUTE, {
+            "sessionId": self._session_id,
+            "thinkingToken": self._token,
+            "cut_turn": cut_turn,
+            "notice": notice,
+        })
+
+    async def cancel(self) -> None:
+        """Cancel the current dsh turn, keep the session alive."""
+        await self._require_session().cancel()
+
+    async def _inject_frame(
             self,
             moment: Moment | None = None,
             *,
@@ -616,7 +692,7 @@ class EmanationSession:
             epoch_index: int | None = None,
             notices: list[str] | None = None,
     ) -> None:
-        """Queue one frame at the session's pre-step — all three moment slots, never a slice."""
+        """Internal transport: queue one frame at the session's pre-step."""
         self._require_session()
         if moment is not None and not moment_id:
             moment_id = f"{self._body.observer.epoch.index}-{moment.index}"
@@ -668,10 +744,9 @@ class EmanationSession:
     def _instruction(self) -> str:
         base = self._base_instruction.strip()
         parts = [base] if base else []
-        if self._with_ctml_meta:
-            meta = self._body.ctml_meta()
-            if meta:
-                parts.append(meta)
+        meta = self._body.ctml_meta()
+        if meta:
+            parts.append(meta)
         return "\n\n".join(parts)
 
     def _create_payload(self, instruction: str) -> dict[str, Any]:
@@ -724,11 +799,10 @@ class EmanationSession:
         if text.strip():
             self._last_final_answer = text
 
-    def _usage(self) -> dict[str, Any]:
+    def _usage(self) -> TokenUsage:
         if self._session is None:
-            return {}
-        usage: TokenUsage = self._session.token_usage
-        return usage.model_dump()
+            return TokenUsage()
+        return self._session.token_usage
 
 
 def _flatten(messages: list[Message] | None) -> list[dict[str, Any]] | None:

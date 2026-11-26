@@ -60,8 +60,8 @@ from ._ego_memento import (
     validate_branch_name,
 )
 from ._prompts import dolores_model_notice
-from ._context import DoloresContext
 from .constants import ALIVE_EGO_SESSION, ARCHIVED_EGO_SESSION
+from .context import DoloresContext
 from .mindset.ego_lifecycle import StepEndEvent, ThinkingExitEvent, ThinkingStartEvent
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 from .nucleus import new_dolores_ego_signal

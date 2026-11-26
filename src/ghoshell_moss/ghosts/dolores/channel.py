@@ -22,6 +22,7 @@ from pathlib import Path
 from ghoshell_moss.channels.ground_channel import new_ground_channel
 from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
 from ghoshell_moss.core.blueprint.states_channel import new_prime_channel
+from ghoshell_moss.core.concepts.channel import Channel
 
 from ._ego_memento import EgoMementoManager
 from .journal.channel import build_journal_channel
@@ -42,6 +43,7 @@ def build_dolores_channel(
     checkout_hook: Callable[[str, str, str], str] | None = None,
     model: ModelOrgan | None = None,
     journal: DoloresJournal | None = None,
+    emanation: Channel | None = None,
     name: str = "ghost",
     description: str | None = None,
 ) -> MutableChannel:
@@ -59,6 +61,8 @@ def build_dolores_channel(
         ``checkout`` 命令 —— 转场归 ego, channel 只做校验与排队.
     :param journal: 日志器官的契约. None = 不挂 ``ghost.journal``; 给了则作为 gated 虚拟子通道,
         需要时由 ``ghost:mount_child`` 打开 (读面最终进 memory, 这个 channel 只做调试).
+    :param emanation: 应身根 channel. None = 这个 ghost 没有启用的 emanation kind,
+        面与以前完全一致 (root builder 在没有任何 enabled kind 时返回 None).
     :param name: channel 名 (runtime 以 ``ghost`` 为键注册, 同名保持一致).
     :param description: 覆盖默认描述.
     """
@@ -107,6 +111,10 @@ def build_dolores_channel(
     from .mindset.beside import EgoBesideChannel
 
     chan.import_channels(EgoBesideChannel.factory)
+    if emanation is not None:
+        # One root, one child per discovered kind. Kinds are fixed at boot, so spawning an
+        # instance never mutates this tree (the runtime holds the instances).
+        chan.import_channels(emanation)
     if model is not None:
         chan.import_channels(new_model_channel(model))
 

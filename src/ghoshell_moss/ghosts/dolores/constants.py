@@ -14,6 +14,13 @@ DOLORES_PROMPTS_DIRECTORY = "prompts"
 DOLORES_CONFIGS_DIRECTORY = "configs"
 """Typed runtime configs under the meta directory (YAML, one file per ConfigType)."""
 
+DOLORES_EMANATIONS_SUBPATH = "python/src/DOLORES/emanations"
+"""The ghost's own emanation kinds, under the home's Python capability tree.
+
+Kinds are modules in the package the startup already puts on ``sys.path``; discovery
+compiles them from the file, so a rescan picks up an edit without a restart. This is the
+only writable source of kinds — shipped kinds live in the ``emanation.kinds`` package."""
+
 NIRMANAKAYA_REMINDER = "emanation-reminder"
 """The container a forked emanation receives: where it is — the stream, the point, the capabilities."""
 

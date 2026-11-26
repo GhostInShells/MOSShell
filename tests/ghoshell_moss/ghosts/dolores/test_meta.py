@@ -15,14 +15,16 @@ from ._support import _dolores_meta
 class TestDoloresMeta:
     def test_defaults(self):
         from ghoshell_moss.ghosts.dolores.nucleus import DoloresEgoNucleusMeta
+        from ghoshell_moss.ghosts.dolores.emanation.nucleus import EmanationNucleusMeta
 
         meta = _dolores_meta()
         assert meta.name() == "dolores"
         assert meta.prototype() == "Dolores"
-        # Dolores 默认挂载 ego 自醒 nucleus (self-wake 通道).
+        # Dolores 默认挂载 ego 自醒 nucleus + emanation 信号适配 nucleus.
         metas = meta.nuclei_metas()
-        assert len(metas) == 1
+        assert len(metas) == 2
         assert isinstance(metas[0], DoloresEgoNucleusMeta)
+        assert isinstance(metas[1], EmanationNucleusMeta)
 
     def test_nuclei_metas_fully_replaced_when_passed(self):
         """显式传 nuclei_metas 时完全替换默认, 不叠加."""
