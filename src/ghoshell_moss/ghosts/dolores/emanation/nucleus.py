@@ -22,7 +22,7 @@ from typing import Self
 
 from ghoshell_container import IoCContainer
 
-from ghoshell_moss.contracts.logger import get_moss_logger
+from ghoshell_moss.contracts.logger import LoggerItf
 from ghoshell_moss.core.blueprint.mindflow import (
     Impulse,
     Nucleus,
@@ -74,7 +74,7 @@ class EmanationNucleusMeta(NucleusMeta):
             runtime = LocalEmanationRuntime(container)
             # The abstraction is the IoC key; the concrete runtime is the singleton behind it.
             container.set(EmanationRuntime, runtime)
-        return EmanationNucleus(runtime)
+        return EmanationNucleus(runtime, logger=container.get(LoggerItf))
 
 
 class EmanationNucleus(Nucleus):
@@ -85,7 +85,7 @@ class EmanationNucleus(Nucleus):
     production order, and a slow impulse sink never blocks a loop).
     """
 
-    def __init__(self, runtime: EmanationRuntime) -> None:
+    def __init__(self, runtime: EmanationRuntime, *, logger: LoggerItf | None = None) -> None:
         self._runtime = runtime
         self._pending: dict[str, Impulse] = {}
         self._signal_broadcast: Callable[[Signal], None] | None = None
@@ -94,7 +94,9 @@ class EmanationNucleus(Nucleus):
         self._owns_runtime = False
         self._outbox: asyncio.Queue[Signal] = asyncio.Queue()
         self._consumer: asyncio.Task | None = None
-        self._logger = get_moss_logger()
+        # The factory injects the container's LoggerItf; a nucleus built by hand (tests,
+        # embedding) falls back to the runtime's shared logger, never to a private one.
+        self._logger: LoggerItf = logger or runtime.logger
 
     @property
     def runtime(self) -> EmanationRuntime:

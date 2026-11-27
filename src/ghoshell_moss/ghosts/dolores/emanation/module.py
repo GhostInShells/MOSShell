@@ -34,6 +34,7 @@ from ghoshell_container import IoCContainer
 from pydantic import BaseModel, Field
 
 from ghoshell_moss.contracts.configs import ConfigStore, ConfigType
+from ghoshell_moss.contracts.logger import LoggerItf
 from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
 from ghoshell_moss.core.blueprint.ghost import GhostHome
 from ghoshell_moss.core.blueprint.mindflow import Signal
@@ -240,6 +241,15 @@ class EmanationRuntime(ABC):
     @abstractmethod
     def describe(self) -> str:
         """One line describing what is running now — for the nucleus status surface."""
+
+    @property
+    @abstractmethod
+    def logger(self) -> LoggerItf:
+        """The subsystem's shared logger.
+
+        The runtime and the components it hosts report through one sink, so a component the
+        runtime owns (the nucleus, for one) takes this instead of creating a second logger.
+        """
 
     @abstractmethod
     async def run(self, instance: EmanationInstance) -> None:

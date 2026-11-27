@@ -8,6 +8,7 @@ own file. Nothing here asserts a kind's policy.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -288,6 +289,7 @@ class _FakeRuntime:
     def __init__(self) -> None:
         self.submitted: list[EmanationInput] = []
         self.output = None
+        self.logger = logging.getLogger("test.emanation")
 
     def is_running(self) -> bool:
         return True

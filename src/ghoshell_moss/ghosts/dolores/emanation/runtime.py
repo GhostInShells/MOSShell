@@ -18,12 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 from collections.abc import Awaitable, Callable
 
 from ghoshell_container import IoCContainer
 
-from ghoshell_moss.contracts.logger import get_moss_logger
+from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 from ghoshell_moss.core.blueprint.mindflow import Signal
 from ghoshell_moss.message import Message
 
@@ -56,7 +55,9 @@ class LocalEmanationRuntime(EmanationRuntime):
         # Only the container is required here: the ghost is still booting when the nucleus
         # constructs this. Context and the output hook arrive later.
         self._container = container
-        self._logger: logging.Logger = get_moss_logger()
+        # The subsystem's one logger: the container's LoggerItf when the ghost has wired it,
+        # the moss fallback only for a runtime built outside a booted ghost.
+        self._logger: LoggerItf = container.get(LoggerItf) or get_moss_logger()
 
         self._instances: dict[str, EmanationInstance] = {}
         self._tasks: dict[str, asyncio.Task] = {}
@@ -74,7 +75,7 @@ class LocalEmanationRuntime(EmanationRuntime):
         return self._container
 
     @property
-    def logger(self) -> logging.Logger:
+    def logger(self) -> LoggerItf:
         return self._logger
 
     @property
