@@ -57,6 +57,7 @@ from ._tools import (
     ReplyFirstToolCall,
     ToolCallResult,
 )
+from .action_context import DOLORES_ACTION_CONTEXT_KEY, DoloresActionContext
 
 # 流式 tool 集合: 这两个 tool 的参数经 tool-call-delta 逐字进 articulator, 边生成边执行.
 _STREAMING_TOOLS = frozenset({
@@ -591,7 +592,10 @@ class DoloresRun:
         """
         stream = streams.pop(call.tool_call_event.callId, None)
         if stream is None:
-            stream = _StreamedCtml(call.tool_call_event.callId, self._thinking.articulator())
+            stream = _StreamedCtml(
+                call.tool_call_event.callId,
+                self._thinking.articulator(context=self._tool_call_context(call.tool_call_event)),
+            )
         if stream.stream.failed:
             # the arguments stream was corrupt (a malformed escape) — nothing to trust, cut the turn.
             # The model sees "ctml parse error" but no interpreter ever saw this CTML, so the shell's
@@ -648,7 +652,10 @@ class DoloresRun:
         """
         stream = streams.pop(call.tool_call_event.callId, None)
         if stream is None:
-            stream = _StreamedCtml(call.tool_call_event.callId, self._thinking.articulator())
+            stream = _StreamedCtml(
+                call.tool_call_event.callId,
+                self._thinking.articulator(context=self._tool_call_context(call.tool_call_event)),
+            )
         if stream.stream.failed:
             self._logger.warning(
                 "CTML argument stream for call %s was corrupt (%s chars decoded) — turn cut",
@@ -878,7 +885,10 @@ class DoloresRun:
                         turn_aborted = self._interrupt_aborted
                         break
                     if chunk := model_from_event(AssistantChunk, event):
-                        logos_delta = await self._handle_ctml_delta(chunk.chunk, streams)
+                        logos_delta = await self._handle_ctml_delta(
+                            chunk.chunk, streams,
+                            turn=chunk.turn, step=chunk.step, seq=chunk.meta.seq,
+                        )
                         if logos_delta is not None:
                             yield logos_delta
                         continue
@@ -928,14 +938,48 @@ class DoloresRun:
             except Exception:
                 self._logger.exception("closing leftover CTML stream %s failed", stream.call_id)
 
+    def _action_context(
+            self, *, turn: int, step: int, seq: int, call_id: str,
+    ) -> dict[str, Any]:
+        """Snapshot the ego's position for one CTML action.
+
+        The context rides the thinking → articulator → action → interpreter → command task
+        chain; a command reads it back with ``read_action_context``.
+        """
+        return {
+            DOLORES_ACTION_CONTEXT_KEY: DoloresActionContext(
+                session_id=self._ego.session.session_id,
+                turn=turn,
+                step=step,
+                seq=seq,
+                call_id=call_id,
+            ),
+        }
+
+    def _tool_call_context(self, event: ToolCallEvent | None) -> dict[str, Any]:
+        """The action context for a tool call whose CTML did not stream."""
+        if event is None:
+            return {}
+        return self._action_context(
+            turn=event.turn,
+            step=event.step,
+            seq=event.meta.seq,
+            call_id=event.callId,
+        )
+
     async def _handle_ctml_delta(
-            self, chunk, streams: dict[str, _StreamedCtml]) -> _LogosDelta | None:
+            self, chunk, streams: dict[str, _StreamedCtml], *,
+            turn: int | None = None, step: int | None = None, seq: int | None = None,
+    ) -> _LogosDelta | None:
         """tool-call-delta → feed a streaming tool's argument stream into its own articulator.
 
         The tool name rides on the first delta; later deltas carry only the call id + argumentsDelta,
         so we key by call id and create the stream lazily on the first sight of a streaming tool's name
         (``_STREAMING_TOOLS``). The decoded CTML is not yielded to the broadcast — execution goes
         through the articulator.
+
+        ``turn`` / ``step`` / ``seq`` come from the assistant chunk envelope and become the action
+        context; a direct caller that has no envelope gets an empty context.
         """
         if chunk.type != 'tool-call-delta':
             return
@@ -946,7 +990,15 @@ class DoloresRun:
         if stream is None:
             if chunk.name not in _STREAMING_TOOLS:
                 return
-            stream = _StreamedCtml(call_id, self._thinking.articulator())
+            context = {}
+            if turn is not None and step is not None and seq is not None:
+                context = self._action_context(
+                    turn=turn,
+                    step=step,
+                    seq=seq,
+                    call_id=call_id,
+                )
+            stream = _StreamedCtml(call_id, self._thinking.articulator(context=context))
             streams[call_id] = stream
         return await stream.feed(chunk.argumentsDelta)
 

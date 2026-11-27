@@ -94,6 +94,7 @@ class FakeRunSession:
 
     def __init__(self):
         self.handlers: list = []
+        self.session_id = "fake-session"
 
     def on_session_event(self, event_type, callback):
         self.handlers.append((event_type, callback))
@@ -163,8 +164,9 @@ class FakeRunEgo:
 class FakeArticulator:
     """articulator 的 fake — send 累积 logos, 生命周期空操作; interpret_error 可注入."""
 
-    def __init__(self, log: list | None = None):
+    def __init__(self, log: list | None = None, context: dict | None = None):
         self.sent: list[str] = []
+        self.context: dict = dict(context or {})
         self.interpret_error: Exception | None = None
         self._log = log
         # 生命周期痕迹: 展开是否发生, 是回归测试的核心判据 (见 test_ctml_append_opens_lifecycle).
@@ -272,8 +274,10 @@ class FakeRunThinking:
         if self._log is not None:
             self._log.append("abort")
 
-    def articulator(self, replan=False, wait_action_done=False) -> FakeArticulator:
-        art = FakeArticulator(self._log)
+    def articulator(
+            self, replan=False, wait_action_done=False, *, context=None,
+    ) -> FakeArticulator:
+        art = FakeArticulator(self._log, context=context)
         self.articulators.append(art)
         return art
 

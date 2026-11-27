@@ -9,6 +9,8 @@ import asyncio
 
 import pytest
 
+from ghoshell_moss.ghosts.dolores.action_context import DOLORES_ACTION_CONTEXT_KEY
+
 from ._support import (
     FakeDispatchEgo,
     FakeRunEgo,
@@ -408,9 +410,11 @@ class TestDoloresRun:
                 super().__init__()
                 self.replans: list[bool] = []
 
-            def articulator(self, replan=False, wait_action_done=False):
+            def articulator(self, replan=False, wait_action_done=False, *, context=None):
                 self.replans.append(replan)
-                return super().articulator(replan=replan, wait_action_done=wait_action_done)
+                return super().articulator(
+                    replan=replan, wait_action_done=wait_action_done, context=context,
+                )
 
             async def wait_actions_done(self):
                 pass
@@ -806,6 +810,30 @@ class TestDoloresRun:
         ]
 
     @pytest.mark.asyncio
+    async def test_streaming_action_context_carries_the_first_delta_position(self):
+        """流式 action 的上下文在第一个 delta 处成形: session / turn / step / seq / call id."""
+        session = FakeRunSession()
+        ego = FakeDispatchEgo(session)
+        thinking = FakeRunThinking()
+        run = self._run(session=session, ego=ego, thinking=thinking)
+        async with run:
+            await session.emit(self._ctml_delta("c1", name="moss_interpret", arguments_delta='{"ctml":"<say>', seq=1))
+            await session.emit(self._ctml_delta("c1", arguments_delta='hi</say>"}', seq=2))
+            await session.emit(self._tool_call_event("moss_interpret", '{"ctml":"<say>hi</say>"}', "c1", seq=3))
+            await session.emit(self._turn_end(seq=4))
+            async for _ in run.logos():
+                pass
+
+        context = thinking.articulators[0].context[DOLORES_ACTION_CONTEXT_KEY]
+        assert context == {
+            "session_id": "fake-session",
+            "turn": 1,
+            "step": 1,
+            "seq": 1,
+            "call_id": "c1",
+        }
+
+    @pytest.mark.asyncio
     async def test_reply_first_runs_the_interpret_path_and_does_not_close_the_turn(self):
         """reply_first 是同一机制换个名字: 流式进 articulator, 签 moment, cancel 为假."""
         session = FakeRunSession()
@@ -872,8 +900,10 @@ class TestDoloresRun:
         from ghoshell_moss.core.concepts.errors import InterpretError
 
         class _ErrorThinking(FakeRunThinking):
-            def articulator(self, replan=False, wait_action_done=False):
-                art = super().articulator(replan=replan, wait_action_done=wait_action_done)
+            def articulator(self, replan=False, wait_action_done=False, *, context=None):
+                art = super().articulator(
+                    replan=replan, wait_action_done=wait_action_done, context=context,
+                )
                 art.interpret_error = InterpretError("bad ctml")
                 return art
 
@@ -907,6 +937,28 @@ class TestDoloresRun:
         assert ego.rpc_calls == [
             ("c1", {"moment_ref": "3-7"}, {"context": [{"type": "text", "text": "moment:3-7"}], "inputs": [], "moment_id": "3-7"}, False),
         ]
+
+    @pytest.mark.asyncio
+    async def test_whole_argument_action_context_carries_the_tool_call_position(self):
+        """整段回退: 没有 delta, 上下文落在 tool/call 事件上."""
+        session = FakeRunSession()
+        ego = FakeDispatchEgo(session)
+        thinking = FakeRunThinking()
+        run = self._run(session=session, ego=ego, thinking=thinking)
+        async with run:
+            await session.emit(self._tool_call_event("moss_interpret", '{"ctml":"<say>hi</say>"}', "c1", seq=2))
+            await session.emit(self._turn_end(seq=3))
+            async for _ in run.logos():
+                pass
+
+        context = thinking.articulators[0].context[DOLORES_ACTION_CONTEXT_KEY]
+        assert context == {
+            "session_id": "fake-session",
+            "turn": 1,
+            "step": 1,
+            "seq": 2,
+            "call_id": "c1",
+        }
 
     @pytest.mark.asyncio
     async def test_interpret_opens_and_closes_the_articulator_lifecycle(self):
