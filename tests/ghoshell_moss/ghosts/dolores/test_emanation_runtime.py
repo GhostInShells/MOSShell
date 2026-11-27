@@ -117,7 +117,7 @@ async def _until(predicate, timeout: float = 2.0) -> None:
 
 
 def _runtime() -> tuple[LocalEmanationRuntime, list[Signal]]:
-    runtime = LocalEmanationRuntime(Container())
+    runtime = LocalEmanationRuntime(_context(Path(".")), logging.getLogger("test.emanation"))
     signals: list[Signal] = []
 
     async def collect(signal: Signal) -> None:
@@ -153,8 +153,6 @@ async def test_runtime_rejects_key_operations_before_enter():
         runtime.submit(EmanationInput(emanation_name="test/one"))
     with pytest.raises(EmanationRuntimeNotStartedError):
         await runtime.stop("test/one")
-    with pytest.raises(EmanationRuntimeNotStartedError):
-        await runtime.refresh_memory()
     assert runtime.describe() == "emanation runtime not started"
 
 
@@ -340,16 +338,21 @@ async def test_nucleus_routes_input_to_runtime_and_output_to_impulse():
     await nucleus.__aexit__(None, None, None)
 
 
-def test_nucleus_factory_creates_one_runtime_singleton(tmp_path: Path):
+def test_nucleus_factory_uses_the_ghost_owned_runtime(tmp_path: Path):
     container = Container()
-    container.set(DoloresContext, _context(tmp_path))
+    runtime = LocalEmanationRuntime(_context(tmp_path), logging.getLogger("test.emanation"))
+    container.set(EmanationRuntime, runtime)
+
     meta = EmanationNucleusMeta()
     first = meta.factory(container)
-    runtime = container.get(EmanationRuntime)
-    assert isinstance(runtime, LocalEmanationRuntime)
     second = meta.factory(container)
+
     assert isinstance(first, EmanationNucleus)
     assert isinstance(second, EmanationNucleus)
-    assert container.get(EmanationRuntime) is runtime
     assert first.runtime is runtime  # type: ignore[attr-defined]
     assert second.runtime is runtime  # type: ignore[attr-defined]
+
+
+def test_nucleus_factory_requires_a_registered_runtime():
+    with pytest.raises(RuntimeError):
+        EmanationNucleusMeta().factory(Container())

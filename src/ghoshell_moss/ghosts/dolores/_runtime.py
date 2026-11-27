@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshLauncher
 
     from ._meta import DoloresMeta
+    from .emanation.module import EmanationRuntime
 
 __all__ = ["Dolores"]
 
@@ -312,6 +313,9 @@ class Dolores(Ghost):
         # beside: the first parallel-thought organ. Built only when config enables it; the
         # channel factory reads the same config and mounts nothing when it is absent.
         self._beside_runtime: BesideRuntime | None = None
+        # emanation runtime — a ghost-level service: created and entered here, before the
+        # channel tree is built, so kind channels and the mindflow nucleus share one instance.
+        self._emanation_runtime: EmanationRuntime | None = None
         # opening-context cache — rendered async by the ego at every epoch boundary through
         # ``refresh_memory`` and read synchronously by ``memories()``. ``_journal_view`` is the
         # ``<journal>`` that rides ``<memory>``; the memento is the ego's ``<memento>`` epoch
@@ -734,6 +738,16 @@ class Dolores(Ghost):
         )
         self._container.set(DoloresContext, ctx)
 
+        # The emanation runtime is a ghost-level service: it must exist before the channel
+        # tree (and the mindflow adapter) is built, and it takes the shared context directly.
+        from .emanation.module import EmanationRuntime
+        from .emanation.runtime import LocalEmanationRuntime
+
+        self._emanation_runtime = await self._exit_stack.enter_async_context(
+            LocalEmanationRuntime(ctx, self.logger)
+        )
+        self._container.set(EmanationRuntime, self._emanation_runtime)
+
         self._memento_manager = await self._exit_stack.enter_async_context(
             EgoMementoManager(
                 connection=self.dsh_launcher,
@@ -805,9 +819,7 @@ class Dolores(Ghost):
             with contextlib.suppress(Exception):
                 await close_agent_class_runtime()
             # Emanation loops hold dsh sessions: stop them before the stack closes dsh.
-            from .emanation.runtime import EmanationRuntime
-
-            runtime = self._container.get(EmanationRuntime)
+            runtime = self._emanation_runtime
             if runtime is not None and runtime.is_running():
                 with contextlib.suppress(Exception):
                     await runtime.stop_all("ghost shutdown")
@@ -819,6 +831,7 @@ class Dolores(Ghost):
             self._close_ego_memento()
             self._entered = False
             self._ego = None
+            self._emanation_runtime = None
 
     def _close_ego_memento(self) -> None:
         """Release the ego owner's write gate — the pair of its acquisition in ``_enter_lifecycle``.

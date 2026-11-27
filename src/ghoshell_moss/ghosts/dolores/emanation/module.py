@@ -228,6 +228,10 @@ class EmanationRuntime(ABC):
     It owns the live instances, one task per instance, and the two signal directions. It
     never decides how a kind runs; it only starts it, forwards what it produces, routes what
     arrives, and makes sure nothing is left running at shutdown.
+
+    It is a ghost-level service: the composition root constructs and enters it once the shared
+    context exists, registers it in IoC for the kind channels, and closes it on shutdown. The
+    mindflow nucleus only adapts signals to it — it never creates or enters it.
     """
 
     @abstractmethod
@@ -286,10 +290,6 @@ class EmanationRuntime(ABC):
             handler: Callable[[EmanationInput], Awaitable[None]],
     ) -> Callable[[], None]:
         """Register the handler for one kind's input signals; returns the unregister."""
-
-    @abstractmethod
-    async def refresh_memory(self) -> None:
-        """Refresh the shared memory at a compact boundary, serialized across instances."""
 
     @abstractmethod
     async def __aenter__(self) -> EmanationRuntime:

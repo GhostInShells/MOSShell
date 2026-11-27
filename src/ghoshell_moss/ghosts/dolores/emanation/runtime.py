@@ -5,13 +5,11 @@ queue, and the output hook. It does not own policy: a kind decides how its insta
 what they produce; the runtime starts them, forwards what they yield, routes what arrives,
 and guarantees nothing is left running when the ghost goes down.
 
-Lifecycle is strict: nothing works before ``__aenter__`` (the nucleus owns it), and
-``stop_all`` runs before the container unwinds, because the loops' ``finally`` blocks still
-need the sessions that the shutdown is about to close.
-
-Construction happens during mindflow wiring, before the ghost publishes its context and dsh
-connection. Those dependencies are resolved lazily on first use, so building the runtime at
-that stage is safe.
+Lifecycle is strict: nothing works before ``__aenter__``. The ghost — the composition root —
+constructs and enters it while the ghost context is already published, so a kind channel and
+the mindflow nucleus both see the same live instance. ``stop_all`` runs before the container
+unwinds, because the loops' ``finally`` blocks still need the sessions that the shutdown is
+about to close.
 """
 
 from __future__ import annotations
@@ -20,9 +18,7 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
 
-from ghoshell_container import IoCContainer
-
-from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
+from ghoshell_moss.contracts.logger import LoggerItf
 from ghoshell_moss.core.blueprint.mindflow import Signal
 from ghoshell_moss.message import Message
 
@@ -51,13 +47,12 @@ class EmanationConflictError(RuntimeError):
 class LocalEmanationRuntime(EmanationRuntime):
     """The in-process runtime: a registry, a task per instance, one input dispatcher."""
 
-    def __init__(self, container: IoCContainer) -> None:
-        # Only the container is required here: the ghost is still booting when the nucleus
-        # constructs this. Context and the output hook arrive later.
-        self._container = container
-        # The subsystem's one logger: the container's LoggerItf when the ghost has wired it,
-        # the moss fallback only for a runtime built outside a booted ghost.
-        self._logger: LoggerItf = container.get(LoggerItf) or get_moss_logger()
+    def __init__(self, ctx: DoloresContext, logger: LoggerItf) -> None:
+        # The ghost builds this with the shared context and its own logger. Custody holds no
+        # container: what a kind needs is resolved by the kind's own module, not smuggled
+        # through the runtime.
+        self._ctx = ctx
+        self._logger = logger
 
         self._instances: dict[str, EmanationInstance] = {}
         self._tasks: dict[str, asyncio.Task] = {}
@@ -65,14 +60,9 @@ class LocalEmanationRuntime(EmanationRuntime):
         self._input_task: asyncio.Task | None = None
         self._input_handlers: dict[str, InputHandler] = {}
         self._output: OutputHandler | None = None
-        self._memory_lock = asyncio.Lock()
         self._running = False
 
-    # ── lazy ghost dependencies ───────────────────────────────────────
-
-    @property
-    def container(self) -> IoCContainer:
-        return self._container
+    # ── read surface ──────────────────────────────────────────────────
 
     @property
     def logger(self) -> LoggerItf:
@@ -80,13 +70,12 @@ class LocalEmanationRuntime(EmanationRuntime):
 
     @property
     def ctx(self) -> DoloresContext:
-        ctx = self._container.get(DoloresContext)
-        if ctx is None:
-            raise RuntimeError(
-                "emanation runtime requires the DoloresContext — the ghost has not finished "
-                "booting"
-            )
-        return ctx
+        """The ghost's shared context — the runtime's composition dependency.
+
+        Held, not rebuilt: a consumer that needs the ghost's current face (instruction,
+        memories, refresh) reads it here instead of resolving a second copy.
+        """
+        return self._ctx
 
     # ── reads ─────────────────────────────────────────────────────────
 
@@ -319,14 +308,6 @@ class LocalEmanationRuntime(EmanationRuntime):
             await self._output(signal)
         except Exception:
             self._logger.exception("emanation input rejection could not be delivered")
-
-    # ── memory ────────────────────────────────────────────────────────
-
-    async def refresh_memory(self) -> None:
-        """Refresh the shared memory under the runtime's cross-instance lock."""
-        self._require_running()
-        async with self._memory_lock:
-            await self.ctx.refresh_memory()
 
 
 # The runtime's own failure surface: every loop task ends in `_on_done`, which logs the

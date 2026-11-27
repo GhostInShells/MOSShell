@@ -34,8 +34,7 @@ from ghoshell_moss.core.blueprint.mindflow import (
 )
 from ghoshell_moss.message import Message
 
-from .module import EmanationInput, EmanationRuntime
-from .runtime import LocalEmanationRuntime
+from .module import EmanationInput, EmanationRuntime, resolve_runtime
 from .signals import (
     EMANATION_INPUT_SIGNAL,
     EMANATION_OUTPUT_SIGNAL,
@@ -69,11 +68,9 @@ class EmanationNucleusMeta(NucleusMeta):
         return [EmanationInputSignalMeta, EmanationOutputSignalMeta]
 
     def factory(self, container: IoCContainer) -> Nucleus:
-        runtime = container.get(EmanationRuntime)
-        if runtime is None:
-            runtime = LocalEmanationRuntime(container)
-            # The abstraction is the IoC key; the concrete runtime is the singleton behind it.
-            container.set(EmanationRuntime, runtime)
+        # The ghost owns the runtime's lifecycle and registers it before the channel tree is
+        # built, so this is a lookup, not a creation. A missing runtime is a wiring bug.
+        runtime = resolve_runtime(container)
         return EmanationNucleus(runtime, logger=container.get(LoggerItf))
 
 
@@ -91,7 +88,6 @@ class EmanationNucleus(Nucleus):
         self._signal_broadcast: Callable[[Signal], None] | None = None
         self._fire_impulse: Callable[[Impulse], None] | None = None
         self._running = False
-        self._owns_runtime = False
         self._outbox: asyncio.Queue[Signal] = asyncio.Queue()
         self._consumer: asyncio.Task | None = None
         # The factory injects the container's LoggerItf; a nucleus built by hand (tests,
@@ -222,11 +218,12 @@ class EmanationNucleus(Nucleus):
     async def __aenter__(self) -> Self:
         if self._running:
             return self
+        # The ghost enters the runtime before the channel tree is built; this adapter must
+        # never drive that lifecycle. A missing runtime here is a wiring bug.
         if not self._runtime.is_running():
-            await self._runtime.__aenter__()
-            self._owns_runtime = True
-        else:
-            self._owns_runtime = False
+            raise RuntimeError(
+                "emanation runtime is not running — the ghost owns its lifecycle"
+            )
         self._running = True
         # The one wiring that makes outputs reach the ghost. The runtime never sends by itself.
         self._runtime.on_output(self._enqueue_async)
@@ -249,9 +246,6 @@ class EmanationNucleus(Nucleus):
         # Whatever is still queued has no reader left; drop it explicitly.
         while not self._outbox.empty():
             self._outbox.get_nowait()
-        if self._owns_runtime:
-            self._owns_runtime = False
-            await self._runtime.__aexit__(exc_type, exc_val, exc_tb)
 
     async def _enqueue_async(self, signal: Signal) -> None:
         """The runtime's output hook: awaited by the emitting task, never blocking it."""
