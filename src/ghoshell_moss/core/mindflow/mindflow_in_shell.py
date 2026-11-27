@@ -433,7 +433,11 @@ class MindflowInShell(ABC):
         else:
             kind: InterpreterKind = 'append'
 
-        interpreter = await shell.interpreter(kind=kind, clear_after_exit=False)
+        interpreter = await shell.interpreter(
+            kind=kind,
+            clear_after_exit=False,
+            task_context=action.context,
+        )
         interpretation = interpreter.interpretation()
 
         logger = self.logger

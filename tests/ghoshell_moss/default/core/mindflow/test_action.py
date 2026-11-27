@@ -23,7 +23,14 @@ from ghoshell_moss.core.mindflow._action import (
 )
 
 
-def _make_action(*, replaned: bool = False, attention=None, moments=None, thinking_stop_event=None):
+def _make_action(
+        *,
+        replaned: bool = False,
+        attention=None,
+        moments=None,
+        thinking_stop_event=None,
+        context=None,
+):
     """构造一个 BaseAction, 返回 (action, 注入的协作事件)."""
     attention = attention or BaseAttention(impulse=Impulse(source='test', priority=Priority.NOTICE))
     moments = moments or BaseMomentsObserver(max_size=10)
@@ -42,6 +49,7 @@ def _make_action(*, replaned: bool = False, attention=None, moments=None, thinki
         action_stop_event=action_stop_event,
         mindflow_stop_event=mindflow_stop_event,
         thinking_stop_event=thinking_stop_event,
+        context=context,
     )
     events = {
         'logos_queue': logos_queue,
@@ -70,6 +78,23 @@ async def test_attention_property_returns_injected_attention():
     attention = BaseAttention(impulse=Impulse(source='test', priority=Priority.NOTICE))
     action, _ = _make_action(attention=attention)
     assert action.attention is attention
+
+
+@pytest.mark.asyncio
+async def test_action_context_defaults_to_empty():
+    """没有上下文时, action 暴露空 dict — runtime 不需要判 None."""
+    action, _ = _make_action()
+    assert action.context == {}
+
+
+@pytest.mark.asyncio
+async def test_action_context_is_a_snapshot():
+    """action 持有创建时的上下文快照, 调用方后续修改原 dict 不影响它."""
+    context = {"session_id": "s1", "turn": 3, "step": 2}
+    action, _ = _make_action(context=context)
+    assert action.context == context
+    context["turn"] = 99
+    assert action.context["turn"] == 3
 
 
 @pytest.mark.asyncio

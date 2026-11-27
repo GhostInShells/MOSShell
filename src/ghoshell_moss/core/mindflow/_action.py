@@ -5,7 +5,7 @@ Action 基础结构实现.
 """
 
 import contextlib
-from typing import AsyncIterator, AsyncGenerator, Awaitable, Callable
+from typing import Any, AsyncIterator, AsyncGenerator, Awaitable, Callable
 from typing_extensions import Self
 
 from ghoshell_moss.core.concepts.errors import InterpretError
@@ -37,6 +37,7 @@ class BaseArticulator(Articulator):
             warrant: ApproveCallback | None = None,
             action: 'BaseAction',
             put_action: Callable[[Action], None] | None = None,
+            context: dict[str, Any] | None = None,
             logger: logging.Logger | None = None,
     ):
         self._logos_queue = logos_queue
@@ -47,12 +48,17 @@ class BaseArticulator(Articulator):
         self._action = action
         self._put_action = put_action
         self._action_stop_event = action_stop_event
+        self._context = dict(context or {})
         self._committed = False
         self._buffered_logos = ''
         self._logger = logger or logging.getLogger('moss.Articulator')
         self._started = False
         # gated 模式下被持有的审批 task, 供 wait 动作 await / __aexit__ 退出时 cancel.
         self._approve_task: asyncio.Task | None = None
+
+    @property
+    def context(self) -> dict[str, Any]:
+        return self._context
 
     async def wait_compiled(self, raise_interpret_error: bool = False) -> None:
         await self._commit()
@@ -191,6 +197,7 @@ class BaseAction(Action):
             mindflow_stop_event: ThreadSafeEvent,
             thinking_stop_event: ThreadSafeEvent | None = None,
             notify_thinking_stop: Callable[[], None] | None = None,
+            context: dict[str, Any] | None = None,
             logger: logging.Logger | None = None,
     ):
         self._attention = attention
@@ -201,6 +208,7 @@ class BaseAction(Action):
         self._mindflow_stop_event = mindflow_stop_event
         self._replaned = replaned
         self._logos_queue = logos_queue
+        self._context = dict(context or {})
         self._has_meaningful_logos = ThreadSafeEvent()
         self._waiting_futures: list[asyncio.Future] = []
         self._lifecycle_task: asyncio.Task | None = None
@@ -238,6 +246,11 @@ class BaseAction(Action):
     @property
     def attention(self) -> Attention:
         return self._attention
+
+    @property
+    def context(self) -> dict[str, Any]:
+        """The action-scoped context snapshot handed in by the thinking."""
+        return self._context
 
     def set_observed_done(self):
         self._observed_done_event.set()

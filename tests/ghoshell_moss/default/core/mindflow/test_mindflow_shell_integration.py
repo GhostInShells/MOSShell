@@ -1121,3 +1121,49 @@ async def test_always_observe_drives_next_frame_across_epoch_rebuild():
 
     assert suite.thinking_count == 2
     assert not suite.exceptions
+
+
+@pytest.mark.asyncio
+async def test_action_context_reaches_command_tasks():
+    """thinking 定义的 action context 经 articulator/action 交给 interpreter, 每个 task 可读.
+
+    这是 action 级上下文的端到端契约: ego 在 tool call 上定义 dict → thinking 交给
+    articulator → action 持有快照 → interpreter 复制进 command task, 并补自己的字段.
+    """
+    suite = MindflowInShellTestSuite()
+    seen: list[dict] = []
+
+    chan = new_channel(name="ctx")
+
+    @chan.build.command()
+    async def probe() -> str:
+        seen.append(CommandUtil.get_task_context())
+        return "ok"
+
+    suite.shell.main_channel.import_channels(chan)
+
+    async def articulate(thinking: Thinking) -> None:
+        art = thinking.articulator(
+            context={"session_id": "s1", "turn": 3, "step": 7},
+        )
+        async with art:
+            art.send_nowait("<ctx:probe/>")
+            if not thinking.is_aborted():
+                await art.wait_action_done()
+
+    suite.articulate = articulate
+
+    async with suite:
+        suite.add_signal(input_signal("hello"))
+        await asyncio.wait_for(suite.attention_started.wait(), timeout=1)
+        await asyncio.wait_for(suite.attention_stopped.wait(), timeout=3)
+        # 命令可能跨帧执行 (clear_after_exit=False); 等 shell 真正 idle 再断言.
+        await suite.shell.wait_until_idle()
+
+    assert seen
+    context = seen[0]
+    assert context["session_id"] == "s1"
+    assert context["turn"] == 3
+    assert context["step"] == 7
+    # interpreter 自己的字段也落在同一个 dict 里.
+    assert "interpreter_id" in context

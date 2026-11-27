@@ -898,6 +898,15 @@ class AttentionStatement(ABC):
 class Articulator(ABC):
     """在思考过程中发送指令给 Action, 每次创建一个 Articulator 就会生成一个新的 Action. """
 
+    @property
+    def context(self) -> dict[str, Any]:
+        """The action-scoped context this articulator was created with.
+
+        Set by the thinking at creation. The action it drives carries the same context, and
+        the shell copies it into every command task of that action. Empty by default.
+        """
+        return {}
+
     @abstractmethod
     def send_nowait(self, logos_delta: str) -> None:
         """
@@ -993,9 +1002,15 @@ class Thinking(AttentionStatement, ABC):
             self,
             replan: bool = False,
             wait_action_done: bool = False,
+            *,
+            context: dict[str, Any] | None = None,
     ) -> Articulator:
         """
         创建一个可以发布 logos 的 articulator.
+
+        :param context: the action-scoped context. The thinking defines it, the articulator
+            carries it, and the action passes it to the shell, which copies it into every
+            command task of that action. mindflow does not interpret the content.
         """
         ...
 
@@ -1009,11 +1024,11 @@ class Thinking(AttentionStatement, ABC):
         """等待迄今为止生成的动作都执行完. """
         ...
 
-    async def articulate(self, logos: Logos) -> None:
+    async def articulate(self, logos: Logos, *, context: dict[str, Any] | None = None) -> None:
         """
         发送 Logos 流
         """
-        async with self.articulator() as articulator:
+        async with self.articulator(context=context) as articulator:
             async for delta in logos:
                 await articulator.send(delta)
 
@@ -1053,6 +1068,16 @@ class Action(AttentionStatement, ABC):
     def attention(self) -> 'Attention':
         """action 也持有 attention """
         ...
+
+    @property
+    def context(self) -> dict[str, Any]:
+        """Arbitrary action-scoped context, set when the thinking creates the articulator.
+
+        The shell copies it into every command task this action produces; a consumer uses it
+        to know facts about the action (session / turn / step / call id) without a global.
+        Empty by default.
+        """
+        return {}
 
     @abstractmethod
     async def wait_ready(self) -> None:

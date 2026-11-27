@@ -7,7 +7,7 @@ Thinking 实现.
 import asyncio
 import contextlib
 import logging
-from typing import Callable, Awaitable
+from typing import Any, Callable, Awaitable
 from typing_extensions import Self
 
 import janus
@@ -104,14 +104,24 @@ class BaseThinking(Thinking):
     def register_gate(self, warrant: Callable[[str], Awaitable[tuple[bool, str]]]):
         self._warrant = warrant
 
-    def articulator(self, replan: bool = False, wait_action_done: bool = False) -> Articulator:
+    def articulator(
+            self,
+            replan: bool = False,
+            wait_action_done: bool = False,
+            *,
+            context: dict[str, Any] | None = None,
+    ) -> Articulator:
         """
         创建一个可以发布 logos 的 articulator, 与一个新的 BaseAction 成对.
 
         注册了 warrant (= gated 模式) 时, articulator 在 commit 时创建被持有的审批
         task 并 await 它裁决完整 logos, 通过才投递 action; 否则立即 put_action,
         logos 直接进 queue.
+
+        ``context`` 是本 action 的上下文快照: 同一份分别交给 articulator 和 action,
+        shell 会把它复制进该 action 的每个 command task.
         """
+        snapshot = dict(context or {})
         logos_queue: janus.Queue[str | None] = janus.Queue()
         compiled_event = ThreadSafeEvent()
         action_stop_event = ThreadSafeEvent()
@@ -128,6 +138,7 @@ class BaseThinking(Thinking):
             mindflow_stop_event=self._mindflow_stop_event,
             thinking_stop_event=self._stop_event,
             notify_thinking_stop=self._notify_stop,
+            context=snapshot,
             logger=self._logger,
         )
         # 保留 action 的 stop event, 供 thinking 清空/对齐治理.
@@ -149,6 +160,7 @@ class BaseThinking(Thinking):
             warrant=self._warrant if gated else None,
             action=action,
             put_action=self._put_action if gated else None,
+            context=snapshot,
             logger=self._logger,
         )
 
