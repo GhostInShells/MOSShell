@@ -43,6 +43,20 @@ __all__ = [
 ]
 
 
+def _lost_verdict(mode: str | ChallengeMode) -> ChallengeVerdict:
+    """The one mapping from a lost challenge to its verdict — no priority exceptions.
+
+    Mode owns the losing side: ``next`` queues (buffer + force the next observation),
+    ``notify`` buffers, anything else suppresses. Priority decides who can win, never
+    what a loss becomes.
+    """
+    if mode == ChallengeMode.next.value:
+        return 'queued'
+    if mode == ChallengeMode.notify.value:
+        return 'buffered'
+    return 'suppressed'
+
+
 class DirectImpulseNucleus(Nucleus):
     """内置 cache nucleus, 服务 ``AbsMindflow.add_impulse`` 公开调试入口.
 
@@ -606,7 +620,8 @@ class AbsMindflow(Mindflow, ABC):
         其他模式直接创建初始 attention.
 
         FATAL/BACKGROUND 在进入 challenge() 之前先短路 — 这是协议级承诺,
-        防止子类重写 challenge() 把绝对性退化掉.
+        防止子类重写 challenge() 把绝对性退化掉. BACKGROUND 只决定它永不抢占;
+        失败侧的 verdict 仍由 mode 归一化 (见 ``_lost_verdict``).
 
         strength=0 在 stale 之前先短路 — Impulse "绝不竞争" 的协议承诺
         (Zen 静默心智模型预留): 不进任何 mode 分支, 不 buffer 不 suppress,
@@ -638,22 +653,16 @@ class AbsMindflow(Mindflow, ABC):
                     await self._fire_challenge(impulse, defender, verdict)
                     return None
                 elif impulse.priority == Priority.BACKGROUND.value:
-                    # BACKGROUND 永不抢占; notify 偏离侧: 失败时 buffer 而非 suppress.
-                    # next 故意不包含在此 — BACKGROUND 无权插队 (滥用下限).
-                    verdict = 'buffered' if impulse.mode == ChallengeMode.notify.value else 'suppressed'
+                    # BACKGROUND 永不抢占; 失败侧仍按 mode 归一化:
+                    # next → queued, notify → buffered, 其它 → suppressed.
+                    verdict = _lost_verdict(impulse.mode)
                     await self._fire_challenge(impulse, defender, verdict)
                     return None
                 if (self._current_attention.is_protected()
                         and Priority(impulse.priority) <= self._current_attention.priority()):
                     # 保护期只拦同/低优先级. 高于当前 attention 的 challenger 永远先赢 ——
                     # 保护期是"同级不抖动"的约定, 不是优先级之上的另一道门.
-                    # notify → buffered; next → queued; 其它 suppress.
-                    if impulse.mode == ChallengeMode.next.value:
-                        verdict = 'queued'
-                    elif impulse.mode == ChallengeMode.notify.value:
-                        verdict = 'buffered'
-                    else:
-                        verdict = 'suppressed'
+                    verdict = _lost_verdict(impulse.mode)
                     await self._fire_challenge(impulse, defender, verdict)
                     return None
 
@@ -668,12 +677,7 @@ class AbsMindflow(Mindflow, ABC):
                     await self._fire_challenge(impulse, defender, verdict)
                     return None
                 elif result == 'lose':
-                    if impulse.mode == ChallengeMode.next.value:
-                        verdict = 'queued'
-                    elif impulse.mode == ChallengeMode.notify.value:
-                        verdict = 'buffered'
-                    else:
-                        verdict = 'suppressed'
+                    verdict = _lost_verdict(impulse.mode)
                     await self._fire_challenge(impulse, defender, verdict)
                     return None
                 elif result == 'absorb':

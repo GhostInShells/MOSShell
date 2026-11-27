@@ -8,7 +8,7 @@ next-frame percepts instead of suppressing them — notify deviates from
 ``default`` on the losing side only.
 
 priority is inherited verbatim from ``Signal.priority`` (caller-controlled),
-default ``NOTICE``. Canonical case: the user speaks while the ghost is thinking —
+default ``INFO``. Canonical case: the user speaks while the ghost is thinking —
 no interruption, but the message leaves a trace.
 """
 import time
@@ -50,7 +50,7 @@ class NotifySignalMeta(SignalMeta):
 
     @classmethod
     def priority(cls) -> Priority:
-        return Priority.NOTICE
+        return Priority.INFO
 
 
 class NotifyNucleus(Nucleus):
@@ -184,7 +184,7 @@ class NotifyNucleusMeta(NucleusMeta):
 
 def new_notify_signal(
         *messages: ContextType,
-        priority: Priority = Priority.NOTICE,
+        priority: Priority = Priority.INFO,
         description: str = '',
         stale_timeout: float = 0,
         hint: str = '',

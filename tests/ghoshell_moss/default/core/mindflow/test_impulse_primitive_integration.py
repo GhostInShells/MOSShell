@@ -298,9 +298,9 @@ async def test_next_buffers_and_marks_observe_when_challenge_fails():
 
 
 @pytest.mark.asyncio
-async def test_next_at_background_is_dropped_not_queued():
-    """插队有下限: BACKGROUND + next 无权插队, 直接 suppress (不 buffer 不 observe).
-    协议命题: 滥用插队会架空其它机制 — 落成 BACKGROUND 无权插队."""
+async def test_next_at_background_queues_and_observes():
+    """插队是 mode 的语义, 不是 priority 的特权: BACKGROUND 永不抢占, 但 next 失败侧仍 queued.
+    协议命题: 优先级只管谁能赢, 不管失败后怎么办 — 没有按优先级的隐藏脏约定."""
     mindflow = _new_mindflow()
     async with mindflow:
         await mindflow.wait_started()
@@ -316,12 +316,12 @@ async def test_next_at_background_is_dropped_not_queued():
             mindflow.add_impulse(challenger)
             await asyncio.sleep(0.2)
             assert not defender_att.is_aborted()
-            # 未被注入 (suppressed, 而非 buffered).
+            # 进入认知 (queued → buffer), 而不是被 suppress.
             buffered = mindflow.moments.peek().inputs_messages(with_hint=False, with_command_executing=False)
             buffered_texts = [c['text'] for m in buffered for c in m.contents if 'text' in c]
-            assert 'bg_cut' not in buffered_texts
-            # 也未强制观察.
-            assert mindflow.moments.need_observe() is False
+            assert 'bg_cut' in buffered_texts
+            # 且强制下一帧观察.
+            assert mindflow.moments.need_observe() is True
             defender_att.abort('test done')
 
 

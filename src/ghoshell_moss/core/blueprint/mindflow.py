@@ -67,10 +67,11 @@ class Priority(int, enum.Enum):
     input expects an answer. ``BACKGROUND`` can never win a challenge; use it for
     notices that are safe to lose.
 
-    ``Impulse.priority`` defaults to ``NOTICE`` because an impulse is already a
-    nucleus's arbitration verdict, not a raw edge signal. A nucleus that mirrors its
-    signal untouched (``Impulse.from_signal``) keeps the signal's tier, so a
-    ``BACKGROUND`` signal stays ``BACKGROUND``.
+    ``Impulse.priority`` defaults to ``INFO``: an impulse is already a nucleus's
+    arbitration verdict, not a raw edge signal, and being a verdict is not itself a
+    reason to claim attention. A nucleus that mirrors its signal untouched
+    (``Impulse.from_signal``) keeps the signal's tier, so a ``BACKGROUND`` signal stays
+    ``BACKGROUND``.
     """
     BACKGROUND = -1  # never wins a challenge against the current attention.
     INFO = 0  # engineering baseline: no escalation requested.
@@ -467,8 +468,8 @@ class Impulse(BaseModel):
         return _validate_role(value) or ''
 
     priority: Priority | int = Field(
-        default=Priority.NOTICE,
-        description="the impulse priority",
+        default=Priority.INFO,
+        description="the impulse priority — INFO unless the source explicitly escalates",
     )
 
     complete: bool = Field(

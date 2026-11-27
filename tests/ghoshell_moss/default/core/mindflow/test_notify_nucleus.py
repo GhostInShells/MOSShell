@@ -7,7 +7,7 @@ test_impulse_primitive_integration.py 与四元 nucleus 集成测试覆盖).
 - NotifySignalMeta.to_signal / from_signal 往返
 - NotifyNucleus.build_impulse 字段卸载 (mode='notify')
 - NotifyNucleus.add_signal 在 bus 上 fire-and-forget
-- priority 完全继承 Signal.priority (NOTICE / WARNING / BACKGROUND 验证)
+- priority 完全继承 Signal.priority (INFO / NOTICE / WARNING / BACKGROUND 验证)
 - 错误 signal name 被忽略
 - lifecycle: 未运行时 add_signal 不投递
 - NotifyNucleusMeta.signals() 暴露 NotifySignalMeta
@@ -35,9 +35,9 @@ def test_signal_meta_name_is_notify():
     assert NotifySignalMeta.signal_name() == 'notify'
 
 
-def test_signal_meta_default_priority_notice():
+def test_signal_meta_default_priority_info():
     signal = NotifySignalMeta().to_signal()
-    assert signal.priority == Priority.NOTICE
+    assert signal.priority == Priority.INFO
 
 
 def test_signal_meta_caller_override_priority():

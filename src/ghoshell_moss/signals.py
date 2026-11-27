@@ -11,7 +11,7 @@ a class body here — that would tear the two abstractions apart.
 
 Directory:
   InputSignalMeta      — user message (NOTICE, default: turn toward the user)
-  NotifySignalMeta     — must-not-lose message (NOTICE, notify: buffer on loss)
+  NotifySignalMeta     — must-not-lose message (INFO, notify: buffer on loss)
   InterruptSignalMeta  — stop now (FATAL, interrupt: take attention then drop)
   CommandSignalMeta    — execute logos directly (NOTICE, command_only)
   KnockSignalMeta      — losable attention request (NOTICE, default mode, dropped on loss)
