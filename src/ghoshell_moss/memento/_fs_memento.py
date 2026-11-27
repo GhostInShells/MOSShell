@@ -39,6 +39,7 @@ Discipline:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -602,7 +603,9 @@ class FsBranch(Branch):
         self._memento._require_writable()
         # A closed line is frozen: forking it would write a child row into a trajectory that
         # already left the active set, and leave the child pointing at a parent nobody can see.
-        active = self._memento.get_branch(self._name)
+        # ``archived=False`` is the active-set question — with the read default the archived
+        # line would resolve by name and this check would never fire.
+        active = self._memento.get_branch(self._name, archived=False)
         if active is None or active.ref.branch_id != self._branch_id:
             raise RuntimeError(f"cannot fork from branch '{self._name}': it left the active set")
         commits = self.commits()
@@ -633,7 +636,14 @@ class FsBranch(Branch):
             metadata: dict[str, Any] | None = None,
             recipients: list[BranchAddr] | None = None,
     ) -> CommitRef:
-        async with self:
+        """The async write, taken under the branch's coroutine lock.
+
+        The lock covers the whole read-modify-write: deriving ``seq`` from the current tip,
+        appending the anchor, and seeding the note. Two coroutines may await this together;
+        each commit gets its own seq, and a caller never schedules writers itself.
+        """
+        self._memento._require_writable()
+        async with self._memento._write_lock_for(self._branch_id):
             return self.commit(
                 message=message, metatype=metatype, metadata=metadata, recipients=recipients
             )
@@ -652,7 +662,10 @@ class FsBranch(Branch):
         return self.note(commit_id, message, error, recipients=recipients)
 
     async def afork(self, name: str, description: str = "", *, commit_id: str = "") -> "Branch":
-        async with self:
+        """Locked fork: the same branch-local lock as ``acommit``, held across the multi-file
+        creation (directory + meta + ref + the parent's child row)."""
+        self._memento._require_writable()
+        async with self._memento._write_lock_for(self._branch_id):
             return self.fork(name, description, commit_id=commit_id)
 
     def ensure_memento(self, seq: int) -> Path:
@@ -903,6 +916,11 @@ class FsMemento(Memento):
         # branch keeps its caches warm. Weak, so an unused branch (and its caches) is collected
         # instead of pinning every branch the process ever read.
         self._branches: "weakref.WeakValueDictionary[str, FsBranch]" = weakref.WeakValueDictionary()
+        # One coroutine lock per branch_id: the async write pair (acommit / afork) derives the
+        # next slot from what it reads, so two concurrent writers must not see the same tip.
+        # Kept on the owner, not the branch object, so every FsBranch instance standing for the
+        # same line shares one lock.
+        self._write_locks: dict[str, asyncio.Lock] = {}
         # The node space is a convention, not a managed index: one walk builds this set, and
         # writers add their own path. A view probes the set instead of walking per render.
         self._node_paths: set[Path] | None = None
@@ -949,6 +967,21 @@ class FsMemento(Memento):
             raise MementoReadonlyError(
                 f"memento owner {self._root} is read-only; open it with writable=True to write"
             )
+
+    def _write_lock_for(self, branch_id: str) -> asyncio.Lock:
+        """The branch-local coroutine lock guarding its read-modify-write writes.
+
+        ``acommit`` derives the next seq from the current tip and ``afork`` appends the
+        parent's child row, so two callers running at once must not both act on the same
+        pre-write state. One lock per branch id is the in-process half of the one-writer
+        promise; the owner gate (``.lock``) is the cross-process half, and the two do not
+        overlap.
+        """
+        lock = self._write_locks.get(branch_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._write_locks[branch_id] = lock
+        return lock
 
     def close(self) -> None:
         gate = self._gate

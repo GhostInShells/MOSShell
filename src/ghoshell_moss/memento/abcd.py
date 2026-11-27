@@ -676,8 +676,11 @@ class Branch(ABC):
     - ``async with branch:`` is a **write-permission check**, not a lock. The owner is opened
       writable or read-only once, for the life of the process; a write against a read-only
       owner raises ``MementoReadonlyError``. Exactly one writable process per owner root is the
-      host's guarantee — memento does not arbitrate between processes, and there is no
-      per-write acquire / wait / retry.
+      host's guarantee — memento does not arbitrate between processes.
+    - **In-process serialization is memento's own job**: ``acommit`` and ``afork`` take one
+      branch-local coroutine lock for the whole read-modify-write, so callers may await them
+      concurrently without scheduling writers themselves. The sync ``commit`` / ``fork`` are the
+      single-writer fast path and take no lock.
     - Read-only means **no write at all**: reads never take the gate, never create a directory,
       never rewrite a file. Writes are appends and atomic replaces; a reader tolerates a torn
       trailing line.
@@ -768,11 +771,12 @@ class Branch(ABC):
             metadata: dict[str, Any] | None = None,
             recipients: list[BranchAddr] | None = None,
     ) -> CommitRef:
-        """The same commit, taken under the branch's write permission.
+        """The same commit, taken under the branch's write permission and write lock.
 
-        The gate is an implementation concern, not part of this contract's meaning: a file
-        lock, an in-memory lock, or nothing at all are all valid answers to "one writer at a
-        time". What the contract promises is the one-writer property — never the mechanism.
+        Safe to await concurrently: the read-modify-write that assigns ``seq`` is one critical
+        section, so each caller gets its own slot and the log keeps its order. The mechanism is
+        an implementation concern (a coroutine lock, a file lock, an equivalent); the contract
+        promises the one-writer property, never the mechanism.
         """
 
     @abstractmethod

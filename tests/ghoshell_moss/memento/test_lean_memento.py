@@ -84,7 +84,9 @@ def test_archive_keeps_dir_removes_pointer(memento):
 
     memento.archive_branch("main")
 
-    assert memento.get_branch("main") is None
+    # the pointer is gone (the name is free), while the line itself stays readable
+    assert memento.get_branch("main", archived=False) is None
+    assert memento.get_branch("main") is not None
     assert branch_dir.exists()  # 目录与 commits 保留
 
 
@@ -357,6 +359,21 @@ def test_async_write_ops_self_contained(memento):
     assert child.meta().fork_from is not None
     assert b.view().commits_total == 2
     assert b.notes()[b.commits()[-1].id].message == "late\ntitle"
+
+
+def test_concurrent_async_commits_get_their_own_seq(memento):
+    """并发 await 多次 commit: 每次拿到自己的 seq, 日志不重号 — 调用方不做写者调度."""
+    b = memento.create_branch("main")
+
+    async def inner():
+        await asyncio.gather(*(b.acommit(message=f"c{i}") for i in range(8)))
+
+    asyncio.run(inner())
+
+    assert [c.seq for c in b.commits()] == list(range(1, 9))
+    assert sorted(b.get_commit(seq).message for seq in range(1, 9)) == [
+        f"c{i}" for i in range(8)
+    ]
 
 
 # ── commit 节点 (约定空间) ──
