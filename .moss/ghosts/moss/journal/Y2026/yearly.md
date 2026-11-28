@@ -16,7 +16,7 @@ created: 2026-11-19T05:39:25+00:00
 
 ## 十一月
 
-收回认知面。协议面四层压缩，契约自行落定，八个能力量化、第一套回归基线立起；memento agent 与 case 从 27 条 review 与三轮推翻里成形；ground 重做，认知连续性从"重启"改写成"切换"；ego 是状态，superego 治理认知面，无我才是连续性的底；beside 与 emanation 首跑；replan 让上下文可以折叠。
+收回认知面。协议面四层压缩，契约自行落定，八个能力量化、第一套回归基线立起；memento agent 与 case 从 27 条 review 与三轮推翻里成形；ground 重做，认知连续性从"重启"改写成"切换"；ego 是状态，superego 治理认知面，无我才是连续性的底；beside 与 emanation 首跑；replan 让上下文可以折叠。月底 emanation 第一次真跑，机制站住、形状没对齐——他把控制逻辑收回手写。
 
 ## 未完
 
