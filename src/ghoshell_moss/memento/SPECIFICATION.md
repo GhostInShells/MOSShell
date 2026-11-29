@@ -41,10 +41,11 @@ and surfaces as broken; it never shifts the coordinates of everything after it. 
 trajectory that refuses to advance because one record is unreadable is worse than one that
 reports what it lost.
 
-**The write side is governed at the owner, not per record.** One owner has at most one
-writer at a time, and the host chooses it. Memento has no per-write lock, no retry, and no
-arbitration between writers — a second writer is a configuration error, not a race to
-survive.
+**The write side is governed at the owner, not per record.** Write permission is the write
+block: a caller holds the owner's write gate only while inside ``with owner:``. One owner
+has at most one writer at a time; memento has no per-write lock, no retry, and no
+arbitration between writers — a write attempted outside the block, or by a second process,
+is refused.
 
 ## The model
 
@@ -67,15 +68,16 @@ owner
 | **Reference** (confluence) | something another branch sent, absorbed by this branch's next commit | carries the source address and title, never the source content |
 | **Child** | a branch created from this one, recorded at the position where it happened | says that and when, never why |
 | **Fork** | a new branch starting from a coordinate on an existing one | a reference, never a copy |
-| **Node space** | an unmanaged place a commit may own for its own materials | memento reports whether it is claimed; never reads it |
+| **Commit memento** | an unmanaged directory a commit may own for its own materials, marked by ``MEMENTO.md`` | memento reports whether it is claimed; never reads it |
 
 ## Lifecycle
 
-1. **Open an owner.** One process opens it writable and keeps it; readers may open it
-   read-only, and a read-only owner performs no write at all — it does not initialize,
-   repair, or create anything. The opener owns the release: it closes the owner on every
-   shutdown path (normal exit, cancellation, failed start). A scope-bounded caller may use
-   ``with``; a component whose lifetime spans methods closes explicitly in its own lifecycle.
+1. **Open an owner.** Write permission is the write block: a caller holds the owner's write
+   gate only while inside ``with owner:`` — entering takes it, leaving releases it, and a
+   write attempted outside the block is refused. Readers never write, never initialize,
+   never repair, never create. A scope-bounded caller uses ``with``; a long-lived owner keeps
+   the block open for its own lifetime and releases the gate on every shutdown path (normal
+   exit, cancellation, failed start).
 
 2. **Create a branch.** A name and a description; identity and position are assigned. The
    name must not exist. The name is a label and may later move; the identity never does.
@@ -127,7 +129,7 @@ needed to reach anything.
   reading it belongs to the layer that holds that store; memento only holds the key.
 - **Talk** — one round of inference with the context as it stood at a commit. The other
   side sees only what had happened by then.
-- **Node space** — the materials a commit owns, when it has claimed them.
+- **Commit memento** — the materials a commit owns, when it has claimed them.
 - **Events** — the owner announces what happens (a branch created, a commit made, a
   reference landed, a branch archived), so a watcher can react without polling.
 
@@ -146,14 +148,14 @@ window see the same thing.
    references are reported on the commit that would have absorbed them.
 5. A fork never copies or rewrites its parent.
 6. A reference carries the source address and the title, never the source content.
-7. A commit's node space is never read, cleaned, or versioned by memento.
-8. At most one writer per owner; a read-only owner writes nothing at all.
+7. A commit's memento is never read, cleaned, or versioned by memento.
+8. At most one writer per owner; a write outside the write block is refused.
 
 ## Non-goals
 
 - No semantic search, no embeddings, no automatic relevance ranking.
 - No merge of parent chains. References are facts, not merges.
-- No versioning of node-space content — that belongs to whoever writes there.
+- No versioning of memento content — that belongs to whoever writes there.
 - No cross-owner coordination: uniqueness and resolution are owner-scoped.
 - No interpretation of restore metadata. The consumer defines it; memento only stores and
   returns it.

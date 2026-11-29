@@ -3,7 +3,7 @@
 Storage binds to one local path (the owner root):
 
     {owner}/
-      .lock                                 # owner gate: held by the one writable process
+      .lock                                 # the owner write gate, held only inside ``with owner:``
       branches.jsonl                        # branch log, append-only
       {branch_name}.ref.json                # the current pointer (BranchRef)
       branches/{branch_id}/
@@ -12,8 +12,8 @@ Storage binds to one local path (the owner root):
         commit_notes.jsonl                  # bypass Notes (last-wins, droppable, rebuildable)
         confluences.jsonl                   # inbox: references received from other branches
         children.jsonl                      # outbox: branches created from this one
-      commits/{YYYY}/{MM}/cmt_{coord}/       # the commit's node space (a convention, lazy)
-        MEMENTO.md                          # the node's index file, self-explaining entry
+      commits/{YYYY}/{MM}/cmt_{coord}/       # a commit's memento directory (a convention, lazy)
+        MEMENTO.md                          # its index file, self-explaining entry
 
 Identity (this implementation's convention — the contract only promises an opaque,
 owner-unique string):
@@ -24,36 +24,35 @@ add a second name for the same object. Branches and commits written before this 
 ULIDs; an id is opaque to every reader, so the two forms coexist without migration.
 
 Discipline:
-- An owner is opened **writable or read-only, once for the life of the process**. Writable =
-  this process holds ``<root>/.lock`` and keeps it; read-only = every write raises
-  ``MementoReadonlyError``. Exactly one writable process per root is the host's guarantee;
-  memento does not arbitrate between processes and has no per-write lock or retry.
+- **Write permission is the write block.** A caller holds the owner's write gate only while
+  inside ``with owner:`` — entering takes ``<root>/.lock``, leaving releases it, and every write
+  attempted outside the block raises ``MementoReadonlyError``. Exactly one writable process per
+  root is the host's guarantee; memento does not arbitrate between processes.
+- **Writes are safe under concurrency, but unordered.** ``commit`` derives ``seq`` from the tip
+  and ``fork`` writes several files as one step; each is serialized so concurrent writers never
+  take the same slot, but the order between concurrent writers is not guaranteed — there is no
+  write transaction.
 - A write is an ordered append or an atomic replace. A reader takes nothing, creates nothing,
-  and skips a torn trailing line.
-- A sync read is the cached fast path; an ``a``-prefixed method re-reads through aiofiles (IO-costly).
-- The node space is an **unmanaged asset area**: memento only reports whether ``MEMENTO.md``
-  exists — one walk per branch view, one stat per single read — and never reads or cleans it.
-  A directory appears only when something is put there: ``ensure_memento``, or a writer
-  putting a file in. The read path never creates one.
+  and skips a torn trailing line. A read is served from a cache built on first access.
+- The owner name and the logger are injected by the opener; the two factory functions below are
+  the unit-test entry points. The business-lifecycle wiring (a manager over owners) lives
+  elsewhere.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 import tempfile
+import threading
 import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-import aiofiles
-
 from ghoshell_moss.contracts.workspace import FileLocker
 from ghoshell_moss.memento.abcd import (
-    COMMIT_MEMENTO_FILE,
     Branch,
     BranchMeta,
     BranchRef,
@@ -68,12 +67,10 @@ from ghoshell_moss.memento.abcd import (
     ForkRef,
     Memento,
     MementoReadonlyError,
-    Note,
+    Note, BranchReader,
 )
 
 __all__ = ["FsBranch", 'FsMemento', 'new_local_memento', 'new_local_memento_from_root', 'owner_dir_for']
-
-logger = logging.getLogger(__name__)
 
 _MEMENTO_TEMPLATE = """# MEMENTO — {coord}
 
@@ -140,60 +137,6 @@ def _read_jsonl(path: Path) -> list[JsonRow]:
     return _parse_lenient(path.read_text(encoding="utf-8"))
 
 
-async def _aread_jsonl(path: Path) -> list[JsonRow]:
-    """The aiofiles variant (IO-costly). Same lenient semantics."""
-    if not path.exists():
-        return []
-    async with aiofiles.open(path, "r", encoding="utf-8") as f:
-        return _parse_lenient(await f.read())
-
-
-def _parse_commits(rows: list[JsonRow]) -> list[CommitRef]:
-    """The authoritative timeline, with positions preserved as the coordinates depend on them.
-
-    A row that cannot be read becomes a **corrupt placeholder** at its own position: the
-    coordinate space stays intact, ``len(commits) + 1`` still yields the next seq, and the loss
-    is visible on the anchor instead of being buried in a log.
-    """
-    refs: list[CommitRef] = []
-    for position, row in enumerate(rows, start=1):
-        if isinstance(row, str):
-            logger.error("corrupt commit row at %s:%d", "commits.jsonl", position)
-            refs.append(CommitRef(seq=position, metatype="corrupt",
-                                  metadata={"error": f"unreadable row: {row[:120]}"}))
-            continue
-        try:
-            ref = CommitRef(**row)
-        except Exception as error:  # noqa: BLE001 — a corrupt row must not wedge the branch
-            logger.exception("invalid commit row at position %d", position)
-            refs.append(CommitRef(seq=position, metatype="corrupt",
-                                  metadata={"error": f"invalid row: {type(error).__name__}"}))
-            continue
-        if ref.seq != position:
-            logger.error("commit seq mismatch at position %d: row says %d", position, ref.seq)
-            refs.append(CommitRef(seq=position, metatype="corrupt",
-                                  metadata={"error": f"seq mismatch: row says {ref.seq}"}))
-            continue
-        refs.append(ref)
-    return refs
-
-
-def _parse_notes(rows: list[JsonRow]) -> dict[str, Note]:
-    """Notes are a side channel the contract allows to be lost: an unreadable row is dropped."""
-    result: dict[str, Note] = {}
-    for row in rows:
-        if isinstance(row, str):
-            logger.warning("dropping unreadable note row: %r", row[:80])
-            continue
-        try:
-            note = Note(**row)
-        except Exception:  # noqa: BLE001 — a droppable channel never blocks a read
-            logger.warning("dropping invalid note row", exc_info=True)
-            continue
-        result[note.commit_id] = note
-    return result
-
-
 def _append_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     """Append single-line JSON rows with O_APPEND; POSIX keeps a sub-PIPE_BUF line atomic."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -247,8 +190,9 @@ class FsBranch(Branch):
             *,
             index: int | None = None,
             parent_id: str = "",
+            logger: logging.Logger,
     ):
-        self._memento = memento
+        self._memento: "FsMemento" = memento
         self._branch_id = branch_id
         self._name = name
         self._description = description
@@ -258,6 +202,7 @@ class FsBranch(Branch):
         self._meta_cache: BranchMeta | None = None
         self._commits_cache: list[CommitRef] | None = None
         self._notes_cache: dict[str, Note] | None = None
+        self._logger = logger
 
     # ── paths ──
     def _dir(self) -> Path:
@@ -292,7 +237,10 @@ class FsBranch(Branch):
 
     def address(self) -> BranchAddr:
         """Who this branch is, in the shape a record stores — the input to every event."""
-        return BranchAddr(branch_id=self._branch_id, branch_name=self._name, branch_index=self.index)
+        return BranchAddr(
+            branch_id=self._branch_id, branch_name=self._name, branch_index=self.index,
+            owner=self.owner,
+        )
 
     @property
     def path(self) -> Path:
@@ -317,25 +265,61 @@ class FsBranch(Branch):
         return self._memento.owner
 
     # ── reads (cached fast path) ──
+
+    def _parse_commits(self, rows: list[JsonRow]) -> list[CommitRef]:
+        """The authoritative timeline, with positions preserved as the coordinates depend on them.
+
+        A row that cannot be read becomes a **corrupt placeholder** at its own position: the
+        coordinate space stays intact, ``len(commits) + 1`` still yields the next seq, and the loss
+        is visible on the anchor instead of being buried in a log.
+        """
+        refs: list[CommitRef] = []
+        for position, row in enumerate(rows, start=1):
+            if isinstance(row, str):
+                self._logger.error("corrupt commit row at %s:%d", "commits.jsonl", position)
+                refs.append(CommitRef(seq=position, metatype="corrupt",
+                                      metadata={"error": f"unreadable row: {row[:120]}"}))
+                continue
+            try:
+                ref = CommitRef(**row)
+            except Exception as error:  # noqa: BLE001 — a corrupt row must not wedge the branch
+                self._logger.exception("invalid commit row at position %d", position)
+                refs.append(CommitRef(seq=position, metatype="corrupt",
+                                      metadata={"error": f"invalid row: {type(error).__name__}"}))
+                continue
+            if ref.seq != position:
+                self._logger.error("commit seq mismatch at position %d: row says %d", position, ref.seq)
+                refs.append(CommitRef(seq=position, metatype="corrupt",
+                                      metadata={"error": f"seq mismatch: row says {ref.seq}"}))
+                continue
+            refs.append(ref)
+        return refs
+
     def commits(self) -> list[CommitRef]:
         """The branch's anchors in order — the cached list itself; callers treat it read-only."""
         if self._commits_cache is None:
-            self._commits_cache = _parse_commits(_read_jsonl(self._commits_path()))
+            self._commits_cache = self._parse_commits(_read_jsonl(self._commits_path()))
         return self._commits_cache
+
+    def _parse_notes(self, rows: list[JsonRow]) -> dict[str, Note]:
+        """Notes are a side channel the contract allows to be lost: an unreadable row is dropped."""
+        result: dict[str, Note] = {}
+        for row in rows:
+            if isinstance(row, str):
+                self._logger.warning("dropping unreadable note row: %r", row[:80])
+                continue
+            try:
+                note = Note(**row)
+            except Exception:  # noqa: BLE001 — a droppable channel never blocks a read
+                self._logger.warning("dropping invalid note row", exc_info=True)
+                continue
+            result[note.commit_id] = note
+        return result
 
     def notes(self) -> dict[str, Note]:
         """``commit_id -> Note`` — the cached map itself; callers treat it read-only."""
         if self._notes_cache is None:
-            self._notes_cache = _parse_notes(_read_jsonl(self._notes_path()))
-        return self._notes_cache
-
-    # ── reads (aiofiles, IO-costly) ──
-    async def acommits(self) -> list[CommitRef]:
-        self._commits_cache = _parse_commits(await _aread_jsonl(self._commits_path()))
-        return self._commits_cache
-
-    async def anotes(self) -> dict[str, Note]:
-        self._notes_cache = _parse_notes(await _aread_jsonl(self._notes_path()))
+            self._notes_cache = self._parse_notes(_read_jsonl(self._notes_path()))
         return self._notes_cache
 
     # ── writes ──
@@ -347,36 +331,37 @@ class FsBranch(Branch):
             metadata: dict[str, Any] | None = None,
             recipients: list[BranchAddr] | None = None,
     ) -> CommitRef:
-        self._memento._require_writable()
-        confluences, rejected_confluences = self._absorb_confluences()
-        children, rejected_children = self._absorb_children()
-        seq = len(self.commits()) + 1
-        ref = CommitRef(
-            id=f"{self.index}-{seq}",
-            seq=seq,
-            metatype=metatype,
-            metadata=metadata or {},
-            confluences=confluences,
-            children=children,
-            rejected=[*rejected_confluences, *rejected_children],
-        )
-        _append_jsonl(self._commits_path(), [ref.model_dump(mode="json")])
-        # ``seq`` was derived from the cached list, so it is loaded; keep it in step with disk
-        # instead of dropping it (a drop would force the next read to re-parse the whole file).
-        if self._commits_cache is not None:
-            self._commits_cache.append(ref)
-        # The anchor is durable, so the claimed batches now belong to it: drop the files. A
-        # crash before this point leaves them behind, and the next commit re-reads and de-dupes.
-        for claimed in (self._claimed_path(), self._claimed_children_path()):
-            if not claimed.exists():
-                continue
-            try:
-                claimed.unlink()
-            except OSError:  # the commit is durable; a leftover file is re-read and de-duped
-                logger.warning("could not clear claimed staging file %s", claimed, exc_info=True)
-        self._memento._emit("commit", self.address(), coord=f"{self.index}-{ref.seq}")
-        if message:
-            self.note(ref.id, message, recipients=recipients)
+        self._memento.require_writable()
+        with self._memento.write_lock_for(self._branch_id):
+            confluences, rejected_confluences = self._absorb_confluences()
+            children, rejected_children = self._absorb_children()
+            seq = len(self.commits()) + 1
+            ref = CommitRef(
+                id=f"{self.index}-{seq}",
+                seq=seq,
+                metatype=metatype,
+                metadata=metadata or {},
+                confluences=confluences,
+                children=children,
+                rejected=[*rejected_confluences, *rejected_children],
+            )
+            _append_jsonl(self._commits_path(), [ref.model_dump(mode="json")])
+            # ``seq`` was derived from the cached list, so it is loaded; keep it in step with disk
+            # instead of dropping it (a drop would force the next read to re-parse the whole file).
+            if self._commits_cache is not None:
+                self._commits_cache.append(ref)
+            # The anchor is durable, so the claimed batches now belong to it: drop the files. A
+            # crash before this point leaves them behind, and the next commit re-reads and de-dupes.
+            for claimed in (self._claimed_path(), self._claimed_children_path()):
+                if not claimed.exists():
+                    continue
+                try:
+                    claimed.unlink()
+                except OSError:  # the commit is durable; a leftover file is re-read and de-duped
+                    self._logger.warning("could not clear claimed staging file %s", claimed, exc_info=True)
+            self._memento.emit("commit", self.address(), coord=f"{self.index}-{ref.seq}")
+            if message:
+                self.note(ref.id, message, recipients=recipients)
         return ref
 
     # ── staging: both directions, one shape ──
@@ -475,7 +460,7 @@ class FsBranch(Branch):
         for row in _read_jsonl(path):
             item, reason = self._parse_staged(row, model)
             if item is None:
-                logger.warning("skipping %s row on branch %r: %s", kind, self._name, reason)
+                self._logger.warning("skipping %s row on branch %r: %s", kind, self._name, reason)
                 continue
             items.append(item)
         return items
@@ -484,49 +469,27 @@ class FsBranch(Branch):
         """The inbox: what arrived and has not been absorbed into a commit yet."""
         return self._read_staged_view(self._inbox_path(), Confluence, "confluences")
 
-    async def aconfluences(self) -> list[Confluence]:
-        """IO-costly: re-read the inbox from disk."""
-        items: list[Confluence] = []
-        for row in await _aread_jsonl(self._inbox_path()):
-            item, reason = self._parse_staged(row, Confluence)
-            if item is None:
-                logger.warning("skipping confluences row on branch %r: %s", self._name, reason)
-                continue
-            items.append(item)
-        return items
-
     def confluence(self, confluence: Confluence) -> None:
         """Deliver one reference into this branch's inbox — the only cross-branch write."""
-        self._memento._require_writable()
+        self._memento.require_writable()
         key = (confluence.branch.branch_id, confluence.commit_seq)
         if any((c.branch.branch_id, c.commit_seq) == key for c in self.confluences()):
             return  # already waiting in the inbox
         if any(
-            (r.branch.branch_id, r.commit_seq) == key
-            for commit in self.commits() for r in commit.confluences
+                (r.branch.branch_id, r.commit_seq) == key
+                for commit in self.commits() for r in commit.confluences
         ):
             return  # already absorbed by an earlier commit
         _append_jsonl(self._inbox_path(), [confluence.model_dump(mode="json")])
-        self._memento._emit("confluence", self.address(), coord=confluence.coord)
+        self._memento.emit("confluence", self.address(), coord=confluence.coord)
 
     def pending_children(self) -> list[Child]:
         """Branches created from this one that the next commit has not absorbed yet."""
         return self._read_staged_view(self._children_inbox_path(), Child, "children")
 
-    async def apending_children(self) -> list[Child]:
-        """IO-costly: re-read the pending children from disk."""
-        items: list[Child] = []
-        for row in await _aread_jsonl(self._children_inbox_path()):
-            item, reason = self._parse_staged(row, Child)
-            if item is None:
-                logger.warning("skipping children row on branch %r: %s", self._name, reason)
-                continue
-            items.append(item)
-        return items
-
     def add_child(self, child: Child) -> None:
         """Record a branch created from this one — written by the parent, absorbed at commit."""
-        self._memento._require_writable()
+        self._memento.require_writable()
         key = child.branch.branch_id
         if any(c.branch.branch_id == key for c in self.pending_children()):
             return
@@ -540,7 +503,7 @@ class FsBranch(Branch):
             *,
             recipients: list[BranchAddr] | None = None,
     ) -> Note:
-        self._memento._require_writable()
+        self._memento.require_writable()
         # ``recipients`` is the one field that is not last-wins: a rewrite must not re-address
         # a message a summarizer merely restated.
         previous = self.notes().get(commit_id)
@@ -583,13 +546,13 @@ class FsBranch(Branch):
         if address.branch_index > 0:
             candidate = self._memento.get_branch_by_index(address.branch_index)
             if candidate is not None and (
-                not address.branch_id or candidate.ref.branch_id == address.branch_id
+                    not address.branch_id or candidate.ref.branch_id == address.branch_id
             ):
                 target = candidate
         if target is None and address.branch_name:
             candidate = self._memento.get_branch(address.branch_name)
             if candidate is not None and (
-                not address.branch_id or candidate.ref.branch_id == address.branch_id
+                    not address.branch_id or candidate.ref.branch_id == address.branch_id
             ):
                 target = candidate
         if target is None:
@@ -600,114 +563,59 @@ class FsBranch(Branch):
         return target
 
     def fork(self, name: str, description: str = "", *, commit_id: str = "") -> "Branch":
-        self._memento._require_writable()
-        # A closed line is frozen: forking it would write a child row into a trajectory that
-        # already left the active set, and leave the child pointing at a parent nobody can see.
-        # ``archived=False`` is the active-set question — with the read default the archived
-        # line would resolve by name and this check would never fire.
-        active = self._memento.get_branch(self._name, archived=False)
-        if active is None or active.ref.branch_id != self._branch_id:
-            raise RuntimeError(f"cannot fork from branch '{self._name}': it left the active set")
-        commits = self.commits()
-        if commit_id:
-            # A fork point must be a position *on this branch*: an id from another line would
-            # record a fork_from that splices the wrong history into the child's read.
-            if not any(ref.id == commit_id for ref in commits):
-                raise ValueError(f"commit '{commit_id}' is not on branch '{self._name}'")
-            tip = commit_id
-        else:
-            tip = commits[-1].id if commits else ""
-        fork_from = ForkRef(branch_id=self._branch_id, commit_id=tip)
-        branch = self._memento._create_branch(
-            name, description, metatype="", metadata=None, fork_from=fork_from
-        )
-        # Two sides of one relation, each written by its own owner: the child records where it
-        # came from (its meta), the parent records that it exists (this row). Nobody writes into
-        # the other's trajectory, and the parent's record only becomes history at its next commit.
-        self.add_child(Child(branch=branch.address()))
-        self._memento._emit("child", self.address())
-        return branch
-
-    async def acommit(
-            self,
-            *,
-            message: str = "",
-            metatype: str = "",
-            metadata: dict[str, Any] | None = None,
-            recipients: list[BranchAddr] | None = None,
-    ) -> CommitRef:
-        """The async write, taken under the branch's coroutine lock.
-
-        The lock covers the whole read-modify-write: deriving ``seq`` from the current tip,
-        appending the anchor, and seeding the note. Two coroutines may await this together;
-        each commit gets its own seq, and a caller never schedules writers itself.
-        """
-        self._memento._require_writable()
-        async with self._memento._write_lock_for(self._branch_id):
-            return self.commit(
-                message=message, metatype=metatype, metadata=metadata, recipients=recipients
+        self._memento.require_writable()
+        with self._memento.write_lock_for(self._branch_id):
+            # A closed line is frozen: forking it would write a child row into a trajectory that
+            # already left the active set, and leave the child pointing at a parent nobody can see.
+            # ``archived=False`` is the active-set question — with the read default the archived
+            # line would resolve by name and this check would never fire.
+            active = self._memento.get_branch(self._name, archived=False)
+            if active is None or active.ref.branch_id != self._branch_id:
+                raise RuntimeError(f"cannot fork from branch '{self._name}': it left the active set")
+            commits = self.commits()
+            if commit_id:
+                # A fork point must be a position *on this branch*: an id from another line would
+                # record a fork_from that splices the wrong history into the child's read.
+                if not any(ref.id == commit_id for ref in commits):
+                    raise ValueError(f"commit '{commit_id}' is not on branch '{self._name}'")
+                tip = commit_id
+            else:
+                tip = commits[-1].id if commits else ""
+            fork_from = ForkRef(branch_id=self._branch_id, commit_id=tip)
+            branch = self._memento.create_branch(
+                name, description, metatype="", metadata=None, fork_from=fork_from
             )
-
-    async def anote(
-            self,
-            commit_id: str,
-            message: str,
-            error: str = "",
-            *,
-            recipients: list[BranchAddr] | None = None,
-    ) -> Note:
-        # No write permission: a note is one appended line, and a duplicated decision is
-        # idempotent downstream. Taking the branch lock here would only make a delivery
-        # queue behind an unrelated commit.
-        return self.note(commit_id, message, error, recipients=recipients)
-
-    async def afork(self, name: str, description: str = "", *, commit_id: str = "") -> "Branch":
-        """Locked fork: the same branch-local lock as ``acommit``, held across the multi-file
-        creation (directory + meta + ref + the parent's child row)."""
-        self._memento._require_writable()
-        async with self._memento._write_lock_for(self._branch_id):
-            return self.fork(name, description, commit_id=commit_id)
+            # Two sides of one relation, each written by its own owner: the child records where it
+            # came from (its meta), the parent records that it exists (this row). Nobody writes into
+            # the other's trajectory, and the parent's record only becomes history at its next commit.
+            self.add_child(Child(branch=branch.address()))
+            self._memento.emit("child", self.address())
+            return branch
 
     def ensure_memento(self, seq: int) -> Path:
-        self._memento._require_writable()
+        self._memento.require_writable()
         commits = self.commits()
         if seq < 1 or seq > len(commits):
             raise KeyError(f"branch '{self._name}' has no commit at seq {seq}")
-        # The node address needs the anchor only — opening a node must not pull the note map.
+        # The memento address needs the anchor only — opening it must not pull the note map.
         view = CommitView(branch_index=self.index, ref=commits[seq - 1])
-        path = view.memento_path(self._memento.root)
+        path = view.memento_file(self._memento.root)
         if not path.exists():  # never overwrite an existing file — that content is the writer's
             _write_text(path, _MEMENTO_TEMPLATE.format(coord=view.coord, created=view.created.isoformat()))
-        if self._memento._node_paths is not None:
-            self._memento._node_paths.add(path)  # a loaded set stays in step with this writer
-        if self._memento._node_seqs is not None:
-            self._memento._node_seqs.setdefault(self.index, set()).add(seq)
         return path
 
     # ── read-side projection ──
     def _commit_view(self, commit: CommitRef, notes: dict[str, Note], branch_index: int) -> CommitView:
         return CommitView(branch_index=branch_index, ref=commit, note=notes.get(commit.id))
 
-    def _node_index(self) -> set[Path]:
-        """The owner's node set — one walk, shared by every branch view."""
-        return self._memento._node_index()
-
-    def _probe_memento(self, view: CommitView, nodes: set[Path] | None = None) -> CommitView:
-        """Fill the node field: one stat for a single read, one collected set for a whole view."""
-        path = view.memento_path(self._memento.root)
-        if nodes is None:
-            view.memento = path if path.is_file() else None
-        else:
-            view.memento = path if path in nodes else None
+    def _probe_memento(self, view: CommitView) -> CommitView:
+        """Fill the memento field: one stat — does the commit's MEMENTO.md exist."""
+        path = view.memento_file(self._memento.root)
+        view.memento = path if path.is_file() else None
         return view
 
     def view(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
         return self._build_view(self.commits(), self.notes(), n, until, titles)
-
-    async def aview(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
-        commits = await self.acommits()
-        notes = await self.anotes()
-        return self._build_view(commits, notes, n, until, titles)
 
     def _fork_of(self, meta: BranchMeta) -> tuple["BranchView | None", str]:
         """The parent as a pointer, plus the coordinate on it where this branch left.
@@ -719,7 +627,7 @@ class FsBranch(Branch):
         fork = meta.fork_from
         if fork is None:
             return None, ""
-        parent = self._memento._branch_by_id(fork.branch_id)
+        parent = self._memento.branch_by_id(fork.branch_id)
         if parent is None:
             return None, ""
         parent_meta = parent.meta()
@@ -789,17 +697,14 @@ class FsBranch(Branch):
             1 for c in history_raw
             if (note := notes.get(c.id)) is not None and bool(note.error)
         )
-        nodes = self._node_index()
         latest = [
-            self._probe_memento(self._commit_view(c, notes, meta.index), nodes)
+            self._probe_memento(self._commit_view(c, notes, meta.index))
             for c in latest_refs
         ]
         title_views = [
-            self._probe_memento(self._commit_view(c, notes, meta.index), nodes)
+            self._probe_memento(self._commit_view(c, notes, meta.index))
             for c in (history_refs[-titles:] if titles > 0 else [])
         ]
-        node_seqs = self._memento._node_seqs_for(meta.index)
-        history_nodes = sum(1 for c in history_refs if c.seq in node_seqs)
         history: BranchHistory | None = None
         if history_refs:
             history = BranchHistory(
@@ -810,7 +715,6 @@ class FsBranch(Branch):
                 since=history_refs[0].created,
                 until=history_refs[-1].created,
                 titles=title_views,
-                nodes=history_nodes,
             )
         previous, fork_coord = self._fork_of(meta)
         tip = commits[-1].id if commits else ""
@@ -836,15 +740,6 @@ class FsBranch(Branch):
             return None
         return self._probe_memento(self._commit_view(commits[seq - 1], self.notes(), self.index))
 
-    async def aget_commit(self, seq: int) -> CommitView | None:
-        if seq < 1:
-            return None
-        commits = await self.acommits()
-        if seq > len(commits):
-            return None
-        notes = await self.anotes()
-        return self._probe_memento(self._commit_view(commits[seq - 1], notes, self.index))
-
     # ── queries ──
     def query_commits(
             self,
@@ -860,29 +755,6 @@ class FsBranch(Branch):
             hi = _ensure_aware(until_date)
             result = [c for c in result if c.created <= hi]
         return result
-
-    async def aquery_commits(
-            self,
-            *,
-            from_date: datetime | None = None,
-            until_date: datetime | None = None,
-    ) -> list[CommitRef]:
-        result = await self.acommits()
-        if from_date is not None:
-            lo = _ensure_aware(from_date)
-            result = [c for c in result if c.created >= lo]
-        if until_date is not None:
-            hi = _ensure_aware(until_date)
-            result = [c for c in result if c.created <= hi]
-        return result
-
-    # ── write gating (owner mode) ──
-    async def __aenter__(self) -> "FsBranch":
-        self._memento._require_writable()
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        return None
 
 
 # ── FsMemento ──────────────────────────────────────────────────────────────────
@@ -900,37 +772,37 @@ def _safe_branch_name(name: str) -> bool:
 class FsMemento(Memento):
     """The owner-level filesystem memento. ``root`` is the owner directory.
 
-    ``writable`` is the owner's mode for this process, not a per-write flag: writable takes
-    ``<root>/.lock`` once and keeps it; read-only refuses every write. The host guarantees
-    one writable process per root — memento does not arbitrate.
+    Write permission is the write block: a caller holds the owner's write gate only while inside
+    ``with owner:``. ``owner`` and ``logger`` are injected at construction; there is no per-open
+    ``writable`` flag — writability is a property of being in the block, not of how the owner was
+    opened.
     """
 
-    def __init__(self, root: Path, *, owner: str = "", writable: bool = False):
+    def __init__(
+            self,
+            root: Path,
+            *,
+            owner: str,
+            logger: logging.Logger,
+    ):
         self._root = Path(root)
-        # An owner is one directory, so its name defaults to that directory's last segment.
-        # Openers that nest owners under a home pass the name explicitly.
-        self._owner = owner or self._root.name
+        self._owner = owner
+        self._logger = logger
         self._hooks: list[Callable[[BranchEvent], None]] = []
         self._branch_rows_cache: list[dict[str, Any]] | None = None
         # One live branch instance per branch_id: caches live there, and a caller that holds a
         # branch keeps its caches warm. Weak, so an unused branch (and its caches) is collected
         # instead of pinning every branch the process ever read.
         self._branches: "weakref.WeakValueDictionary[str, FsBranch]" = weakref.WeakValueDictionary()
-        # One coroutine lock per branch_id: the async write pair (acommit / afork) derives the
-        # next slot from what it reads, so two concurrent writers must not see the same tip.
-        # Kept on the owner, not the branch object, so every FsBranch instance standing for the
-        # same line shares one lock.
-        self._write_locks: dict[str, asyncio.Lock] = {}
-        # The node space is a convention, not a managed index: one walk builds this set, and
-        # writers add their own path. A view probes the set instead of walking per render.
-        self._node_paths: set[Path] | None = None
-        # The same set keyed by (branch index -> commit seqs): counting nodes in a folded
-        # history must not build one Path per commit.
-        self._node_seqs: dict[int, set[int]] | None = None
-        self._writable = False
+        # Per-branch write safety: ``commit`` derives the next seq from what it reads, so two
+        # concurrent writers must not both see the same tip. One ``threading.Lock`` per branch_id,
+        # kept on the owner so every FsBranch instance standing for the same line shares one lock.
+        self._write_locks: dict[str, threading.Lock] = {}
+        # Owner-level write safety: branch creation derives the next index from the branch log.
+        self._owner_write_lock = threading.Lock()
+        # The write gate: held only while inside ``with owner:``.
         self._gate: FileLocker | None = None
-        if writable:
-            self.open_for_write()
+        self._depth = 0
 
     @property
     def root(self) -> Path:
@@ -940,55 +812,56 @@ class FsMemento(Memento):
     def owner(self) -> str:
         return self._owner
 
-    @property
-    def writable(self) -> bool:
-        """Whether this process holds the owner gate (i.e. writes are allowed)."""
-        return self._writable
+    def __enter__(self) -> "FsMemento":
+        """Enter the write block — take the owner's write gate.
 
-    def open_for_write(self) -> None:
-        """Take the owner gate once, for the life of this instance.
-
-        The gate is this process's write permission, not a per-write lock: whoever holds it
-        is the owner's only writer. A second process cannot take it, so it stays read-only
-        (or refuses to start — that is the host's call, not memento's).
+        Idempotent in depth: a nested ``with`` only counts up, and the gate is released when the
+        outermost block leaves.
         """
-        if self._writable:
-            return
-        gate = FileLocker(self._root / ".lock")
-        if not gate.acquire():  # fast fail; one writable process per owner root
-            raise BlockingIOError(
-                f"memento owner {self._root} is already open for writing in another process"
-            )
-        self._gate = gate
-        self._writable = True
+        if self._depth == 0:
+            gate = FileLocker(self._root / ".lock")
+            if not gate.acquire():  # fast fail; one writable process per owner root
+                raise BlockingIOError(
+                    f"memento owner {self._root} is already open for writing in another process"
+                )
+            self._gate = gate
+        self._depth += 1
+        return self
 
-    def _require_writable(self) -> None:
-        if not self._writable:
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._depth -= 1
+        if self._depth == 0:
+            self.close()
+
+    def close(self) -> None:
+        """Release the write gate, whatever the depth. Idempotent."""
+        self._depth = 0
+        gate = self._gate
+        self._gate = None
+        if gate is not None:
+            gate.release()
+
+    def require_writable(self) -> None:
+        if self._depth == 0:
             raise MementoReadonlyError(
-                f"memento owner {self._root} is read-only; open it with writable=True to write"
+                f"memento owner {self._root} is not inside a write block; write under ``with owner:``"
             )
 
-    def _write_lock_for(self, branch_id: str) -> asyncio.Lock:
-        """The branch-local coroutine lock guarding its read-modify-write writes.
+    def write_lock_for(self, branch_id: str) -> threading.Lock:
+        """Public-internal (called by FsBranch.commit / FsBranch.fork): the branch-local lock
+        serializing the ``seq`` read-modify-write.
 
-        ``acommit`` derives the next seq from the current tip and ``afork`` appends the
-        parent's child row, so two callers running at once must not both act on the same
-        pre-write state. One lock per branch id is the in-process half of the one-writer
-        promise; the owner gate (``.lock``) is the cross-process half, and the two do not
-        overlap.
+        ``commit`` derives the next seq from the current tip, so two concurrent writers must not
+        both read the same tip. One lock per branch_id — kept on the owner, not the branch object,
+        so every FsBranch instance standing for the same line shares it. This is a safety lock
+        (each writer gets its own slot), not a transaction: the order between concurrent writers
+        is not guaranteed.
         """
         lock = self._write_locks.get(branch_id)
         if lock is None:
-            lock = asyncio.Lock()
+            lock = threading.Lock()
             self._write_locks[branch_id] = lock
         return lock
-
-    def close(self) -> None:
-        gate = self._gate
-        self._gate = None
-        self._writable = False
-        if gate is not None:
-            gate.release()
 
     def _branches_jsonl(self) -> Path:
         return self._root / "branches.jsonl"
@@ -1003,36 +876,6 @@ class FsMemento(Memento):
     def _branch_dir(self, branch_id: str) -> Path:
         return self._root / "branches" / branch_id
 
-    def _node_index(self) -> set[Path]:
-        """Every node index file, collected once and kept in step by ``ensure_memento``.
-
-        The node space is an unmanaged asset area, so this is the only walk: a view probes the
-        set, and a writer inside this process adds its own path. A node created by another
-        process is picked up on the next open (read-only owners are short-lived).
-        """
-        if self._node_paths is None:
-            root = self._root / "commits"
-            paths = set(root.rglob(COMMIT_MEMENTO_FILE)) if root.is_dir() else set()
-            self._node_paths = paths
-            seqs: dict[int, set[int]] = {}
-            for path in paths:
-                name = path.parent.name  # cmt_{branch_index}-{seq}
-                if not name.startswith("cmt_"):
-                    continue
-                try:
-                    index_text, seq_text = name[4:].split("-", 1)
-                    seqs.setdefault(int(index_text), set()).add(int(seq_text))
-                except ValueError:
-                    continue
-            self._node_seqs = seqs
-        return self._node_paths
-
-    def _node_seqs_for(self, branch_index: int) -> set[int]:
-        """Which commit seqs of one branch own a node — a set lookup, not a path build."""
-        self._node_index()
-        assert self._node_seqs is not None
-        return self._node_seqs.get(branch_index, set())
-
     def create_branch(
             self,
             name: str,
@@ -1040,9 +883,10 @@ class FsMemento(Memento):
             *,
             metatype: str = "",
             metadata: dict[str, Any] | None = None,
-    ) -> Branch:
-        self._require_writable()
-        return self._create_branch(name, description, metatype=metatype, metadata=metadata, fork_from=None)
+            fork_from: ForkRef | None = None,
+    ) -> FsBranch:
+        self.require_writable()
+        return self._create_branch(name, description, metatype=metatype, metadata=metadata, fork_from=fork_from)
 
     def _create_branch(
             self,
@@ -1053,50 +897,61 @@ class FsMemento(Memento):
             metadata: dict[str, Any] | None,
             fork_from: ForkRef | None,
     ) -> FsBranch:
-        """public-internal: the single creation path shared by create_branch and Branch.fork."""
-        self._require_writable()
-        # One gate for every creation path: a duplicate name would overwrite the live pointer
-        # and append a second branch log row, silently re-pointing a branch that is still in use.
-        if self._ref_path(name).exists():
-            raise NameError(f"branch '{name}' already exists")
-        index = len(_read_jsonl(self._branches_jsonl())) + 1
-        # The id is the log position: the log is append-only, so a position never repeats.
-        branch_id = f"b{index}"
-        created = _now_utc()
-        meta = BranchMeta(
-            branch_id=branch_id,
-            index=index,
-            name=name,
-            description=description,
-            metatype=metatype,
-            metadata=metadata or {},
-            fork_from=fork_from,
-            created=created,
-        )
-        ref = BranchRef(
-            name=name,
-            description=description,
-            branch_id=branch_id,
-            parent_id=fork_from.branch_id if fork_from else "",
-            created=created,
-        )
+        """public-internal: the single creation path, called by create_branch (and via it, fork)."""
+        self.require_writable()
+        with self._owner_write_lock:
+            # One gate for every creation path: a duplicate name would overwrite the live pointer
+            # and append a second branch log row, silently re-pointing a branch that is still in use.
+            if self._ref_path(name).exists():
+                raise NameError(f"branch '{name}' already exists")
+            index = len(_read_jsonl(self._branches_jsonl())) + 1
+            # The id is the log position: the log is append-only, so a position never repeats.
+            branch_id = f"b{index}"
+            created = _now_utc()
+            meta = BranchMeta(
+                branch_id=branch_id,
+                index=index,
+                name=name,
+                description=description,
+                metatype=metatype,
+                metadata=metadata or {},
+                fork_from=fork_from,
+                created=created,
+            )
+            ref = BranchRef(
+                name=name,
+                description=description,
+                branch_id=branch_id,
+                parent_id=fork_from.branch_id if fork_from else "",
+                created=created,
+            )
 
-        self._branch_dir(branch_id).mkdir(parents=True, exist_ok=True)
-        _write_json(self._branch_dir(branch_id) / "meta.json", meta.model_dump(mode="json"))
-        _write_json(self._ref_path(name), ref.model_dump(mode="json"))
-        _append_jsonl(self._branches_jsonl(), [ref.model_dump(mode="json")])
-        self._branch_rows_cache = None
-        branch = FsBranch(self, branch_id, name, description, created, index=index,
-                          parent_id=fork_from.branch_id if fork_from else "")
-        branch._meta_cache = meta
-        self._branches[branch_id] = branch
-        # Every creation path (fork, CLI, hive, boot) goes through here, so a subscriber that
-        # materializes something per branch never misses one. Announced after the writes are
-        # durable, at the new branch's own address — the parent hears ``child`` separately.
-        self._emit("created", branch.address())
-        return branch
+            self._branch_dir(branch_id).mkdir(parents=True, exist_ok=True)
+            _write_json(self._branch_dir(branch_id) / "meta.json", meta.model_dump(mode="json"))
+            _write_json(self._ref_path(name), ref.model_dump(mode="json"))
+            _append_jsonl(self._branches_jsonl(), [ref.model_dump(mode="json")])
+            self._branch_rows_cache = None
+            branch = FsBranch(
+                self,
+                branch_id,
+                name,
+                description,
+                created,
+                index=index,
+                parent_id=fork_from.branch_id if fork_from else "",
+                logger=self._logger,
+            )
+            branch._meta_cache = meta
+            self._branches[branch_id] = branch
+            # Every creation path (fork, CLI, hive, boot) goes through here, so a subscriber that
+            # materializes something per branch never misses one. Announced after the writes are
+            # durable, at the new branch's own address — the parent hears ``child`` separately.
+            self.emit("created", branch.address())
+            return branch
 
-    def _branch_by_id(self, branch_id: str) -> FsBranch | None:
+    def branch_by_id(self, branch_id: str) -> FsBranch | None:
+        """Public-internal (called by FsBranch._fork_of and get_branch_by_index): resolve a branch
+        by its id."""
         existing = self._branches.get(branch_id)
         if existing is not None:
             return existing
@@ -1106,12 +961,13 @@ class FsMemento(Memento):
         meta = BranchMeta(**data)
         branch = FsBranch(self, meta.branch_id, meta.name, meta.description, meta.created,
                           index=meta.index,
-                          parent_id=meta.fork_from.branch_id if meta.fork_from else "")
+                          parent_id=meta.fork_from.branch_id if meta.fork_from else "",
+                          logger=self._logger)
         branch._meta_cache = meta
         self._branches[branch_id] = branch
         return branch
 
-    def get_branch(self, name: str, *, archived: bool = True) -> Branch | None:
+    def get_branch(self, name: str, *, archived: bool = True) -> FsBranch | None:
         data = _read_json(self._ref_path(name))
         if data is None:
             # Archive removes the name pointer, not the line. A reader asking for that name
@@ -1123,11 +979,14 @@ class FsMemento(Memento):
         if existing is not None:
             return existing
         branch = FsBranch(self, ref.branch_id, ref.name, ref.description, ref.created,
-                          parent_id=ref.parent_id)
+                          parent_id=ref.parent_id, logger=self._logger)
         self._branches[ref.branch_id] = branch
         return branch
 
-    def _archived_branch(self, name: str) -> "Branch | None":
+    def read_branch(self, name: str, *, archived: bool = True) -> BranchReader | None:
+        return self.get_branch(name, archived=archived)
+
+    def _archived_branch(self, name: str) -> "FsBranch | None":
         """The latest archived line that carried ``name`` — read-only by convention.
 
         Only rows whose pointer is gone count: a row with a live pointer is the active line,
@@ -1149,6 +1008,7 @@ class FsMemento(Memento):
             branch = FsBranch(
                 self, ref.branch_id, ref.name, ref.description, ref.created,
                 index=position, parent_id=ref.parent_id,
+                logger=self._logger,
             )
             self._branches[ref.branch_id] = branch
             return branch
@@ -1177,7 +1037,7 @@ class FsMemento(Memento):
             try:
                 ref = BranchRef(**data)
             except Exception:  # noqa: BLE001 — a broken pointer is not a branch to list
-                logger.warning("skipping invalid branch pointer %s", path, exc_info=True)
+                self._logger.warning("skipping invalid branch pointer %s", path, exc_info=True)
                 continue
             entries.append((index_by_name.get(ref.name, 0), ref))
         entries.sort(key=lambda item: (item[0], item[1].name))
@@ -1219,7 +1079,7 @@ class FsMemento(Memento):
             ref = BranchRef(**rows[index - 1])
         except Exception:  # a corrupt slot has no branch behind it
             return None
-        return self._branch_by_id(ref.branch_id)
+        return self.branch_by_id(ref.branch_id)
 
     def _branch_rows(self) -> list[dict[str, Any]]:
         """``branches.jsonl`` in memory, with positions preserved even if a row is corrupt.
@@ -1231,7 +1091,7 @@ class FsMemento(Memento):
             rows: list[dict[str, Any]] = []
             for position, row in enumerate(_read_jsonl(self._branches_jsonl()), start=1):
                 if isinstance(row, str):
-                    logger.error("corrupt branch log row at position %d", position)
+                    self._logger.error("corrupt branch log row at position %d", position)
                     rows.append({"branch_id": f"__corrupt_{position}", "name": "", "parent_id": ""})
                     continue
                 rows.append(row)
@@ -1271,7 +1131,7 @@ class FsMemento(Memento):
 
     def archive_branch(self, name: str) -> list[BranchAddr]:
         """Archive this branch and its subtree, deepest first. The pointer goes; the data stays."""
-        self._require_writable()
+        self.require_writable()
         branch = self.get_branch(name)
         if branch is None:
             raise FileNotFoundError(f"branch '{name}' not found")
@@ -1286,10 +1146,10 @@ class FsMemento(Memento):
 
         order: list[BranchAddr] = []
 
-        def walk(address: BranchAddr) -> None:
-            for child in children.get(address.branch_id, []):
+        def walk(_address: BranchAddr) -> None:
+            for child in children.get(_address.branch_id, []):
                 walk(child)
-            order.append(address)
+            order.append(_address)
 
         walk(branch.address())
 
@@ -1303,7 +1163,7 @@ class FsMemento(Memento):
                 continue
             ref.unlink()
             archived.append(address)
-            self._emit("archived", address)
+            self.emit("archived", address)
         self._branch_rows_cache = None
         return archived
 
@@ -1318,7 +1178,7 @@ class FsMemento(Memento):
 
         return _off
 
-    def _emit(self, kind: str, branch: BranchAddr, coord: str = "") -> None:
+    def emit(self, kind: str, branch: BranchAddr, coord: str = "") -> None:
         """Tell whoever is watching. A failing subscriber never turns a write into a failure."""
         if not self._hooks:
             return
@@ -1327,7 +1187,7 @@ class FsMemento(Memento):
             try:
                 callback(event)
             except Exception:  # noqa: BLE001 — the write already happened
-                logger.exception("branch event hook failed: %s", kind)
+                self._logger.exception("branch event hook failed: %s", kind)
 
 
 _OWNERS: "weakref.WeakValueDictionary[str, FsMemento]" = weakref.WeakValueDictionary()
@@ -1340,34 +1200,28 @@ weak, so an owner nobody uses (and its caches) is collected instead of accumulat
 
 
 def _check_owner(owner: str) -> str:
-    """An owner names a directory under the memento home, so it may not leave it."""
-    path = Path(owner)
-    if not owner or path.is_absolute() or any(part in ("..", "") for part in path.parts):
-        raise ValueError(f"memento owner must be a relative path beneath the root, got {owner!r}")
+    """An owner is one flat directory name under the memento home — never nested."""
+    if not owner or "/" in owner or "\\" in owner or owner in (".", ".."):
+        raise ValueError(f"memento owner must be a single path segment, got {owner!r}")
     return owner
 
 
-def new_local_memento(owner_dir: Path, *, owner: str = "", writable: bool = False) -> FsMemento:
+def new_local_memento(owner_dir: Path, owner: str, *, logger: logging.Logger) -> FsMemento:
     """Open (or reuse) the owner whose directory is ``owner_dir``.
 
-    ``owner`` names it; empty falls back to the directory's last segment. Re-opening the same
-    directory under a different name is refused — one directory is one identity.
-
-    ``writable`` is the owner's mode for this process: writable takes the owner gate once and
-    keeps it; read-only refuses every write. Opening writable while another process holds the
-    gate raises ``BlockingIOError`` — one writable process per root is the host's guarantee.
+    ``owner`` names it and ``logger`` is injected by the opener. Re-opening the same directory
+    under a different name is refused — one directory is one identity. This is the unit-test
+    entry point; the business lifecycle (a manager over owners) wires these separately.
     """
     key = str(Path(owner_dir).resolve())
     existing = _OWNERS.get(key)
     if existing is not None:
-        if owner and existing.owner != owner:
+        if existing.owner != owner:
             raise ValueError(
                 f"memento owner {key} is already open as {existing.owner!r}, not {owner!r}"
             )
-        if writable:
-            existing.open_for_write()
         return existing
-    opened = FsMemento(owner_dir, owner=owner, writable=writable)
+    opened = FsMemento(owner_dir, owner=owner, logger=logger)
     _OWNERS[key] = opened
     return opened
 
@@ -1375,8 +1229,8 @@ def new_local_memento(owner_dir: Path, *, owner: str = "", writable: bool = Fals
 def owner_dir_for(memento_path: Path, owner: str) -> Path:
     """The directory an owner name resolves to beneath a memento home.
 
-    The name may be nested (``dreamers/journal``) but may never leave the home, lexically or
-    after resolving symlinks.
+    The name is one flat segment; it may never leave the home, lexically or after resolving
+    symlinks.
     """
     home = Path(memento_path)
     _check_owner(owner)
@@ -1388,10 +1242,9 @@ def owner_dir_for(memento_path: Path, owner: str) -> Path:
     return owner_dir
 
 
-def new_local_memento_from_root(memento_path: Path, owner: str, *, writable: bool = False) -> FsMemento:
+def new_local_memento_from_root(memento_path: Path, owner: str, *, logger: logging.Logger) -> FsMemento:
     """Open the owner ``owner`` beneath the memento home ``memento_path``.
 
-    The name and the directory come from one input, so a nested owner (``dreamers/journal``)
-    keeps its full name instead of being reduced to its last segment.
+    The name is one flat segment; the directory is ``memento_path / owner``.
     """
-    return new_local_memento(owner_dir_for(memento_path, owner), owner=owner, writable=writable)
+    return new_local_memento(owner_dir_for(memento_path, owner), owner=owner, logger=logger)

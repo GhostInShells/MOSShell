@@ -1300,8 +1300,6 @@ class EgoMementoManager:
                 "first": history.first,
                 "last": history.last,
                 "titles": str(len(history.titles)),
-                # 折叠段只报"有多少条锚点带 memento"; 具体是哪条, view 到 detail 窗口就有路径.
-                "mementos": str(history.nodes),
                 # 折叠段原先完全没有时间 —— "这段记忆有多老"无处可查.
                 "since": stamp_day(history.since) if history.since is not None else "",
                 "until": stamp_day(history.until) if history.until is not None else "",

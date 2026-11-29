@@ -23,14 +23,15 @@ than v3 (abc.py) by design:
   lives only in a Note (one home), last-wins. ``commit(message=...)`` is convenience
   sugar = anchor + a seeded Note, but on disk the message still lands only in the Note
   row. title = first line of the message, body = the rest (matching git ``-m``).
-- **Node space (convention, not mechanism)**: every commit may own a directory derived
-  from a convention, holding its own materials; the index file ``MEMENTO.md`` is that
-  node's self-explaining entry point. memento only computes the address
-  (``CommitView.memento_path``) and observes whether it exists (``CommitView.memento``);
-  it **never creates, reads, or cleans** content — content belongs to whoever writes
-  it, an unmanaged asset area whose versioning is that writer's call.
-  ``Branch.ensure_memento`` is the writer-side explicit get-or-create (directory +
-  index template) and never happens on a read path.
+- **Commit memento (a convention)**: every commit may own a directory of its own — a place
+  to put data produced over time that is worth keeping, on demand. ``MEMENTO.md`` is that
+  directory's index: its presence marks the directory as claimed, and it lists the
+  worth-remembering data (mechanism-class artifacts can sit alongside, left for inspection).
+  memento only computes the address (``CommitView.memento_file``) and observes whether the
+  file exists (``CommitView.memento``); it **never creates, reads, or cleans** the content —
+  the content belongs to whoever writes it, an unmanaged asset area whose versioning is that
+  writer's call. ``Branch.ensure_memento`` is the writer-side explicit get-or-create
+  (directory + index template) and never happens on a read path.
 - **References go both ways, and the two halves are not symmetric.** A commit view has an
   outgoing half — the addresses the message is sent to, written once on the Note
   (``recipients``), because an address is part of the message. And an incoming half — the
@@ -76,6 +77,7 @@ __all__ = [
     "BranchHistory",
     "BranchView",
     "Branch",
+    "BranchReader",
     "Memento",
     "MementoReadonlyError",
 ]
@@ -84,12 +86,12 @@ COMMIT_MEMENTO_FILE = "MEMENTO.md"
 
 MAIN = "main"
 """The conventional default branch — what a caller means when it names no line."""
-"""File name of a commit node's index — part of the on-disk convention.
+"""File name of a commit's memento index — part of the on-disk convention.
 
-A directory containing this file is a memento node. The name is unique to memento on
+A directory containing this file is a commit's memento. The name is unique to memento on
 purpose: ``README.md`` exists in every repository on earth, so a model grepping
-downward would drown in noise, while every hit on this name is a real node. See
-``CommitView.memento_path`` for where it lives.
+downward would drown in noise, while every hit on this name is a real memento. See
+``CommitView.memento_file`` for where it lives.
 """
 
 
@@ -103,13 +105,12 @@ def _now_utc() -> datetime:
 
 
 class MementoReadonlyError(RuntimeError):
-    """A write was attempted on an owner that was not opened for writing.
+    """A write was attempted outside the owner's write block.
 
-    The owner has exactly two modes for the life of a process: writable (the process holds
-    the owner gate) or read-only (it does not). The mode is decided once, when the owner is
-    opened; there is no per-write lock, no waiting, and no retry — a write in read-only mode
-    is refused, and the caller decides whether that is an error to report or a condition to
-    work around.
+    Write permission exists only inside ``with owner:`` — the write block. A write attempted
+    when the block is not held (the process does not hold the owner's write gate) is refused.
+    There is no per-write lock, no waiting, and no retry: the caller either holds the block or
+    does not, and decides whether that is an error to report or a condition to work around.
     """
 
 
@@ -135,6 +136,10 @@ class BranchAddr(BaseModel):
     branch_id: str = Field(
         description="Stable identity — opaque to this contract, unique within the owner. "
                     "The only field a relationship resolves on.",
+    )
+    owner: str | None = Field(
+        default=None,
+        description="the owner of this branch",
     )
     branch_name: str = Field(description="Human-readable name. Display only — never a resolution key.")
     branch_index: int = Field(
@@ -486,11 +491,11 @@ class CommitView(BaseModel):
     truncation for rendering is the consumer's job — this model only does deterministic
     derivation.
 
-    ``memento`` is the absolute path of this commit's node index file (``MEMENTO.md``) when
-    that file exists, and None otherwise. Every read fills it — a branch view collects the
-    node space in one walk, a single commit read stats one path — so a node is observable
-    wherever it sits, not only inside the detail window. It is the only observation surface
-    of the node space: memento reports that a node is there, never what is inside it.
+    ``memento`` is the absolute path of this commit's memento index (``MEMENTO.md``) when that
+    file exists, and None otherwise — its presence means the commit owns a directory with
+    something in it. Every read fills it with one stat, so a claimed memento is observable
+    wherever the commit sits, not only inside the detail window. It is the only observation
+    surface: memento reports that a memento is there, never what is inside it.
     """
 
     branch_index: int = Field(description="First half of the coordinate: branch ordinal within the owner (1-based).")
@@ -498,7 +503,7 @@ class CommitView(BaseModel):
     note: Note | None = Field(default=None, description="The home of the commit's message; None when no Note exists.")
     memento: Path | None = Field(
         default=None,
-        description="Absolute path of the node index file (MEMENTO.md) when it exists; None = this commit has no node.",
+        description="Absolute path of this commit's MEMENTO.md when it exists; None = this commit has no memento.",
     )
 
     @property
@@ -572,39 +577,46 @@ class CommitView(BaseModel):
         return bool(self.error)
 
     @staticmethod
-    def node_path(root: Path, branch_index: int, seq: int, created: AwareDatetime) -> Path:
-        """The node address from its four facts — the one definition, usable without a view.
-
-        A folded history counts node-bearing commits without materializing them, so the
-        layout cannot live only on an instance method.
-        """
+    def gen_commit_memento_dir(owner_root: Path, branch_index: int, seq: int, created: AwareDatetime) -> Path:
+        """The commit's memento directory, from its four facts — the one definition, usable
+        without a view. This is where the commit's own materials live."""
         utc = created.astimezone(timezone.utc)
         return (
-                root / "commits" / f"{utc.year:04d}" / f"{utc.month:02d}"
+                owner_root / "commits" / f"{utc.year:04d}" / f"{utc.month:02d}"
+                / f"cmt_{branch_index}-{seq}"
+        )
+
+    @staticmethod
+    def gen_commit_memento_filepath(owner_root: Path, branch_index: int, seq: int, created: AwareDatetime) -> Path:
+        """The commit's memento index file (``MEMENTO.md``), from its four facts. Its presence
+        marks the directory as claimed; it lists what is worth remembering."""
+        utc = created.astimezone(timezone.utc)
+        return (
+                owner_root / "commits" / f"{utc.year:04d}" / f"{utc.month:02d}"
                 / f"cmt_{branch_index}-{seq}" / COMMIT_MEMENTO_FILE
         )
 
-    def memento_path(self, root: Path) -> Path:
-        """Absolute path of this commit's node index file — pure convention, exists or not.
+    def memento_file(self, owner_root: Path) -> Path:
+        """Absolute path of this commit's memento index (``MEMENTO.md``) — pure convention,
+        exists or not.
 
         Shape: ``{root}/commits/{YYYY}/{MM}/cmt_{branch_index}-{seq}/MEMENTO.md``
 
         - ``{YYYY}/{MM}`` comes from ``created`` in **UTC**; ``created`` is immutable
           after write, so the address is permanently stable. Any rewrite of ``created``
-          would move the node — that is why it must never happen.
+          would move the memento — that is why it must never happen.
         - ``cmt_{coord}`` is memento's internal unique address (the coordinate). The
           prefix keeps a bare ``27-1027`` from reading like a date on disk.
         """
-        return CommitView.node_path(root, self.branch_index, self.ref.seq, self.created)
+        return CommitView.gen_commit_memento_filepath(owner_root, self.branch_index, self.ref.seq, self.created)
 
 
 class BranchHistory(BaseModel):
     """The folded past of one branch — **facts, not materialized commits**.
 
-    A renderer needs the count, the error count, the coordinate range, the few titles nearest
-    the detail window, and how many folded commits own a node. Carrying exactly those as
-    fields keeps building a view O(window) instead of O(history); the rendered face is
-    unchanged.
+    A renderer needs the count, the error count, the coordinate range, and the few titles
+    nearest the detail window. Carrying exactly those as fields keeps building a view
+    O(window) instead of O(history); the rendered face is unchanged.
     """
 
     total: int = Field(default=0, description="Raw commits folded (counted before broken runs are collapsed).")
@@ -617,7 +629,6 @@ class BranchHistory(BaseModel):
         default_factory=list,
         description="The folded commits' titles nearest the window — everything older is a coordinate away.",
     )
-    nodes: int = Field(default=0, description="Folded commits that own a node.")
 
 
 class BranchView(BaseModel):
@@ -663,33 +674,16 @@ class BranchView(BaseModel):
     commits_total: int = Field(default=0)
 
 
-class Branch(ABC):
-    """A branch object pointing at a directory: meta.json / commits.jsonl / commit_notes.jsonl /
-    confluences.jsonl (the inbox of references received from other branches).
-
-    Reads come in two tiers whose meaning is "do we go back to disk":
-
-    - A sync read is the cached fast path; ``a<name>`` is a real disk read (aiofiles) and
-      its docstring is marked **"IO-costly"**. The explicit ``a*`` tier exists to give the
-      caller an offload point, so it is not forced into ``asyncio.to_thread`` with a
-      hand-rolled task it will forget to await.
-    - ``async with branch:`` is a **write-permission check**, not a lock. The owner is opened
-      writable or read-only once, for the life of the process; a write against a read-only
-      owner raises ``MementoReadonlyError``. Exactly one writable process per owner root is the
-      host's guarantee — memento does not arbitrate between processes.
-    - **In-process serialization is memento's own job**: ``acommit`` and ``afork`` take one
-      branch-local coroutine lock for the whole read-modify-write, so callers may await them
-      concurrently without scheduling writers themselves. The sync ``commit`` / ``fork`` are the
-      single-writer fast path and take no lock.
-    - Read-only means **no write at all**: reads never take the gate, never create a directory,
-      never rewrite a file. Writes are appends and atomic replaces; a reader tolerates a torn
-      trailing line.
-    """
+class BranchReader(ABC):
 
     @property
     @abstractmethod
     def ref(self) -> BranchRef:
         """The current pointer (name / description / branch_id / created). Available at construction."""
+
+    @abstractmethod
+    def address(self) -> BranchAddr:
+        ...
 
     @property
     @abstractmethod
@@ -700,7 +694,7 @@ class Branch(ABC):
     @abstractmethod
     def owner(self) -> str:
         """The owner this branch belongs to — the scope a coordinate is unique in. Available at
-        construction; never async."""
+        construction."""
 
     @property
     @abstractmethod
@@ -710,34 +704,80 @@ class Branch(ABC):
     @abstractmethod
     def meta(self) -> BranchMeta:
         """Branch metadata (metatype / metadata / fork_from). Available at construction (root_path
-        suffices); never async."""
+        suffices)."""
 
     @abstractmethod
     def commits(self) -> list[CommitRef]:
-        """``commits.jsonl`` in order (cached fast path). See ``acommits`` for the IO-costly read."""
-
-    @abstractmethod
-    async def acommits(self) -> list[CommitRef]:
-        """IO-costly: re-read ``commits.jsonl`` from disk with aiofiles."""
+        """``commits.jsonl`` in order. The first read builds a cache from disk; a torn trailing
+        line is tolerated."""
 
     @abstractmethod
     def notes(self) -> dict[str, Note]:
-        """commit_id -> Note, later writes overriding earlier ones (cached fast path)."""
-
-    @abstractmethod
-    async def anotes(self) -> dict[str, Note]:
-        """IO-costly: re-read ``commit_notes.jsonl``."""
+        """commit_id -> Note, later writes overriding earlier ones; the first access reads
+        ``commit_notes.jsonl`` and caches it."""
 
     @abstractmethod
     def get_commit(self, seq: int) -> CommitView | None:
-        """Take a CommitView by in-branch seq (cached fast path); out of range (including < 1) returns None.
+        """Take a CommitView by in-branch seq from the cached branch; out of range (including
+        < 1) returns None.
 
-        The node observation (``CommitView.memento``) is probed here: it is a dynamic fact.
+        The memento observation (``CommitView.memento``) is probed here: it is a dynamic fact.
         """
 
     @abstractmethod
-    async def aget_commit(self, seq: int) -> CommitView | None:
-        """IO-costly: re-read from disk and take a CommitView by seq."""
+    def confluences(self) -> list[Confluence]:
+        """The inbox: references that arrived and have not been absorbed into a commit yet.
+
+        A row leaves the inbox by being absorbed, not by being deleted on read — the file is
+        claimed (renamed) at commit time. A non-empty inbox is therefore a queryable fact
+        ("something arrived and this branch has not stepped since"), not a queue.
+        """
+
+    @abstractmethod
+    def pending_children(self) -> list[Child]:
+        """Branches created from this one that the next commit has not absorbed yet.
+
+        **Not** the answer to "which branches are mine" — that question is answered by the
+        branch log and each child's ``fork_from``, and it holds whether or not this branch ever
+        commits again (``Memento.children_of``). This is only the gap between creating a child
+        and recording that creation in the trajectory.
+        """
+
+    @abstractmethod
+    def view(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
+        """The most recent n commits in detail + earlier ones folded; the forked parent as a pointer.
+
+        ``until`` renders the trajectory **as it stood at a commit**: everything with
+        ``seq < until``. That is how memory is re-rendered at compaction — the cut commit's
+        span stays verbatim in the surface, so the snapshot must stop just before it rather
+        than summarise it twice. ``until=None`` = the whole line.
+
+        ``titles`` is how many folded titles the digest carries (the ones nearest the window);
+        everything older is a coordinate away. Building the view is O(window + titles), not
+        O(history).
+
+        Not a pure cache read: the detail window probes each commit's memento index
+        (``CommitView.memento``) because the memento space is dynamic by definition.
+        """
+
+
+class Branch(BranchReader, ABC):
+    """A branch object pointing at a directory: meta.json / commits.jsonl / commit_notes.jsonl /
+    confluences.jsonl (the inbox of references received from other branches).
+
+    Three facts govern writes and reads:
+
+    - **Write permission is the owner's write block.** A write — ``commit``, ``note``,
+      ``add_child``, ``confluence``, ``fork``, ``ensure_memento`` — is legal only while the
+      owner is inside ``with owner:`` and therefore holds the write gate. Outside the block,
+      every write raises ``MementoReadonlyError``.
+    - **Writes are sequential, not locked.** ``commit`` derives ``seq`` from the tip and
+      ``fork`` writes several files as one step; the sync contract is single-threaded, so
+      ordering is program order — no lock is taken. Concurrency is the async contract's concern.
+    - **Reads take nothing.** A read never takes the gate, never creates a directory, never
+      rewrites a file; it serves a cache built on first access and tolerates a torn trailing
+      line.
+    """
 
     @abstractmethod
     def commit(
@@ -750,9 +790,8 @@ class Branch(ABC):
     ) -> CommitRef:
         """Write one commit anchor to ``commits.jsonl`` (append-only). An anchor, no message.
 
-        This is the branch's only read-modify-write: ``seq`` is derived from what is already
-        there. That — not the append — is the single reason an implementation may need one
-        writer at a time. Every other write here is a plain append.
+        Requires the owner's write block. This is the branch's only read-modify-write:
+        ``seq`` is derived from what is already there. Every other write here is a plain append.
 
         Convenience sugar: when ``message`` is non-empty, a Note is seeded internally (the
         message still lands only in the Note — single source of truth). The message may be
@@ -760,23 +799,6 @@ class Branch(ABC):
 
         ``recipients`` is only meaningful together with ``message``: an address belongs to a
         message, and there is no message without a note.
-        """
-
-    @abstractmethod
-    async def acommit(
-            self,
-            *,
-            message: str = "",
-            metatype: str = "",
-            metadata: dict[str, Any] | None = None,
-            recipients: list[BranchAddr] | None = None,
-    ) -> CommitRef:
-        """The same commit, taken under the branch's write permission and write lock.
-
-        Safe to await concurrently: the read-modify-write that assigns ``seq`` is one critical
-        section, so each caller gets its own slot and the log keeps its order. The mechanism is
-        an implementation concern (a coroutine lock, a file lock, an equivalent); the contract
-        promises the one-writer property, never the mechanism.
         """
 
     @abstractmethod
@@ -789,7 +811,7 @@ class Branch(ABC):
             recipients: list[BranchAddr] | None = None,
     ) -> Note:
         """Step 2 (side channel, may be late): write the one and only summary message for an existing
-        commit_id, last-wins.
+        commit_id, last-wins. Requires the owner's write block.
 
         Called by a background task or the producer outside the critical path, a little later;
         length is guaranteed by the producer (admission). title is derived from the first line.
@@ -807,49 +829,7 @@ class Branch(ABC):
         recorded anywhere is a delivery receipt: the trajectory holds the declaration only.
         """
 
-    @abstractmethod
-    async def anote(
-            self,
-            commit_id: str,
-            message: str,
-            error: str = "",
-            *,
-            recipients: list[BranchAddr] | None = None,
-    ) -> Note:
-        """Async variant of ``note``.
-
-        No write permission is needed: a note is one appended line, and the only decision it
-        makes (first write or rewrite) is idempotent downstream.
-        """
-
     # -- inbox: what other branches sent here ---------------------------------- #
-
-    @abstractmethod
-    def confluences(self) -> list[Confluence]:
-        """The inbox: references that arrived and have not been absorbed into a commit yet.
-
-        A row leaves the inbox by being absorbed, not by being deleted on read — the file is
-        claimed (renamed) at commit time. A non-empty inbox is therefore a queryable fact
-        ("something arrived and this branch has not stepped since"), not a queue.
-        """
-
-    @abstractmethod
-    async def aconfluences(self) -> list[Confluence]:
-        """IO-costly: re-read the inbox from disk."""
-
-    @abstractmethod
-    def pending_children(self) -> list[Child]:
-        """Branches created from this one that the next commit has not absorbed yet.
-
-        **Not** the answer to "which branches are mine" — that question is answered by the
-        branch log and each child's ``fork_from``, and it holds whether or not this branch ever
-        commits again (``Memento.children_of``). This is only the gap between creating a child
-        and recording that creation in the trajectory.
-        """
-
-    @abstractmethod
-    async def apending_children(self) -> list[Child]:
-        """IO-costly: re-read the pending children from disk."""
 
     @abstractmethod
     def add_child(self, child: Child) -> None:
@@ -863,33 +843,12 @@ class Branch(ABC):
     def confluence(self, confluence: Confluence) -> None:
         """Deliver one reference into this branch's inbox — the only cross-branch write.
 
-        The caller is the *source* branch, at the moment its note landed. The row must stay
-        small (a single O_APPEND line is atomic only below ``PIPE_BUF``), and no write
-        permission is taken: the receiver's gate belongs to its own writer, and a delivery
-        must not queue behind an unrelated commit. Duplicates are dropped on the source
-        coordinate.
+        The caller is the *source* branch, at the moment its note landed, and source and
+        receiver sit under the same owner, so the write happens while that owner's write block
+        is held. The row must stay small (a single O_APPEND line is atomic only below
+        ``PIPE_BUF``). It is a plain append, so it does **not** queue behind a commit. Duplicates
+        are dropped on the source coordinate.
         """
-
-    @abstractmethod
-    def view(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
-        """The most recent n commits in detail + earlier ones folded; the forked parent as a pointer.
-
-        ``until`` renders the trajectory **as it stood at a commit**: everything with
-        ``seq < until``. That is how memory is re-rendered at compaction — the cut commit's
-        span stays verbatim in the surface, so the snapshot must stop just before it rather
-        than summarise it twice. ``until=None`` = the whole line.
-
-        ``titles`` is how many folded titles the digest carries (the ones nearest the window);
-        everything older is a coordinate away. Building the view is O(window + titles), not
-        O(history).
-
-        Not a pure cache fast path: the detail window probes each commit's node index
-        (``CommitView.memento``) because the node space is dynamic by definition.
-        """
-
-    @abstractmethod
-    async def aview(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
-        """IO-costly: aggregate multiple files into a view; the most expensive read."""
 
     @abstractmethod
     def query_commits(
@@ -901,30 +860,16 @@ class Branch(ABC):
         """Filter this branch's own ``commits.jsonl`` by created-time range. No full-text search."""
 
     @abstractmethod
-    async def aquery_commits(
-            self,
-            *,
-            from_date: datetime | None = None,
-            until_date: datetime | None = None,
-    ) -> list[CommitRef]:
-        """IO-costly: as above, but re-read from disk."""
-
-    @abstractmethod
     def fork(self, name: str, description: str = "", *, commit_id: str = "") -> "Branch":
         """Fork a new branch (reference the parent, never copy). The new branch's ``commits.jsonl``
         starts empty and fork_from points back at the parent commit; the read side splices the
         parent's and the child's files into one continuous trajectory. ``commit_id`` forks from a
         past position on **this** branch instead of the tip; an id from another line is refused.
-        Single-writer sync fast path."""
-
-    @abstractmethod
-    async def afork(self, name: str, description: str = "", *, commit_id: str = "") -> "Branch":
-        """Locked write, mutually exclusive with ``acommit``: create directory + meta + ref, a
-        multi-file write, while holding the lock."""
+        The multi-file write requires the owner's write block."""
 
     @abstractmethod
     def ensure_memento(self, seq: int) -> Path:
-        """Get or create this commit's node: create the directory and seed the index template;
+        """Get or create this commit's memento: create the directory and seed the index template;
         return the index file's absolute path.
 
         Idempotent: an existing directory is left alone, and an existing index file is **never
@@ -933,28 +878,21 @@ class Branch(ABC):
         seeds only the template — everything after that is the writer's.
         """
 
-    @abstractmethod
-    async def __aenter__(self) -> "Branch":
-        """Write-permission check: the owner must have been opened writable. It fails fast
-        with ``MementoReadonlyError`` otherwise; no lock is taken here."""
-
-    @abstractmethod
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        """Exit the write-permission check — a no-op under the owner-mode model."""
-
 
 class Memento(ABC):
     """The owner-level entry point. One owner = one directory.
 
     Under ``owner/``: ``branches.jsonl`` (the historical branch log), ``{branch_name}.ref.json``
     (the current pointer), ``branches/{branch_id}/`` (each branch's directory), and
-    ``commits/{YYYY}/{MM}/cmt_{coord}/`` (the commit node space, created only by writers).
+    ``commits/{YYYY}/{MM}/cmt_{coord}/`` (a commit's memento directory, created only by writers).
 
-    The write gate is a process-lifetime lease: a writable owner holds it from open to
-    ``close``. Ownership is explicit — the component that opened the owner releases it on
-    every shutdown path (normal exit, cancellation, failed start). A scope-bounded caller
-    may use ``with``; a long-lived owner pairs the open with an explicit ``close`` in its
-    own lifecycle instead of stretching a ``with`` across methods.
+    **Write permission is the write block.** A caller holds write permission only while
+    inside ``with owner:``: entering takes the owner's write gate, leaving releases it, and a
+    write attempted outside the block raises ``MementoReadonlyError``. Reads need no block. The
+    gate is an owner-wide lease — one holder writes an owner at a time — and the block is how a
+    scope-bounded caller expresses that lease. A long-lived owner keeps the block open for its
+    own lifetime; ``close`` releases the gate on any shutdown path (normal exit, cancellation,
+    failed start).
     """
 
     @property
@@ -970,24 +908,24 @@ class Memento(ABC):
         backend)."""
 
     def close(self) -> None:
-        """Release whatever the owner holds — the filesystem owner releases its write gate.
+        """Release the owner's write gate if it is held.
 
-        The release half of the owner lease. Idempotent; a no-op for a read-only owner. The
-        component that opened the owner calls this on every shutdown path (normal exit,
-        cancellation, failed start).
+        The release half of the write block. Idempotent; a no-op when no gate is held.
+        ``__exit__`` calls it, and a long-lived owner calls it explicitly on every shutdown
+        path (normal exit, cancellation, failed start).
         """
 
     def __enter__(self) -> "Memento":
-        """Enter a scope-bounded owner lifetime.
+        """Enter the write block — take the owner's write gate.
 
-        The write gate is taken when the owner is opened writable; entering does not
-        re-acquire it. ``with`` is the short-lived form of the lease — its exit calls
-        ``close``. A long-lived owner closes explicitly in its own lifecycle instead.
+        Write permission exists only inside this block: the gate is held from here until
+        ``__exit__``. A concrete owner whose gate is not otherwise held takes it on entry; the
+        default returns the owner unchanged.
         """
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        """Leave a scope-bounded owner lifetime — release the write gate (idempotent)."""
+        """Leave the write block — release the write gate (idempotent through ``close``)."""
         self.close()
 
     @abstractmethod
@@ -998,8 +936,13 @@ class Memento(ABC):
             *,
             metatype: str = "",
             metadata: dict[str, Any] | None = None,
+            fork_from: ForkRef | None = None,
     ) -> Branch:
-        """Create a new branch. The name must not exist, otherwise NameError.
+        """Create a new branch. The name must not exist, otherwise NameError. Requires the
+        owner's write block.
+
+        ``fork_from`` locates the parent branch and the anchor commit the new branch forks
+        from; ``None`` creates a root branch.
 
         The branch id is assigned by the implementation: opaque, unique within the owner, and
         not derived from the name — a rename keeps it. How it is formed is not part of this
@@ -1014,6 +957,10 @@ class Memento(ABC):
         resolves to its last archived line — archiving is not deletion. Pass ``archived=False``
         where the question is "is this name free to use" (e.g. before creating a branch).
         """
+
+    @abstractmethod
+    def read_branch(self, name: str, *, archived: bool = True) -> BranchReader | None:
+        ...
 
     @abstractmethod
     def list_branches(self) -> list[BranchRef]:
