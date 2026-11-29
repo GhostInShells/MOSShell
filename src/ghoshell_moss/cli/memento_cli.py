@@ -28,6 +28,8 @@ error that names what it looked at, not a reason to go hunting for someone else'
 
 from __future__ import annotations
 
+import logging
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -37,6 +39,8 @@ from ghoshell_moss.cli.utils import echo, print_error, print_info, print_success
 from ghoshell_moss.memento import new_local_memento
 
 __all__ = ["memento_app"]
+
+_logger = logging.getLogger("ghoshell_moss.cli.memento")
 
 memento_app = typer.Typer(
     short_help="The cognitive trajectory — log, show, commit, branch.",
@@ -92,14 +96,22 @@ def _resolve_root(root: Optional[Path]) -> Path:
     return cwd_root
 
 
+def _open(resolved: Path):
+    """Open the owner read-only; write permission is the write block (``with``)."""
+    return new_local_memento(resolved, owner=resolved.name, logger=_logger)
+
+
+@contextmanager
 def _open_writable(resolved: Path):
-    """Open the owner for writing; a busy gate is a message, not a traceback.
+    """Open the owner inside its write block; a busy gate is a message, not a traceback.
 
     One process owns the trajectory's write gate. If the ghost is running, a shell write is
     refused — the shell is not the body that owns the trajectory.
     """
+    m = _open(resolved)
     try:
-        return new_local_memento(resolved, writable=True)
+        with m:
+            yield m
     except BlockingIOError as error:
         print_error(str(error))
         raise typer.Exit(code=1) from None
@@ -131,7 +143,7 @@ def _branch(m, name: Optional[str]):
 def status(root: Optional[Path] = typer.Option(None, "--root", help="memento root directory.")):
     """Where I am: the branch and the latest anchor."""
     resolved = _resolve_root(root)
-    m = new_local_memento(resolved)
+    m = _open(resolved)
     refs = m.list_branches()
     echo(f"root      {resolved}")
     if not refs:
@@ -163,7 +175,7 @@ def log_cmd(
 ):
     """The anchors, one line each — summaries only."""
     resolved = _resolve_root(root)
-    m = new_local_memento(resolved)
+    m = _open(resolved)
     target = _branch(m, branch)
     rows = target.commits()
     if not rows:
@@ -184,7 +196,7 @@ def show_cmd(
 ):
     """One anchor in detail: the note and its directory."""
     resolved = _resolve_root(root)
-    m = new_local_memento(resolved)
+    m = _open(resolved)
     view = m.resolve_commit(coord)
     if view is None:
         print_error(f"no commit at `{coord}`")
@@ -192,7 +204,7 @@ def show_cmd(
     echo(f"coord     {view.coord}")
     echo(f"created   {view.created.astimezone().isoformat()}")
     echo(f"message   {view.message or '(no note — the summarizer has not run)'}")
-    commit_dir = view.memento_path(resolved).parent
+    commit_dir = view.memento_file(resolved).parent
     echo(f"dir       {commit_dir}{'' if commit_dir.is_dir() else '  (not created)'}")
 
 
@@ -207,12 +219,12 @@ def commit_cmd(
 ):
     """Freeze a new anchor on the branch."""
     resolved = _resolve_root(root)
-    m = _open_writable(resolved)
-    target = _branch(m, branch)
-    ref = target.commit(message=message)
-    view = target.get_commit(ref.seq)
-    coord = view.coord if view is not None else f"{target.index}-{ref.seq}"
-    print_success(f"committed {coord}")
+    with _open_writable(resolved) as m:
+        target = _branch(m, branch)
+        ref = target.commit(message=message)
+        view = target.get_commit(ref.seq)
+        coord = view.coord if view is not None else f"{target.index}-{ref.seq}"
+        print_success(f"committed {coord}")
 
 
 # ── branch ──────────────────────────────────────────────────────────────────
@@ -222,7 +234,7 @@ def commit_cmd(
 def branch_list(root: Optional[Path] = typer.Option(None, "--root")):
     """Every line in this trajectory."""
     resolved = _resolve_root(root)
-    m = new_local_memento(resolved)
+    m = _open(resolved)
     refs = m.list_branches()
     if not refs:
         print_info("no branch yet")
@@ -245,7 +257,7 @@ def branch_show(
 ):
     """A line as it is now: its description and its recent anchors."""
     resolved = _resolve_root(root)
-    m = new_local_memento(resolved)
+    m = _open(resolved)
     target = _branch(m, name)
     echo(f"branch    {target.ref.name}  index={target.index}")
     if target.ref.description:
@@ -266,9 +278,9 @@ def branch_create(
 ):
     """Open a new line."""
     resolved = _resolve_root(root)
-    m = _open_writable(resolved)
-    branch = m.create_branch(name, description)
-    print_success(f"created branch `{branch.ref.name}` at {branch.path}")
+    with _open_writable(resolved) as m:
+        branch = m.create_branch(name, description)
+        print_success(f"created branch `{branch.ref.name}` at {branch.path}")
 
 
 # -- spec -----------------------------------------------------------------

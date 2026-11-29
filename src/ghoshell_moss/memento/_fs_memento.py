@@ -41,6 +41,7 @@ Discipline:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -69,6 +70,7 @@ from ghoshell_moss.memento.abcd import (
     MementoReadonlyError,
     Note, BranchReader,
 )
+from ghoshell_moss.memento.aio import AioBranch, AioBranchReader, AioMemento
 
 __all__ = ["FsBranch", 'FsMemento', 'new_local_memento', 'new_local_memento_from_root', 'owner_dir_for']
 
@@ -177,8 +179,14 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 # ── FsBranch ───────────────────────────────────────────────────────────────────
 
 
-class FsBranch(Branch):
-    """A branch object pointing at one directory."""
+class FsBranch(AioBranch, Branch):
+    """A branch object pointing at one directory — both the sync and async contracts.
+
+    The async twins (``acommit`` / ``anotes`` / …) live on this same object, so a caller
+    holding an :class:`AioBranch` and one holding a :class:`Branch` see one branch and its
+    one set of caches. The twins that are pure cache reads return without a worker thread
+    when the cache is warm; everything else offloads storage to a worker thread.
+    """
 
     def __init__(
             self,
@@ -756,6 +764,97 @@ class FsBranch(Branch):
             result = [c for c in result if c.created <= hi]
         return result
 
+    # ── async twins (AioBranchReader + AioBranch) ────────────────────────────
+    #
+    # The cache-backed reads (``commits`` / ``notes``) are the trajectory's hot path: the
+    # async twin returns the cached object without dispatching to a worker thread, and only
+    # offloads the one file read when the cache is cold. Everything else — the writes and
+    # the reads that hit disk every call — offloads the whole sync method to a thread.
+
+    async def acommits(self) -> list[CommitRef]:
+        if self._commits_cache is None:
+            await asyncio.to_thread(self.commits)
+        return self._commits_cache
+
+    async def anotes(self) -> dict[str, Note]:
+        if self._notes_cache is None:
+            await asyncio.to_thread(self.notes)
+        return self._notes_cache
+
+    async def _ameta(self) -> BranchMeta:
+        """``meta`` 缓存的 async 短路 — 热时不读 meta.json.
+
+        ``meta()`` 在契约里是 sync fact (无 ``ameta``), 但它的冷读会读 meta.json; 这条私有
+        短路让 ``aget_commit`` 的 ``index`` 派生不用在事件循环上冷读阻塞, 也不用进线程白跑.
+        """
+        if self._meta_cache is None:
+            await asyncio.to_thread(self.meta)
+        return self._meta_cache
+
+    async def aget_commit(self, seq: int) -> CommitView | None:
+        if seq < 1:
+            return None
+        commits = await self.acommits()
+        if seq > len(commits):
+            return None
+        notes = await self.anotes()
+        meta = await self._ameta()
+        return self._probe_memento(self._commit_view(commits[seq - 1], notes, meta.index))
+
+    async def aconfluences(self) -> list[Confluence]:
+        return await asyncio.to_thread(self.confluences)
+
+    async def apending_children(self) -> list[Child]:
+        return await asyncio.to_thread(self.pending_children)
+
+    async def aview(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
+        commits = await self.acommits()
+        notes = await self.anotes()
+        return await asyncio.to_thread(self._build_view, commits, notes, n, until, titles)
+
+    async def aquery_commits(
+            self,
+            *,
+            from_date: datetime | None = None,
+            until_date: datetime | None = None,
+    ) -> list[CommitRef]:
+        await self.acommits()
+        return self.query_commits(from_date=from_date, until_date=until_date)
+
+    async def acommit(
+            self,
+            *,
+            message: str = "",
+            metatype: str = "",
+            metadata: dict[str, Any] | None = None,
+            recipients: list[BranchAddr] | None = None,
+    ) -> CommitRef:
+        return await asyncio.to_thread(
+            self.commit, message=message, metatype=metatype, metadata=metadata, recipients=recipients,
+        )
+
+    async def anote(
+            self,
+            commit_id: str,
+            message: str,
+            error: str = "",
+            *,
+            recipients: list[BranchAddr] | None = None,
+    ) -> Note:
+        return await asyncio.to_thread(self.note, commit_id, message, error, recipients=recipients)
+
+    async def async_add_child(self, child: Child) -> None:
+        await asyncio.to_thread(self.add_child, child)
+
+    async def aconfluence(self, confluence: Confluence) -> None:
+        await asyncio.to_thread(self.confluence, confluence)
+
+    async def afork(self, name: str, description: str = "", *, commit_id: str = "") -> "FsBranch":
+        return await asyncio.to_thread(self.fork, name, description, commit_id=commit_id)
+
+    async def aensure_memento(self, seq: int) -> Path:
+        return await asyncio.to_thread(self.ensure_memento, seq)
+
 
 # ── FsMemento ──────────────────────────────────────────────────────────────────
 
@@ -769,13 +868,14 @@ def _safe_branch_name(name: str) -> bool:
     return "/" not in name and "\\" not in name and "\x00" not in name
 
 
-class FsMemento(Memento):
+class FsMemento(AioMemento, Memento):
     """The owner-level filesystem memento. ``root`` is the owner directory.
 
     Write permission is the write block: a caller holds the owner's write gate only while inside
-    ``with owner:``. ``owner`` and ``logger`` are injected at construction; there is no per-open
-    ``writable`` flag — writability is a property of being in the block, not of how the owner was
-    opened.
+    ``with owner:`` (sync) or ``async with owner:`` (async). ``owner`` and ``logger`` are injected
+    at construction; there is no per-open ``writable`` flag — writability is a property of being in
+    the block, not of how the owner was opened. The async twins on this class offload the same
+    storage operations to a worker thread.
     """
 
     def __init__(
@@ -862,6 +962,84 @@ class FsMemento(Memento):
             lock = threading.Lock()
             self._write_locks[branch_id] = lock
         return lock
+
+    # ── async twins (AioMemento) ─────────────────────────────────────────────
+
+    async def __aenter__(self) -> "FsMemento":
+        await asyncio.to_thread(self.__enter__)
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        await asyncio.to_thread(self.__exit__, exc_type, exc, tb)
+
+    async def _abranch_rows(self) -> list[dict[str, Any]]:
+        """branch log 缓存的 async 短路 — 热时不读 branches.jsonl.
+
+        ``_branch_rows()`` 是 owner 层的解析缓存 (index 是第一半坐标, 必须保位); 这条私有
+        短路让按 index / catalog / children 的派生在热路径上不再每读都重读整个 branch log.
+        """
+        if self._branch_rows_cache is None:
+            await asyncio.to_thread(self._branch_rows)
+        return self._branch_rows_cache
+
+    async def acreate_branch(
+            self,
+            name: str,
+            description: str = "",
+            *,
+            metatype: str = "",
+            metadata: dict[str, Any] | None = None,
+            fork_from: ForkRef | None = None,
+    ) -> FsBranch:
+        return await asyncio.to_thread(
+            self.create_branch, name, description,
+            metatype=metatype, metadata=metadata, fork_from=fork_from,
+        )
+
+    async def aget_branch(self, name: str, *, archived: bool = True) -> FsBranch | None:
+        return await asyncio.to_thread(self.get_branch, name, archived=archived)
+
+    async def aread_branch(self, name: str, *, archived: bool = True) -> FsBranch | None:
+        return await asyncio.to_thread(self.read_branch, name, archived=archived)
+
+    async def alist_branches(self) -> list[BranchRef]:
+        return await asyncio.to_thread(self.list_branches)
+
+    async def alist_branch_entries(self) -> list[tuple[int, BranchRef]]:
+        return await asyncio.to_thread(self.list_branch_entries)
+
+    async def alist_branch_catalog(
+            self,
+            *,
+            offset: int = 0,
+            limit: int | None = None,
+    ) -> tuple[int, list[tuple[int, BranchRef, bool]]]:
+        await self._abranch_rows()
+        return await asyncio.to_thread(self.list_branch_catalog, offset=offset, limit=limit)
+
+    async def aget_branch_by_index(self, index: int) -> FsBranch | None:
+        await self._abranch_rows()
+        return await asyncio.to_thread(self.get_branch_by_index, index)
+
+    async def achildren_of(self, name: str) -> list[BranchAddr]:
+        await self._abranch_rows()
+        return await asyncio.to_thread(self.children_of, name)
+
+    async def aresolve_commit(self, coord: str) -> CommitView | None:
+        parts = coord.split("-", 1)
+        if len(parts) != 2:
+            return None
+        try:
+            branch_index, seq = int(parts[0]), int(parts[1])
+        except ValueError:
+            return None
+        branch = await self.aget_branch_by_index(branch_index)
+        if branch is None:
+            return None
+        return await branch.aget_commit(seq)
+
+    async def async_archive_branch(self, name: str) -> list[BranchAddr]:
+        return await asyncio.to_thread(self.archive_branch, name)
 
     def _branches_jsonl(self) -> Path:
         return self._root / "branches.jsonl"

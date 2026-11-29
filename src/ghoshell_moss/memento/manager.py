@@ -27,14 +27,14 @@ class MementoManager(ABC):
     """
 
     @abstractmethod
-    def memento(self, owner: str) -> Memento:
+    def memento(self, owner: str, *, or_create: bool = False) -> Memento:
         """The sync handle to an owner's memory.
 
         :raise FileNotFoundError: if the owner does not exist.
         """
 
     @abstractmethod
-    def aio_memento(self, owner: str) -> AioMemento:
+    def aio_memento(self, owner: str, *, or_create: bool = False) -> AioMemento:
         """The async handle to an owner's memory.
 
         :raise FileNotFoundError: if the owner does not exist.

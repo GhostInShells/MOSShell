@@ -43,7 +43,6 @@ from ._fs_memento import (
     new_local_memento_from_root,
     owner_dir_for,
 )
-from ._fs_aio_memento import AioFsBranch, AioFsMemento
 from ._fs_manager import FsMementoManager
 
 __all__ = [
@@ -75,7 +74,5 @@ __all__ = [
     "new_local_memento",
     "new_local_memento_from_root",
     "owner_dir_for",
-    "AioFsBranch",
-    "AioFsMemento",
     "FsMementoManager",
 ]

@@ -78,27 +78,27 @@ class AioBranchReader(ABC):
         """Sync fact — see ``abcd.BranchReader.meta``."""
 
     @abstractmethod
-    async def commits(self) -> list[CommitRef]:
+    async def acommits(self) -> list[CommitRef]:
         """Async read — see ``abcd.BranchReader.commits``."""
 
     @abstractmethod
-    async def notes(self) -> dict[str, Note]:
+    async def anotes(self) -> dict[str, Note]:
         """Async read — see ``abcd.BranchReader.notes``."""
 
     @abstractmethod
-    async def get_commit(self, seq: int) -> CommitView | None:
+    async def aget_commit(self, seq: int) -> CommitView | None:
         """Async read — see ``abcd.BranchReader.get_commit``."""
 
     @abstractmethod
-    async def confluences(self) -> list[Confluence]:
+    async def aconfluences(self) -> list[Confluence]:
         """Async read — see ``abcd.BranchReader.confluences``."""
 
     @abstractmethod
-    async def pending_children(self) -> list[Child]:
+    async def apending_children(self) -> list[Child]:
         """Async read — see ``abcd.BranchReader.pending_children``."""
 
     @abstractmethod
-    async def view(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
+    async def aview(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
         """Async read — see ``abcd.BranchReader.view``."""
 
 
@@ -110,7 +110,7 @@ class AioBranch(AioBranchReader, ABC):
     """
 
     @abstractmethod
-    async def commit(
+    async def acommit(
             self,
             *,
             message: str = "",
@@ -121,7 +121,7 @@ class AioBranch(AioBranchReader, ABC):
         """Async write under the branch write lock and the owner write block — see ``abcd.Branch.commit``."""
 
     @abstractmethod
-    async def note(
+    async def anote(
             self,
             commit_id: str,
             message: str,
@@ -132,15 +132,15 @@ class AioBranch(AioBranchReader, ABC):
         """Async write under the owner write block — see ``abcd.Branch.note``."""
 
     @abstractmethod
-    async def add_child(self, child: Child) -> None:
+    async def async_add_child(self, child: Child) -> None:
         """Async write under the owner write block — see ``abcd.Branch.add_child``."""
 
     @abstractmethod
-    async def confluence(self, confluence: Confluence) -> None:
+    async def aconfluence(self, confluence: Confluence) -> None:
         """Async write under the owner write block — see ``abcd.Branch.confluence``."""
 
     @abstractmethod
-    async def query_commits(
+    async def aquery_commits(
             self,
             *,
             from_date: datetime | None = None,
@@ -149,11 +149,11 @@ class AioBranch(AioBranchReader, ABC):
         """Async read — see ``abcd.Branch.query_commits``."""
 
     @abstractmethod
-    async def fork(self, name: str, description: str = "", *, commit_id: str = "") -> "AioBranch":
+    async def afork(self, name: str, description: str = "", *, commit_id: str = "") -> "AioBranch":
         """Async write under the branch write lock and the owner write block — see ``abcd.Branch.fork``."""
 
     @abstractmethod
-    async def ensure_memento(self, seq: int) -> Path:
+    async def aensure_memento(self, seq: int) -> Path:
         """Async write under the owner write block — see ``abcd.Branch.ensure_memento``."""
 
 
@@ -186,7 +186,7 @@ class AioMemento(ABC):
         self.close()
 
     @abstractmethod
-    async def create_branch(
+    async def acreate_branch(
             self,
             name: str,
             description: str = "",
@@ -198,23 +198,23 @@ class AioMemento(ABC):
         """Async write under the owner write block — see ``abcd.Memento.create_branch``."""
 
     @abstractmethod
-    async def get_branch(self, name: str, *, archived: bool = True) -> AioBranch | None:
+    async def aget_branch(self, name: str, *, archived: bool = True) -> AioBranch | None:
         """Async read — see ``abcd.Memento.get_branch``."""
 
     @abstractmethod
-    async def read_branch(self, name: str, *, archived: bool = True) -> AioBranchReader | None:
+    async def aread_branch(self, name: str, *, archived: bool = True) -> AioBranchReader | None:
         """Async read — see ``abcd.Memento.read_branch``."""
 
     @abstractmethod
-    async def list_branches(self) -> list[BranchRef]:
+    async def alist_branches(self) -> list[BranchRef]:
         """Async read — see ``abcd.Memento.list_branches``."""
 
     @abstractmethod
-    async def list_branch_entries(self) -> list[tuple[int, BranchRef]]:
+    async def alist_branch_entries(self) -> list[tuple[int, BranchRef]]:
         """Async read — see ``abcd.Memento.list_branch_entries``."""
 
     @abstractmethod
-    async def list_branch_catalog(
+    async def alist_branch_catalog(
             self,
             *,
             offset: int = 0,
@@ -223,19 +223,19 @@ class AioMemento(ABC):
         """Async read — see ``abcd.Memento.list_branch_catalog``."""
 
     @abstractmethod
-    async def get_branch_by_index(self, index: int) -> AioBranch | None:
+    async def aget_branch_by_index(self, index: int) -> AioBranch | None:
         """Async read — see ``abcd.Memento.get_branch_by_index``."""
 
     @abstractmethod
-    async def children_of(self, name: str) -> list[BranchAddr]:
+    async def achildren_of(self, name: str) -> list[BranchAddr]:
         """Async read — see ``abcd.Memento.children_of``."""
 
     @abstractmethod
-    async def resolve_commit(self, coord: str) -> CommitView | None:
+    async def aresolve_commit(self, coord: str) -> CommitView | None:
         """Async read — see ``abcd.Memento.resolve_commit``."""
 
     @abstractmethod
-    async def archive_branch(self, name: str) -> list[BranchAddr]:
+    async def async_archive_branch(self, name: str) -> list[BranchAddr]:
         """Async write under the owner write block — see ``abcd.Memento.archive_branch``."""
 
     @abstractmethod
