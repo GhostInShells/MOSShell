@@ -63,19 +63,18 @@ from ghoshell_moss.ghosts.dolores.mindset.prompter import (
 from ghoshell_moss.ghosts.dolores.mindset.seeds import MEMENTO_CHAT_SEED
 from ghoshell_moss.memento.abcd import (
     MAIN,
-    Branch,
     BranchAddr,
     BranchEvent,
     BranchRef,
     BranchView,
     CommitRef,
     CommitView,
-    Memento,
     Note,
 )
+from ghoshell_moss.memento.aio import AioBranch, AioMemento
 from ghoshell_moss.message import Message, format_zone
 
-from .mementos import DoloresMementos
+from .mementos import DoloresMementoManager
 
 if TYPE_CHECKING:
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection
@@ -236,8 +235,8 @@ class BypassState(str, Enum):
     """旁路任务的运行状态 (manager 持有的治理状态; note 本身的真值在 memento, 不在这里)."""
 
     RUNNING = "running"  # 旁路任务在飞
-    READY = "ready"      # note 已落
-    FAILED = "failed"    # 内容失败已写 error note; 模型不可用到 deadline 则留空 (内容仍可 read)
+    READY = "ready"  # note 已落
+    FAILED = "failed"  # 内容失败已写 error note; 模型不可用到 deadline 则留空 (内容仍可 read)
 
 
 @dataclasses.dataclass
@@ -313,11 +312,11 @@ class EgoMementoManager:
             self,
             *,
             connection: DshConnection,
-            memento: Memento,
+            memento: AioMemento,
             config: EgoMementoConfig | None = None,
             prompt_manager: PromptManager | None = None,
             emanation_tasks: EmanationTasks | None = None,
-            mementos: DoloresMementos | None = None,
+            mementos: DoloresMementoManager | None = None,
             seed_ground: Path | None = None,
             on_note_ready: Callable[[CommitNoteEvent], None] | None = None,
             on_commit: Callable[[CommitEvent], None] | None = None,
@@ -330,7 +329,7 @@ class EgoMementoManager:
         self._config = config or EgoMementoConfig()
         # The line the ego lives on **now**. The config only answers "where do I wake up";
         # a checkout moves this, not the config, so every read of the current line goes here.
-        self._branch_name: str = ""
+        self._active_branch: str = config.branch_name or 'main'
         self._prompt_manager = prompt_manager
         # The shared off-record caller; None builds one from the same connection/prompt manager
         # (embedded tests), so the chat path stays one implementation.
@@ -347,7 +346,7 @@ class EgoMementoManager:
         self._bypass: dict[str, BypassCommit] = {}
         # The current line's lease: the manager holds it strongly so its caches stay warm;
         # other branches are only weakly referenced by the owner and are collected unused.
-        self._current_branch: Branch | None = None
+        self._current_branch: AioBranch | None = None
 
     @property
     def config(self) -> EgoMementoConfig:
@@ -360,9 +359,9 @@ class EgoMementoManager:
         Config is "where I wake up"; this is "where I am". They differ between a checkout and
         the next restart, so nothing outside boot may read the config for the current line.
         """
-        return self._branch_name or self._config.branch_name
+        return self._active_branch
 
-    def _scoped(self, owner: str | None) -> Memento:
+    def _scoped(self, owner: str | None) -> AioMemento:
         """The memento a read resolves against — this owner when nothing is named."""
         if owner is None:
             return self._memento
@@ -378,7 +377,7 @@ class EgoMementoManager:
 
     def switch_branch(self, name: str) -> None:
         """Move the ego's identity onto another line — identity only; the transition is the caller's."""
-        self._branch_name = validate_branch_name(name)
+        self._active_branch = validate_branch_name(name)
         # The lease belongs to the old line: drop it so the next read re-leases the new one.
         self._current_branch = None
 
@@ -389,6 +388,7 @@ class EgoMementoManager:
         # ground. memento only announces; it does not know what a ground is.
         if self._unsubscribe is None:
             self._unsubscribe = self._memento.on_event(self._on_branch_event)
+        self._current_branch = await self._memento.aget_branch(self.active_branch)
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -415,7 +415,7 @@ class EgoMementoManager:
 
     # ── 锚点 (写 memento) ────────────────────────────────────────
 
-    def commit(
+    async def commit(
             self,
             *,
             session_id: str,
@@ -438,8 +438,8 @@ class EgoMementoManager:
         if start_turn == end_turn:
             return None
         ref = DshSessionRef(session_id=session_id, start_turn=start_turn, end_turn=end_turn)
-        target = self._branch(branch)
-        commit = target.commit(
+        target = await self._branch(branch)
+        commit = await target.acommit(
             message=message,
             metatype="session",
             metadata={_REF_KEY: ref.model_dump(mode="json"), _PREV_TURN_KEY: start_turn},
@@ -459,19 +459,19 @@ class EgoMementoManager:
 
     # ── 节点空间 (写者自己的地盘) ─────────────────────────────────
 
-    def memento_dir(self, coord: str, *, owner: str | None = None) -> str:
+    async def memento_dir(self, coord: str, *, owner: str | None = None) -> str:
         """某条 commit 自己的目录地址 —— 只算地址, 不建、不读、不列.
 
         目录内容归写者; store 只遵守 ``MEMENTO.md`` 这个索引约定 —— 它的存在就是"这条锚点
         有 memento"的标记, 也是 ``_probe_memento`` 认的东西. 坐标不存在抛 ``KeyError``
         (命令侧转文本提示, 与 read/chat 同一条约定).
         """
-        view = self._require_commit(coord, owner=owner)
-        return str(view.memento_path(self._scoped(owner).root).parent)
+        view = await self._require_commit(coord, owner=owner)
+        return str(view.memento_file(self._scoped(owner).root).parent)
 
     # ── 旁路 (慢腿: 排任务归 manager, 生命周期同 ghost) ───────────────
 
-    def schedule_note(self, commit_id: str) -> None:
+    async def schedule_note(self, commit_id: str) -> None:
         """commit 后调用: 排一个一次性 note task —— 在 commit 的 end_seq 上跑一轮
         ``chat_off_record``, 产 message 写回 note.
 
@@ -479,9 +479,9 @@ class EgoMementoManager:
         写了 note (``commit(message=...)``), 那条 commit 就已经有作者了. 找不回切点 ref 的
         commit 跳过 (note 留空, 可 read).
         """
-        if commit_id in self._bypass or self._note_of(commit_id) is not None:
+        if commit_id in self._bypass or await self._note_of(commit_id) is not None:
             return
-        commit = self._find_commit(commit_id)
+        commit = await self._find_commit(commit_id)
         ref = self._ref_of(commit) if commit is not None else None
         if ref is None:
             self._logger.warning("memento bypass: commit %s has no cut ref, note stays empty", commit_id)
@@ -548,7 +548,7 @@ class EgoMementoManager:
                 raise
             except Exception as exc:
                 if _is_unreadable_source(exc):
-                    self._skip(run, str(exc))
+                    await self._skip(run, str(exc))
                     return
                 self._logger.warning(
                     "memento note: model unavailable for commit %s; note stays empty: %s",
@@ -564,9 +564,9 @@ class EgoMementoManager:
         )
         message = reply.text.strip()
         if message == "":
-            self._fail(run, "run returned no text")
+            await self._fail(run, "run returned no text")
             return
-        self._branch().note(run.commit_id, message)
+        await (await self._branch()).anote(run.commit_id, message)
         run.state = BypassState.READY
         if self._on_note_ready is not None:
             self._on_note_ready(
@@ -615,14 +615,15 @@ class EgoMementoManager:
         # same session) — and a model without its tool declarations emits tool-call syntax as
         # plain text. An off-record call cannot execute a tool anyway (the plugin's one-shot is
         # a bare llm.stream), so keeping the session's tools costs nothing and keeps the cache.
+        text = await self._note_message(run.commit_id)
         return await session.chat_off_record(
-            [[ContentBlock(type="text", text=self._note_message(run.commit_id))]],
+            [[ContentBlock(type="text", text=text)]],
             anchor=anchor,
             llm={"reasoningEffort": _BYPASS_EFFORT},
             max_tokens=self._config.note_max_tokens,
         )
 
-    def _fail(self, run: BypassCommit, reason: str) -> None:
+    async def _fail(self, run: BypassCommit, reason: str) -> None:
         """把一次内容失败写成终态: 落一条 error note (不是留空), 并记日志.
 
         error note 是终态 (memento 契约: never retried), 同时让读侧 ``CommitView.is_broken``
@@ -631,12 +632,12 @@ class EgoMementoManager:
         """
         run.state = BypassState.FAILED
         try:
-            self._branch().note(run.commit_id, message="", error=reason)
+            await (await self._branch()).anote(run.commit_id, message="", error=reason)
         except Exception:
             self._logger.exception("memento bypass: cannot mark commit %s broken", run.commit_id)
         self._logger.warning("memento bypass failed, commit %s marked broken: %s", run.commit_id, reason)
 
-    def _skip(self, run: BypassCommit, reason: str) -> None:
+    async def _skip(self, run: BypassCommit, reason: str) -> None:
         """源 session 读不出来 (格式代际不兼容) —— 不是旁路失败, 是版本漂移.
 
         两个方向都算: 源比 harness 新 (v4 vs v3), 或源比当前不变式旧 (0.1.5 的 ego session 在
@@ -646,7 +647,7 @@ class EgoMementoManager:
         """
         run.state = BypassState.FAILED
         try:
-            self._branch().note(run.commit_id, message="", error="")
+            await (await self._branch()).anote(run.commit_id, message="", error="")
         except Exception:
             self._logger.exception("memento bypass: cannot write skip note for commit %s", run.commit_id)
         self._logger.info("memento bypass skipped (source session unreadable under the current format): %s", reason)
@@ -656,7 +657,7 @@ class EgoMementoManager:
         while pending := [r.task for r in self._bypass.values() if r.task is not None and not r.task.done()]:
             await asyncio.gather(*pending, return_exceptions=True)
 
-    def _note_message(self, commit_id: str) -> str:
+    async def _note_message(self, commit_id: str) -> str:
         """Build the ``<emanation-reminder>`` container for one commit note task.
 
         The static rules live in the memento channel instruction (read from the active
@@ -667,11 +668,11 @@ class EgoMementoManager:
         the position ride as container attributes, and the format rules already ride in the
         prompt — repeating them here is how the container grows.
         """
-        commit = self._find_commit(commit_id)
+        commit = await self._find_commit(commit_id)
         seq = commit.seq if commit is not None else 0
-        branch = self._branch()
+        branch = await self._branch()
         coord = f"{branch.index}-{seq}" if commit is not None else ""
-        latest_coord, prior = self._note_context(seq)
+        latest_coord, prior = await self._note_context(seq)
         if latest_coord is None:
             connection = "This is the first commit: it covers the whole conversation so far."
         else:
@@ -695,19 +696,19 @@ class EgoMementoManager:
             f"</{NIRMANAKAYA_REMINDER}>"
         )
 
-    def _note_context(self, target_seq: int) -> tuple[str | None, list[tuple[str, str]]]:
+    async def _note_context(self, target_seq: int) -> tuple[str | None, list[tuple[str, str]]]:
         """本 commit 的轨迹上下文: 前驱坐标 (None = 首条) + 最近 N 条已就绪 message (老→新).
 
         branch append-only → 前驱 (seq < target_seq) 永不变, 与旁路异步执行时机无关.
         坏 commit / 空 message 跳过 —— 不是真摘要, 不能当前文.
         """
-        branch = self._branch()
-        prior_refs = [c for c in branch.commits() if c.seq < target_seq]
+        branch = await self._branch()
+        prior_refs = [c for c in await branch.acommits() if c.seq < target_seq]
         latest = prior_refs[-1] if prior_refs else None
         latest_coord = f"{branch.index}-{latest.seq}" if latest is not None else None
         prior: list[tuple[str, str]] = []
         for commit in prior_refs[-_NOTE_PRIOR_COUNT:]:
-            view = branch.get_commit(commit.seq)
+            view = await branch.aget_commit(commit.seq)
             if view is not None and not view.is_broken and view.message.strip():
                 prior.append((view.coord, view.message))
         return latest_coord, prior
@@ -724,7 +725,7 @@ class EgoMementoManager:
         源存档读不出来 (格式代际不兼容) 时抛 :class:`SourceUnreadableError` —— 不回落成空串、
         不返回一段看起来像正文的东西: 读不到就报读不到.
         """
-        view = self._require_commit(coord, owner=owner)
+        view = await self._require_commit(coord, owner=owner)
         ref = self._ref_of_view(view)
         try:
             raw = await self._connection.call(_READ_ROUTE, {"ref": ref.model_dump(mode="json")})
@@ -750,11 +751,11 @@ class EgoMementoManager:
         when the span crosses sessions, or when the source log cannot be read — an epoch
         without a supplement is the normal case, not an error.
         """
-        branch = self._branch()
-        commits = branch.commits()
+        branch = await self._branch()
+        commits = await branch.acommits()
         if not commits:
             return []
-        notes = branch.notes()
+        notes = await branch.anotes()
         tip = commits[-1]
         tip_ref = self._ref_of(tip)
         if tip_ref is None:
@@ -781,7 +782,7 @@ class EgoMementoManager:
         except Exception:
             self._logger.exception(
                 "dolores supplement: cannot read %s..%s — the epoch opens without it",
-                self.coord(summary), self.coord(tip),
+                await self.coord(summary), await self.coord(tip),
             )
             return []
         events = [event_from_dict(event) for event in (raw or {}).get("events", [])]
@@ -791,7 +792,7 @@ class EgoMementoManager:
         return [
             Message.new(
                 tag="transcript",
-                attributes={"from": self.coord(summary), "to": self.coord(tip)},
+                attributes={"from": await self.coord(summary), "to": await self.coord(tip)},
             ).with_content(text)
         ]
 
@@ -804,7 +805,7 @@ class EgoMementoManager:
         被问的那一刻, ``coord`` 是被问的那一段 —— 分身的视界止于锚点, 不给它这两件,
         它的「现在」就停在最后一条它见过的帧上.
         """
-        view = self._require_commit(coord, owner=owner)
+        view = await self._require_commit(coord, owner=owner)
         if view.is_broken:
             raise BrokenCommitError(f"commit {view.coord} has no context to talk to; read it instead")
         ref = self._ref_of_view(view)
@@ -850,8 +851,8 @@ class EgoMementoManager:
             f"commit's note (if any) is still in view/history. dsh said: {_unreadable_reason(exc)}"
         )
 
-    def _require_commit(self, coord: str, *, owner: str | None = None) -> CommitView:
-        view = self.resolve(coord, owner=owner)
+    async def _require_commit(self, coord: str, *, owner: str | None = None) -> CommitView:
+        view = await self.resolve(coord, owner=owner)
         if view is None:
             raise KeyError(f"commit {coord} not found")
         return view
@@ -872,20 +873,20 @@ class EgoMementoManager:
         )
         return Message.new(tag="memento_notice", attributes={"kind": "warn"}).with_content(text)
 
-    def coord(self, commit: CommitRef) -> str:
+    async def coord(self, commit: CommitRef) -> str:
         """commit → 模型侧的坐标 ``{branch_index}-{seq}`` (读面 / 回执 / 落锚命令共用一种写法)."""
-        return f"{self._branch().index}-{commit.seq}"
+        return f"{(await self._branch()).index}-{commit.seq}"
 
-    def committed_notice(self, commit: CommitRef) -> Message:
+    async def committed_notice(self, commit: CommitRef) -> Message:
         """某 commit 已生成 — 带地址、时间与 op 的状态增量, 让这条 notice 能和命令对上号.
 
         地址是模型可观测的游标; turn 区间不可观测, 不透露. ``op`` 只在 note 首行确实是 op 线时
         出现 (与读侧同一条解析规则), 于是 ``replan`` 落地和普通锚点在 notice 上就可分辨.
         """
-        coord = self.coord(commit)
+        coord = await self.coord(commit)
         attributes = {"kind": "committed", "at": coord}
         title = ""
-        view = self._branch().get_commit(commit.seq)
+        view = await (await self._branch()).aget_commit(commit.seq)
         if view is not None:
             parsed = view.message_view()
             if parsed.op:
@@ -896,12 +897,12 @@ class EgoMementoManager:
             title or "(no note)"
         )
 
-    def latest_ref(self) -> DshSessionRef | None:
+    async def latest_ref(self) -> DshSessionRef | None:
         """branch tip 的 ref (= 下一个 commit 的区间下界); 无 commit 返回 None."""
-        branch = self._memento.get_branch(self.active_branch)
+        branch = await self._memento.aget_branch(self.active_branch)
         if branch is None:
             return None
-        commits = branch.commits()
+        commits = await branch.acommits()
         return self._ref_of(commits[-1]) if commits else None
 
     # ── 阈值 (纯算法; 窗口状态由 ego 持) ─────────────────────────
@@ -940,17 +941,17 @@ class EgoMementoManager:
         (no ``<ground>``), so there is none.
         """
         memento = self._scoped(owner)
-        branch = memento.get_branch(self._default_branch(owner, name))
+        branch = await memento.aget_branch(self._default_branch(owner, name))
         if branch is None:
             return None
         view = await branch.aview(
             n=n if n is not None else self._config.view_limit,
-            until=self._seq_before(branch, until, memento),
+            until=await self._seq_before(branch, until, memento),
             titles=self._config.digest_titles,
         )
         return await self._render_view(view)
 
-    def _seq_before(self, branch: Branch, coord: str | None, memento: Memento | None = None) -> int | None:
+    async def _seq_before(self, branch: AioBranch, coord: str | None, memento: AioMemento | None = None) -> int | None:
         """坐标 → 该 branch 上的 seq; 渲染时用它做**排他**上界.
 
         坐标属于别的 branch 时返回 None (整条线渲染) —— 一条线的 snapshot 不该被另一条线的
@@ -958,59 +959,59 @@ class EgoMementoManager:
         """
         if not coord:
             return None
-        view = (memento or self._memento).resolve_commit(coord)
+        view = await (memento or self._memento).aresolve_commit(coord)
         if view is None or view.branch_index != branch.index:
             return None
         return view.seq
 
-    def list_branches(self, *, owner: str | None = None) -> list[tuple[int, BranchRef]]:
+    async def list_branches(self, *, owner: str | None = None) -> list[tuple[int, BranchRef]]:
         """Active branches with their branch-log ordinal — owner data only.
 
         A listing needs the branch's identity, not its trajectory: reading commits or notes
         here made every notice refresh O(owner). The ordinal comes from the roster position,
         so it survives archive and name reuse.
         """
-        return self._scoped(owner).list_branch_entries()
+        return await self._scoped(owner).alist_branch_entries()
 
-    def branch_index(self, name: str | None = None, *, owner: str | None = None) -> int | None:
+    async def branch_index(self, name: str | None = None, *, owner: str | None = None) -> int | None:
         """The branch-log ordinal of a line — the first half of every coordinate on it.
 
         Kept separate from ``list_branches`` so a caller can check "does this coordinate
         belong to the line I am about to scroll" without holding the roster.
         """
         target = self._default_branch(owner, name)
-        for index, ref in self.list_branches(owner=owner):
+        for index, ref in await self.list_branches(owner=owner):
             if ref.name == target:
                 return index
         return None
 
-    def branch_stats(self, name: str | None = None) -> tuple[int, str]:
+    async def branch_stats(self, name: str | None = None) -> tuple[int, str]:
         """``(commits_total, latest_coord)`` for **the one branch the ego lives on**.
 
         This is the only listing path allowed to read a branch's trajectory: the notice has
         to say where the ego is, and that is one branch, not the owner. Every other branch
         stays owner-data only (``list_branches``).
         """
-        branch = self._memento.get_branch(name or self.active_branch)
+        branch = await self._memento.aget_branch(name or self.active_branch)
         if branch is None:
             return 0, ""
-        commits = branch.commits()
+        commits = await branch.acommits()
         if not commits:
             return 0, ""
         return len(commits), f"{branch.index}-{commits[-1].seq}"
 
     # ── branch lifecycle (ego's line management) ─────────────────────
 
-    def fork_branch(self, name: str, description: str = "", coord: str = "") -> Branch:
+    async def fork_branch(self, name: str, description: str = "", coord: str = "") -> AioBranch:
         """Open a new line from the current one — at the tip, or from a past coordinate on it.
 
         Ground is not created here: memento announces ``created`` and the ego seeds it.
         """
         name = validate_branch_name(name, reserved={self.active_branch})
-        branch = self._branch()
+        branch = await self._branch()
         commit_id = ""
         if coord:
-            view = self.resolve(coord)
+            view = await self.resolve(coord)
             if view is None:
                 raise ValueError(f"coordinate '{coord}' does not resolve")
             if view.branch_index != branch.index:
@@ -1019,9 +1020,9 @@ class EgoMementoManager:
                     "a line can only be forked from the one you are living on"
                 )
             commit_id = view.ref.id
-        return branch.fork(name, description, commit_id=commit_id)
+        return await branch.afork(name, description, commit_id=commit_id)
 
-    def archive_branch(self, name: str) -> list[BranchAddr]:
+    async def archive_branch(self, name: str) -> list[BranchAddr]:
         """Close a line and its descendants — not deletion: the trajectory stays by index.
 
         The line the ego lives on is its main line by config, so one guard covers both: closing
@@ -1033,18 +1034,18 @@ class EgoMementoManager:
                 f"branch '{name}' is your main line, the one you are living on; "
                 "it cannot be archived"
             )
-        return self._memento.archive_branch(name)
+        return await self._memento.async_archive_branch(name)
 
-    def branch_catalog(
+    async def branch_catalog(
             self,
             offset: int = 0,
             limit: int = 20,
             owner: str | None = None,
     ) -> tuple[int, list[tuple[int, BranchRef, bool]]]:
         """A page of every line the owner ever opened — archived included."""
-        return self._scoped(owner).list_branch_catalog(offset=offset, limit=limit)
+        return await self._scoped(owner).alist_branch_catalog(offset=offset, limit=limit)
 
-    def list_commits(
+    async def list_commits(
             self,
             name: str | None = None,
             *,
@@ -1053,12 +1054,12 @@ class EgoMementoManager:
             owner: str | None = None,
     ) -> list[CommitDigest]:
         """按时间区间列 commit (seq + title + body), 等价 ``git log --oneline``; 详情就在同一条里."""
-        branch = self._scoped(owner).get_branch(self._default_branch(owner, name))
+        branch = await self._scoped(owner).aget_branch(self._default_branch(owner, name))
         if branch is None:
             return []
         digests: list[CommitDigest] = []
-        for ref in branch.query_commits(from_date=from_date, until_date=until_date):
-            view = branch.get_commit(ref.seq)
+        for ref in await branch.aquery_commits(from_date=from_date, until_date=until_date):
+            view = await branch.aget_commit(ref.seq)
             if view is None:
                 continue
             digests.append(CommitDigest(
@@ -1067,21 +1068,21 @@ class EgoMementoManager:
             ))
         return digests
 
-    def resolve(self, coord: str, *, owner: str | None = None) -> CommitView | None:
+    async def resolve(self, coord: str, *, owner: str | None = None) -> CommitView | None:
         """坐标 (如 ``1-27``) → CommitView; 格式错 / 不存在返回 None. read / chat 的入口."""
-        return self._scoped(owner).resolve_commit(coord)
+        return await self._scoped(owner).aresolve_commit(coord)
 
-    def compact_cut_turn(self) -> int | None:
+    async def compact_cut_turn(self) -> int | None:
         """安全 compact 位点 (SCS): 倒数第二个 commit 的 end_turn, 即 tip commit 的 start_turn.
 
         tip commit ``n`` 的 ``start_turn`` = ``end_turn(n-1)`` (半开区间 (start, end]), 所以切到它
         意味着「压到 n-1、保留最新一个 commit 的 span 作原文 tail」——「不丢最近几轮」是结构保证,
         不靠算。返回 ``None`` 表示无可压 (没有 tip / tip 就是第一个 commit, 无 n-1)。
         """
-        cut = self.compact_cut()
+        cut = await self.compact_cut()
         return None if cut is None else cut[0]
 
-    def compact_cut(self, *, keep_tail: bool = True) -> tuple[int, str] | None:
+    async def compact_cut(self, *, keep_tail: bool = True) -> tuple[int, str] | None:
         """``(cut_turn, tip_coord)`` —— 压缩点, 外加"哪一条 commit 留在 surface 里".
 
         两者必须一起给: commit 的 turn 决定 surface 从哪儿切, 坐标决定 memory 重渲染到哪儿停。
@@ -1093,19 +1094,19 @@ class EgoMementoManager:
         supplement, 所以 replan 的 note 必须是起点
         本身, 而不能是一份摘要。
         """
-        ref = self.latest_ref()
+        ref = await self.latest_ref()
         if ref is None:
             return None
-        commits = self._branch().commits()
+        commits = await (await self._branch()).acommits()
         if not commits:
             return None
         if keep_tail:
             if ref.start_turn <= 0:
                 return None
-            return ref.start_turn, self.coord(commits[-1])
+            return ref.start_turn, await self.coord(commits[-1])
         if ref.end_turn <= 0:
             return None
-        return ref.end_turn, self.coord(commits[-1])
+        return ref.end_turn, await self.coord(commits[-1])
 
     # ── branch ground (ego's convention, not memento's) ─────────────
 
@@ -1183,16 +1184,16 @@ class EgoMementoManager:
             attributes = {"path": str(path), "error": str(exc)[:200]}
             return Message.new(tag="ground", attributes=attributes)
 
-    def _fork_point_title(self, parent: BranchView, coord: str) -> str:
+    async def _fork_point_title(self, parent: BranchView, coord: str) -> str:
         """The parent's note title at the fork point — this line's origin, immutable history."""
         try:
             seq = int(coord.rsplit("-", 1)[1])
         except (IndexError, ValueError):
             return ""
-        branch = self._memento.get_branch_by_index(parent.index)
+        branch = await self._memento.aget_branch_by_index(parent.index)
         if branch is None:
             return ""
-        commit = branch.get_commit(seq)
+        commit = await branch.aget_commit(seq)
         if commit is None:
             return ""
         return commit.title.strip()[:120]
@@ -1226,7 +1227,7 @@ class EgoMementoManager:
             },
         )
         children: list[Message] = [await self._render_branch_ground(view)]
-        fork = self._render_fork(view)
+        fork = await self._render_fork(view)
         if fork is not None:
             children.append(fork)
         if view.history is not None:
@@ -1234,7 +1235,7 @@ class EgoMementoManager:
         children.extend(self._render_days(view.latest))
         return container.with_messages(branch.with_messages(*children))
 
-    def _render_fork(self, view: BranchView) -> Message | None:
+    async def _render_fork(self, view: BranchView) -> Message | None:
         """父线在哪儿 —— 一条指针, 不是父线的副本.
 
         ``at`` 在这套 prompt 里是时间词 (``<command at="D12 18:49:30+8">``); 分叉点是
@@ -1252,7 +1253,7 @@ class EgoMementoManager:
             attributes["coord"] = view.fork_coord
             # The origin, in one line: what the parent was doing when this line split off.
             # Immutable history, so it never goes stale — unlike the parent's latest title.
-            title = self._fork_point_title(parent, view.fork_coord)
+            title = await self._fork_point_title(parent, view.fork_coord)
             if title:
                 attributes["title"] = title
         if (self._memento.root / "branches" / parent.branch_id / "GROUND.md").is_file():
@@ -1272,7 +1273,8 @@ class EgoMementoManager:
         for day, group in itertools.groupby(latest, key=lambda cv: _local(cv.created).date()):
             entries = list(group)
             days.append(
-                Message.new(tag="day", attributes={"date": f"{day.isoformat()}{stamp_zone(_local(entries[0].created))}"})
+                Message.new(tag="day",
+                            attributes={"date": f"{day.isoformat()}{stamp_zone(_local(entries[0].created))}"})
                 .with_messages(*(self._render_commit(cv) for cv in entries))
             )
         return days
@@ -1312,7 +1314,7 @@ class EgoMementoManager:
             attributes["error"] = "1"
         if cv.memento is not None:
             # 存在 = 这个文件在. 给出它在容器根下的相对路径, 模型直接去看, 不用再问一次.
-            attributes["memento"] = str(cv.memento_path(self._memento.root).relative_to(self._memento.root))
+            attributes["memento"] = str(cv.memento_file(self._memento.root).relative_to(self._memento.root))
         container = Message.new(tag="commit", attributes=attributes)
         relations = self._render_relations(cv)
         if relations:
@@ -1345,35 +1347,43 @@ class EgoMementoManager:
 
     # ── 内部读取 ─────────────────────────────────────────────────
 
-    def _branch(self, name: str | None = None) -> Branch:
+    async def _branch(self, name: str | None = None) -> AioBranch:
         """Resolve a line (default: the one the ego lives on) and lease it when it is ours.
 
         ``name`` exists for the one transition that must write on a line it has not moved to
         yet: a checkout records both halves before the identity follows.
         """
         target = name or self.active_branch
-        branch = self._memento.get_branch(target)
-        if branch is None:
-            raise RuntimeError(f"memento branch '{target}' not found")
         if name is None or name == self.active_branch:
             # Hold the current line: an owner's branch instances are weak, so this is the lease
             # that keeps this branch's read caches warm between calls.
+            if self._current_branch is not None:
+                return self._current_branch
+            branch = await self._memento.aget_branch(target)
+            if branch is None:
+                raise RuntimeError(f"memento branch '{target}' not found")
             self._current_branch = branch
+            return branch
+        branch = await self._memento.aget_branch(target)
+        if branch is None:
+            raise RuntimeError(f"memento branch '{target}' not found")
         return branch
 
     def _ref_of(self, commit: CommitRef) -> DshSessionRef | None:
         raw = commit.metadata.get(_REF_KEY)
         return DshSessionRef(**raw) if raw else None
 
-    def _find_commit(self, commit_id: str) -> CommitRef | None:
-        for commit in self._branch().commits():
+    async def _find_commit(self, commit_id: str) -> CommitRef | None:
+        branch = await self._branch()
+        commits = await branch.acommits()
+        for commit in commits:
             if commit.id == commit_id:
                 return commit
         return None
 
-    def _note_of(self, commit_id: str) -> Note | None:
+    async def _note_of(self, commit_id: str) -> Note | None:
         """这条 commit 有没有 note (谁写的都算) —— 旁路排不排的唯一判据."""
-        branch = self._memento.get_branch(self.active_branch)
+        branch = await self._memento.aget_branch(self.active_branch)
         if branch is None:
             return None
-        return branch.notes().get(commit_id)
+        return (await branch.anotes()).get(commit_id)

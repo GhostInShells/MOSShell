@@ -166,11 +166,11 @@ async def run_checkout(
         surface = None
     if surface is None:
         return CheckoutOutcome(reason="its memory surface could not be rendered")
-    source_index = manager.branch_index(source) or 0
-    target_index = manager.branch_index(request.name) or 0
-    total, _ = manager.branch_stats(source)
+    source_index = await manager.branch_index(source) or 0
+    target_index = await manager.branch_index(request.name) or 0
+    total, _ = await manager.branch_stats(source)
     depart_coord = f"{source_index}-{total + 1}"
-    arrive = manager.commit(
+    arrive = await manager.commit(
         session_id=session_id,
         start_turn=start_turn,
         end_turn=end_turn,
@@ -185,7 +185,7 @@ async def run_checkout(
     if arrive is None:
         return CheckoutOutcome(reason="the arrival anchor was not written")
     surface = await manager.aview_message(request.name)  # the arrival is part of the face now
-    depart = manager.commit(
+    depart = await manager.commit(
         session_id=session_id,
         start_turn=start_turn,
         end_turn=end_turn,
@@ -199,10 +199,10 @@ async def run_checkout(
     )
     if depart is None:
         return CheckoutOutcome(reason="the departure anchor was not written")
-    if manager.coord(depart) != depart_coord:
+    if await manager.coord(depart) != depart_coord:
         get_moss_logger().warning(
             "checkout: the arrival points at %s but the departure landed at %s",
-            depart_coord, manager.coord(depart),
+            depart_coord, await manager.coord(depart),
         )
     return CheckoutOutcome(surface=surface)
 
@@ -297,7 +297,7 @@ class DoloresConfig(BaseModel):
         default_factory=DoloresEgoConfig,
         description="ego session config.",
     )
-    memento: EgoMementoConfig = Field(
+    ego_memento: EgoMementoConfig = Field(
         default_factory=EgoMementoConfig,
         description="memento 旁路服务配置 (branch / view 边界 / K·T 阈值).",
     )
@@ -604,7 +604,7 @@ class DoloresEgo:
                 )
                 self._pending_commit = False
                 self._pending_note = ""
-                self._commit(message=note)
+                await self._commit(message=note)
             except Exception:
                 self._logger.exception("ego exit commit failed — degraded")
         await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
@@ -931,7 +931,7 @@ class DoloresEgo:
             self._pending_commit = False
             self._pending_note = ""
             self._replan_pending = False
-            self._commit(message=note)
+            await self._commit(message=note)
             if replan:
                 # 新 tip 落地之后切点才存在, 而 surface 只在 run 边界安全 —— 登记给下一 run.
                 self._pending_compact = True
@@ -939,7 +939,7 @@ class DoloresEgo:
                 # 这一轮的最后一句随 fold 一起交给下一帧的 notice; 空轮次就是空.
                 self._fold_last_line = self._turn_last_line
             return
-        self._maybe_commit()
+        await self._maybe_commit()
 
     async def _on_step_end(self, event: SessionEvent) -> None:
         """step/end 回调 — 把边界交给 lifecycle bus, 自己不做任何等待.
@@ -956,17 +956,17 @@ class DoloresEgo:
             seq=event.meta.seq,
         ))
 
-    def _maybe_commit(self) -> None:
+    async def _maybe_commit(self) -> None:
         """阈值判定: 到 T 强制 commit (封一段), 到 K 提醒一次 (notice 排队列, 下次 enter 注入)."""
         manager = self._memento_manager
         decision = manager.evaluate(self._growth, self._warned)
         if decision is CommitDecision.FORCE:
-            self._commit()
+            await self._commit()
         elif decision is CommitDecision.WARN:
             self._warned = True
             self._notices.append(manager.warn_notice(self._growth))
 
-    def _commit(self, message: str = "") -> CommitRef | None:
+    async def _commit(self, message: str = "") -> CommitRef | None:
         """落一个锚点并排旁路 note: 区间 = (上个 commit 的 end_turn, 最后一个已完成 turn]. 无 memento 时 no-op.
 
         ``message`` 非空 = 这条记忆已有作者 (手动 note / exit 记录), 旁路会让开; 留空 =
@@ -977,22 +977,22 @@ class DoloresEgo:
         if self._ego_session_id is None:
             self._logger.warning("commit requested before the ego session exists — nothing anchored")
             return None
-        anchor = manager.commit(
+        anchor = await manager.commit(
             session_id=self._ego_session_id,
-            start_turn=self._session_start_turn(),
+            start_turn=await self._session_start_turn(),
             end_turn=self._last_turn,
             message=message,
         )
         if anchor is None:
             self._logger.info(
                 "empty commit span (start=%s end=%s) — no anchor written",
-                self._session_start_turn(), self._last_turn,
+                await self._session_start_turn(), self._last_turn,
             )
             return None
         self._growth = 0
         self._warned = False
-        self._notices.append(manager.committed_notice(anchor))
-        manager.schedule_note(anchor.id)  # 慢腿: 空 note 归旁路 sidecar (已有 note 时它自己会让开)
+        self._notices.append(await manager.committed_notice(anchor))
+        await manager.schedule_note(anchor.id)  # 慢腿: 空 note 归旁路 sidecar (已有 note 时它自己会让开)
         return anchor
 
     async def _run_checkout(self, request: CheckoutRequest) -> None:
@@ -1005,7 +1005,7 @@ class DoloresEgo:
             manager,
             request,
             session_id=self._ego_session_id,
-            start_turn=self._session_start_turn(),
+            start_turn=await self._session_start_turn(),
             end_turn=self._last_turn,
         )
         if outcome.surface is None:
@@ -1045,7 +1045,7 @@ class DoloresEgo:
             body = body[:_EXIT_NOTE_MAX_CHARS].rstrip() + "…"
         return CommitMessage(op="exit", content="graceful shutdown", body=body).to_str()
 
-    def commit_anchor(self, note: str = "", *, replan: bool = False) -> str:
+    async def commit_anchor(self, note: str = "", *, replan: bool = False) -> str:
         """Queue an anchor for the end of this turn (memento channel 的写面后端).
 
         commit 是请求, 不是一次写: 区间 = (上个锚点, 最后一个已完成 turn], 而脚下这一轮
@@ -1073,7 +1073,7 @@ class DoloresEgo:
 
     # ── checkout (换线; 身份在 turn/end 才动) ─────────────────────────
 
-    def request_checkout(self, name: str, title: str = "", note: str = "") -> str:
+    async def request_checkout(self, name: str, title: str = "", note: str = "") -> str:
         """Queue a line switch — validated here, executed at turn/end.
 
         A second request in the same turn is a protocol violation: the first one is dropped and
@@ -1085,7 +1085,7 @@ class DoloresEgo:
         current = manager.active_branch
         if target == current:
             raise CheckoutRejected(f"already on `{current}` — a checkout has to move somewhere else")
-        active = {ref.name for _, ref in manager.list_branches()}
+        active = {ref.name for _, ref in await manager.list_branches()}
         if target not in active:
             raise CheckoutRejected(
                 f"no active line named `{target}` — archived lines cannot be entered, and a line "
@@ -1121,7 +1121,7 @@ class DoloresEgo:
         """
         return self._pending_compact and self._compact_no_tail
 
-    def on_run_exit(self, valid: bool) -> None:
+    async def on_run_exit(self, valid: bool) -> None:
         """run 边界回调 —— 只在**有效** run (无异常 / 无中断 abort) 之后确认是否要 compact.
 
         valid=False 时清空待执行位（异常 run 的上下文状态不可信，不能据此压）。valid=True 时按
@@ -1137,7 +1137,7 @@ class DoloresEgo:
             # replan 不看窗口阈值, 也不需要两个锚点的 SCS —— 它切在自己的 end_turn 上.
             self._pending_compact = True
             return
-        if self._window_size >= manager.config.compact_tokens and manager.compact_cut_turn() is not None:
+        if self._window_size >= manager.config.compact_tokens and await manager.compact_cut_turn() is not None:
             self._pending_compact = True
 
     async def compact_if_pending(self) -> CompactOutcome | None:
@@ -1160,7 +1160,7 @@ class DoloresEgo:
         fold_last = self._fold_last_line
         self._fold_last_line = ""
         manager = self._memento_manager
-        cut = manager.compact_cut(keep_tail=keep_tail)
+        cut = await manager.compact_cut(keep_tail=keep_tail)
         if cut is None:
             return None
         cut_turn, tip_coord = cut
@@ -1244,14 +1244,14 @@ class DoloresEgo:
             )
         return f"<memento_notice {attrs}>{lead}</memento_notice>"
 
-    def _session_start_turn(self) -> int:
+    async def _session_start_turn(self) -> int:
         """本 session 的区间下界 (**开**): 上个 commit 的 end_turn (同 session); 跨 session 从 0 重编号.
 
         下界开 → turn ``start_turn`` 归上一个锚点, 本锚点从它之后起; 于是相邻锚点严丝合缝
         (`(0,1] (1,2]`), 下界逐字抄旧的 ``end_turn``, 不需要 +1.
         """
         manager = self._memento_manager
-        previous = manager.latest_ref()
+        previous = await manager.latest_ref()
         if previous is not None and previous.session_id == self._ego_session_id:
             return previous.end_turn
         return 0

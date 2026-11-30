@@ -395,7 +395,7 @@ class DoloresRun:
         """Close the transaction. Cancel the enter task → unbind → re-send exit → abort (on error)."""
         self._thinking_event.clear()
         # 本 run 是否有效 (无异常且无中断 abort) 只在**收尾**落地 —— 供 compact 判定 (下一 run 才执行).
-        self._ego.on_run_exit(valid=exc_type is None and not self._interrupt_aborted)
+        await self._ego.on_run_exit(valid=exc_type is None and not self._interrupt_aborted)
         task = self._enter_task
         if task is not None and not task.done():
             task.cancel()

@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 
 from ._support import _OfflineConnection, _dolores_meta
+from ghoshell_moss.memento import AioMemento
+from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
+
 
 class TestEgoMementoSidecar:
     """Note task — one off-record round per commit, with the emanation-reminder container.
@@ -67,7 +70,8 @@ class TestEgoMementoSidecar:
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
         from ghoshell_moss.memento import new_local_memento
 
-        memento = new_local_memento(tmp_path / "owner", writable=True)
+        memento = new_local_memento(tmp_path / "owner", owner="owner", logger=logging.getLogger("test"))
+        memento.__enter__()  # 写块: 保持到测试结束, 让 sync 写 (commit/note) 与 async 写 (manager.commit) 都能落
         memento.create_branch("main")
         manager = EgoMementoManager(
             connection=connection, memento=memento, config=config or EgoMementoConfig(), **kwargs
@@ -90,7 +94,7 @@ class TestEgoMementoSidecar:
         conn = self._FakeConnection({"text": "title\nbody"})
         manager, _ = self._manager(tmp_path, conn, on_commit=events.append)
 
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
         assert anchor is not None
         assert len(events) == 1
@@ -102,9 +106,9 @@ class TestEgoMementoSidecar:
     async def test_sidecar_writes_note(self, tmp_path: Path):
         conn = self._FakeConnection({"text": "title\nbody"})
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         note = memento.get_branch("main").notes()[anchor.id]
@@ -135,8 +139,8 @@ class TestEgoMementoSidecar:
         manager, _ = self._manager(
             tmp_path, conn, config=EgoMementoConfig(note_body_tokens=1234)
         )
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
-        manager.schedule_note(anchor.id)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         assert 'budget="1234"' in self._note_text(conn)
@@ -149,10 +153,10 @@ class TestEgoMementoSidecar:
             "usage": {"inputTokens": 12, "outputTokens": 3, "cacheReadTokens": 4000},
         })
         manager, _ = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
         with caplog.at_level(logging.INFO, logger="moss"):
-            manager.schedule_note(anchor.id)
+            await manager.schedule_note(anchor.id)
             await manager.drain_bypass()
 
         lines = [r.getMessage() for r in caplog.records if "emanation usage" in r.getMessage()]
@@ -168,9 +172,9 @@ class TestEgoMementoSidecar:
         """
         conn = self._FakeConnection({"text": "x"})
         manager, _ = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         assert conn.follows == [("s1", False)]
@@ -179,9 +183,9 @@ class TestEgoMementoSidecar:
     async def test_note_message_first_commit_covers_all(self, tmp_path: Path):
         conn = self._FakeConnection({"text": "x"})
         manager, _ = self._manager(tmp_path, conn)
-        first = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        first = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(first.id)
+        await manager.schedule_note(first.id)
         await manager.drain_bypass()
 
         assert "This is the first commit" in self._note_text(conn)
@@ -191,11 +195,11 @@ class TestEgoMementoSidecar:
         conn = self._FakeConnection({"text": "x"})
         manager, memento = self._manager(tmp_path, conn)
         branch = memento.get_branch("main")
-        first = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        first = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         branch.note(first.id, "first-note")
 
-        second = manager.commit(session_id="s1", start_turn=1, end_turn=2)
-        manager.schedule_note(second.id)
+        second = await manager.commit(session_id="s1", start_turn=1, end_turn=2)
+        await manager.schedule_note(second.id)
         await manager.drain_bypass()
 
         message = self._note_text(conn)
@@ -211,9 +215,9 @@ class TestEgoMementoSidecar:
         manager, memento = self._manager(
             tmp_path, conn, config=EgoMementoConfig(note_retry_timeout=0),
         )
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         assert memento.get_branch("main").notes() == {}
@@ -223,9 +227,9 @@ class TestEgoMementoSidecar:
     async def test_sidecar_empty_text_writes_terminal_error_note(self, tmp_path: Path):
         conn = self._FakeConnection({"text": ""})
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         note = memento.get_branch("main").notes()[anchor.id]
@@ -242,9 +246,9 @@ class TestEgoMementoSidecar:
             tmp_path, conn,
             config=EgoMementoConfig(note_retry_timeout=1.0, note_backoff_base=0.01),
         )
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         assert memento.get_branch("main").notes()[anchor.id].message == "recovered"
@@ -254,10 +258,10 @@ class TestEgoMementoSidecar:
     async def test_same_commit_dispatched_once(self, tmp_path: Path):
         conn = self._FakeConnection({"text": "x"})
         manager, _ = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(anchor.id)
-        manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         assert len(conn.chats) == 1
@@ -266,10 +270,10 @@ class TestEgoMementoSidecar:
     async def test_exit_drops_inflight_note_run(self, tmp_path: Path):
         conn = self._FakeConnection({"text": "x"}, hang=True)
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
         async with manager:
-            manager.schedule_note(anchor.id)
+            await manager.schedule_note(anchor.id)
             await conn.entered.wait()
 
         assert manager.bypass[anchor.id].task.cancelled()
@@ -321,7 +325,8 @@ class TestMementoReadSurface:
 
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
 
-        memento = new_local_memento(tmp_path / "owner", writable=True)
+        memento = new_local_memento(tmp_path / "owner", owner="owner", logger=logging.getLogger("test"))
+        memento.__enter__()  # 写块: 保持到测试结束, 让 sync 写 (commit/note) 与 async 写 (manager.commit) 都能落
         memento.create_branch("main")
         return EgoMementoManager(
             connection=connection or _OfflineConnection(), memento=memento, config=EgoMementoConfig()
@@ -331,12 +336,13 @@ class TestMementoReadSurface:
     def _coord(memento, seq: int) -> str:
         return memento.get_branch("main").get_commit(seq).coord
 
-    def test_list_branches_is_owner_data_only(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_list_branches_is_owner_data_only(self, tmp_path: Path):
         manager, memento = self._manager(tmp_path)
         side = memento.create_branch("side")
-        manager.commit(session_id="s1", start_turn=0, end_turn=4)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=4)
 
-        entries = {ref.name: index for index, ref in manager.list_branches()}
+        entries = {ref.name: index for index, ref in await manager.list_branches()}
 
         assert entries == {"main": 1, "side": side.index}
         # A listing must not need a branch's trajectory: make those reads explode if taken.
@@ -347,7 +353,7 @@ class TestMementoReadSurface:
 
         branch.commits = boom
         branch.notes = boom
-        assert manager.list_branches()
+        assert await manager.list_branches()
 
     @pytest.mark.asyncio
     async def test_digest_render_keeps_the_folded_face(self, tmp_path: Path):
@@ -363,24 +369,25 @@ class TestMementoReadSurface:
         assert "1-3  c2" in text
         assert 'seq="1-4"' in text and 'seq="1-5"' in text
 
-    def test_list_commits_applies_time_window(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_list_commits_applies_time_window(self, tmp_path: Path):
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
-        first = manager.commit(session_id="s1", start_turn=0, end_turn=1)
-        second = manager.commit(session_id="s1", start_turn=1, end_turn=2)
+        first = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        second = await manager.commit(session_id="s1", start_turn=1, end_turn=2)
         branch.note(first.id, "one\nbody-1")
         branch.note(second.id, "two\nbody-2")
 
-        assert [d.title for d in manager.list_commits()] == ["one", "two"]
-        assert [d.body for d in manager.list_commits()] == ["body-1", "body-2"]
+        assert [d.title for d in await manager.list_commits()] == ["one", "two"]
+        assert [d.body for d in await manager.list_commits()] == ["body-1", "body-2"]
 
         before_all = branch.commits()[0].created - timedelta(days=1)
-        assert manager.list_commits(until_date=before_all) == []
+        assert await manager.list_commits(until_date=before_all) == []
 
     @pytest.mark.asyncio
     async def test_view_message_reads_another_branch(self, tmp_path: Path):
         manager, memento = self._manager(tmp_path)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         memento.get_branch("main").note(anchor.id, "main-note")
         side = memento.create_branch("side")
         side_anchor = side.commit(metatype="session", metadata={})
@@ -400,7 +407,7 @@ class TestMementoReadSurface:
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
         for i in range(30):
-            anchor = manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
+            anchor = await manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
             branch.note(anchor.id, f"note {i}\n" + ("body " * 200))
 
         text = (await manager.aview_message()).to_content_string()
@@ -426,7 +433,7 @@ class TestMementoReadSurface:
         branch = memento.get_branch("main")
         ids = []
         for i in range(12):
-            anchor = manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
+            anchor = await manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
             ids.append(anchor.id)
             branch.note(anchor.id, f"note {i}")
         branch.note(ids[0], "", error="run failed: timeout")
@@ -443,7 +450,7 @@ class TestMementoReadSurface:
         """A note is text, not structure: its angle brackets must not become tags."""
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         branch.note(anchor.id, "shape <memento> & <commit seq=...>")
 
         text = (await manager.aview_message()).to_content_string()
@@ -462,7 +469,7 @@ class TestMementoReadSurface:
         """
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         branch.note(anchor.id, "main-note")
 
         assert 'memento="' not in (await manager.aview_message()).to_content_string()
@@ -486,7 +493,7 @@ class TestMementoReadSurface:
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
         for i in range(3):
-            anchor = manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
+            anchor = await manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
             branch.note(anchor.id, f"note {i}")
 
         created = [c.created for c in branch.commits()]
@@ -511,22 +518,22 @@ class TestMementoReadSurface:
         branch = memento.get_branch("main")
         coords = []
         for i in range(3):
-            anchor = manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
+            anchor = await manager.commit(session_id="s1", start_turn=i, end_turn=i + 1)
             branch.note(anchor.id, f"note {i}")
-            coords.append(manager.coord(anchor))
+            coords.append(await manager.coord(anchor))
 
         text = (await manager.aview_message(until=coords[2])).to_content_string()
 
         # exclusive: the cut commit and everything after it are the surface's job
-        assert coords[0] in text and coords[1] in text
-        assert coords[2] not in text
+        assert f'<commit seq="{coords[0]}"' in text and f'<commit seq="{coords[1]}"' in text
+        assert f'<commit seq="{coords[2]}"' not in text
         assert 'total="2"' in text
 
     @pytest.mark.asyncio
     async def test_view_message_does_not_claim_an_owner(self, tmp_path: Path):
         """owner was a directory name, not an identity; the container no longer states one."""
         manager, memento = self._manager(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
         assert 'owner="' not in (await manager.aview_message()).to_content_string()
 
@@ -535,7 +542,7 @@ class TestMementoReadSurface:
         """The branch opening reserves the parent: one pointer, never the parent's history."""
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         branch.note(anchor.id, "main-note")
         branch.fork("child")
 
@@ -555,7 +562,7 @@ class TestMementoReadSurface:
         from ghoshell_moss.memento.abcd import BranchAddr
 
         manager, memento = self._manager(tmp_path)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         main = memento.get_branch("main")
         side = main.fork("side")
         main.note(anchor.id, "main-note", recipients=[
@@ -575,10 +582,10 @@ class TestMementoReadSurface:
         """The outgoing half of the same exchange: a child is absorbed by the next commit."""
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         branch.note(anchor.id, "main-note")
         branch.fork("child")
-        later = manager.commit(session_id="s1", start_turn=1, end_turn=2)
+        later = await manager.commit(session_id="s1", start_turn=1, end_turn=2)
         branch.note(later.id, "later-note")
 
         text = (await manager.aview_message()).to_content_string()
@@ -603,7 +610,7 @@ class TestMementoReadSurface:
         ]
         conn = self._Connection({"events": events})
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
         text = await manager.read(self._coord(memento, anchor.seq))
 
@@ -630,9 +637,9 @@ class TestMementoReadSurface:
         conn = self._Connection({"events": events})
         manager, memento = self._manager(tmp_path, conn)
         branch = memento.get_branch("main")
-        first = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        first = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         branch.note(first.id, "first note")
-        manager.commit(session_id="s1", start_turn=1, end_turn=2)
+        await manager.commit(session_id="s1", start_turn=1, end_turn=2)
 
         supplement = await manager.asupplement()
 
@@ -651,9 +658,9 @@ class TestMementoReadSurface:
     async def test_supplement_is_empty_when_the_tip_is_summarized(self, tmp_path: Path):
         manager, memento = self._manager(tmp_path)
         branch = memento.get_branch("main")
-        first = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        first = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         branch.note(first.id, "first note")
-        tip = manager.commit(session_id="s1", start_turn=1, end_turn=2)
+        tip = await manager.commit(session_id="s1", start_turn=1, end_turn=2)
         branch.note(tip.id, "tip note")
 
         assert await manager.asupplement() == []
@@ -670,7 +677,7 @@ class TestMementoReadSurface:
             "(raw log: /Users/someone/.dsh/sessions/x/session.v4.jsonl.zstd)"
         ))
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         coord = self._coord(memento, anchor.seq)
 
         with pytest.raises(SourceUnreadableError) as caught:
@@ -690,20 +697,20 @@ class TestMementoReadSurface:
             'the transformed artifact: system/message requires a protected first surface head'
         ))
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
 
-        manager.schedule_note(anchor.id)
+        await manager.schedule_note(anchor.id)
         await manager.drain_bypass()
 
         note = memento.get_branch("main").notes()[anchor.id]
         assert note.message == "" and note.error == ""
-        assert manager.resolve(self._coord(memento, anchor.seq)).is_broken is False
+        assert (await manager.resolve(self._coord(memento, anchor.seq))).is_broken is False
 
     @pytest.mark.asyncio
     async def test_chat_frames_the_context_not_the_commit(self, tmp_path: Path):
         conn = self._Connection({"text": "reply"})
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         memento.get_branch("main").note(anchor.id, "note")
         question = "当时为什么这么定?"
 
@@ -735,7 +742,7 @@ class TestMementoReadSurface:
     async def test_chat_refuses_broken_commit(self, tmp_path: Path):
         conn = self._Connection({"message": "reply"})
         manager, memento = self._manager(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         memento.get_branch("main").note(anchor.id, "占位", error="fatal")
         from ghoshell_moss.ghosts.dolores._ego_memento import BrokenCommitError
 
@@ -745,35 +752,36 @@ class TestMementoReadSurface:
         assert conn.calls == []  # 坏 commit 连旁路都不发
         assert conn.chats == []  # 也不开 off-record 会话
 
+async def _manager(tmp_path: Path) -> tuple[EgoMementoManager, AioMemento]:
+    from ghoshell_moss.memento import FsMementoManager
+
+    memento = FsMementoManager(tmp_path).aio_memento("owner", or_create=True)
+    await memento.__aenter__()  # 写块: 保持到测试结束
+    await memento.acreate_branch("main")
+    return EgoMementoManager(
+        connection=_OfflineConnection(), memento=memento, config=EgoMementoConfig()
+    ), memento
+
 
 class TestMementoCommitSpan:
     """锚点区间规则 —— 半开 ``(start_turn, end_turn]``, 空区间不落锚点."""
 
-    @staticmethod
-    def _manager(tmp_path: Path):
-        from ghoshell_moss.memento import new_local_memento
+    @pytest.mark.asyncio
+    async def test_records_half_open_span(self, tmp_path: Path):
+        manager, memento = await _manager(tmp_path)
 
-        from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
-
-        memento = new_local_memento(tmp_path / "owner", writable=True)
-        memento.create_branch("main")
-        return EgoMementoManager(
-            connection=_OfflineConnection(), memento=memento, config=EgoMementoConfig()
-        ), memento
-
-    def test_records_half_open_span(self, tmp_path: Path):
-        manager, memento = self._manager(tmp_path)
-
-        anchor = manager.commit(session_id="s1", start_turn=1, end_turn=2)
+        anchor = await manager.commit(session_id="s1", start_turn=1, end_turn=2)
 
         ref = memento.get_branch("main").commits()[0].metadata["ref"]
         assert anchor is not None
         assert (ref["start_turn"], ref["end_turn"]) == (1, 2)
 
-    def test_empty_span_is_not_committed(self, tmp_path: Path):
-        manager, memento = self._manager(tmp_path)
+    @pytest.mark.asyncio
+    async def test_empty_span_is_not_committed(self, tmp_path: Path):
+        manager, memento = await _manager(tmp_path)
+        done = await manager.commit(session_id="s1", start_turn=2, end_turn=2)
 
-        assert manager.commit(session_id="s1", start_turn=2, end_turn=2) is None
+        assert done is None
         assert memento.get_branch("main").commits() == []
 
 
@@ -785,44 +793,50 @@ class TestEgoMementoCompactCut:
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
         from ghoshell_moss.memento import new_local_memento
 
-        memento = new_local_memento(tmp_path / "owner", writable=True)
+        memento = new_local_memento(tmp_path / "owner", owner="owner", logger=logging.getLogger("test"))
+        memento.__enter__()  # 写块: 保持到测试结束, 让 sync 写 (commit/note) 与 async 写 (manager.commit) 都能落
         memento.create_branch("main")
         return EgoMementoManager(connection=_OfflineConnection(), memento=memento, config=EgoMementoConfig()), memento
 
-    def test_none_without_commits(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_none_without_commits(self, tmp_path: Path):
         manager, _ = self._manager(tmp_path)
-        assert manager.compact_cut_turn() is None
+        assert await manager.compact_cut_turn() is None
 
-    def test_none_with_a_single_commit(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_none_with_a_single_commit(self, tmp_path: Path):
         # 只有一个 commit = 没有 n-1, 无可压 (tip.start_turn == 0).
         manager, _ = self._manager(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=3)
-        assert manager.compact_cut_turn() is None
+        await manager.commit(session_id="s1", start_turn=0, end_turn=3)
+        assert await manager.compact_cut_turn() is None
 
-    def test_returns_second_newest_end_turn(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_returns_second_newest_end_turn(self, tmp_path: Path):
         # (0,3] (3,7] (7,9] → tip 是 (7,9], 其 start_turn=7 = 倒数第二个 commit 的 end_turn.
         manager, _ = self._manager(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=3)
-        manager.commit(session_id="s1", start_turn=3, end_turn=7)
-        manager.commit(session_id="s1", start_turn=7, end_turn=9)
-        assert manager.compact_cut_turn() == 7
+        await manager.commit(session_id="s1", start_turn=0, end_turn=3)
+        await manager.commit(session_id="s1", start_turn=3, end_turn=7)
+        await manager.commit(session_id="s1", start_turn=7, end_turn=9)
+        assert await manager.compact_cut_turn() == 7
 
-    def test_no_tail_cuts_at_the_tip_end_turn(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_no_tail_cuts_at_the_tip_end_turn(self, tmp_path: Path):
         """replan 整段不留: 切在 tip 的 end_turn, 连最新的 span 也不保留."""
         manager, _ = self._manager(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=3)
-        manager.commit(session_id="s1", start_turn=3, end_turn=7)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=3)
+        await manager.commit(session_id="s1", start_turn=3, end_turn=7)
 
-        cut = manager.compact_cut(keep_tail=False)
+        cut = await manager.compact_cut(keep_tail=False)
 
         assert cut is not None and cut[0] == 7
 
-    def test_no_tail_needs_no_second_commit(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_no_tail_needs_no_second_commit(self, tmp_path: Path):
         """没有 SCS 也能 replan —— 只需要一个可切的 end_turn."""
         manager, _ = self._manager(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=3)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=3)
 
-        cut = manager.compact_cut(keep_tail=False)
+        cut = await manager.compact_cut(keep_tail=False)
 
         assert cut is not None and cut[0] == 3
 
@@ -835,19 +849,21 @@ class TestCommittedNotice:
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
         from ghoshell_moss.memento import new_local_memento
 
-        memento = new_local_memento(tmp_path / "owner", writable=True)
+        memento = new_local_memento(tmp_path / "owner", owner="owner", logger=logging.getLogger("test"))
+        memento.__enter__()  # 写块: 保持到测试结束, 让 sync 写 (commit/note) 与 async 写 (manager.commit) 都能落
         memento.create_branch("main")
         return EgoMementoManager(connection=_OfflineConnection(), memento=memento, config=EgoMementoConfig())
 
-    def test_it_carries_the_address_time_and_op(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_it_carries_the_address_time_and_op(self, tmp_path: Path):
         manager = self._manager(tmp_path)
-        ref = manager.commit(
+        ref = await manager.commit(
             session_id="s1", start_turn=0, end_turn=1,
             message="replan: the next frame\n\nopen: what still has no answer",
         )
         assert ref is not None
 
-        text = manager.committed_notice(ref).to_content_string()
+        text = (await manager.committed_notice(ref)).to_content_string()
 
         assert 'kind="committed"' in text
         assert 'at="1-1"' in text
@@ -857,14 +873,15 @@ class TestCommittedNotice:
         # 标题之后的部分不进 notice —— 它是状态增量, 不是正文.
         assert "still has no answer" not in text
 
-    def test_a_prose_note_has_no_op_attribute(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_a_prose_note_has_no_op_attribute(self, tmp_path: Path):
         manager = self._manager(tmp_path)
-        ref = manager.commit(
+        ref = await manager.commit(
             session_id="s1", start_turn=0, end_turn=1, message="D26 the fix holds",
         )
         assert ref is not None
 
-        text = manager.committed_notice(ref).to_content_string()
+        text = (await manager.committed_notice(ref)).to_content_string()
 
         assert 'op="' not in text
         assert "D26 the fix holds" in text
@@ -882,7 +899,8 @@ class TestBranchGround:
 
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
 
-        memento = new_local_memento(tmp_path / "owner", writable=True)
+        memento = new_local_memento(tmp_path / "owner", owner="owner", logger=logging.getLogger("test"))
+        memento.__enter__()  # 写块: 保持到测试结束, 让 sync 写 (commit/note) 与 async 写 (manager.commit) 都能落
         memento.create_branch("main")
         manager = EgoMementoManager(
             connection=_OfflineConnection(),
@@ -930,7 +948,7 @@ class TestBranchGround:
         manager, memento = self._manager(tmp_path, seed_ground=self._seed(tmp_path))
 
         async with manager:
-            branch = manager.fork_branch("idea", "a direction")
+            branch = await manager.fork_branch("idea", "a direction")
 
         planted = memento.root / "branches" / branch.ref.branch_id
         assert (planted / "GROUND.md").read_text(encoding="utf-8").startswith("# seed")
@@ -949,7 +967,7 @@ class TestBranchGround:
         manager, _ = self._manager(deep, seed_ground=seed)
 
         async with manager:
-            manager.fork_branch("idea", "a direction")
+            await manager.fork_branch("idea", "a direction")
 
         text = (await manager.aview_message("idea")).to_content_string()
 
@@ -960,12 +978,12 @@ class TestBranchGround:
     async def test_fork_hint_carries_the_origin_title_and_parent_ground(self, tmp_path: Path):
         manager, memento = self._manager(tmp_path, seed_ground=self._seed(tmp_path))
         main = memento.get_branch("main")
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         main.note(anchor.id, "the split\nwhy it split")
         main.path.joinpath("GROUND.md").write_text("# main\n\nmain's field", encoding="utf-8")
 
         async with manager:
-            manager.fork_branch("idea", "a direction")
+            await manager.fork_branch("idea", "a direction")
 
         text = (await manager.aview_message("idea")).to_content_string()
 

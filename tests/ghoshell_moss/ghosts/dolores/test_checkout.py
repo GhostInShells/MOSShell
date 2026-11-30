@@ -14,10 +14,13 @@ from ._support import _OfflineConnection, _ego as _make_ego
 
 
 def _manager(tmp_path: Path):
+    import logging
+
     from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
     from ghoshell_moss.memento import new_local_memento
 
-    memento = new_local_memento(tmp_path / "owner", writable=True)
+    memento = new_local_memento(tmp_path / "owner", owner="owner", logger=logging.getLogger("test"))
+    memento.__enter__()  # 写块: 保持到测试结束
     for name in ("main", "idea", "spare"):
         memento.create_branch(name)
     manager = EgoMementoManager(
@@ -33,51 +36,56 @@ def _ego(manager):
 class TestCheckoutRequest:
     """What the model can ask for — and what it is refused."""
 
-    def test_the_receipt_carries_no_destination_content(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_the_receipt_carries_no_destination_content(self, tmp_path: Path):
         """The face arrives with the next turn; a command result would land on the wrong side."""
         manager, _ = _manager(tmp_path)
-        receipt = _ego(manager).request_checkout("idea", "carry the long task")
+        receipt = await _ego(manager).request_checkout("idea", "carry the long task")
         assert "queued" in receipt
         assert "idea" in receipt
         assert "<memento" not in receipt
 
-    def test_a_second_checkout_in_one_turn_clears_the_first(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_a_second_checkout_in_one_turn_clears_the_first(self, tmp_path: Path):
         """One transition per turn: honouring either silently would leave the ego guessing."""
         from ghoshell_moss.ghosts.dolores._ego import CheckoutRejected
 
         manager, _ = _manager(tmp_path)
         ego = _ego(manager)
-        ego.request_checkout("idea", "one")
+        await ego.request_checkout("idea", "one")
         with pytest.raises(CheckoutRejected) as error:
-            ego.request_checkout("spare", "two")
+            await ego.request_checkout("spare", "two")
         assert "already queued" in str(error.value)
         # the first is gone, and the next request is the one that will run
-        assert "queued" in ego.request_checkout("spare", "three")
+        assert "queued" in await ego.request_checkout("spare", "three")
 
-    def test_the_line_it_already_lives_on_is_refused(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_the_line_it_already_lives_on_is_refused(self, tmp_path: Path):
         from ghoshell_moss.ghosts.dolores._ego import CheckoutRejected
 
         manager, _ = _manager(tmp_path)
         with pytest.raises(CheckoutRejected) as error:
-            _ego(manager).request_checkout("main", "nowhere to go")
+            await _ego(manager).request_checkout("main", "nowhere to go")
         assert "already on `main`" in str(error.value)
 
-    def test_an_archived_line_cannot_be_entered(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_an_archived_line_cannot_be_entered(self, tmp_path: Path):
         from ghoshell_moss.ghosts.dolores._ego import CheckoutRejected
 
         manager, memento = _manager(tmp_path)
         memento.archive_branch("spare")
         with pytest.raises(CheckoutRejected) as error:
-            _ego(manager).request_checkout("spare", "into the archive")
+            await _ego(manager).request_checkout("spare", "into the archive")
         assert "no active line named `spare`" in str(error.value)
 
-    def test_a_checkout_without_a_title_is_refused(self, tmp_path: Path):
+    @pytest.mark.asyncio
+    async def test_a_checkout_without_a_title_is_refused(self, tmp_path: Path):
         """The title is what both anchors will say; a checkout that says nothing is not a record."""
         from ghoshell_moss.ghosts.dolores._ego import CheckoutRejected
 
         manager, _ = _manager(tmp_path)
         with pytest.raises(CheckoutRejected) as error:
-            _ego(manager).request_checkout("idea", "   ")
+            await _ego(manager).request_checkout("idea", "   ")
         assert "why it leaves" in str(error.value)
 
 
@@ -142,7 +150,7 @@ class TestCheckoutTransition:
         from ghoshell_moss.ghosts.dolores._ego import CheckoutRequest
 
         manager, memento = _manager(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         ego = _ego(manager)
         ego._ego_session_id = "s1"
         ego._last_turn = 2

@@ -24,7 +24,6 @@ from ghoshell_moss.core.blueprint.mindflow import Mindflow, Thinking
 from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
 from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.ground import DefaultGroundSet
-from ghoshell_moss.memento import Memento
 from ghoshell_moss.message import Message
 
 from ._ego import DoloresEgo, EgoState
@@ -36,7 +35,7 @@ from .configs import DoloresConfigStore
 from .constants import DOLORES_META_DIRECTORY
 from .context import DoloresContext
 from .journal.contract import DoloresJournal
-from .mementos import DoloresMementos
+from .mementos import DoloresMementoManager
 from .mindset.beside import BesideRuntime, EgoBesideMindConfig
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 from .mindset.emanation_task import EmanationTasks
@@ -46,9 +45,10 @@ if TYPE_CHECKING:
     from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
     from ghoshell_moss.core.concepts.channel import Channel
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshLauncher
-
+    from .model_channel import ModelOrgan
     from ._meta import DoloresMeta
-    from .emanation.module import EmanationRuntime
+    from ._ego import DoloresConfig
+    from .emanation.blueprint import EmanationRuntime
 
 __all__ = ["Dolores"]
 
@@ -303,7 +303,6 @@ class Dolores(Ghost):
         # ghost home root frame — rendered once at boot, carried by the instruction slot.
         self._ground_text: str | None = None
         # memento: ego 轨迹索引 + 旁路服务. manager 由 ghost 持有, 同时注入 ego.
-        self._ego_memento: Memento | None = None
         self._memento_manager: EgoMementoManager | None = None
         # ego lifecycle bus — ghost-owned; modules see only the EgoLifecycle registry in IoC.
         self._lifecycle: EgoLifecycleBus | None = None
@@ -438,7 +437,7 @@ class Dolores(Ghost):
         # disagrees with what `moss ground render` reports for the same field.
         return await self._ground_set.render()
 
-    def _commit_anchor(self, note: str, replan: bool = False) -> str:
+    async def _commit_anchor(self, note: str, replan: bool = False) -> str:
         """memento channel 的落锚后端 —— 排队归 ego (turn span 记账在它手里), 这里只透传.
 
         ``channel()`` 在 ``__aenter__`` 之后才被调用, ego 一定已经在了; 真不在就是装配顺序被
@@ -446,9 +445,9 @@ class Dolores(Ghost):
         """
         if self._ego is None:
             raise RuntimeError("commit_anchor called before the ego session was created")
-        return self._ego.commit_anchor(note, replan=replan)
+        return await self._ego.commit_anchor(note, replan=replan)
 
-    def _checkout_hook(self, name: str, title: str, note: str) -> str:
+    async def _checkout_hook(self, name: str, title: str, note: str) -> str:
         """memento channel 的换线后端 —— 校验与排队归 ego, 真正的转场在 turn/end.
 
         与 ``_commit_anchor`` 同一条理由: 装配顺序坏了就直接抛, 不静默返回假回执 ——
@@ -456,7 +455,7 @@ class Dolores(Ghost):
         """
         if self._ego is None:
             raise RuntimeError("checkout_hook called before the ego session was created")
-        return self._ego.request_checkout(name, title, note)
+        return await self._ego.request_checkout(name, title, note)
 
     def _model_organ(self) -> "ModelOrgan":
         """ghost.model 的后端 —— 读目录 / 读现状 / 声明, 三件都落在 ego 身上.
@@ -529,7 +528,7 @@ class Dolores(Ghost):
         logged and the ghost simply wakes without an ``emanation`` channel. The builder
         returns None when nothing is enabled, which is the ordinary state today.
         """
-        from .emanation.module import build_emanation_channel
+        from .emanation.channel import build_emanation_channel
 
         try:
             return build_emanation_channel(self._container)
@@ -622,10 +621,10 @@ class Dolores(Ghost):
         """Non-lifecycle contracts the ghost needs; the runtime instantiates them at boot."""
         from .configs import DoloresConfigStore
         from .journal.contract import DoloresJournal
-        from .mementos import DoloresMementos
+        from .mementos import DoloresMementoManager
         from .mindset.prompter import PromptManager
         return Contracts.new(
-            DoloresConfigStore, PromptManager, EmanationTasks, DoloresJournal, DoloresMementos,
+            DoloresConfigStore, PromptManager, EmanationTasks, DoloresJournal, DoloresMementoManager,
         )
 
     async def __aenter__(self) -> Self:
@@ -641,11 +640,7 @@ class Dolores(Ghost):
             await self._enter_lifecycle()
         except BaseException as error:
             # A partially started ghost must not leak dsh/sessions/managers or the owner gate.
-            try:
-                await self._exit_stack.__aexit__(type(error), error, error.__traceback__)
-            finally:
-                self._close_ego_memento()
-            raise
+            await self._exit_stack.__aexit__(type(error), error, error.__traceback__)
         self._entered = True
         return self
 
@@ -695,15 +690,15 @@ class Dolores(Ghost):
         await self._exit_stack.enter_async_context(self._dsh())
         # memento: the ego trajectory index at ghost_home/.memento/ego; the branch is the ego line.
 
-        branch_name = self._load_config().memento.branch_name
-        dolores_mementos = self._container.force_fetch(DoloresMementos)
-        # The ego owner's write gate is a process-lifetime lease, not a stack-scoped resource.
-        # Acquire it here and release it in _close_ego_memento — the ghost's own enter/exit
-        # path owns the pair; nothing is hidden in an exit-stack callback.
-        self._ego_memento = dolores_mementos.get(_EGO_OWNER, writable=True, or_create=True)
-        if self._ego_memento.get_branch(branch_name) is None:
-            self._ego_memento.create_branch(branch_name)
-            # 布局不在这里写: memento 根与 branch 由 new_local_memento 建。目录里不再种子
+        branch_name = self._load_config().ego_memento.branch_name
+        dolores_mementos = self._container.force_fetch(DoloresMementoManager)
+        # The ego owner's write block is held for the ghost's lifetime — entered once here,
+        # released when the exit stack unwinds. The manager only wraps the handle inside it.
+        _ego_memento = dolores_mementos.get(_EGO_OWNER, or_create=True)
+        await self._exit_stack.enter_async_context(_ego_memento)
+        if await _ego_memento.aget_branch(branch_name) is None:
+            await _ego_memento.acreate_branch(branch_name)
+            # 布局不在这里写: memento 根与 branch 由 manager 建。目录里不再种子
             # ground 或进程 hook —— 那套文件即契约的机制已整体移除。
 
         # live ego state: the ego writes it at session-create / every turn boundary, and
@@ -739,23 +734,23 @@ class Dolores(Ghost):
         self._container.set(DoloresContext, ctx)
 
         # The emanation runtime is a ghost-level service: it must exist before the channel
-        # tree (and the mindflow adapter) is built, and it takes the shared context directly.
-        from .emanation.module import EmanationRuntime
-        from .emanation.runtime import LocalEmanationRuntime
-
-        self._emanation_runtime = await self._exit_stack.enter_async_context(
-            LocalEmanationRuntime(ctx, self.logger)
-        )
-        self._container.set(EmanationRuntime, self._emanation_runtime)
+        # tree (and the mindflow adapter) is built. It takes the container for the kind
+        # declarations' to_runtime_instance hook, and releases it on its own exit.
+        # from .emanation.blueprint import EmanationRuntime
+        # from .emanation.runtime import LocalEmanationRuntime
+        # self._emanation_runtime = await self._exit_stack.enter_async_context(
+        #     LocalEmanationRuntime(self._container, self.logger)
+        # )
+        # self._container.set(EmanationRuntime, self._emanation_runtime)
 
         self._memento_manager = await self._exit_stack.enter_async_context(
             EgoMementoManager(
                 connection=self.dsh_launcher,
-                memento=self._ego_memento,
-                config=self._load_config().memento,
+                memento=_ego_memento,
+                config=self._load_config().ego_memento,
                 prompt_manager=prompt_manager,
                 emanation_tasks=emanation_tasks,
-                mementos=self._container.force_fetch(DoloresMementos),
+                mementos=self._container.force_fetch(DoloresMementoManager),
                 seed_ground=self._home / ".dolores/seeds/branch_ground",
                 on_note_ready=self._lifecycle.fire_commit_note,
                 on_commit=self._lifecycle.fire_commit,
@@ -828,22 +823,9 @@ class Dolores(Ghost):
             # The stack owns every unit it entered; the ego owner is the ghost's own pair.
             # Close it after the stack has unwound the ego and its manager — both may still
             # write while they close.
-            self._close_ego_memento()
             self._entered = False
             self._ego = None
             self._emanation_runtime = None
-
-    def _close_ego_memento(self) -> None:
-        """Release the ego owner's write gate — the pair of its acquisition in ``_enter_lifecycle``.
-
-        Idempotent and safe on every exit path: a failed boot, a normal shutdown, or a
-        same-process restart. The field is cleared before closing so a second call is a
-        no-op even if ``close`` ran once.
-        """
-        memento = self._ego_memento
-        self._ego_memento = None
-        if memento is not None:
-            memento.close()
 
     # ── startup (born) ───────────────────────────────
 

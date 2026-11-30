@@ -24,6 +24,8 @@ only writable source of kinds — shipped kinds live in the ``emanation.kinds`` 
 NIRMANAKAYA_REMINDER = "emanation-reminder"
 """The container a forked emanation receives: where it is — the stream, the point, the capabilities."""
 
+EGO_OWNER_NAME = 'ego'
+
 ALIVE_EGO_SESSION = "Ψ"
 """The title of the one live ego session — the current breathing span, and only that one.
 

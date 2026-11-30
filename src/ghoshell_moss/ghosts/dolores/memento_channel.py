@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
@@ -76,17 +76,17 @@ def _instruction_text() -> str:
     ])
 
 
-def _branches_text(manager: EgoMementoManager) -> str:
+async def _branches_text(manager: EgoMementoManager) -> str:
     """notice —— branch 列表; 只有当前 branch 带统计 (commits / latest).
 
     The list itself is owner data. The current branch is the one exception: the notice has to
     say where the ego is, so it reads that one branch's trajectory — never the others'.
     """
-    entries = manager.list_branches()
+    entries = await manager.list_branches()
     if not entries:
         return "[memento] no branch yet."
     current = manager.active_branch
-    total, latest = manager.branch_stats(current)
+    total, latest = await manager.branch_stats(current)
     lines = ["[memento] branches:"]
     for index, ref in entries:
         about = f" — {ref.description}" if ref.description else ""
@@ -196,8 +196,8 @@ def build_memento_channel(
     manager: EgoMementoManager,
     *,
     prompt_manager: PromptManager | None = None,
-    commit_anchor: Callable[..., str] | None = None,
-    checkout_hook: Callable[[str, str, str], str] | None = None,
+    commit_anchor: Callable[..., Awaitable[str]] | None = None,
+    checkout_hook: Callable[[str, str, str], Awaitable[str]] | None = None,
     name: str = "memento",
     description: str | None = None,
 ) -> MutableChannel:
@@ -233,7 +233,7 @@ def build_memento_channel(
 
     @chan.build.notice
     async def _branches() -> str:
-        return _branches_text(manager)
+        return await _branches_text(manager)
 
     @chan.build.named_notices
     async def _chat_tasks() -> dict[str, str | None]:
@@ -259,10 +259,10 @@ def build_memento_channel(
         :param owner: another memento owner to read; None = your own trajectory.
         """
         if coord:
-            hit = manager.resolve(coord, owner=owner)
+            hit = await manager.resolve(coord, owner=owner)
             if hit is None:
                 return f"[memento] no commit at `{coord}`"
-            index = manager.branch_index(branch, owner=owner)
+            index = await manager.branch_index(branch, owner=owner)
             if index is not None and hit.branch_index != index:
                 return (
                     f"[memento] `{coord}` lives on branch #{hit.branch_index}; "
@@ -279,7 +279,7 @@ def build_memento_channel(
         async def checkout(name: str, title: str = "", text__: str = "") -> str:
             # Validation and queueing only: the transition itself runs at turn/end, so a
             # command result can never carry content from the line the ego has not moved to.
-            return checkout_hook(name, title, text__)
+            return await checkout_hook(name, title, text__)
 
     @chan.build.command(name="fork")
     async def fork(name: str, description: str = "", coord: str = "") -> str:
@@ -294,7 +294,7 @@ def build_memento_channel(
         :param coord: fork from this commit (`{index}-{seq}`) instead of the tip; must be on the current line.
         """
         try:
-            branch = manager.fork_branch(name, description, coord)
+            branch = await manager.fork_branch(name, description, coord)
         except (ValueError, NameError) as error:
             return f"[memento] {error}"
         anchor = coord or "the tip"
@@ -310,7 +310,7 @@ def build_memento_channel(
         :param name: the branch to close.
         """
         try:
-            closed = manager.archive_branch(name)
+            closed = await manager.archive_branch(name)
         except (ValueError, NameError, FileNotFoundError) as error:
             return f"[memento] {error}"
         if not closed:
@@ -326,7 +326,7 @@ def build_memento_channel(
         :param limit: rows in this page, 20 by default.
         :param owner: another memento owner to read; None = your own trajectory.
         """
-        total, page = manager.branch_catalog(offset, limit, owner=owner)
+        total, page = await manager.branch_catalog(offset, limit, owner=owner)
         if not page:
             return f"[memento] no branches at offset {offset} (total {total})"
         current = manager.active_branch if owner is None else ""
@@ -374,7 +374,7 @@ def build_memento_channel(
             end = _parse_date(until_date, "until_date", tz)
         except ValueError as error:
             return f"[memento] {error}"
-        digests = manager.list_commits(branch, from_date=start, until_date=end, owner=owner)
+        digests = await manager.list_commits(branch, from_date=start, until_date=end, owner=owner)
         if not digests:
             line = branch or (manager.active_branch if owner is None else MAIN)
             return f"[memento] no commits in {line} for that range"
@@ -387,8 +387,8 @@ def build_memento_channel(
         return "\n".join(lines)
 
     @chan.build.command(name="chat", always_observe=True)
-    async def chat(coord: str, prompt: str, owner: str | None = None) -> str:
-        """Talk one round with the context of a span — the answer arrives later.
+    async def chat_off_record(coord: str, prompt: str, owner: str | None = None) -> str:
+        """Talk one round with the context of a memento anchor — the answer arrives later.
 
         The other side sees only what had happened by the time that commit was made. This returns
         a receipt at once, and the answer arrives as a delivery of its own, so nothing holds the
@@ -398,7 +398,7 @@ def build_memento_channel(
         :param prompt: what you want to ask.
         :param owner: another memento owner to read; None = your own trajectory.
         """
-        view = manager.resolve(coord, owner=owner)
+        view = await manager.resolve(coord, owner=owner)
         if view is None:
             return f"[memento] no commit at `{coord}`"
         if view.is_broken:
@@ -458,7 +458,7 @@ def build_memento_channel(
         )
         async def commit(text__: str = "", op: str = "") -> str:
             if not op:
-                return commit_anchor(text__)
+                return await commit_anchor(text__)
             note = text__.strip()
             if not note:
                 # An op is a claim about the note; letting the summarizer fill it in would forge
@@ -472,7 +472,7 @@ def build_memento_channel(
                 message = CommitMessage(op=op, content=first.strip(), body=rest).to_str()
             except ValueError as exc:
                 return f"[memento] refused: {exc}"
-            return commit_anchor(message, replan=(op == "replan"))
+            return await commit_anchor(message, replan=(op == "replan"))
 
     @chan.build.command(name="memento_dir", always_observe=True)
     async def memento_dir(coord: str, owner: str | None = None) -> str:
@@ -486,7 +486,7 @@ def build_memento_channel(
         :param owner: another memento owner's anchor; None = your own trajectory.
         """
         try:
-            path = manager.memento_dir(coord, owner=owner)
+            path = await manager.memento_dir(coord, owner=owner)
         except KeyError:
             return f"[memento] no commit at `{coord}`"
         return path

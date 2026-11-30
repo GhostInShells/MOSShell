@@ -5,6 +5,7 @@ and what it refuses to do when there is no backend or the coordinate is bad.
 """
 
 import asyncio
+import logging
 from datetime import timedelta
 from pathlib import Path
 
@@ -56,7 +57,8 @@ class TestMementoChannel:
 
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
 
-        memento = new_local_memento(tmp_path / "owner", writable=True)
+        memento = new_local_memento(tmp_path / "owner", owner="owner", logger=logging.getLogger("test"))
+        memento.__enter__()  # 写块: 保持到测试结束
         memento.create_branch("main")
         return EgoMementoManager(
             connection=connection or _OfflineConnection(),
@@ -80,17 +82,17 @@ class TestMementoChannel:
         pending = list(spans)
         calls: list[tuple[str, bool]] = []
 
-        def commit_anchor(note: str, replan: bool = False) -> str:
+        async def commit_anchor(note: str, replan: bool = False) -> str:
             calls.append((note, replan))
             if not pending:
                 return "[memento] nothing new since the last anchor — not committed"
             start, end = pending.pop(0)
-            anchor = manager.commit(
+            anchor = await manager.commit(
                 session_id="s1", start_turn=start, end_turn=end, message=note
             )
             if anchor is None:
                 return "[memento] nothing new since the last anchor — not committed"
-            manager.schedule_note(anchor.id)
+            await manager.schedule_note(anchor.id)
             return "[memento] commit queued — it takes effect at the end of this turn."
 
         commit_anchor.calls = calls
@@ -117,13 +119,13 @@ class TestMementoChannel:
     async def test_memento_dir_returns_the_address_without_creating_it(self, tmp_path: Path):
         """An address is not a write: the directory appears only when its writer creates it."""
         chan, manager, memento = self._channel(tmp_path)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         async with chan.bootstrap() as runtime:
             path = await runtime.execute_command(
                 "memento_dir", args=(self._coord(memento, anchor.seq),)
             )
         node_dir = (
-            memento.get_branch("main").get_commit(anchor.seq).memento_path(memento.root).parent
+            memento.get_branch("main").get_commit(anchor.seq).memento_file(memento.root).parent
         )
         assert path == str(node_dir)
         assert not node_dir.exists()
@@ -152,7 +154,7 @@ class TestMementoChannel:
             {"type": "turn/end", "seq": 3, "time": 1, "data": {"turn": 1}},
         ]
         chan, manager, memento = self._channel(tmp_path, self._Connection({"events": events}))
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         async with chan.bootstrap() as runtime:
             text = await runtime.execute_command(
                 "read", args=(self._coord(memento, anchor.seq),)
@@ -162,7 +164,7 @@ class TestMementoChannel:
     @pytest.mark.asyncio
     async def test_chat_on_broken_commit_returns_hint(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path, self._Connection({"message": "reply"}))
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         memento.get_branch("main").note(anchor.id, "", error="bypass failed")
         async with chan.bootstrap() as runtime:
             result = await runtime.execute_command(
@@ -178,7 +180,7 @@ class TestMementoChannel:
 
         conn = self._Connection({"text": "the answer"})
         chan, manager, memento = self._channel(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         sent = []
         monkeypatch.setattr(CommandUtil, "send_signal", lambda signal: sent.append(signal))
         async with chan.bootstrap() as runtime:
@@ -224,7 +226,7 @@ class TestMementoChannel:
 
         conn = _SlowConnection({"text": "the answer"})
         chan, manager, memento = self._channel(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         sent = []
         monkeypatch.setattr(CommandUtil, "send_signal", lambda signal: sent.append(signal))
         async with chan.bootstrap() as runtime:
@@ -253,7 +255,7 @@ class TestMementoChannel:
 
         conn = self._Connection(RuntimeError("connection lost"))
         chan, manager, memento = self._channel(tmp_path, conn)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         sent = []
         monkeypatch.setattr(CommandUtil, "send_signal", lambda signal: sent.append(signal))
         async with chan.bootstrap() as runtime:
@@ -284,7 +286,7 @@ class TestMementoChannel:
     async def test_notice_counts_only_the_current_branch(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
         memento.create_branch("side")
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         async with chan.bootstrap() as runtime:
             await runtime.refresh_metas()
             meta = runtime.self_meta()
@@ -308,7 +310,7 @@ class TestMementoChannel:
         manager, _ = self._manager(tmp_path)
         seen: dict = {}
 
-        def hook(name: str, title: str, note: str) -> str:
+        async def hook(name: str, title: str, note: str) -> str:
             seen.update(name=name, title=title, note=note)
             return "[memento] checkout queued"
 
@@ -417,7 +419,7 @@ class TestMementoChannel:
     @pytest.mark.asyncio
     async def test_fork_opens_a_line_from_the_current_position(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         async with chan.bootstrap() as runtime:
             receipt = await runtime.execute_command("fork", args=("idea", "a direction"))
         assert "forked `idea` #2" in receipt
@@ -427,7 +429,7 @@ class TestMementoChannel:
     @pytest.mark.asyncio
     async def test_fork_refuses_a_coordinate_from_another_line(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         other = memento.create_branch("other")
         other.commit(message="elsewhere")
         coord = other.get_commit(1).coord
@@ -445,7 +447,7 @@ class TestMementoChannel:
     @pytest.mark.asyncio
     async def test_archive_closes_the_subtree_deepest_first(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         async with chan.bootstrap() as runtime:
             await runtime.execute_command("fork", args=("idea", "a direction"))
         memento.get_branch("idea").fork("leaf")
@@ -462,7 +464,7 @@ class TestMementoChannel:
     @pytest.mark.asyncio
     async def test_branches_pages_the_roster_and_marks_archived(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         async with chan.bootstrap() as runtime:
             await runtime.execute_command("fork", args=("idea", "a direction"))
         memento.get_branch("idea").fork("leaf")
@@ -481,7 +483,7 @@ class TestMementoChannel:
         """游标是排他的: 给一个坐标, 看到的是它**之前**那一窗 —— 坐标本身已经在你脚下."""
         chan, manager, memento = self._channel(tmp_path)
         for turn in range(5):
-            manager.commit(
+            await manager.commit(
                 session_id="s1", start_turn=turn, end_turn=turn + 1, message=f"step {turn}"
             )
         async with chan.bootstrap() as runtime:
@@ -498,7 +500,7 @@ class TestMementoChannel:
     async def test_view_cursor_only_scrolls_its_own_line(self, tmp_path: Path):
         """坐标属于别的线时明确拒绝 —— 悄悄整条渲染等于用错了坐标还以为看到了历史."""
         chan, manager, memento = self._channel(tmp_path)
-        manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         other = memento.create_branch("other")
         other.commit(message="elsewhere")
         async with chan.bootstrap() as runtime:
@@ -518,7 +520,7 @@ class TestMementoChannel:
     async def test_history_reads_a_bare_timestamp_on_the_body_clock(self, tmp_path: Path):
         """不带时区的时间按本机时钟解释 —— 与渲染出来的日期同一套口径, 不是 UTC."""
         chan, manager, memento = self._channel(tmp_path)
-        anchor = manager.commit(session_id="s1", start_turn=0, end_turn=1, message="late night")
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1, message="late night")
         created = memento.get_branch("main").get_commit(anchor.seq).created.astimezone()
         start = (created - timedelta(minutes=1)).replace(tzinfo=None).isoformat()
         end = (created + timedelta(minutes=1)).replace(tzinfo=None).isoformat()
@@ -530,23 +532,26 @@ class TestMementoChannel:
 class TestMementoOwnerScope:
     """A read may name another owner; an unnamed line stays that owner's `main`."""
 
-    def test_a_named_owner_resolves_against_its_own_branches(self, tmp_path):
-        from ghoshell_moss.ghosts.dolores.mementos import FsDoloresMementos
+    @pytest.mark.asyncio
+    async def test_a_named_owner_resolves_against_its_own_branches(self, tmp_path):
+        from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager
 
-        mementos = FsDoloresMementos(tmp_path / ".memento")
-        other = mementos.get("dreamers/journal", or_create=True)
-        other.create_branch("journal")
+        mementos = DoloresMementoManager(tmp_path / ".memento")
+        other = mementos.get("dreamers", or_create=True)
+        await other.__aenter__()
+        await other.acreate_branch("journal")
 
         manager, _own = TestMementoChannel._manager(tmp_path, mementos=mementos)
 
-        assert [ref.name for _, ref in manager.list_branches(owner="dreamers/journal")] == ["journal"]
-        assert [ref.name for _, ref in manager.list_branches()] == ["main"]
-        total, page = manager.branch_catalog(owner="dreamers/journal")
+        assert [ref.name for _, ref in await manager.list_branches(owner="dreamers")] == ["journal"]
+        assert [ref.name for _, ref in await manager.list_branches()] == ["main"]
+        total, page = await manager.branch_catalog(owner="dreamers")
         assert total == 1
         assert page[0][1].name == "journal"
 
-    def test_naming_an_owner_without_a_registry_is_an_error(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_naming_an_owner_without_a_registry_is_an_error(self, tmp_path):
         manager, _own = TestMementoChannel._manager(tmp_path)
 
         with pytest.raises(LookupError):
-            manager.list_branches(owner="ghost")
+            await manager.list_branches(owner="ghost")
