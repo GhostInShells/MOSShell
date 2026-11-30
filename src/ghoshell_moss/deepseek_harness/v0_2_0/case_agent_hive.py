@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import shutil
 import time
 from datetime import datetime, timezone
@@ -592,11 +593,34 @@ class DshCaseAgentManager(CaseAgentManager[str]):
 
     def __init__(self, hive: DshHive, store: Path) -> None:
         self._hive = hive
-        self._store = store
-        self._memento: Memento = new_local_memento(store, writable=True)
+        self._store = Path(store)
+        # The case store is one memento owner: write permission is its write block, so the
+        # manager takes the block on its first write and holds it for its own lifetime.
+        self._store.mkdir(parents=True, exist_ok=True)
+        logger = hive.logger if hive is not None else logging.getLogger("moss.dsh_cases")
+        self._memento: Memento = new_local_memento(self._store, owner=self._store.name, logger=logger)
+        self._block_held = False
         self._cases: dict[str, DshCase] = {}
         self._agents: dict[str, DshCaseAgent] = {}
         self._chats: set[asyncio.Task[None]] = set()
+
+    def _writable(self) -> Memento:
+        """The store inside its write block — entered on first use, held until ``close_store``.
+
+        A hive that only reads cases never takes the gate, so a read-only store still opens.
+        The block is one owner's one writer: entering it twice is an error, which is why this
+        flips a flag instead of wrapping each write.
+        """
+        if not self._block_held:
+            self._memento.__enter__()
+            self._block_held = True
+        return self._memento
+
+    def close_store(self) -> None:
+        """Release the store's write block, if this manager took it."""
+        if self._block_held:
+            self._block_held = False
+            self._memento.close()
 
     # -- the store -------------------------------------------------------------------------- #
 
@@ -669,7 +693,9 @@ class DshCaseAgentManager(CaseAgentManager[str]):
             raise NameError(f"case {definition.name!r} already exists")
         protocol = self._resolve_protocol(definition.protocol)
         created = _now()
-        branch = self._memento.create_branch(definition.name, definition.description, metatype="case")
+        branch = self._writable().create_branch(
+            definition.name, definition.description, metatype="case",
+        )
         brief = CaseBrief(
             name=definition.name,
             description=definition.description,
@@ -1148,7 +1174,7 @@ class DshCaseAgentManager(CaseAgentManager[str]):
             await self._archive_last_session(case)
         self._set_state(case, CaseState.cancelled, reason)
         with contextlib.suppress(Exception):
-            self._memento.archive_branch(case_name)
+            self._writable().archive_branch(case_name)
         self._cases.pop(case_name, None)
 
     # -- reading ----------------------------------------------------------------------------- #
@@ -1282,6 +1308,13 @@ class DshCaseAgentHive(DshHive):
         super().__init__(*args, **kwargs)
         self._cases_root = Path(cases_root)
         self._case_manager = DshCaseAgentManager(self, self._cases_root)
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            await super().__aexit__(exc_type, exc, tb)
+        finally:
+            # The case store's write block is the manager's, so it is released with the hive.
+            self._case_manager.close_store()
 
     @property
     def memento(self) -> Memento:

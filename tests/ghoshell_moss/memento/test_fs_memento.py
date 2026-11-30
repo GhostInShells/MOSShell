@@ -46,6 +46,16 @@ def test_writes_require_the_write_block(tmp_path: Path):
         owner.create_branch("idea")  # block left: refused again
 
 
+def test_readonly_tracks_the_write_block(tmp_path: Path):
+    """``readonly`` 说的是"此刻能不能写"; 它跟着块走, 不跟着打开方式走."""
+    owner = new_local_memento(tmp_path / "owner", owner="owner", logger=logger)
+
+    assert owner.readonly
+    with owner:
+        assert not owner.readonly
+    assert owner.readonly
+
+
 def test_one_instance_per_root(tmp_path: Path):
     first = new_local_memento(tmp_path / "owner", owner="owner", logger=logger)
     second = new_local_memento(tmp_path / "owner", owner="owner", logger=logger)
@@ -299,25 +309,31 @@ def test_query_commits_time_range(memento):
     assert before == []
 
 
-# ── 写安全 (thread-safe, unordered) ──
+# ── the write block is one writer, and it does not nest ──
 
 
-def test_concurrent_thread_commits_get_their_own_seq(memento):
-    """并发线程多次 commit: 每个拿到唯一 seq（安全），但 seq↔message 的先后不保证（无事务）."""
+def test_the_sync_block_is_not_reentrant(memento):
+    """一个 owner 一个 writer: 嵌套进块是第二个 writer 的开始, 必须被拒."""
+    with pytest.raises(RuntimeError):
+        with memento:
+            pass
+
+
+def test_writes_from_several_threads_are_applied_in_order(memento):
+    """块外线程也能写: 它只是把活交给同一个 writer, 拿到唯一 seq; 顺序按到达."""
     b = memento.create_branch("main")
 
     def commit(i: int) -> None:
         b.commit(message=f"c{i}")
 
-    threads = [threading.Thread(target=commit, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    workers = [threading.Thread(target=commit, args=(i,)) for i in range(8)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
 
-    # 安全: seq 不重号、按序落盘; 无序: 哪条 message 拿到哪个 seq 不做保证
     assert [c.seq for c in b.commits()] == list(range(1, 9))
-    assert sorted(b.get_commit(seq).message for seq in range(1, 9)) == [
+    assert sorted(b.get_commit(seq).title for seq in range(1, 9)) == [
         f"c{i}" for i in range(8)
     ]
 

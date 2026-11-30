@@ -303,7 +303,7 @@ class TestEgoSilentFailureSurfaces:
             memento_manager=object(),
         )
         with captured_logs(ego._logger) as logs:
-            assert ego._commit() is None
+            assert await ego._commit() is None
         assert any("before the ego session exists" in m for m in logs.messages(logging.WARNING)), logs.messages()
 
     @pytest.mark.asyncio

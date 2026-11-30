@@ -1,13 +1,24 @@
 """The async twin of :mod:`ghoshell_moss.memento.abcd`.
 
-Same data models (imported from ``abcd``), same method names — deliberately **no ``a``
-prefix**: being the async contract is this file's identity, not a per-method rename. Methods
-that touch storage or take a write lock are ``async``; construction-time facts stay sync.
+Same data models (imported from ``abcd``), same semantics — but every storage call is awaited
+and carries an ``a`` prefix (``acommits`` / ``acreate_branch`` / …), because the prefix is the
+whole difference a reader needs to see at a call site. Construction-time facts stay sync
+(``ref`` / ``address`` / ``index`` / ``meta``) — they are already in memory.
 
 Full semantics are defined once, in ``abcd``. This file only records where the async variant
-differs: every IO call is awaited, and write permission is ``async with owner:``. The sync
-contract is for callers that cannot await (CLI, cancellation paths); this one is for the event
-loop. A backend picks whichever contract it is written for; neither wraps the other.
+differs:
+
+- every IO call is awaited;
+- write permission is the same block as in ``abcd``, and it is **not re-entrant**: one owner
+  has one block holder at a time;
+- a write's promises are the same on both surfaces: a returned write has taken effect, accepted
+  writes take effect in acceptance order, and a caller that stops waiting does not undo its
+  write.
+
+The sync contract is for callers that cannot await (CLI, cancellation paths); this one is for
+the event loop. A backend picks whichever contract it is written for — one backend may satisfy
+both, as the filesystem implementation does, in which case the two type views are the same
+object.
 
 The read surface is split exactly like ``abcd``: :class:`AioBranchReader` is the read-only
 twin of ``BranchReader`` (facts + reads, no writes), and :class:`AioBranch` adds the writes.
@@ -174,16 +185,33 @@ class AioMemento(ABC):
     def root(self) -> Path:
         """Sync fact — see ``abcd.Memento.root``."""
 
+    @property
+    @abstractmethod
+    def readonly(self) -> bool:
+        """Sync fact — see ``abcd.Memento.readonly``."""
+
+    @abstractmethod
     def close(self) -> None:
-        """Release the write gate if held (sync) — see ``abcd.Memento.close``."""
+        """End the write block however it was entered — see ``abcd.Memento.close``.
 
+        The async twin is ``__aexit__``; both do the same thing: let the owner's writer apply
+        what it already holds, then release the block. Idempotent, and safe on every shutdown
+        path (normal exit, cancellation, failed start).
+        """
+
+    @abstractmethod
     async def __aenter__(self) -> "AioMemento":
-        """Enter the async write block — see ``abcd.Memento.__enter__``."""
-        return self
+        """Enter the async write block — take the gate and start the owner's single writer.
 
+        Not re-entrant: a nested entry, a second task, or a block already held as sync raises.
+        ``write permission`` is a property of this block, so a backend must not default this to
+        a no-op — a write with no gate behind it is exactly the failure this contract exists
+        to prevent.
+        """
+
+    @abstractmethod
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        """Leave the async write block — see ``abcd.Memento.__exit__``."""
-        self.close()
+        """Leave the async write block — apply what was submitted, then release the gate."""
 
     @abstractmethod
     async def acreate_branch(

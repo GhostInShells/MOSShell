@@ -1,7 +1,7 @@
 """异步 filesystem memento 契约行为测试 — ``FsMemento`` 同时实现 sync/async 两个契约.
 
 重点不是存储语义 (已在 test_fs_memento 证过), 而是 async 面本身: 写块 (``async with owner:``)、
-await 化、``read_branch`` 的只读软约束, 以及缓存热路径 (``acommits``/``anotes``) 不 dispatch 线程.
+单 writer 队列的提交序、不可重入、混用 sync/async 的拒绝、以及缓存热路径不 dispatch 线程.
 """
 
 from __future__ import annotations
@@ -98,14 +98,104 @@ async def test_list_branches_async(aio: FsMemento):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_commits_get_their_own_seq(aio: FsMemento):
-    """并发 await 多次 commit: 每个拿到唯一 seq(安全), 顺序不保证(无事务)."""
+async def test_concurrent_commits_are_applied_in_submission_order(aio: FsMemento):
+    """并发 submit 多次 commit: 唯一的 seq, 且按提交序落盘 —— 单 writer 的承诺."""
     async with aio:
         b = await aio.acreate_branch("main")
         await asyncio.gather(*(b.acommit(message=f"c{i}") for i in range(8)))
 
         seqs = [c.seq for c in await b.acommits()]
+        messages = [(await b.aget_commit(seq)).note.message for seq in range(1, 9)]
     assert seqs == list(range(1, 9))
+    assert messages == [f"c{i}" for i in range(8)]
+
+
+@pytest.mark.asyncio
+async def test_a_submitted_write_is_not_dropped_when_the_caller_is_cancelled(aio: FsMemento):
+    """提交即事实: 调用方取消只停止等待, 已经进队的写仍然落盘."""
+    async with aio:
+        b = await aio.acreate_branch("main")
+        pending = asyncio.create_task(b.acommit(message="accepted"))
+        await asyncio.sleep(0)  # let the write reach the queue
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        # The queue is FIFO: this commit completing proves the cancelled one was applied first.
+        await b.acommit(message="after")
+
+        commits = await b.acommits()
+        assert [c.seq for c in commits] == [1, 2]
+        assert (await b.aget_commit(1)).note.message == "accepted"
+
+
+@pytest.mark.asyncio
+async def test_the_async_block_is_not_reentrant(aio: FsMemento):
+    """一个 owner 一个 writer: 第二次进块是第二个 writer, 必须被拒."""
+    async with aio:
+        with pytest.raises(RuntimeError):
+            async with aio:
+                pass
+
+
+@pytest.mark.asyncio
+async def test_a_sync_block_cannot_be_opened_inside_the_async_block(aio: FsMemento):
+    async with aio:
+        with pytest.raises(RuntimeError):
+            with aio:
+                pass
+
+
+@pytest.mark.asyncio
+async def test_an_async_block_cannot_be_opened_inside_the_sync_block(aio: FsMemento):
+    with aio:
+        with pytest.raises(RuntimeError):
+            async with aio:
+                pass
+
+
+@pytest.mark.asyncio
+async def test_close_inside_the_block_ends_it(aio: FsMemento):
+    """``close`` 收尾: 先把 writer 手里的活做完, 再放门; 之后写被拒."""
+    async with aio:
+        b = await aio.acreate_branch("main")
+        aio.close()
+        with pytest.raises(MementoReadonlyError):
+            await b.acommit(message="after close")
+
+    # the block ended, not the owner: it opens again cleanly
+    async with aio:
+        assert [c.seq for c in await b.acommits()] == []
+
+
+@pytest.mark.asyncio
+async def test_the_two_surfaces_write_through_the_same_writer(aio: FsMemento):
+    """sync 方法与 async 方法是同一笔写的两种语法: 同一个 writer, 同一个顺序."""
+    async with aio:
+        b = await aio.acreate_branch("main")
+        sync_ref = b.commit(message="sync")
+        async_ref = await b.acommit(message="async")
+
+        commits = await b.acommits()
+    assert [c.seq for c in commits] == [1, 2]
+    assert [sync_ref.seq, async_ref.seq] == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_readonly_is_false_only_while_the_block_is_held(aio: FsMemento):
+    assert aio.readonly
+    async with aio:
+        assert not aio.readonly
+    assert aio.readonly
+
+
+@pytest.mark.asyncio
+async def test_async_writes_work_inside_a_sync_block(aio: FsMemento):
+    """sync 块里 await 一次 async 写: 写仍归那一个 writer, 不需要另开块."""
+    with aio:
+        b = aio.create_branch("main")
+        ref = await b.acommit(message="async in a sync block")
+
+    assert ref.seq == 1
 
 
 @pytest.mark.asyncio

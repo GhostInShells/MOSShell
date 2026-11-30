@@ -83,9 +83,6 @@ __all__ = [
 ]
 
 COMMIT_MEMENTO_FILE = "MEMENTO.md"
-
-MAIN = "main"
-"""The conventional default branch — what a caller means when it names no line."""
 """File name of a commit's memento index — part of the on-disk convention.
 
 A directory containing this file is a commit's memento. The name is unique to memento on
@@ -93,6 +90,9 @@ purpose: ``README.md`` exists in every repository on earth, so a model grepping
 downward would drown in noise, while every hit on this name is a real memento. See
 ``CommitView.memento_file`` for where it lives.
 """
+
+MAIN = "main"
+"""The conventional default branch — what a caller means when it names no line."""
 
 
 def _now_utc() -> datetime:
@@ -771,9 +771,9 @@ class Branch(BranchReader, ABC):
       ``add_child``, ``confluence``, ``fork``, ``ensure_memento`` — is legal only while the
       owner is inside ``with owner:`` and therefore holds the write gate. Outside the block,
       every write raises ``MementoReadonlyError``.
-    - **Writes are sequential, not locked.** ``commit`` derives ``seq`` from the tip and
-      ``fork`` writes several files as one step; the sync contract is single-threaded, so
-      ordering is program order — no lock is taken. Concurrency is the async contract's concern.
+    - **Writes take effect one at a time, in the order they were accepted.** ``commit`` derives
+      ``seq`` from the tip and ``fork`` writes several files as one step; two calls cannot
+      interleave, so neither can take a slot the other already took.
     - **Reads take nothing.** A read never takes the gate, never creates a directory, never
       rewrites a file; it serves a cache built on first access and tolerates a torn trailing
       line.
@@ -907,6 +907,18 @@ class Memento(ABC):
         """The memento root directory (bound to a single local path; not strongly tied to a storage
         backend)."""
 
+    @property
+    @abstractmethod
+    def readonly(self) -> bool:
+        """True when this owner cannot accept a write right now.
+
+        A fact about the present, not about how the owner was opened: False while the write
+        block is held, True otherwise — including while a closing block is still applying the
+        writes it already accepted. A caller branches on it instead of writing and handling a
+        refusal.
+        """
+
+    @abstractmethod
     def close(self) -> None:
         """Release the owner's write gate if it is held.
 
@@ -915,18 +927,20 @@ class Memento(ABC):
         path (normal exit, cancellation, failed start).
         """
 
+    @abstractmethod
     def __enter__(self) -> "Memento":
         """Enter the write block — take the owner's write gate.
 
         Write permission exists only inside this block: the gate is held from here until
-        ``__exit__``. A concrete owner whose gate is not otherwise held takes it on entry; the
-        default returns the owner unchanged.
+        ``__exit__``. Not re-entrant — one owner has one writer, so a nested entry, a second
+        thread, or a block already held by the async twin must raise. A backend must not
+        default this to a no-op: a write with no gate behind it is the failure this contract
+        exists to prevent.
         """
-        return self
 
+    @abstractmethod
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         """Leave the write block — release the write gate (idempotent through ``close``)."""
-        self.close()
 
     @abstractmethod
     def create_branch(

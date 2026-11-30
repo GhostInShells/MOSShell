@@ -297,10 +297,13 @@ class DoloresConfig(BaseModel):
         default_factory=DoloresEgoConfig,
         description="ego session config.",
     )
-    ego_memento: EgoMementoConfig = Field(
+    memento: EgoMementoConfig = Field(
         default_factory=EgoMementoConfig,
         description="memento 旁路服务配置 (branch / view 边界 / K·T 阈值).",
     )
+    """The wire key is ``memento`` — it is what every ghost home's ``.dolores.yml`` already
+    says, and the config is read-then-rewritten on a version bump. Renaming the field would
+    silently drop the section (``extra="ignore"``) and take the ghost's thresholds with it."""
 
 
 class EgoState:

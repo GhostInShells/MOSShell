@@ -42,10 +42,13 @@ trajectory that refuses to advance because one record is unreadable is worse tha
 reports what it lost.
 
 **The write side is governed at the owner, not per record.** Write permission is the write
-block: a caller holds the owner's write gate only while inside ``with owner:``. One owner
-has at most one writer at a time; memento has no per-write lock, no retry, and no
-arbitration between writers — a write attempted outside the block, or by a second process,
-is refused.
+block, and the block admits exactly one holder. It is not re-entrant: a second attempt to
+hold it — nested, concurrent, or from another process — is refused. One owner therefore has
+one writer, never two.
+
+**What a write promises.** A write that returns has taken effect. Accepted writes take effect
+in the order they were accepted. A caller that stops waiting — cancellation, timeout, a caller
+that breaks — does not undo a write it already accepted.
 
 ## The model
 
@@ -73,11 +76,13 @@ owner
 ## Lifecycle
 
 1. **Open an owner.** Write permission is the write block: a caller holds the owner's write
-   gate only while inside ``with owner:`` — entering takes it, leaving releases it, and a
-   write attempted outside the block is refused. Readers never write, never initialize,
-   never repair, never create. A scope-bounded caller uses ``with``; a long-lived owner keeps
-   the block open for its own lifetime and releases the gate on every shutdown path (normal
-   exit, cancellation, failed start).
+   gate only while inside the block — entering takes it, leaving releases it, and a write
+   attempted outside the block is refused. The block is not re-entrant: a second entry
+   while one is held is an error, not a nested scope. Readers never write, never initialize,
+   never repair, never create. A scope-bounded caller holds the block for its scope; a
+   long-lived owner keeps it open for its own lifetime and releases it on every shutdown path
+   (normal exit, cancellation, failed start). An owner reports whether it can accept a write
+   right now (``readonly``), so a caller can branch instead of writing and catching a refusal.
 
 2. **Create a branch.** A name and a description; identity and position are assigned. The
    name must not exist. The name is a label and may later move; the identity never does.
@@ -149,7 +154,9 @@ window see the same thing.
 5. A fork never copies or rewrites its parent.
 6. A reference carries the source address and the title, never the source content.
 7. A commit's memento is never read, cleaned, or versioned by memento.
-8. At most one writer per owner; a write outside the write block is refused.
+8. At most one writer per owner: the write block admits one holder, and every accepted write
+   takes effect in the order it was accepted. A write outside the block is refused; entering
+   the block a second time is refused.
 
 ## Non-goals
 

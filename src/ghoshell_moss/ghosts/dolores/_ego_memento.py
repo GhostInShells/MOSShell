@@ -386,6 +386,13 @@ class EgoMementoManager:
     async def __aenter__(self) -> Self:
         # The ego owns the per-branch conventions, so it is the one that plants a new line's
         # ground. memento only announces; it does not know what a ground is.
+        if self._memento.readonly:
+            # Someone forgot to hold the owner's write block: every anchor and note from here on
+            # is refused, and the refusal would otherwise surface deep inside a task.
+            self._logger.warning(
+                "ego memento is read-only: the write block is not held — anchors and notes "
+                "will be refused",
+            )
         if self._unsubscribe is None:
             self._unsubscribe = self._memento.on_event(self._on_branch_event)
         self._current_branch = await self._memento.aget_branch(self.active_branch)

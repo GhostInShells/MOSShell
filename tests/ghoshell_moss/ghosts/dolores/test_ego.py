@@ -6,6 +6,7 @@ commits after a turn, and the ``turn/end`` table that decides whether thinking m
 """
 
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -268,10 +269,10 @@ class _FakeCompactManager:
         self.view_calls.append(until)
         return Message.new(tag="memento").with_content("trail")
 
-    def compact_cut_turn(self):
+    async def compact_cut_turn(self):
         return self._cut_turn
 
-    def compact_cut(self, *, keep_tail: bool = True):
+    async def compact_cut(self, *, keep_tail: bool = True):
         """(cut_turn, tip coord) —— 压缩点连同"哪条留在 surface 里"一起给."""
         if self._cut_turn is None:
             return None
@@ -671,7 +672,10 @@ class TestDoloresEgoCommit:
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
         from ghoshell_moss.memento import new_local_memento
 
-        memento = new_local_memento(tmp_path / "owner", writable=True)
+        memento = new_local_memento(
+            tmp_path / "owner", owner="owner", logger=logging.getLogger("test"),
+        )
+        memento.__enter__()  # 写块: 进块的线程就是 writer, 测试结束由 GC 释放
         memento.create_branch("main")
         manager = EgoMementoManager(
             connection=_OfflineConnection(), memento=memento,
@@ -844,7 +848,7 @@ class TestDoloresEgoCommit:
     async def test_manual_commit_waits_for_the_turn_boundary(self, tmp_path: Path):
         """轮中登记的手动 commit 不立即落地 —— 等 turn/end, 边界才切得对."""
         ego, memento = self._set_up(tmp_path, force_tokens=10 ** 9)
-        receipt = ego.commit_anchor("the note")
+        receipt = await ego.commit_anchor("the note")
         assert "queued" in receipt
         assert memento.get_branch("main").commits() == []
 
@@ -858,8 +862,8 @@ class TestDoloresEgoCommit:
     @pytest.mark.asyncio
     async def test_second_manual_note_updates_the_pending_one(self, tmp_path: Path):
         ego, memento = self._set_up(tmp_path, force_tokens=10 ** 9)
-        ego.commit_anchor("first")
-        receipt = ego.commit_anchor("second")
+        await ego.commit_anchor("first")
+        receipt = await ego.commit_anchor("second")
         assert "updated" in receipt
 
         await ego._on_turn_end(self._turn_end(1))
@@ -870,7 +874,7 @@ class TestDoloresEgoCommit:
     async def test_manual_note_is_stripped_at_intake(self, tmp_path: Path):
         """CTML 的 note 从 tag body 过来会带前导换行; 收的时候就 strip, 存下来的是标题."""
         ego, memento = self._set_up(tmp_path, force_tokens=10 ** 9)
-        ego.commit_anchor("\n\n  the note  ")
+        await ego.commit_anchor("\n\n  the note  ")
 
         await ego._on_turn_end(self._turn_end(1))
         branch = memento.get_branch("main")
@@ -880,7 +884,7 @@ class TestDoloresEgoCommit:
     async def test_replan_commit_requests_a_no_tail_compact(self, tmp_path: Path):
         """replan 的 note 落地之后, 下一 run 的压缩切在它自己的 end_turn 上 —— 整段不留."""
         ego, _ = self._set_up(tmp_path, force_tokens=10 ** 9)
-        ego.commit_anchor("replan: the next frame\n\nopen: x", replan=True)
+        await ego.commit_anchor("replan: the next frame\n\nopen: x", replan=True)
 
         await ego._on_turn_end(self._turn_end(1))
 
@@ -911,7 +915,7 @@ class TestDoloresEgoCommit:
     async def test_pending_manual_note_lands_at_exit(self, tmp_path: Path):
         ego, memento = self._set_up(tmp_path, force_tokens=10 ** 9)
         await ego._on_turn_end(self._turn_end(1))  # no threshold commit; the span stays open
-        ego.commit_anchor("manual note")
+        await ego.commit_anchor("manual note")
         await ego.__aexit__(None, None, None)
 
         branch = memento.get_branch("main")

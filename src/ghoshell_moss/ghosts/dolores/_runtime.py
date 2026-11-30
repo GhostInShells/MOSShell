@@ -690,7 +690,7 @@ class Dolores(Ghost):
         await self._exit_stack.enter_async_context(self._dsh())
         # memento: the ego trajectory index at ghost_home/.memento/ego; the branch is the ego line.
 
-        branch_name = self._load_config().ego_memento.branch_name
+        branch_name = self._load_config().memento.branch_name
         dolores_mementos = self._container.force_fetch(DoloresMementoManager)
         # The ego owner's write block is held for the ghost's lifetime — entered once here,
         # released when the exit stack unwinds. The manager only wraps the handle inside it.
@@ -747,7 +747,7 @@ class Dolores(Ghost):
             EgoMementoManager(
                 connection=self.dsh_launcher,
                 memento=_ego_memento,
-                config=self._load_config().ego_memento,
+                config=self._load_config().memento,
                 prompt_manager=prompt_manager,
                 emanation_tasks=emanation_tasks,
                 mementos=self._container.force_fetch(DoloresMementoManager),

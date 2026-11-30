@@ -150,7 +150,9 @@ class FakeRunEgo:
     async def exit_thinking(self, thinking_seq):
         self.exit_calls += 1
 
-    def on_run_exit(self, valid: bool):
+    async def on_run_exit(self, valid: bool):
+        # production `DoloresEgo.on_run_exit` is async (the compact decision may touch memento);
+        # the run awaits it, so the double must be a coroutine function too.
         self.run_exits.append(valid)
 
     def fold_wants_next_frame(self) -> bool:
