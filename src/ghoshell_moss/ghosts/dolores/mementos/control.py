@@ -1,0 +1,384 @@
+"""MementoControl — one owner and one current branch, projected as view and channel.
+
+This is the branch-scoped control the manager hands out. It knows nothing about the ego or
+about emanations: it opens an owner, keeps a current branch, reads and renders the branch,
+and writes anchors through hooks the caller supplies. The ego keeps its own governance in
+``_ego_memento.py``; this class is the reference implementation that governance can adopt
+later.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionRef
+from ghoshell_moss.memento import MAIN
+from ghoshell_moss.memento.abcd import BranchRef, CommitMessage, CommitRef, CommitView
+from ghoshell_moss.memento.aio import AioBranch, AioMemento
+from ghoshell_moss.message import Message
+
+from .view import MementoViewConfig, render_memento
+
+if TYPE_CHECKING:
+    from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
+
+    from .manager import DoloresMementoManager
+
+__all__ = ["CommitDigest", "MementoControl"]
+
+# The metadata convention the ego's commits use; the emanation side adopts the same one so a
+# coordinate is readable by the same code regardless of who wrote it.
+_REF_KEY = "ref"
+_PREV_TURN_KEY = "prev_turn"
+
+_FORBIDDEN_BRANCH_NAMES = {".", ".."}
+
+ReadCommit = Callable[[CommitView], Awaitable[str]]
+ChatAtCommit = Callable[[CommitView, str], Awaitable[str]]
+CommitAnchor = Callable[[], Awaitable[DshSessionRef | None]]
+
+
+def _validate_branch_name(name: str, *, reserved: set[str] | None = None) -> str:
+    """Keep a branch name safe as a file stem and out of the reserved words."""
+    cleaned = (name or "").strip()
+    if not cleaned:
+        raise ValueError("branch name must not be empty")
+    if cleaned in _FORBIDDEN_BRANCH_NAMES or "/" in cleaned or "\\" in cleaned or "\x00" in cleaned:
+        raise ValueError(f"branch name '{name}' is not a safe file name")
+    if cleaned.startswith("."):
+        raise ValueError(f"branch name '{name}' must not start with '.'")
+    if reserved and cleaned in reserved:
+        raise ValueError(f"branch name '{name}' is reserved")
+    return cleaned
+
+
+@dataclass(frozen=True)
+class CommitDigest:
+    """One row of a branch's history — ``git log --oneline`` plus its body."""
+
+    coord: str
+    seq: int
+    title: str
+    body: str
+    created: datetime
+    broken: bool = False
+
+
+class MementoControl:
+    """The read/write/control surface of one owner + one current branch.
+
+    The owner handle is held strongly: the manager only keeps weak references. Enter the
+    control only when the caller does **not** already hold the owner's write block; reads
+    never need it. A write must run inside the block.
+    """
+
+    def __init__(
+            self,
+            mementos: DoloresMementoManager,
+            memento: AioMemento,
+            branch: str,
+            *,
+            config: MementoViewConfig | None = None,
+            seed_ground: Path | None = None,
+            read: ReadCommit | None = None,
+            chat: ChatAtCommit | None = None,
+            commit_anchor: CommitAnchor | None = None,
+            logger: logging.Logger | None = None,
+    ) -> None:
+        self._mementos = mementos
+        self._memento = memento
+        self._branch = _validate_branch_name(branch)
+        self._config = config or MementoViewConfig()
+        self._seed_ground = Path(seed_ground) if seed_ground is not None else None
+        self._read = read
+        self._chat = chat
+        self._commit_anchor = commit_anchor
+        self._logger = logger or logging.getLogger("moss.mementos")
+        self._channel: MutableChannel | None = None
+        self._channel_flags: tuple | None = None
+
+    # ── identity ─────────────────────────────────────────────────────────────
+
+    @property
+    def owner(self) -> str:
+        return self._memento.owner
+
+    @property
+    def current_branch(self) -> str:
+        return self._branch
+
+    @property
+    def config(self) -> MementoViewConfig:
+        return self._config
+
+    @property
+    def can_read(self) -> bool:
+        return self._read is not None
+
+    @property
+    def can_chat(self) -> bool:
+        return self._chat is not None
+
+    @property
+    def can_commit(self) -> bool:
+        return self._commit_anchor is not None
+
+    def owners(self) -> list[str]:
+        """Every owner under the memento home — the cross-owner read surface."""
+        return self._mementos.owners()
+
+    def switch_branch(self, name: str) -> None:
+        """Move the control's identity onto another line — reads and writes follow it."""
+        self._branch = _validate_branch_name(name)
+
+    # ── scope ────────────────────────────────────────────────────────────────
+
+    def _scoped(self, owner: str | None) -> AioMemento:
+        if owner is None:
+            return self._memento
+        return self._mementos.get(owner)
+
+    def _default_branch(self, owner: str | None, name: str | None) -> str:
+        if name:
+            return name
+        return self._branch if owner is None else MAIN
+
+    async def _branch_handle(self, name: str | None = None, *, owner: str | None = None) -> AioBranch:
+        target = self._default_branch(owner, name)
+        branch = await self._scoped(owner).aget_branch(target)
+        if branch is None:
+            raise LookupError(f"memento branch '{target}' not found")
+        return branch
+
+    async def ensure_branch(self, name: str | None = None, description: str = "") -> AioBranch:
+        """Create the branch when absent; the write block must be held."""
+        target = _validate_branch_name(name or self._branch)
+        branch = await self._memento.aget_branch(target)
+        if branch is None:
+            branch = await self._memento.acreate_branch(target, description)
+        self._branch = target
+        return branch
+
+    # ── reads ────────────────────────────────────────────────────────────────
+
+    async def list_branches(self, *, owner: str | None = None) -> list[tuple[int, BranchRef]]:
+        return await self._scoped(owner).alist_branch_entries()
+
+    async def branch_index(self, name: str | None = None, *, owner: str | None = None) -> int | None:
+        target = self._default_branch(owner, name)
+        for index, ref in await self.list_branches(owner=owner):
+            if ref.name == target:
+                return index
+        return None
+
+    async def branch_stats(self, name: str | None = None) -> tuple[int, str]:
+        """``(commits_total, latest_coord)`` for the branch this control lives on."""
+        branch = await self._memento.aget_branch(name or self._branch)
+        if branch is None:
+            return 0, ""
+        commits = await branch.acommits()
+        if not commits:
+            return 0, ""
+        return len(commits), f"{branch.index}-{commits[-1].seq}"
+
+    async def branch_catalog(
+            self,
+            offset: int = 0,
+            limit: int = 20,
+            *,
+            owner: str | None = None,
+    ) -> tuple[int, list[tuple[int, BranchRef, bool]]]:
+        return await self._scoped(owner).alist_branch_catalog(offset=offset, limit=limit)
+
+    async def list_commits(
+            self,
+            name: str | None = None,
+            *,
+            from_date: datetime | None = None,
+            until_date: datetime | None = None,
+            owner: str | None = None,
+    ) -> list[CommitDigest]:
+        branch = await self._branch_handle(name, owner=owner)
+        digests: list[CommitDigest] = []
+        for ref in await branch.aquery_commits(from_date=from_date, until_date=until_date):
+            view = await branch.aget_commit(ref.seq)
+            if view is None:
+                continue
+            digests.append(CommitDigest(
+                coord=view.coord,
+                seq=view.seq,
+                title=view.title,
+                body=view.body,
+                created=view.created,
+                broken=view.is_broken,
+            ))
+        return digests
+
+    async def resolve(self, coord: str, *, owner: str | None = None) -> CommitView | None:
+        return await self._scoped(owner).aresolve_commit(coord)
+
+    async def aview(
+            self,
+            name: str | None = None,
+            *,
+            n: int | None = None,
+            until: str | None = None,
+            owner: str | None = None,
+    ) -> Message | None:
+        """Render a branch view into the ``<memento>`` block — the epoch face."""
+        memento = self._scoped(owner)
+        branch = await memento.aget_branch(self._default_branch(owner, name))
+        if branch is None:
+            return None
+        view = await branch.aview(
+            n=n if n is not None else self._config.view_limit,
+            until=await self._seq_before(branch, until, memento),
+            titles=self._config.digest_titles,
+        )
+        return await render_memento(
+            memento, view,
+            config=self._config,
+            seed_ground=self._seed_ground,
+            logger=self._logger,
+        )
+
+    async def _seq_before(
+            self,
+            branch: AioBranch,
+            coord: str | None,
+            memento: AioMemento,
+    ) -> int | None:
+        if not coord:
+            return None
+        view = await memento.aresolve_commit(coord)
+        if view is None or view.branch_index != branch.index:
+            return None
+        return view.seq
+
+    async def read(self, coord: str, *, owner: str | None = None) -> str:
+        """Read a span's raw conversation through the injected reader."""
+        view = await self._require_commit(coord, owner=owner)
+        if self._read is None:
+            raise RuntimeError("no memento read source is bound")
+        return await self._read(view)
+
+    async def chat(self, coord: str, prompt: str, *, owner: str | None = None) -> str:
+        """Ask the self at a commit one off-record question through the injected caller."""
+        view = await self._require_commit(coord, owner=owner)
+        if view.is_broken:
+            raise ValueError(f"commit {view.coord} has no context to talk to; read it instead")
+        if self._chat is None:
+            raise RuntimeError("no memento chat caller is bound")
+        return await self._chat(view, prompt)
+
+    async def memento_dir(self, coord: str, *, owner: str | None = None) -> str:
+        """The commit's memento directory address — never created here."""
+        view = await self._require_commit(coord, owner=owner)
+        return str(view.memento_file(self._scoped(owner).root).parent)
+
+    async def _require_commit(self, coord: str, *, owner: str | None = None) -> CommitView:
+        view = await self.resolve(coord, owner=owner)
+        if view is None:
+            raise KeyError(f"memento commit {coord} not found")
+        return view
+
+    # ── writes ───────────────────────────────────────────────────────────────
+
+    async def commit(self, note: str = "", op: str = "", *, branch: str | None = None) -> CommitRef | None:
+        """Write one anchor at the caller-supplied anchor; empty span means no commit."""
+        if self._commit_anchor is None:
+            raise RuntimeError("no memento commit anchor is bound")
+        anchor = await self._commit_anchor()
+        if anchor is None:
+            return None
+        message = self._message(note, op)
+        target = await self._branch_handle(branch)
+        return await target.acommit(
+            message=message,
+            metatype="session",
+            metadata={
+                _REF_KEY: anchor.model_dump(mode="json"),
+                _PREV_TURN_KEY: anchor.start_turn,
+            },
+        )
+
+    @staticmethod
+    def _message(note: str, op: str) -> str:
+        if not op:
+            return note
+        note = note.strip()
+        if not note:
+            raise ValueError(
+                f"op `{op}` needs a note — write the restart point yourself",
+            )
+        first, _, rest = note.partition("\n")
+        return CommitMessage(op=op, content=first.strip(), body=rest).to_str()
+
+    async def fork(self, name: str, description: str = "", coord: str = "") -> AioBranch:
+        """Open a new line from this one, at the tip or from a coordinate on it."""
+        name = _validate_branch_name(name, reserved={self._branch})
+        branch = await self._branch_handle()
+        commit_id = ""
+        if coord:
+            view = await self.resolve(coord)
+            if view is None:
+                raise ValueError(f"coordinate '{coord}' does not resolve")
+            if view.branch_index != branch.index:
+                raise ValueError(
+                    f"coordinate '{coord}' is on branch #{view.branch_index}; "
+                    "a line can only be forked from the one you are on",
+                )
+            commit_id = view.ref.id
+        return await branch.afork(name, description, commit_id=commit_id)
+
+    async def archive(self, name: str) -> list:
+        """Close a line and its descendants; this control's own line is protected."""
+        if name == self._branch:
+            raise ValueError(f"branch '{name}' is your current line; it cannot be archived")
+        return await self._memento.async_archive_branch(name)
+
+    # ── channel projection ───────────────────────────────────────────────────
+
+    def as_channel(
+            self,
+            *,
+            cross_owner: bool = False,
+            commit: bool = True,
+            chat: bool = True,
+            branch_admin: bool = False,
+            name: str = "memento",
+            description: str | None = None,
+    ) -> MutableChannel:
+        """Project this control as a CTML channel; built once, then cached."""
+        flags = (cross_owner, commit, chat, branch_admin, name, description)
+        if self._channel is not None and self._channel_flags == flags:
+            return self._channel
+        from ghoshell_moss.ghosts.dolores.channels.memento_channel import (
+            build_memento_control_channel,
+        )
+
+        self._channel = build_memento_control_channel(
+            self,
+            cross_owner=cross_owner,
+            commit=commit,
+            chat=chat,
+            branch_admin=branch_admin,
+            name=name,
+            description=description,
+        )
+        self._channel_flags = flags
+        return self._channel
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
+
+    async def __aenter__(self) -> MementoControl:
+        await self._memento.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self._memento.__aexit__(exc_type, exc_val, exc_tb)

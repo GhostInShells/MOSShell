@@ -11,10 +11,16 @@ its last holder goes away, the same way the filesystem registry behaves.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from ghoshell_container import IoCContainer, Provider
+
 from ghoshell_moss.contracts import LoggerItf
 from ghoshell_moss.core.blueprint.ghost import GhostHome
 from ghoshell_moss.memento import AioMemento, FsMementoManager
+
+from .control import ChatAtCommit, CommitAnchor, MementoControl, ReadCommit
+from .view import MementoViewConfig
 
 __all__ = [
     "DOLORES_MEMENTO_ROOT",
@@ -35,6 +41,47 @@ class DoloresMementoManager(FsMementoManager):
         :raise FileNotFoundError: if owner does not exist and not create a one.
         """
         return self.aio_memento(owner, or_create=or_create)
+
+    def control(
+            self,
+            owner: str,
+            branch: str,
+            *,
+            or_create: bool = False,
+            config: MementoViewConfig | None = None,
+            seed_ground: Path | None = None,
+            read: ReadCommit | None = None,
+            chat: ChatAtCommit | None = None,
+            commit_anchor: CommitAnchor | None = None,
+            logger=None,
+    ) -> MementoControl:
+        """Open one owner and bind a control to one of its lines.
+
+        ``or_create`` creates the owner directory, never a branch: a branch is a line with a
+        name and a ground, and that decision belongs to the caller (``control.ensure_branch``).
+        """
+        memento = self.get(owner, or_create=or_create)
+        return MementoControl(
+            self,
+            memento,
+            branch,
+            config=config,
+            seed_ground=seed_ground,
+            read=read,
+            chat=chat,
+            commit_anchor=commit_anchor,
+            logger=logger,
+        )
+
+    def owners(self) -> list[str]:
+        """Every owner directory under the memento home, sorted; hidden entries ignored."""
+        if not self._home.is_dir():
+            return []
+        return sorted(
+            path.name
+            for path in self._home.iterdir()
+            if path.is_dir() and not path.name.startswith(".")
+        )
 
 
 class FsDoloresMementosProvider(Provider[DoloresMementoManager]):
