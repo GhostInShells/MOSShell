@@ -265,7 +265,12 @@ def new_stateful_channel(name: str, description: str = "") -> StatefulChannel:
     return PyChannel(name=name, description=description)
 
 
-def new_prime_channel(name: str, description: str = "", gate: bool = False) -> PrimeChannel:
+def new_prime_channel(
+        name: str,
+        description: str = "",
+        gate: bool = False,
+        uid: str = "",
+) -> PrimeChannel:
     """Build a Prime channel — the kind that can own virtual children.
 
     ``new_channel`` builds a plain channel; use this one for a **parent**. The argument that
@@ -281,7 +286,7 @@ def new_prime_channel(name: str, description: str = "", gate: bool = False) -> P
     """
     from ghoshell_moss.core.py_channel import PyChannel
 
-    return PyChannel(name=name, description=description, gate=gate)
+    return PyChannel(name=name, description=description, gate=gate, uid=uid)
 
 
 def new_shell_main_channel(description: str = "") -> PrimeChannel:

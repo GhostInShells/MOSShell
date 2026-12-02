@@ -171,11 +171,14 @@ class EgoLifecycleBus(EgoLifecycle):
 
     @staticmethod
     async def _invoke(callback: Listener, event: object) -> None:
-        # Sync/async is the listener's own logic — the same shape as ChannelBuilder.
+        # Both shapes run **on the loop**. A sync listener is not moved to a worker thread: that
+        # would silently relocate its whole body — and everything it touches — to a thread the
+        # caller never named, which is how "sync and cheap" turns into "cannot create a task".
+        # A listener that needs a thread asks for one itself (``asyncio.to_thread``).
         if inspect.iscoroutinefunction(callback):
             await callback(event)
         else:
-            await asyncio.to_thread(callback, event)
+            callback(event)
 
     async def _run(self, name: str, listeners: list[Listener], event: object) -> None:
         """Blocking dispatch: run every listener in parallel, await all, isolate errors."""

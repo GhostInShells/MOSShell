@@ -9,7 +9,7 @@ from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.blueprint.mindflow import NucleusMeta
 from ghoshell_moss.core.concepts.shell import MOSShell
 
-# from .emanation.nucleus import EmanationNucleusMeta
+from .emanation.nucleus import EmanationNucleusMeta
 from .nucleus import DoloresEgoNucleusMeta
 
 __all__ = ["DoloresMeta", "DoloresProviderSpec"]
@@ -49,7 +49,7 @@ class DoloresMeta(GhostMeta):
     iterating as the carrier for this repo's own ghost instance.
     """
 
-    VERSION = "0.1.0-dev4"
+    VERSION = "0.1.0-dev5"
 
     def __init__(
             self,
@@ -67,13 +67,16 @@ class DoloresMeta(GhostMeta):
         self._description = description
         # optional one-line social identity ("how others know it"); None means no identity line.
         self._identity = identity
-        # Default to the ego self-wake nucleus plus the emanation signal adapter; an explicit
-        # nuclei_metas fully replaces them.
+        # Default to the ego self-wake nucleus plus the emanation adapter; an explicit
+        # nuclei_metas fully replaces them. A meta is a declaration, not an instance: the ghost
+        # builds its mindflow after __aenter__, when the emanation manager is already in IoC —
+        # so the adapter is created against the registry the runtime published, not against an
+        # implementation this module would have to import.
         self._nuclei_metas = (
             nuclei_metas if nuclei_metas is not None
             else [
                 DoloresEgoNucleusMeta(),
-                # EmanationNucleusMeta(),
+                EmanationNucleusMeta(),
             ]
         )
         # Per-ghost dsh provider seed — projected **once** into ghost_home's cordis.patch.yml on

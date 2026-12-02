@@ -60,7 +60,7 @@ from ._ego_memento import (
     validate_branch_name,
 )
 from ._prompts import dolores_model_notice
-from .constants import ALIVE_EGO_SESSION, ARCHIVED_EGO_SESSION
+from .constants import ALIVE_EGO_SESSION_PREFIX, ARCHIVED_EGO_SESSION_PREFIX
 from .context import DoloresContext
 from .mindset.ego_lifecycle import StepEndEvent, ThinkingExitEvent, ThinkingStartEvent
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
@@ -240,8 +240,8 @@ def _closed_session_title(title: str, updated_at_ms: int) -> str:
     start = match.group(1) if match is not None else ""
     if start and start != end:
         same_day = start[:8] == end[:8]
-        return f"{ARCHIVED_EGO_SESSION} · {start}–{end[9:] if same_day else end}"
-    return f"{ARCHIVED_EGO_SESSION} · {end}"
+        return f"{ARCHIVED_EGO_SESSION_PREFIX} · {start}–{end[9:] if same_day else end}"
+    return f"{ARCHIVED_EGO_SESSION_PREFIX} · {end}"
 
 
 class DoloresEgoConfig(BaseModel):
@@ -485,7 +485,7 @@ class DoloresEgo:
                 raw = summary.projections.values.get("title")
                 if isinstance(raw, str):
                     title = raw
-            if not title.startswith((ALIVE_EGO_SESSION, ARCHIVED_EGO_SESSION)):
+            if not title.startswith((ALIVE_EGO_SESSION_PREFIX, ARCHIVED_EGO_SESSION_PREFIX)):
                 continue
             pending.append((summary, title))
         pending.sort(key=lambda item: item[0].updatedAt, reverse=True)
@@ -954,6 +954,9 @@ class DoloresEgo:
         if step_end is None:
             return
         self._lifecycle.fire_step_end(StepEndEvent(
+            # The id this session was created with: the same value a forked emanation wants,
+            # and one that stays answerable before the live object is attached.
+            session_id=self._ego_session_id or "",
             turn=step_end.turn,
             step=step_end.step,
             seq=event.meta.seq,

@@ -152,9 +152,9 @@ class TestBuildChannel:
     @pytest.mark.asyncio
     async def test_ghost_home_ground_is_not_an_organ(self, tmp_path: Path):
         """认知场不是器官: ghost home 的场渲染进 instruction, 不挂 channel (ground 重做 D12)."""
-        from ghoshell_moss.ghosts.dolores.channel import build_dolores_channel
+        from ghoshell_moss.ghosts.dolores.channel import new_ghost_channel
 
-        chan = build_dolores_channel()
+        chan = new_ghost_channel()
         async with chan.bootstrap() as runtime:
             await runtime.refresh_metas()
             names = {m.name for m in runtime.metas().values()}
@@ -163,15 +163,22 @@ class TestBuildChannel:
     @pytest.mark.asyncio
     async def test_model_organ_mounts_and_its_identity_rides_the_ghost_notice(self, tmp_path: Path):
         """ghost.model 挂上来, 当前模型走 ghost 根的 named notice (变才重发)."""
-        from ghoshell_moss.ghosts.dolores.channel import build_dolores_channel
-        from ghoshell_moss.ghosts.dolores.model_channel import ModelOrgan
+        from ghoshell_moss.ghosts.dolores.channel import new_ghost_channel
+        from ghoshell_moss.ghosts.dolores.model_channel import (
+            ModelOrgan,
+            identity_text,
+            new_model_channel,
+        )
 
         organ = ModelOrgan(
             read_catalog=self._empty_catalog,
             read_identity=lambda: ("deepseek-official", "deepseek-flash", "low"),
             declare=lambda provider, model, effort: f"declared {provider}/{model}",
         )
-        chan = build_dolores_channel(model=organ)
+        chan = new_ghost_channel(
+            notices=lambda: {"model": identity_text(organ.read_identity())}
+        )
+        chan.import_channels(new_model_channel(organ))
         async with chan.bootstrap() as runtime:
             await runtime.refresh_metas()
             metas = {m.name: m for m in runtime.metas().values()}
@@ -182,9 +189,9 @@ class TestBuildChannel:
     @pytest.mark.asyncio
     async def test_no_model_organ_means_no_model_channel(self, tmp_path: Path):
         """没有后端就不挂这个器官 —— 挂一个只会答"做不了"的命令是在骗模型."""
-        from ghoshell_moss.ghosts.dolores.channel import build_dolores_channel
+        from ghoshell_moss.ghosts.dolores.channel import new_ghost_channel
 
-        chan = build_dolores_channel()
+        chan = new_ghost_channel()
         async with chan.bootstrap() as runtime:
             await runtime.refresh_metas()
             metas = {m.name: m for m in runtime.metas().values()}

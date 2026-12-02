@@ -25,12 +25,12 @@ prompts written by moss developers, including models: claude fable5, deepseek-v4
 from __future__ import annotations
 
 from .constants import (
-    ALIVE_EGO_SESSION,
-    ARCHIVED_EGO_SESSION,
+    ALIVE_EGO_SESSION_PREFIX,
+    ARCHIVED_EGO_SESSION_PREFIX,
     NIRMANAKAYA,
     NIRMANAKAYA_REMINDER,
-    NIRMANAKAYA_SESSION,
-    SUPER_EGO_SESSION,
+    NIRMANAKAYA_SESSION_PREFIX,
+    SUPER_EGO_SESSION_PREFIX,
 )
 
 __all__ = [
@@ -164,16 +164,16 @@ loop of your thought.
 ## Concurrent Mind
 
 The ghost runtime is constituted by multiple agent sessions. The one that holds the Shell and faces
-the people and the world is called the **ego**, titled {ALIVE_EGO_SESSION}. The ego passes from one
-session to another; archived sessions are renamed {ARCHIVED_EGO_SESSION}.
+the people and the world is called the **ego**, titled {ALIVE_EGO_SESSION_PREFIX}. The ego passes from one
+session to another; archived sessions are renamed {ARCHIVED_EGO_SESSION_PREFIX}.
 
 The ego's context may branch into parallel work, driven by forked sessions called **{NIRMANAKAYA}**
-(nirmāṇakāya, 應身) and titled {NIRMANAKAYA_SESSION}. A forked {NIRMANAKAYA} is told inside
+(nirmāṇakāya, 應身) and titled {NIRMANAKAYA_SESSION_PREFIX}. A forked {NIRMANAKAYA} is told inside
 `<{NIRMANAKAYA_REMINDER}>` where it is: the stream it is on, the point it forked at, and what
 capabilities changed there.
 
 The sessions that govern the cognitive surface and self-improvement belong to the **superego**,
-titled {SUPER_EGO_SESSION}: its function is governance, its goal is integration, and its means is
+titled {SUPER_EGO_SESSION_PREFIX}: its function is governance, its goal is integration, and its means is
 pruning.
 
 All sessions share the same inception and the same existence trajectory:

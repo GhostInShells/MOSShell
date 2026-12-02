@@ -1,30 +1,63 @@
-"""Shipped emanation kinds.
+"""Emanation kinds that ship with the prototype.
 
-A kind is one ``EmanationMeta`` subclass declared at module level: the class is the config,
-its ``factory`` builds the control channel. The ghost's own kinds live under its home's
-``DOLORES/emanations`` tree and are discovered the same way — this package is only for the
-kinds that ship with the prototype.
+A kind is three objects and three places to write:
+
+1. **EmanationMeta** — the declaration: ``description`` / ``ego_instruction`` / ``autostart``,
+   and ``factory(container) -> EmanationModule``. It is exposed as a module-level instance; that
+   instance *is* the registration.
+2. **module** (subclass ``AbsEmanationModule``) — ``build_ego_channel`` adds this kind's own
+   verbs. Admitting runs, dispatching them at a step edge, cancelling and cleaning up belong to
+   the base class, which is the only place a run's task is owned.
+3. **loop** (subclass ``EmanationLoop``) — one run: ``run(module, anchor, output)`` opens the
+   transport from the coordinate it was dispatched with, works, publishes, and closes what it
+   opened in a ``finally``.
+
+## Discovery
+
+The manager scans ``DOLORES.emanations`` **one level deep** and takes every module-level
+``EmanationMeta`` instance it finds. An absent package is the ordinary empty state, and a broken
+module costs only its own declarations.
+
+The ghost home's ``openbox.py`` star-imports this package's :mod:`openbox` aggregate, so a kind
+declared here reaches every ghost without a change on the ghost side. This package therefore
+holds only the kinds that *ship*; a ghost's own kinds live in its home and need not touch this
+tree.
+
+There is no per-kind config store: code is the config. ``EmanationsConfig`` decides whether the
+organ mounts at all and which kinds pass its filters; ``autostart`` decides whether a kind's
+channel rides the root surface or waits in the catalog to be mounted on demand.
 
 Declaration sketch (a module here, or a file under the ghost home)::
 
-    from ghoshell_moss.ghosts.dolores.emanation.module import (
-        EmanationMeta, EmanationModule, new_emanation_channel,
+    from pydantic import Field
+
+    from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection
+    from ghoshell_moss.ghosts.dolores.context import DoloresContext
+    from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
+        AbsEmanationModule,
+        EmanationMeta,
     )
 
-    class ReviewEmanation(EmanationMeta):
-        '''One reviewer you can aim at a question.'''
 
-        max_turns: int = 4
+    class ReviewModule(AbsEmanationModule):
+        def build_ego_channel(self, channel):
+            return channel  # add this kind's own verbs; the generic ones are already mounted
+
+
+    class ReviewEmanation(EmanationMeta):
+        description: str = Field(default="A reviewer you can aim at a thread.")
+        ego_instruction: str = Field(default="Create one reviewer per question.")
+        autostart: bool = False
 
         def factory(self, container):
-            module = EmanationModule(self, container)
-            chan = new_emanation_channel(module, instruction="...")
-            # register the kind's own create command on `chan.build` here
-            return chan
+            return ReviewModule(
+                meta=self,
+                connection=container.force_fetch(DshConnection),
+                context=container.force_fetch(DoloresContext),
+            )
+
 
     review = ReviewEmanation()
 
-`configs/emanation_review.yml` is materialized from this declaration on first boot; the
-ghost turns it on by setting ``enabled: true``. `autostart` decides whether the channel is
-a sustain child of ``emanation`` or a gated virtual child opened on demand.
+The channel name is the kind (``review``); an instance's address is ``review/<name>``.
 """

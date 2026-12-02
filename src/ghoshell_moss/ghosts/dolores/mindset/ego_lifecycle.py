@@ -97,7 +97,7 @@ class StepEndEvent:
     reads the session at. ``step`` is the step's own number inside ``turn``; a ticket issued
     at step N must not start before step N ends, which is exactly the edge this event marks.
     """
-
+    session_id: str
     turn: int = 0
     step: int = 0
     seq: int = 0
@@ -109,6 +109,11 @@ class EgoLifecycle(ABC):
     Registration returns a :data:`Discard`; call it once to unregister. A listener
     must be order-independent against other listeners of the same phase: the bus may
     run them in parallel, and no registration order is promised.
+
+    **Threading is part of the contract**: a listener runs on the loop, whichever shape it has.
+    A sync listener runs inline — it must be cheap and must not block — and an async one is
+    awaited there. Neither is moved to a worker thread for you; a listener that needs one asks
+    for it explicitly, so "runs where it was written" stays true.
     """
 
     @abstractmethod

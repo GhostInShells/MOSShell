@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, ReasoningEffortId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue, Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
@@ -352,6 +353,7 @@ interface EmanationInjectPayload {
     moment_id?: string
   }
   memory?: MomentContentPart[]
+  reminder?: MomentContentPart[]
   epoch?: MomentContentPart[]
   epochIndex?: number | null
   notices?: string[]
@@ -382,6 +384,7 @@ async function queueEmanationFrame(
 ): Promise<void> {
   const moment = body.moment
   const memory = await durableMomentContent(ctx, body.memory ?? [])
+  const reminder = await durableMomentContent(ctx, body.reminder ?? [])
   const epoch = await durableMomentContent(ctx, body.epoch ?? [])
   const context = await durableMomentContent(ctx, moment?.context ?? [])
   const inputs = await durableMomentContent(ctx, moment?.inputs ?? [])
@@ -398,7 +401,7 @@ async function queueEmanationFrame(
   const notices = Array.isArray(body.notices)
     ? body.notices.filter((notice): notice is string => typeof notice === 'string' && notice !== '')
     : []
-  const messages = buildMomentFrame(memory, epochBlocks, context, notices)
+  const messages = buildMomentFrame(memory, reminder, epochBlocks, context, notices)
   if (inputs.length > 0) {
     messages.push(createUserMessage({
       content: inputs,
@@ -1402,7 +1405,7 @@ export function apply(ctx: Context) {
         if (body.effort === 'none') {
           const opening = await resolveEpochFrame(ctx, body)
           const frame = [
-            ...buildMomentFrame(opening?.memory ?? [], opening?.epoch ?? [], context, notices),
+            ...buildMomentFrame(opening?.memory ?? [], [], opening?.epoch ?? [], context, notices),
             ...perceptFrame(percepts),
           ]
           if (frame.length > 0) {
@@ -1418,7 +1421,7 @@ export function apply(ctx: Context) {
         // 若在 openThinking 后又 await, 续体可能在 push 落地前就 fold pendingMoments (丢帧).
         const opening = await resolveEpochFrame(ctx, body)
         const frame = [
-          ...buildMomentFrame(opening?.memory ?? [], opening?.epoch ?? [], context, notices),
+          ...buildMomentFrame(opening?.memory ?? [], [], opening?.epoch ?? [], context, notices),
           ...perceptFrame(percepts),
         ]
         if (frame.length > 0) {
@@ -1875,10 +1878,34 @@ function compactSurface(
         emanationRecords.set(sessionId, record)
         try {
           let seed: SessionEvent[] | undefined
+          let inheritedEventCount: number | undefined
+          let parentSession: string | undefined
           if (body.source !== undefined && body.source !== null) {
             const ref = parseSessionRangeRef(body.source)
+            // The anchor is a real event seq (a turn/end or step/end). dsh's own fork
+            // semantics: an exact verbatim prefix, an inherited marker, and forked closers
+            // for an open tail. `seedPrefix` is for the one-shot bypass (prefix caching);
+            // a long-lived child needs the fork shape, not a trailing swallow.
             const events = await loadSourceEvents(ctx, ref.session_id)
-            seed = seedPrefix(events, ref.end_turn, ref.end_seq)
+            let boundary = ref.end_seq
+            if (boundary === undefined) {
+              // A legacy caller names a turn instead of a seq; resolve its last turn/end.
+              for (let i = events.length - 1; i >= 0; i -= 1) {
+                const event = events[i]
+                if (event.type === 'turn/end' && (event.data as { turn?: number }).turn === ref.end_turn) {
+                  boundary = event.seq
+                  break
+                }
+              }
+            }
+            if (boundary === undefined || events[boundary] === undefined) {
+              throw new Error(
+                `emanation fork needs a valid anchor (end_seq or a turn/end for turn ${ref.end_turn})`,
+              )
+            }
+            seed = buildForkSeed(events, boundary)
+            inheritedEventCount = boundary + 1
+            parentSession = ref.session_id
           }
           let workspace = await ctx.workspaceRegistry.resolveByPath(projectHome)
           if (workspace === undefined) workspace = await ctx.workspaceRegistry.create(projectHome)
@@ -1887,18 +1914,27 @@ function compactSurface(
           const defaultSelection = ctx.agentDefaultModel.currentSelection()
           const handle = await ctx.agents.create({
             sessionId,
-            ...(seed === undefined ? {} : { seed }),
+            ...(seed === undefined ? {} : { seed, inheritedEventCount }),
             agentOptions: { provider: defaultSelection.provider, model: defaultSelection.model },
             meta: {
               cwd: projectHome,
               agentPreset: DOLORES_EGO_PRESET,
-              ...(seed === undefined ? {} : { seedLength: seed.length }),
+              ...(seed === undefined ? {} : { isSeeded: true }),
+              ...(parentSession === undefined ? {} : { parentSession }),
             },
             setup: async (agentCtx: Context) => {
               await agentCtx.get('agentPresets').mount(agentCtx, DOLORES_EGO_PRESET)
             },
           })
           record.handle = handle
+          // A fork inherits the conversation, not the parent's pending work. Any queued input
+          // copied with the prefix would otherwise sit in the child's inbox forever: nothing
+          // in a fresh emanation claims it before its first step.
+          try {
+            handle.agent.inbox.clear()
+          } catch (error) {
+            ctx.logger.warn('dolores: emanation inbox clear failed: %s', String(error))
+          }
           handle.agent.session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } })
           handle.agent.session.append('sandbox/mode', { mode: permission })
           // Structural, not a UI default: an emanation has no human at the turn boundary.
@@ -2075,12 +2111,17 @@ async function loadSourceEvents(ctx: Context, sourceId: string): Promise<readonl
   }
 }
 
-/** memento commit 的坐标 (``DshSessionRef`` 的 wire 形): 源 session + 半开 turn 区间 ``(start, end]``. */
+/**
+ * memento commit 的坐标 (``DshSessionRef`` 的 wire 形): 源 session + 半开 turn 区间 ``(start, end]``.
+ *
+ * 只有 ``end_seq`` 有 wire 意义: 它把切点钉在一条确切的 log 位置上, 由 ``resolveCut`` /
+ * ``seedPrefix`` 优先采用. ``start_turn`` 是区间左端 (开区间), ``sliceRange`` 读它.
+ * (``start_seq`` 曾经在类型里, 但没有一个读取点 —— 已摘掉, 别再把它加回来除非先有消费者.)
+ */
 type SessionRangeRef = {
   session_id: string
   start_turn: number
   end_turn: number
-  start_seq?: number
   end_seq?: number
 }
 
@@ -2093,13 +2134,11 @@ function parseSessionRangeRef(raw: unknown): SessionRangeRef {
   if (typeof sessionId !== 'string' || sessionId === '') throw new Error('ref.session_id must be a non-empty string')
   if (!isTurn(startTurn)) throw new Error('ref.start_turn must be a non-negative integer')
   if (!isTurn(endTurn)) throw new Error('ref.end_turn must be a non-negative integer')
-  const startSeq = asSeq(record['start_seq'])
   const endSeq = asSeq(record['end_seq'])
   return {
     session_id: sessionId,
     start_turn: startTurn,
     end_turn: endTurn,
-    ...(startSeq === undefined ? {} : { start_seq: startSeq }),
     ...(endSeq === undefined ? {} : { end_seq: endSeq }),
   }
 }
@@ -2274,8 +2313,10 @@ async function queueMomentPayload(ctx: Context, moment: unknown): Promise<void> 
 }
 
 /**
- * Enter 缓冲 — 组装 moment 帧消息 (按注入顺序): memory <容器> 在前, epoch <容器> 紧随其后,
- * context <容器> 坐落其上. 只做组装, 不 inbox inject; 由 pre-step 挂载点插到本步历史最前.
+ * Enter 缓冲 — 组装 moment 帧消息 (按注入顺序): memory <容器> 在前, reminder 紧随其后,
+ * epoch <容器> 再后, context <容器> 坐落其上. reminder 是切换分身位置的一次性锚点: 它必须
+ * 100% 是 epoch 刷新前的上一条, 所以不能塞进 notices (notices 在 epoch 之后).
+ * 只做组装, 不 inbox inject; 由 pre-step 挂载点插到本步历史最前.
  *
  * 决策 (dsh 0.2.0 跟踪): moment 保持 user/message, 不用 developer/message. 依据:
  * 1. 图两个都支持 — ContentBlockMap 含 image, user 与 developer 的 content 都是 ContentBlock[],
@@ -2289,16 +2330,23 @@ async function queueMomentPayload(ctx: Context, moment: unknown): Promise<void> 
  */
 function buildMomentFrame(
   memory: ContentBlock[],
+  reminder: ContentBlock[],
   epoch: ContentBlock[],
   context: ContentBlock[],
   notices: string[] = [],
 ): UserMessage[] {
   const messages: UserMessage[] = []
-  // memory 在前, epoch 在后 —— 顺序是 python 侧的交付契约, 不是展示偏好.
+  // memory 在前, reminder 居中, epoch 在后 —— 顺序是 python 侧的交付契约, 不是展示偏好.
   if (memory.length > 0) {
     messages.push(createUserMessage({
       content: memory,
       source: { kind: `${name}:memory` },
+    }))
+  }
+  if (reminder.length > 0) {
+    messages.push(createUserMessage({
+      content: reminder,
+      source: { kind: `${name}:reminder` },
     }))
   }
   if (epoch.length > 0) {

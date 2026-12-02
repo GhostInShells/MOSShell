@@ -144,9 +144,9 @@ async def test_step_end_is_non_blocking_until_drained():
             seen.append(event)
 
         bus.on_step_end(listener)
-        bus.fire_step_end(StepEndEvent(turn=1, step=2, seq=9))
+        bus.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=2, seq=9))
         assert seen == []
         gate.set()
         await bus.wait_all_done(timeout=1.0)
 
-    assert seen == [StepEndEvent(turn=1, step=2, seq=9)]
+    assert seen == [StepEndEvent(session_id="s-1", turn=1, step=2, seq=9)]

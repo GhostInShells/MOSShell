@@ -1,18 +1,20 @@
-"""One dsh session as an emanation's body.
+"""One dsh session as an emanation's body — the transport ``EmanationSession`` promises.
 
 An emanation is a separate self: its own shell (channels and command runtime), its own shell
-trajectory and moments observer, and one dsh session driven by an outer loop. The session owns
-the transport — create / steer / inject / answer tool calls / close. Commit and compaction are
-policy, owned by the loop above; this layer only exposes the refs and the compact RPC.
+trajectory and moments observer, and one dsh session driven by an outer loop. This layer owns the
+transport only — create / inject / steer / answer tool calls / compact / archive. Commit and
+compaction *policy* belong to the loop; here there is one compact RPC and one automatic fallback.
 
-Lifecycle (the order is load-bearing):
+Lifecycle, and the order is load-bearing:
 
-    body (shell → trajectory → observer)  →  dsh session  →  turns  →  close
+    body (shell → trajectory → observer)  →  dsh session  →  turns  →  archive  →  close
 
-The body starts first: the trajectory requires a running shell, and the epoch's baseline is the
-shell facade. A session created before its shell would answer tool calls nobody can execute.
+The body starts first: the trajectory needs a running shell, and the epoch's baseline is the
+shell facade. Closing archives the dsh session — a run that ends leaves a history, not a live
+session — and only then disposes the plugin-side record.
 
-The body lives in this module; it can move out once the shell seam earns a separate module.
+One shot per object, by design: a run creates a session, and a new run creates a new one, so the
+object never re-enters after ``__aexit__``.
 """
 
 from __future__ import annotations
@@ -22,36 +24,33 @@ import contextlib
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-from pydantic import BaseModel, Field
 
 from ghoshell_moss.core.blueprint.moment import BaseMomentsObserver, Moment, Observer
 from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade, MShellTrajectory
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
+from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.core.ctml import new_ctml_shell
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
-    AssistantMessageEvent,
     DshConnection,
+    DshRunResult,
     DshSession,
     DshSessionAnchor,
     SessionEvent,
-    TokenUsage,
     ToolCallEvent,
-    TurnEnd,
-    TurnStart,
     model_from_event,
 )
 from ghoshell_moss.message import Message
 
+from .. import DoloresContext
+from .blueprint import EmanationInfo, EmanationSession
+
 __all__ = [
+    "DshEmanationSession",
     "EmanationForeignTurnError",
     "EmanationInfo",
     "EmanationName",
-    "EmanationRun",
-    "EmanationSession",
 ]
 
 EmanationName = str
@@ -81,26 +80,6 @@ _EMANATION_TOOLS = frozenset({
 DEFAULT_TURN_TIMEOUT = 600.0
 
 
-class EmanationInfo(BaseModel):
-    """What an emanation is, before it has a session — the address the runtime routes by."""
-
-    name: str = Field(
-        description="name of the emanation",
-    )
-    # name + description are the instance-level listing pair; neither may be empty.
-    description: str = Field(
-        min_length=1,
-        description="description of the emanation",
-    )
-    kind: str = Field(
-        description="driver kind of the emanation",
-    )
-
-    @property
-    def unique_name(self) -> EmanationName:
-        return f"{self.kind}/{self.name}"
-
-
 class EmanationForeignTurnError(RuntimeError):
     """A steer settled on a turn this prompt did not open — refuse to commit its answer."""
 
@@ -128,18 +107,6 @@ def _run_opened_by(events: list[SessionEvent], text: str) -> bool:
         if needle in " ".join(content.split()):
             return True
     return False
-
-
-@dataclass
-class EmanationRun:
-    """What one steer returned — the loop's input for its next decision."""
-
-    session_id: str
-    turn: int
-    final_response: str
-    stop_reason: str
-    usage: TokenUsage = field(default_factory=TokenUsage)
-    events: list[SessionEvent] = field(default_factory=list)
 
 
 def _content_payload(content: dict | Any) -> dict[str, Any]:
@@ -329,12 +296,6 @@ class _Body:
         ).with_messages(*children)
         return epoch.index, _message_blocks(container)
 
-    def with_epoch_context(
-            self, key: str, provider: Callable[[], list[Message]]
-    ) -> Callable[[], None]:
-        """Register one epoch context bucket (the loop's reminder/memento go here)."""
-        return self._observer.with_epoch_context(key, provider)
-
     async def interpret(self, ctml: str) -> list[Message]:
         """Run one complete CTML unit and block until every command has finished.
 
@@ -370,7 +331,8 @@ class _ToolPump:
             session: DshSession,
             session_id: str,
             body: _Body,
-            emanation: EmanationSession,
+            emanation: DshEmanationSession,
+            excluded: frozenset[str],
             logger: logging.Logger,
     ) -> None:
         self._connection = connection
@@ -378,6 +340,7 @@ class _ToolPump:
         self._session_id = session_id
         self._body = body
         self._emanation = emanation
+        self._excluded = excluded
         self._logger = logger
         self._dispose: Callable[[], None] | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -431,6 +394,9 @@ class _ToolPump:
             )
 
     async def _handle(self, call: ToolCallEvent) -> tuple[Any, bool]:
+        if call.name in self._excluded:
+            # Disabled, not hidden: the tool stays on the surface and answers with a refusal.
+            return f"{call.name} is disabled for an emanation", False
         args = json.loads(call.arguments or "{}") if call.arguments else {}
         if call.name == "moss_interpret":
             await self._body.interpret(str(args.get("ctml", "")))
@@ -480,7 +446,7 @@ class _ToolPump:
         return {"moment_ref": moment_ref}
 
 
-class EmanationSession:
+class DshEmanationSession(EmanationSession):
     """A dsh session for one emanation run — create, inject, steer, compact, close.
 
     The body is started and torn down here; the session is one run's transport. The loop
@@ -493,59 +459,65 @@ class EmanationSession:
             connection: DshConnection,
             *,
             info: EmanationInfo,
-            # The loop/meta passes ctx.instruction() here; the session never holds the context.
-            instruction: str,
-            # The loop/meta passes ctx.project_home (or an explicit workspace); required here.
+            # The ghost's own context. The instruction is read when the session is created and the
+            # memory at every epoch boundary, so the run always sees the current face.
+            ctx: DoloresContext,
+            # One-time switch self-explanation. Topologically it is the message right before the
+            # epoch refresh: memory → reminder → epoch. Empty means this kind has no reminder.
+            reminder: str,
+            # Where the run may work; the module passes ``ctx.project_home`` unless it overrides.
             workspace: Path,
             # None means a read-only session (the create payload's permission).
             writable: Path | None = None,
-            # The emanation's own organ tree. None keeps a bare shell — fine for a kind whose
-            # CTML is only its private scratch, wrong for one that must act on channels.
-            main_channel: PrimeChannel | None = None,
             anchor: DshSessionAnchor | None = None,
-            # The dsh session title. Empty = the instance's unique name. A kind with an owner
-            # should pass its own face, e.g. "Δ deep_reasoning/<thread>" — the title is the only
-            # session-level label dsh v0.2.0 carries (there is no recap field).
-            title: str = "",
-            # Thinking depth for this session, when the caller needs a fixed one (e.g. a
-            # deep-reasoning thread). Empty = inherit whatever the session was created with.
+            # Thinking depth for this session, when the caller needs a fixed one. Empty = inherit.
             effort: str = "",
             # Per-turn safety; the loop owns the overall task budget.
-            turn_timeout: float = DEFAULT_TURN_TIMEOUT,
+            turn_timeout: float | None = None,
+            # Ego tools this session may see but must not call. Refused, not unmounted.
+            exclude_tools: list[str] | None = None,
+            # Compaction fallback: force a surface rebuild after this many turns. None disables
+            # the automatic trigger; ``compact`` stays callable by the loop.
+            compact_after_turns: int | None = None,
+            compact_notice: str = "",
             logger: logging.Logger | None = None,
     ) -> None:
         """
-        :param connection: the connection that emanation live on
-        :param info: the identity of the emanation session
-        :param instruction: the instruction from the ghost
-        :param workspace: the readable workspace path
-        :param writable: the writable path of the emanation session, /tmp is already included.
-        :param main_channel: the emanation's own organs, mounted into its body; None means a
-            bare shell with only the ``__main__`` primitives.
+        :param connection: the connection this emanation lives on.
+        :param info: the identity of this session — its address and its description.
+        :param ctx: the ghost's context; instruction and memory are read from it at their boundaries.
+        :param reminder: the one-time switch message, delivered between memory and the epoch.
+        :param workspace: the readable workspace path.
+        :param writable: the writable path, inside ``workspace``; None means read-only.
+        :param anchor: the coordinate to fork from; None starts an empty conversation.
+        :param exclude_tools: inherited ego tools to refuse when called.
+        :param compact_after_turns: the fallback turn budget for an automatic compaction.
+        :param compact_notice: the notice that replaces the compacted surface.
         """
         self._connection = connection
         self._info = info
-        self._base_instruction = instruction
+        self._ctx = ctx
         self._workspace = Path(workspace)
         self._writable = Path(writable) if writable is not None else None
         self._anchor = anchor
-        self._title = title
         self._effort = effort
         self._turn_timeout = turn_timeout
+        self._reminder = reminder.strip()
+        self._excluded = frozenset(exclude_tools or ())
+        self._compact_after_turns = compact_after_turns
+        self._compact_notice = compact_notice
+        self._last_compact_turn = 0
+        self._compacting = False
         self._logger = logger or logging.getLogger(__name__)
         self._stack = contextlib.AsyncExitStack()
         self._body: _Body = _Body(
             self._info.unique_name,
-            main_channel=main_channel,
             logger=self._logger,
         )
         self._session: DshSession | None = None
         self._session_id: str | None = None
         self._token: str | None = None
         self._pump: _ToolPump | None = None
-        self._disposers: list[Callable[[], None]] = []
-        self._last_turn = 0
-        self._last_final_answer = ""
         self._inject_index = 0
         self._running = False
 
@@ -556,21 +528,31 @@ class EmanationSession:
         return self._info
 
     @property
-    def body(self) -> _Body | None:
-        return self._body
+    def ctx(self) -> DoloresContext:
+        return self._ctx
 
     @property
-    def shell(self) -> Any:
+    def anchor(self) -> DshSessionAnchor | None:
+        return self._anchor
+
+    @property
+    def emanation_reminder(self) -> str:
+        return self._reminder
+
+    def excluded_tools(self) -> list[str]:
+        return sorted(self._excluded)
+
+    @property
+    def shell(self) -> MOSShell[PrimeChannel]:
         return self._body.shell
-
-    @property
-    def main_channel(self) -> PrimeChannel:
-        """build sub channels before running"""
-        return self.shell.main_channel
 
     @property
     def observer(self) -> Observer:
         return self._body.observer
+
+    @property
+    def session(self) -> DshSession:
+        return self._require_session()
 
     @property
     def is_running(self) -> bool:
@@ -580,25 +562,9 @@ class EmanationSession:
     def session_id(self) -> str | None:
         return self._session_id
 
-    @property
-    def last_turn(self) -> int:
-        return self._last_turn
-
-    @property
-    def last_final_answer(self) -> str:
-        return self._last_final_answer
-
-    def epoch_payload(self) -> tuple[int, list[dict[str, Any]]]:
-        return self._body.epoch_payload()
-
-    def with_epoch_context(
-            self, key: str, provider: Callable[[], list[Message]]
-    ) -> Callable[[], None]:
-        return self._body.observer.with_epoch_context(key, provider)
-
     # ── lifecycle ─────────────────────────────────────────────────────
 
-    async def __aenter__(self) -> EmanationSession:
+    async def __aenter__(self) -> DshEmanationSession:
         if self._running:
             return self
         self._running = True
@@ -606,28 +572,27 @@ class EmanationSession:
         try:
             await self._stack.enter_async_context(self._body)
             result = await self._connection.call(
-                _CREATE_ROUTE, self._create_payload(self._instruction())
+                _CREATE_ROUTE, self.create_payload(self._instruction())
             )
             self._session_id = str(result["sessionId"])
             self._token = result.get("thinkingToken")
             self._session = self._connection.attach_session(self._session_id, self._logger)
             await self._stack.enter_async_context(self._session)
-            self._disposers.append(self._session.on_session_event("turn/start", self._on_turn_start))
-            self._disposers.append(self._session.on_session_event("turn/end", self._on_turn_end))
-            self._disposers.append(
-                self._session.on_session_event("assistant/message", self._on_assistant_message)
-            )
             self._pump = _ToolPump(
                 connection=self._connection,
                 session=self._session,
                 session_id=self._session_id,
                 body=self._body,
                 emanation=self,
+                excluded=self._excluded,
                 logger=self._logger,
             )
             self._pump.start()
             if self._effort:
                 await self._apply_effort()
+            # The session-level frame is built here, not by the caller: instruction + memory
+            # travel with the epoch, and the reminder sits between memory and the epoch.
+            await self._inject_session_frame()
         except BaseException:
             self._running = False
             if self._session_id is not None:
@@ -653,11 +618,11 @@ class EmanationSession:
             with contextlib.suppress(Exception):
                 await self._pump.stop()
             self._pump = None
-        for dispose in self._disposers:
-            with contextlib.suppress(Exception):
-                dispose()
-        self._disposers.clear()
         if self._session_id is not None:
+            # Archive before the record is gone: what outlives a run is its history, and a close
+            # that only disposes the plugin record leaves nothing to read back.
+            with contextlib.suppress(Exception):
+                await self._require_session().archive_session(stop=True)
             with contextlib.suppress(Exception):
                 await self._connection.call(
                     _CLOSE_ROUTE,
@@ -674,50 +639,91 @@ class EmanationSession:
 
     # ── verbs ─────────────────────────────────────────────────────────
 
-    async def inject(self, messages: list[Message], *, description: str = "") -> None:
+    async def inject(self, messages: list[Message]) -> None:
         """Queue messages at the session's pre-step — the public input surface.
 
-        No moment protocol leaks here: the session builds the frame from the messages.
-        The loop uses this for inputs; ``inject_epoch`` carries the session-level frame.
+        No moment protocol leaks here: the session builds the frame from the messages. The
+        session-level frame (memory + reminder + epoch) is the session's own concern; the
+        caller only hands it the input that should reach the next step.
         """
         self._require_session()
         self._inject_index += 1
         moment_id = f"{self._body.observer.epoch.index}-{self._inject_index}"
         moment = Moment(id=moment_id, index=self._inject_index)
         moment.with_inputs("inputs", list(messages))
-        if description:
-            moment.hint = description
         await self._inject_frame(moment=moment, moment_id=moment_id)
 
-    async def inject_epoch(
-            self,
-            *,
-            memory: list[Message] | None = None,
-            epoch: list[dict[str, Any]] | None = None,
-            epoch_index: int | None = None,
-            notices: list[str] | None = None,
-    ) -> None:
-        """Queue the session-level frame (memory + ``<cognition_epoch>``) at the pre-step."""
+    async def _inject_session_frame(self, *, reason: str = "") -> None:
+        """Build and queue the session-level frame: memory → reminder → epoch.
+
+        Called only by the session itself: once when the session opens (including a fork) and
+        once after each compaction rebuild. The reminder is not an epoch bucket — it is the
+        one message that splits the context before the epoch refresh.
+        """
+        epoch_index, epoch = self._body.epoch_payload()
+        reminder = [{"type": "text", "text": self._reminder}] if self._reminder else None
         await self._inject_frame(
-            memory=memory,
+            memory=self._memory_snapshot(),
+            reminder=reminder,
             epoch=epoch,
             epoch_index=epoch_index,
-            notices=notices,
+            notices=[reason] if reason else None,
         )
 
-    async def compact(self, *, cut_turn: int, notice: str) -> dict[str, Any]:
+    def _memory_snapshot(self) -> list[Message]:
+        return list(self._ctx.memories())
+
+    async def compact(self, *, cut_turn: int, notice: str) -> None:
         """Replace the session surface up to ``cut_turn`` with ``notice`` — the compact RPC.
 
-        The loop decides the cut and refreshes the shared memory before calling this; the
-        session only performs the surface replacement.
+        A caller may invoke it, but the automatic trigger and the surface rebuild are the
+        session's own fallback (see ``_maybe_compact``). This method performs the replacement
+        only; it does not re-inject the epoch.
         """
         self._require_session()
-        return await self._connection.call(_COMPACT_ROUTE, {
+        await self._connection.call(_COMPACT_ROUTE, {
             "sessionId": self._session_id,
             "thinkingToken": self._token,
             "cut_turn": cut_turn,
             "notice": notice,
         })
+
+    async def _maybe_compact(self, turn: int) -> None:
+        """Compaction fallback: rebuild the surface after ``compact_after_turns`` turns.
+
+        A missing threshold disables the automatic trigger; an explicit ``compact`` call still
+        works. The check is bounded (one attempt per window, never a retry storm).
+        """
+        if self._compact_after_turns is None or self._compacting:
+            return
+        if turn - self._last_compact_turn < self._compact_after_turns:
+            return
+        await self._compact(turn)
+
+    async def _compact(self, turn: int) -> None:
+        self._compacting = True
+        try:
+            notice = self._compact_notice or (
+                "The conversation before this point was compacted. The shared memory and the "
+                "epoch below are the surface you keep."
+            )
+            await self.compact(cut_turn=turn, notice=notice)
+            # A new epoch makes the emanation's own frame the latest one again.
+            self._body.observer.new_epoch()
+            await self._inject_session_frame(reason="context compacted")
+            self._logger.info(
+                "emanation session %s compacted at turn %s", self._info.unique_name, turn,
+            )
+        except Exception:
+            # The old surface is still a working surface: log the failure, keep the session
+            # alive, and do not retry until the next window.
+            self._logger.exception(
+                "emanation session %s compaction failed at turn %s; continuing on the old surface",
+                self._info.unique_name, turn,
+            )
+        finally:
+            self._last_compact_turn = turn
+            self._compacting = False
 
     async def cancel(self) -> None:
         """Cancel the current dsh turn, keep the session alive."""
@@ -729,6 +735,7 @@ class EmanationSession:
             *,
             moment_id: str = "",
             memory: list[Message] | None = None,
+            reminder: list[dict[str, Any]] | None = None,
             epoch: list[dict[str, Any]] | None = None,
             epoch_index: int | None = None,
             notices: list[str] | None = None,
@@ -742,6 +749,7 @@ class EmanationSession:
             "thinkingToken": self._token,
             "moment": _moment_payload(moment, moment_id) if moment is not None else None,
             "memory": _flatten(memory),
+            "reminder": reminder or None,
             "epoch": epoch or None,
             "epochIndex": epoch_index,
             "notices": [notice for notice in (notices or []) if notice],
@@ -753,7 +761,7 @@ class EmanationSession:
             messages: list[Message],
             *,
             timeout: float | None = None,
-    ) -> EmanationRun:
+    ) -> DshRunResult:
         """Drive exactly one dsh turn and return what it produced.
 
         The caller injects the frame first; this only sends the input that opens the turn.
@@ -764,26 +772,28 @@ class EmanationSession:
         ).strip()
         if not text:
             raise ValueError("steer needs at least one non-empty message")
-        # A session already mid-turn would swallow this prompt into the *next* turn, and run()
-        # would settle on the unfinished turn it saw first — the caller would commit an answer
-        # it never asked for. Start from idle and verify the turn afterwards (D26 live run:
-        # the whole step log was shifted by one for exactly this reason).
-        await session.when_idle()
-        result = await session.run(text, mode="queue", timeout=timeout or self._turn_timeout)
+        # One step is one per-step injection, not one new turn. dsh's queue (followup) only
+        # opens a turn; `steer` lands in the next-step slot and wakes the driver — that is the
+        # per-step-start semantics the thread needs. A live turn is stale work (the loop is
+        # serial), so cancel it first; cancel is a no-op on an idle agent, and dsh's own
+        # waking-after-abort rule resolves the race between the abort and this steer.
+        try:
+            await session.cancel()
+        except Exception:
+            self._logger.warning(
+                "emanation session %s could not cancel its stale turn before steer",
+                self._info.unique_name, exc_info=True,
+            )
+        result = await session.run(text, mode="steer", timeout=timeout or self._turn_timeout)
         if not _run_opened_by(result.events, text):
             raise EmanationForeignTurnError(
                 f"emanation session {self._info.unique_name}: turn {result.turn} was not opened "
                 f"by this prompt — another writer spoke into the session"
             )
-        session_id = self._session_id or ""
-        return EmanationRun(
-            session_id=session_id,
-            turn=result.turn,
-            final_response=result.final_response,
-            stop_reason=result.finish_reason,
-            usage=self._usage(),
-            events=result.events,
-        )
+        # Compaction is part of the session's surface governance: check after the turn, before
+        # the next prompt would be written.
+        await self._maybe_compact(result.turn)
+        return result
 
     async def _apply_effort(self) -> None:
         """Pin the session's thinking depth. A failure is logged, never fatal: the thread can
@@ -802,26 +812,23 @@ class EmanationSession:
                 self._info.unique_name, self._effort, exc_info=True,
             )
 
-    async def archive(self) -> None:
-        """Archive the dsh session — an explicit act by the ego, never part of ordinary close."""
-        session = self._require_session()
-        await session.archive_session(stop=True)
-
     # ── payloads ──────────────────────────────────────────────────────
 
     def _instruction(self) -> str:
-        base = self._base_instruction.strip()
+        base = self._ctx.instruction().strip()
         parts = [base] if base else []
         meta = self._body.ctml_meta()
         if meta:
             parts.append(meta)
         return "\n\n".join(parts)
 
-    def _create_payload(self, instruction: str) -> dict[str, Any]:
+    def create_payload(self, instruction: str) -> dict[str, Any]:
+        """The create RPC body. Public-internal: called by ``__aenter__``, read by the tests so
+        what the session will ask dsh for is checkable without a live connection."""
         payload: dict[str, Any] = {
             "project_home": str(self._workspace),
             "project_name": f"emanation:{self._info.unique_name}",
-            "title": self._title or self._info.unique_name,
+            "title": self.title,
             "instruction": instruction,
             # Approvals never: an emanation runs without a human at the turn boundary. The
             # permission mode still bounds what its tools may write.
@@ -846,31 +853,9 @@ class EmanationSession:
             raise RuntimeError("emanation session is not started — use it as an async context")
         return self._session
 
-    async def _on_turn_start(self, event: SessionEvent) -> None:
-        # A turn's final answer is only this turn's: a tool-only turn must not leave the previous
-        # turn's text looking like its own (the commit policy above reads this).
-        if model_from_event(TurnStart, event) is not None:
-            self._last_final_answer = ""
-
-    async def _on_turn_end(self, event: SessionEvent) -> None:
-        end = model_from_event(TurnEnd, event)
-        if end is not None:
-            self._last_turn = max(self._last_turn, end.turn)
-
-    async def _on_assistant_message(self, event: SessionEvent) -> None:
-        message = model_from_event(AssistantMessageEvent, event)
-        if message is None:
-            return
-        text = "".join(
-            block.text or "" for block in message.message.content if block.type == "text"
-        )
-        if text.strip():
-            self._last_final_answer = text
-
-    def _usage(self) -> TokenUsage:
-        if self._session is None:
-            return TokenUsage()
-        return self._session.token_usage
+    async def to_anchor(self) -> DshSessionAnchor:
+        """Cut a coordinate at the current position, so this run can be resumed or forked here."""
+        return await self._require_session().anchor()
 
 
 def _flatten(messages: list[Message] | None) -> list[dict[str, Any]] | None:

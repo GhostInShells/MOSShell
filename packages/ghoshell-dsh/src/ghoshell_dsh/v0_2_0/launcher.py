@@ -111,6 +111,7 @@ __all__ = [
     "DshExit",
     "DshLauncher",
     "DshLauncherConfig",
+    "resolve_dsh_binary",
 ]
 
 # dsh web 鉴权 token 的环境变量兜底来源: 让无子进程的 DshConnection 也能独立起

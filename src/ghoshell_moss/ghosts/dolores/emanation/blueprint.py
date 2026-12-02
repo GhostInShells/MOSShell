@@ -1,0 +1,1345 @@
+"""Emanation — one kind, its loops, and the registry that hosts them.
+
+An emanation is **a direction the ghost runs in parallel with itself**: a kind declares how to
+start one, a module hosts the ones that are running, and a loop is one run.
+
+## What the ego sees
+
+- **the kind channel** — one per kind, and its only job is starting an instance of that kind.
+  Listing and stopping are the same everywhere, so they live once on the root channel. Commands
+  return receipts; results never come back this way.
+- **the named notice on that channel** — the state face. One fragment per live instance
+  (``queued`` / ``progress`` / ``idled``), omitted when the run is gone: appearing, changing and
+  disappearing are all free, because the framework re-sends a fragment only when its text does.
+- **`EmanationOutput`** — what a loop produces and what the ego reads. The only result vocabulary
+  that crosses the boundary.
+- **the session's channel** — what the run *is* (progress / result / question), declared as tools.
+  It belongs to the session, below this layer, because only a running session has a shell.
+
+## Where a run begins
+
+A run cannot start where it is requested. The ego asks for one inside a dsh step, but a loop is
+forked from a **step edge**, and an edge only exists once a step ends. So a request is accepted,
+held, and dispatched at the next edge — forked there, which means the run sees the very step that
+asked for it, including the call that created it. The coordinate travels with the run and is
+never re-read: a later edge cannot retarget a run that was already dispatched.
+
+Every accepted run ends in an output — including the ones that never started, because the module
+closed or because the ego session they waited on was rebuilt. "It ended" is something the ego is
+told, never something it has to infer from a list.
+
+## How a run ends
+
+**stop** is cancellation with a deadline. Python cannot end a coroutine that refuses to end, so
+past the deadline the task is abandoned rather than waited on: it keeps running, its outputs go
+nowhere, and the fact is said once instead of hidden. There is no second graceful protocol — a
+second contract per kind is a second way for a run to disagree with its module. A loop that wants
+to finish something finishes it between outputs, and a cancelled loop closes what it opened in
+``finally``. Shutting the ghost down is the same verb, applied to everything at once.
+
+## Implementing a kind
+
+Three objects, three places to write:
+
+1. **`EmanationMeta`** — the declaration: description, ego instruction, autostart, and the
+   factory. The manager calls the factory exactly once per kind, at discovery; nothing else
+   constructs a module.
+2. **module** — the kind's command surface, plus whatever the kind shares between its runs.
+   Admission, dispatch, cancellation and cleanup belong to the base class: a kind that
+   re-implements them is rebuilding it.
+3. **loop** — the run itself: what it is called, what it may be started against, and one async
+   function that is handed its module, opens a transport, works, publishes, and closes what it
+   opened.
+
+Output callbacks are synchronous by contract — they enqueue and return — because a run must not
+be suspended by its own reporting.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import inspect
+import logging
+import re
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from enum import Enum
+from pathlib import Path
+from typing import Any, Generic, Self, TypeVar
+
+from ghoshell_container import IoCContainer
+from pydantic import BaseModel, Field
+
+from ghoshell_moss import new_prime_channel
+from ghoshell_moss.contracts.configs import ConfigType
+from ghoshell_moss.core.blueprint.moment import Disposer, Observer
+from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
+from ghoshell_moss.core.concepts.channel import Channel
+from ghoshell_moss.core.concepts.shell import MOSShell
+from ghoshell_moss.deepseek_harness.v0_2_0 import (
+    DshConnection,
+    DshRunResult,
+    DshSession,
+    DshSessionAnchor,
+    SessionState,
+)
+from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_PREFIX
+from ghoshell_moss.ghosts.dolores.context import DoloresContext
+from ghoshell_moss.message import Message
+
+__all__ = [
+    "DOLORES_EMANATION_PACKAGE",
+    "AbsEmanationModule",
+    "EmanationAlreadyRunningError",
+    "EmanationInfo",
+    "EmanationLoop",
+    "EmanationLoopState",
+    "EmanationMeta",
+    "EmanationModule",
+    "EmanationNotRunningError",
+    "EmanationOutput",
+    "EmanationSession",
+    "EmanationsConfig",
+    "EmanationsManager",
+]
+
+DOLORES_EMANATION_PACKAGE = "DOLORES.emanations"
+"""Where a ghost declares its kinds.
+
+The runtime scans this package with the codex scanner and takes every module-level
+``EmanationMeta`` instance it exposes. One instance per kind is the whole registration
+protocol; an absent package is the ordinary empty state.
+"""
+
+_NAME = r"^[^/\s<>]+$"
+"""An address segment. Neither a kind nor an instance name may contain ``/``, whitespace, or
+``<``/``>``: the address is ``<kind>/<name>`` and must round-trip, and the name is also an XML
+tag token in the channel's named notice, where those characters would break the frame."""
+
+
+class EmanationInfo(BaseModel):
+    """What an emanation is, before it has a session — the address the runtime routes by."""
+
+    name: str = Field(
+        pattern=_NAME,
+        description="Instance name, unique within its kind. Must not contain '/'.",
+    )
+    description: str = Field(
+        default="",
+        description="One line for a human (and the ego) about this instance.",
+    )
+    kind: str = Field(
+        pattern=_NAME,
+        description="Kind name — the first half of the address.",
+    )
+
+    @property
+    def unique_name(self) -> str:
+        return f"{self.kind}/{self.name}"
+
+    @classmethod
+    def unpack(cls, address: str) -> Self:
+        """``"deep_reasoning/alpha"`` → info. Raises ``ValueError`` on a malformed address.
+
+        Only the address halves are recovered: a description belongs to the live registry, not
+        to the address, so an unpacked info carries an empty one.
+        """
+        kind, sep, name = address.partition("/")
+        if not sep or not kind or not name or "/" in name:
+            raise ValueError(
+                f"emanation address must be 'kind/name' with no extra '/', got {address!r}"
+            )
+        return cls(kind=kind, name=name)
+
+
+class EmanationLoopState(str, Enum):
+    """What one output says about the run that produced it.
+
+    Four values, and the split between who may publish which is the whole point:
+
+    - ``progress`` / ``idled`` — the run's own words, published from inside ``run()``. ``idled``
+      means the run is alive and waiting for input (a ``steer`` is what wakes it).
+    - ``error`` / ``stopped`` / ``done`` — the module's verdict, never the run's: an exception,
+      a cancellation, or a plain return. A run that dies must not also be the one reporting how.
+
+    ``done`` is emitted when ``run()`` returns normally. Without it a finished run and a run that
+    never existed look the same once the registry forgets it — and a normal return is the most
+    common ending there is.
+    """
+
+    progress = "progress"
+    # the states need manually recover by steer
+    idled = "idled"
+    error = "error"
+    stopped = "stopped"
+    done = "done"
+
+
+class EmanationOutput(BaseModel):
+    """One thing a loop produces — the only result vocabulary that reaches the ego."""
+
+    info: EmanationInfo
+    loop_id: str = Field(description="Identity of this run; never reused across restarts.")
+    state: EmanationLoopState = Field(default=EmanationLoopState.progress)
+    reason: str = Field(default="", description="Machine-readable cause on error/stopped.")
+    messages: list[Message] = Field(
+        default_factory=list,
+        description="What the ego reads; shape is the loop's business.",
+    )
+
+
+_EMANATION_SUFFIXES = ("Emanation", "Meta")
+
+
+def _to_snake_case(name: str) -> str:
+    """``ExploreEmanation`` → ``explore``; ``DeepReview`` → ``deep_review``."""
+    for suffix in _EMANATION_SUFFIXES:
+        if name.endswith(suffix) and len(name) > len(suffix):
+            name = name[: -len(suffix)]
+    head = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", head).lower()
+
+
+class EmanationMeta(BaseModel, ABC):
+    """One emanation kind's declaration.
+
+    A declaration is exposed as a module-level instance in ``DOLORES_EMANATION_PACKAGE``. The
+    runtime scans that package, calls :meth:`factory` on every declaration, and keys the
+    resolved modules by :meth:`kind`.
+
+    There is no per-kind config store; the declaration is the config. A global
+    :class:`EmanationsConfig` carries the system switch and the kind filters.
+    """
+
+    autostart: bool = Field(
+        default=False,
+        description=(
+            "Whether this module's channel is a sustain child of the emanation root "
+            "(always visible) or a virtual child the ego opens on demand."
+        ),
+    )
+    description: str = Field(
+        description="Why/when the ego should use this kind — the discoverable half.",
+    )
+    ego_instruction: str = Field(
+        description="How to use this kind's channel — only what the command signatures cannot say.",
+    )
+
+    @classmethod
+    def kind(cls) -> str:
+        """The unique kind name — the first half of every instance's address."""
+        return _to_snake_case(cls.__name__)
+
+    @abstractmethod
+    def factory(self, container: IoCContainer) -> EmanationModule:
+        """Build this kind's module — exactly once per process, by the manager."""
+
+    def new_info(self, name: str, description: str) -> EmanationInfo:
+        return EmanationInfo(
+            kind=self.kind(),
+            name=name,
+            description=description,
+        )
+
+
+class EmanationNotRunningError(AttributeError):
+    """The module or the named instance is not running."""
+
+
+class EmanationAlreadyRunningError(AttributeError):
+    """An instance with this name is already running under the module."""
+
+
+class EmanationLoop(ABC):
+    """One run of one kind.
+
+    A loop is what a run *is* before it happens: an address, a coordinate it may be started
+    against, and one async function. Everything the run holds — the session, the shell, the epoch
+    context, the memento branch — is opened and closed inside ``run()``, by the one method that
+    also owns the failure. Nothing exists before the coordinate does, which is why there is no
+    second lifecycle hook to write.
+
+    A run is handed the module that accepted it — it does not hold one. That is the only thing a
+    loop needs from the outside, it is needed only while running, and passing it in keeps the
+    lifetime honest: the module owns the loop, the loop borrows the module, and neither has to be
+    torn down afterwards. It is also what keeps ``validate_against`` a real check, since the loop
+    can no longer point at a reference it happens to hold.
+
+    A kind exposes whatever commands the ego needs through its channel
+    (``module.build_ego_channel``); the abstract surface here is only what the module must call.
+    """
+
+    @property
+    @abstractmethod
+    def id(self) -> str:
+        """Identity of this run — it rides every ``EmanationOutput.loop_id``.
+
+        Unique among the runs alive at one time: the module keys its bookkeeping by it, so an id
+        shared by two live runs would merge two conversations into one signal.
+        """
+
+    @property
+    @abstractmethod
+    def info(self) -> EmanationInfo:
+        """The address and description this instance routes by."""
+
+    @property
+    def unique_name(self) -> str:
+        return self.info.unique_name
+
+    @property
+    def depend_next_ego_step(self) -> bool:
+        """Whether this run must be forked from the ego's *next* step edge, or may start now.
+
+        Both fork the ego session; they differ in the coordinate. Queued (the default) waits for
+        the next edge, which is the one that carries the request itself. Immediate forks at the
+        last edge the module saw — ``None`` before the first, meaning a session that inherits no
+        conversation — and is for work that need not see what the ego is saying now.
+        """
+        return True
+
+    @abstractmethod
+    def validate_against(self, module: EmanationModule) -> None:
+        """Refuse a loop that cannot be started against this module.
+
+        Checked on the loop's own declarations — what it is, what it needs to run — and free of
+        side effects, because it is the last point where a refusal can still reach a caller.
+        """
+
+    @property
+    @abstractmethod
+    def session(self) -> EmanationSession:
+        """The transport, while the run holds it open.
+
+        A kind reaches its own live session through its channel commands; nothing in the module
+        reads this. Before the task starts and after it ends there is no transport to return.
+        """
+
+    @abstractmethod
+    async def run(
+            self,
+            module: EmanationModule,
+            anchor: DshSessionAnchor | None,
+            output: Callable[[EmanationOutput], None],
+    ) -> None:
+        """Drive the run until it ends.
+
+        ``module`` is the one that accepted this run, handed over for the duration of the call:
+        it is what the transport is built from, and nothing else about it belongs to the loop.
+
+        The coordinate is the edge this run was dispatched for. The transport is built from it
+        here, so the fork cut and the ghost's own instruction and memory are read at one instant
+        — the moment the run starts.
+
+        Publish the run's own states as it goes; its ending is the module's to report, so a run
+        that dies cannot also be the one that says it survived. Close what you opened — this is
+        the only owner — and let cancellation through: it is how a run ends.
+        """
+
+    def new_output(self, state: EmanationLoopState, *messages: Message | str, reason: str = '') -> EmanationOutput:
+        _messages: list[Message] = []
+        for msg in messages:
+            if isinstance(msg, str):
+                _msg = Message().with_content(msg)
+                _messages.append(_msg)
+            elif isinstance(msg, Message):
+                _messages.append(msg)
+            else:
+                raise AttributeError(f"Unknown message type {type(msg)}")
+        return EmanationOutput(
+            info=self.info,
+            loop_id=self.id,
+            state=state,
+            reason=reason,
+            messages=_messages,
+        )
+
+
+LOOP = TypeVar("LOOP", bound=EmanationLoop)
+
+
+class EmanationModule(Generic[LOOP], ABC):
+    """The live half of one kind: the runs it holds, and the face the ego reads.
+
+    One module per kind per process, owned by the manager that built it; the kind's channel only
+    borrows it. Entering the module is what makes it able to accept runs, and that happens with
+    the channel, so a kind the ghost never opens costs nothing.
+
+    Two kinds of run live here and nowhere else: **queued** ones have been accepted but have no
+    coordinate yet, **running** ones have a task. Only the module knows which, which is why the
+    receipts and the state face are written here rather than in each kind.
+    """
+
+    @property
+    @abstractmethod
+    def meta(self) -> EmanationMeta:
+        """
+        the meta this module is created from
+        """
+
+    @property
+    @abstractmethod
+    def is_running(self) -> bool:
+        """Whether the module is open — entered, and not yet closed again."""
+
+    @abstractmethod
+    def running_loops(self) -> dict[str, LOOP]:
+        """A copy, keyed by instance name — the runs that own a task right now."""
+
+    @abstractmethod
+    def pending_loops(self) -> dict[str, LOOP]:
+        """A copy, keyed by instance name — accepted runs waiting for a coordinate.
+
+        A queued run holds nothing yet, so it needs no teardown; it still needs an ending.
+        """
+
+    @abstractmethod
+    def loop_states(self) -> dict[str, str]:
+        """The state face, keyed by instance name — what the channel's notice renders.
+
+        Exactly ``queued`` (accepted, no task) | ``progress`` | ``idled`` (the last state the run
+        published). An ended run is **absent**: omission is how a notice says "gone", and the
+        framework announces it once, then for free.
+        """
+
+    @abstractmethod
+    def on_output(self, callback: Callable[[EmanationOutput], None]) -> Callable[[], None]:
+        """Subscribe to what this kind's runs say. A callback enqueues and returns."""
+
+    @abstractmethod
+    async def add(self, loop: LOOP) -> str:
+        """Accept one loop: the last point where a refusal still reaches a caller.
+
+        What cannot be honored is refused here — the module is closed, the name is taken, the
+        loop belongs elsewhere — and nothing is opened, so a queued run costs nothing while it
+        waits. The receipt is the module's own, because the module is what knows whether the run
+        started or is waiting for an edge.
+
+        Async because the immediate path starts the run's task: anything that creates a task has
+        to run on the loop, and the signature says so instead of leaving it to a comment.
+        """
+
+    @abstractmethod
+    async def stop(self, name: str, reason: str = "") -> str:
+        """End one instance: cancel and wait within the deadline; return a receipt.
+
+        A queued one never started, so it is ended rather than cancelled — and says so.
+        """
+
+    @abstractmethod
+    async def stop_all(self, reason: str = "") -> str:
+        """Stop every instance of this kind — queued ones included — in parallel."""
+
+    @abstractmethod
+    async def tick(self, anchor: DshSessionAnchor) -> int:
+        """Carry one ego step edge in: the scheduler's only input.
+
+        Every queued run starts with this coordinate, which travels with it from here on. The
+        module binds itself to one ego session: an edge from another session is not a coordinate
+        anything here can be forked from, so the queue is ended instead.
+
+        Async and **non-blocking**: it creates the runs' tasks and returns without waiting for
+        any of them. It must be awaited on the loop, because that is where tasks are created.
+        """
+
+    @abstractmethod
+    def as_ego_channel(self) -> PrimeChannel:
+        """Build the ego-facing channel for this kind."""
+
+    @abstractmethod
+    def new_emanation_session(
+            self,
+            *,
+            name: str,
+            description: str,
+            reminder: str,
+            anchor: DshSessionAnchor | None = None,
+            workspace: Path | None = None,
+            writable: Path | None = None,
+            exclude_tools: list[str] | None = None,
+    ) -> EmanationSession:
+        """Build one run's transport — bound now, opened when it is entered.
+
+        Construction binds what the run is for: the connection, the ghost context, the sandboxed
+        working directory. Nothing is created until the session is entered, so a loop calls this
+        inside ``run`` and enters it straight away; between the two calls it holds nothing.
+
+        :param name: unique within its kind.
+        :param description: the human-facing line that rides the run's info.
+        :param reminder: what tells the model it is not the ego.
+        :param workspace: where the run may work — under the project home, which is the default.
+        :param writable: the one directory the run may write in, under ``workspace``; None means
+            read-only.
+        :param anchor: the coordinate to fork from; None starts from an empty conversation.
+        :param exclude_tools: inherited ego tools to disable — disabled, never hidden.
+        """
+        ...
+
+    @abstractmethod
+    async def __aenter__(self) -> Self:
+        """要求实现可以反复 async with, 但启动后不可重入的生命周期边界."""
+
+    @abstractmethod
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """退出时应该清理所有资源, 同时允许重新打开."""
+
+
+class EmanationsConfig(ConfigType):
+    """The emanation organ's global config — the only non-code surface of the subsystem."""
+
+    enabled: bool = Field(
+        default=True,
+        description="Whether the emanation organ is mounted at all.",
+    )
+    whitelist: list[str] | None = Field(
+        default=None,
+        description="When set, only these kinds are mounted.",
+    )
+    blacklist: list[str] | None = Field(
+        default=None,
+        description="Kinds excluded from the root, whatever the whitelist says.",
+    )
+    description: str = Field(
+        default="Your parallel selves — the channels that start and address them.",
+    )
+    channel_instruction: str = Field(
+        default=(
+            "Each child channel is one kind of emanation, and its commands create instances of "
+            "that kind — what an instance produces reaches you later as an output, never as the "
+            "command's return value. `instances` and `stop` here work across every kind. A "
+            "closed child appears only in the catalog; mount it before speaking to it."
+        ),
+        description="The root instruction; a kind's own instruction rides its child channel.",
+    )
+
+    @classmethod
+    def conf_name(cls) -> str:
+        return "emanations"
+
+
+class EmanationsManager(ABC):
+    """The registry — custody, not policy.
+
+    It holds the kinds, the modules it built from them, and the root channel. It never runs a
+    loop: admitting, dispatching, cancelling and cleaning up belong to the module that owns them.
+    What it does own is **addressability** — ``kind/name`` resolves to a module — and the
+    **edge**: the moment an ego step ends, when every module is handed the same coordinate.
+
+    Two wires are the implementation's, and neither is policy:
+
+    - ``tick`` subscribes to the ego lifecycle's step end. A run accepted inside a step starts at
+      the end of that same step; nothing else calls it.
+    - every module's outputs are forwarded to :meth:`on_output`. The module relays what its runs
+      say; the manager is where that becomes a signal, so priority and retention are decided once.
+
+    It is a ghost-level service: the composition root builds and enters it once the shared
+    context exists, registers it in IoC for the kind channels, and closes it on shutdown.
+    """
+
+    @property
+    @abstractmethod
+    def config(self) -> EmanationsConfig:
+        ...
+
+    @abstractmethod
+    def manifest(self) -> dict[str, EmanationMeta]:
+        """Every declared kind — the declaration layer, independent of what is running."""
+
+    @abstractmethod
+    def modules(self) -> dict[str, EmanationModule]:
+        """Every module this manager built, keyed by kind.
+
+        Built once, from ``meta.factory(container)``, when the kind registry is resolved —
+        nothing else constructs a module. Instantiated is not running: entering the module is
+        what starts it, and that happens with its channel.
+        """
+
+    @property
+    @abstractmethod
+    def logger(self) -> logging.Logger:
+        ...
+
+    @abstractmethod
+    async def set_metas(self, *metas: EmanationMeta) -> None:
+        """Replace the kind registry — for tests or explicit embedding, not for boot."""
+
+    @abstractmethod
+    def on_output(self, callback: Callable[[EmanationOutput], None] | None) -> None:
+        """Install (or clear, with None) the output hook.
+
+        This is where a run's word becomes a signal, so priority, ordering and retention are
+        decided once.
+        """
+
+    # ── routing and lifecycle: concrete, so every manager behaves the same ────
+
+    def selected(self, meta: EmanationMeta) -> bool:
+        """Whether this kind is allowed on the ghost's surface right now.
+
+        The one filter: building a module and mounting a kind's channel both ask here, so a kind
+        can never be half-mounted — built but hidden, or listed but unbuildable. ``config`` is
+        read live, which is what lets a refresh change the answer without a restart.
+        """
+        config = self.config
+        if not config.enabled:
+            return False
+        kind = meta.kind()
+        if config.whitelist is not None and kind not in config.whitelist:
+            return False
+        if config.blacklist and kind in config.blacklist:
+            return False
+        return True
+
+    def _module_or_raise(self, kind: str) -> EmanationModule:
+        module = self.modules().get(kind)
+        if module is None or not module.is_running:
+            raise EmanationNotRunningError(f"emanation kind {kind!r} is not running")
+        return module
+
+    async def stop_emanation(self, unique_name: str, reason: str = "") -> str:
+        """Stop one instance by address. The ladder lives in the module, not here."""
+        info = EmanationInfo.unpack(unique_name)
+        return await self._module_or_raise(info.kind).stop(info.name, reason)
+
+    async def stop_emanation_by_kind(self, kind: str, reason: str = "") -> str:
+        """Stop every instance of one kind — queued ones included, so the receipt is honest."""
+        module = self.modules().get(kind)
+        if module is None:
+            raise EmanationNotRunningError(f"emanation kind {kind!r} is unknown")
+        if not module.is_running:
+            return f"no running {kind} emanation"
+        return await module.stop_all(reason)
+
+    async def tick(self, anchor: DshSessionAnchor) -> int:
+        """Hand one step edge to every open module; return how many runs started.
+
+        The other half of admission: a run accepted now starts at the next edge, and this is
+        where the edge arrives. One kind that fails costs its own queue, never another's.
+
+        Non-blocking: each module only creates tasks, so the await never waits for a run — it
+        exists because task creation is loop-bound, and this must say so.
+        """
+        started = 0
+        for kind, module in self.modules().items():
+            if not module.is_running:
+                continue
+            try:
+                started += await module.tick(anchor)
+            except Exception:
+                self.logger.exception("emanation kind %r failed to tick", kind)
+        return started
+
+    # ── channel ──────────────────────────────────────────────────────────────
+
+    def _organ_available(self) -> bool:
+        """The organ's own switch: off means the channel stays but loses its whole face."""
+        return self.config.enabled
+
+    def build_emanations_channel_commands(self, channel: PrimeChannel) -> None:  # noqa: B027
+        """A hook for extra root verbs. The three control verbs are built for every manager.
+
+        Listing and stopping are the same for every kind, so they are written once, here: a
+        kind that had to re-implement them would be re-implementing custody.
+        """
+
+    def as_ego_channel(self) -> PrimeChannel:
+        """return the channel that ego can control emanations with"""
+        channel = new_prime_channel(
+            name="emanations",
+            description=self.config.description,
+            # A child that is not autostarted must stay closed: it reaches the ego through the
+            # catalog and is mounted on demand, not as part of the boot surface.
+            gate=True,
+            uid="dolores:emanations",
+        )
+        # build instruction
+        channel.build.instruction(self.config.channel_instruction)
+        # The organ answers to its config on every refresh: switched off means every command it
+        # carries is unavailable, so nothing can be started behind a closed door.
+        channel.build.available(self._organ_available)
+
+        # Autostarted kinds are mounted with the root, once — the surface the ego wakes up with.
+        sustained: set[str] = {
+            kind for kind, module in self.modules().items() if module.meta.autostart
+        }
+        if sustained:
+            channel.import_channels(
+                *(self.modules()[kind].as_ego_channel() for kind in sorted(sustained))
+            )
+
+        def _virtual_children() -> dict[str, Channel]:
+            """Re-read on every refresh — this is where runtime governance lives.
+
+            A kind added through ``set_metas`` appears without rebuilding the root, a kind the
+            filter refuses never appears, and a kind that was removed is gone. The channels are
+            stable objects: each module owns its channel and hands back the same one.
+            """
+            children: dict[str, Channel] = {}
+            for kind, module in self.modules().items():
+                if kind in sustained or not self.selected(module.meta):
+                    continue
+                children[kind] = module.as_ego_channel()
+            return children
+
+        channel.build.virtual_children(_virtual_children)
+
+        @channel.build.command()
+        async def instances() -> str:
+            """List every emanation instance — queued and running — with its state."""
+            lines = []
+            for kind, module in self.modules().items():
+                if not module.is_running:
+                    continue
+                for name, state in module.loop_states().items():
+                    lines.append(f"{kind}/{name}: {state}")
+            if not lines:
+                return "no emanation instance is queued or running"
+            return "\n".join(lines)
+
+        @channel.build.command()
+        async def stop(unique_name: str, reason: str = "") -> str:
+            """Stop one instance, queued or running.
+
+            :param unique_name: the full address `kind/name`, as `instances` prints it.
+            :param reason: one line recorded with the run's end.
+            """
+            return await self.stop_emanation(unique_name, reason)
+
+        @channel.build.command()
+        async def stop_kind(kind: str, reason: str = "") -> str:
+            """Stop every instance of one kind, queued ones included.
+
+            :param kind: the kind name — one child of this channel.
+            :param reason: one line recorded with each run's end.
+            """
+            return await self.stop_emanation_by_kind(kind, reason)
+
+        def _kind_fragments() -> dict[str, str]:
+            # One fragment per kind that has something alive; a kind with nothing running is
+            # omitted, which the channel renders once as a removal and then for free.
+            fragments: dict[str, str] = {}
+            for kind, module in self.modules().items():
+                if not module.is_running:
+                    continue
+                running = len(module.running_loops())
+                queued = len(module.pending_loops())
+                if not running and not queued:
+                    continue
+                parts = []
+                if running:
+                    parts.append(f"{running} running")
+                if queued:
+                    parts.append(f"{queued} queued")
+                fragments[kind] = ", ".join(parts)
+            return fragments
+
+        channel.build.named_notices(_kind_fragments)
+        self.build_emanations_channel_commands(channel)
+        return channel
+
+    @abstractmethod
+    async def __aenter__(self) -> Self:
+        """prepare emanation manager but do not start any modules"""
+        ...
+
+    @abstractmethod
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        ...
+
+
+class EmanationSession(ABC):
+    """One emanation's run inside one dsh session — the same mind, a different body.
+
+    The ghost forks itself. The prefix is byte-identical to the ego's (instruction plus memory),
+    so the cache still hits; the conversation is cut at a coordinate and continues here, in
+    parallel. What makes this a *different* mind rather than a copy is the reminder and the body:
+    the model is told it is not the ego, and it holds its own shell.
+
+    ## What it adds on top of a dsh session
+
+    1. **a shell** — the channel system works here too, with an independent facade: this body
+       holds different organs from the ego's, and the model drives them with its own logos.
+    2. **the ghost's own prefix** — the same instruction and memory the ego reads.
+    3. **moment and epoch** — the ego's attention protocol, with its own epoch content and its
+       own compaction.
+
+    ## Context, and how it survives compaction
+
+    1. the prefix from ``DoloresContext`` — identical to the ego's;
+    2. optionally, everything the parent session had up to the fork coordinate;
+    3. an epoch frame, rebuilt after every compaction, from the emanation reminder, whatever the
+       loop registered as its own epoch content, and the shell's baseline facade;
+    4. compaction drops 2 and 3 and recomposes 1 and 3. Continuity across a compaction is the
+       loop's business: anything that must survive belongs in an epoch context.
+
+    ## Talking to it while it runs
+
+    - ``steer`` — cut the current turn, add input, run again;
+    - ``inject`` — drop a per-step message without starting a turn;
+    - ``cancel`` — stop the current turn, keep the session;
+    - ``state`` / ``compact`` / ``to_anchor`` — read it, shrink it, cut a coordinate from it.
+
+    ## Lifetime
+
+    The module builds the object, but nothing is *opened* until ``async with``: the dsh session,
+    the shell and the epoch appear there and disappear on exit, which archives the dsh session
+    instead of leaving it resident. A loop enters it inside ``run`` — so the fork cut and the
+    prefix come from one instant — and leaves it when the run ends. Continuity across runs
+    belongs to memento, maintained by emanation name, outside this contract.
+    """
+
+    @property
+    @abstractmethod
+    def info(self) -> EmanationInfo:
+        """The address this run is known by.
+
+        An emanation outlives any single dsh session — it can be rebuilt from memento — so its
+        identity is the address, not the session.
+        """
+        ...
+
+    @property
+    @abstractmethod
+    def anchor(self) -> DshSessionAnchor | None:
+        """The coordinate this session was forked from, when it was forked at all."""
+        ...
+
+    @property
+    def title(self) -> str:
+        """The dsh session's title.
+
+        A run is archived under this name, with the time appended then, so the archives of one
+        emanation sort by when they ran.
+        """
+        return f"{NIRMANAKAYA_SESSION_PREFIX} {self.info.unique_name}"
+
+    @property
+    @abstractmethod
+    def ctx(self) -> DoloresContext:
+        """The ghost's context — the instruction and memory the ego builds from too."""
+        ...
+
+    @property
+    @abstractmethod
+    def emanation_reminder(self) -> str:
+        """What tells the model it is not the ego: who it is now, and what it was sent to do.
+
+        It sits above any epoch, so a model reading its own context finds the break point where
+        its identity switched — and can tell inheritance from confusion.
+        """
+        ...
+
+    @abstractmethod
+    def excluded_tools(self) -> list[str]:
+        """Ego tools this session may see but must not call.
+
+        Disabled, not hidden: a call fails loudly instead of a tool quietly disappearing from a
+        surface the model trusts.
+        """
+        ...
+
+    @property
+    @abstractmethod
+    def shell(self) -> MOSShell[PrimeChannel]:
+        """This body's shell — its own channels, separate from the ego's."""
+        ...
+
+    @property
+    def main_channel(self) -> PrimeChannel:
+        return self.shell.main_channel
+
+    @property
+    @abstractmethod
+    def observer(self) -> Observer:
+        """The attention that produces moments here, wired the way the ego's is.
+
+        It takes echoes and percepts the same way, so a loop writes against one protocol whether
+        it is driving an emanation or the ego.
+        """
+        ...
+
+    def with_epoch_context(
+            self, key: str, context_func: Callable[[], list[Message]],
+    ) -> Disposer:
+        """Register content that is re-delivered after every epoch refresh or compaction.
+
+        The same mechanism the ego's epoch uses, with this emanation's own content. Returns the
+        disposer: a registration stays live for as long as the session does, so it must be
+        revocable.
+        """
+        return self.observer.with_epoch_context(key, context_func)
+
+    # --- runtime surface: only while the session is open --- #
+
+    @property
+    @abstractmethod
+    def session(self) -> DshSession:
+        """The dsh session itself.
+
+        Rebuilt on every start and archived on exit, so it is never resident: what persists
+        between runs is the emanation, not the session.
+        """
+        ...
+
+    @abstractmethod
+    async def steer(
+            self,
+            messages: list[Message],
+            *,
+            timeout: float | None = None,
+    ) -> DshRunResult:
+        """Cut the current turn, add these messages, and run until it settles.
+
+        :raise asyncio.TimeoutError: it did not settle in time.
+        """
+        ...
+
+    @abstractmethod
+    async def inject(self, messages: list[Message]) -> None:
+        """Add context for the next step without starting one — a note into a run already going."""
+        ...
+
+    @property
+    @abstractmethod
+    def is_running(self) -> bool:
+        """Whether a session is open — answerable before ``__aenter__``, where it is False."""
+
+    async def cancel(self) -> None:
+        """Stop the current turn; the session stays open."""
+        await self.session.cancel()
+
+    @abstractmethod
+    async def compact(self, *, cut_turn: int, notice: str) -> None:
+        """Shrink the context and rebuild the epoch from what the loop registered."""
+        ...
+
+    @abstractmethod
+    async def to_anchor(self) -> DshSessionAnchor:
+        """Cut a coordinate at the current position, so this run can be resumed or forked here."""
+        ...
+
+    async def state(self) -> SessionState:
+        """The transport's own state — pulled, not pushed; it is awaited."""
+        return await self.session.session_state()
+
+    @abstractmethod
+    async def __aenter__(self) -> Self:
+        """Open the dsh session, the shell and the epoch. Before this there is nothing to talk to."""
+        ...
+
+    @abstractmethod
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Stop what is running and archive the dsh session.
+
+        A session that is killed too hard to archive degrades to a bypass session: the
+        conversation survives, the tooling around it does not.
+        """
+        ...
+
+
+_EmanationName = str
+
+
+class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
+    """Custody of one kind's runs — the only place a run's task is owned.
+
+    A kind writes two things: ``build_ego_channel`` (the vocabulary the ego speaks) and, when it
+    owns resources of its own, ``_open`` / ``_close``. Admission, dispatch, cancellation and
+    cleanup live here, once: a kind that re-implements them is rebuilding this class.
+    """
+
+    def __init__(
+            self,
+            *,
+            meta: EmanationMeta,
+            connection: DshConnection,
+            context: DoloresContext,
+            logger: logging.Logger | None = None,
+            stop_grace: float = 2.0,
+    ) -> None:
+        self._meta = meta
+        self._logger = logger or logging.getLogger(f"moss.emanation.{meta.kind()}")
+        self._running_loops: dict[_EmanationName, LOOP] = {}
+        self._pending_loops: dict[_EmanationName, LOOP] = {}
+        self._loop_tasks: dict[_EmanationName, asyncio.Task[None]] = {}
+        # The ids of the runs that are still live — queued ones included, because a queued loop
+        # can still end (module closed, ego session rebuilt) and that ending is an output too.
+        # ``_running_loops`` is keyed by name (the address); an output carries the run id.
+        self._live: set[str] = set()
+        # The state each live run last published, keyed by instance name — the warm face the
+        # channel's notice renders. Absent means "nothing published yet" or "already gone".
+        self._last_state: dict[_EmanationName, EmanationLoopState] = {}
+        self._callbacks: set[Callable[[EmanationOutput], None]] = set()
+        # Built once per module and then handed back unchanged: a channel rebuilt on every meta
+        # refresh reads as a new child to the runtime and to the ego's facade.
+        self._ego_channel: PrimeChannel | None = None
+        self._ctx = context
+        self._connection = connection
+        # Tasks that outlived stop(). Held strongly on purpose: a collected task that is still
+        # running is invisible and unstoppable at the same time.
+        self._abandoned: set[asyncio.Task[None]] = set()
+        self._running = False
+        self._closing = False
+        self._dropped = 0
+        # Which ego session this module is scheduling for, and the edge it last saw. The id is
+        # bound on the first tick: an anchor from another session is not a coordinate this
+        # module can fork from, so a change invalidates the queue rather than being ignored.
+        self._ego_session_id: str | None = None
+        self._last_anchor: DshSessionAnchor | None = None
+        self._stop_grace = stop_grace
+
+    # ── identity and registry ────────────────────────────────────────────────
+
+    @property
+    def meta(self) -> EmanationMeta:
+        return self._meta
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
+    def running_loops(self) -> dict[str, LOOP]:
+        return dict(self._running_loops)
+
+    def pending_loops(self) -> dict[str, LOOP]:
+        return dict(self._pending_loops)
+
+    def loop_states(self) -> dict[str, str]:
+        states: dict[str, str] = dict.fromkeys(self._pending_loops, "queued")
+        for name in self._running_loops:
+            state = self._last_state.get(name, EmanationLoopState.progress)
+            states[name] = state.value
+        return states
+
+    # ── outputs ──────────────────────────────────────────────────────────────
+
+    def on_output(self, callback: Callable[[EmanationOutput], None]) -> Callable[[], None]:
+        if inspect.iscoroutinefunction(callback):
+            raise TypeError(
+                "output callbacks are synchronous by contract: they enqueue and return. An "
+                "async callback would be dropped here, or would block the loop it belongs to."
+            )
+        self._callbacks.add(callback)
+
+        def _discard() -> None:
+            self._callbacks.discard(callback)
+
+        return _discard
+
+    def _emit(self, output: EmanationOutput) -> None:
+        """Hand one output to every subscriber. Never raises into the run."""
+        if self._closing:
+            # The module is going down: a burst of last words from every loop is noise. Count
+            # them, report once — a drop that is invisible to the reader is a silent failure.
+            self._dropped += 1
+            return
+        if output.loop_id not in self._live:
+            # A run that was abandoned or already forgotten may still publish; its output has
+            # nowhere to go.
+            return
+        # The warm face is fed from the same place the ego's signals are, so the notice can
+        # never disagree with the last thing the run actually said.
+        self._last_state[output.info.name] = output.state
+        for callback in tuple(self._callbacks):
+            try:
+                callback(output)
+            except Exception:
+                self._logger.exception("emanation output callback failed for %r", self._meta.kind())
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
+
+    async def __aenter__(self) -> Self:
+        if self._running:
+            return self
+        await self._open()
+        self._running = True
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        if not self._running:
+            return
+        self._closing = True
+        try:
+            report = await self.stop_all("module is exiting")
+            self._logger.info("emanation module %r: %s", self._meta.kind(), report)
+            if self._dropped:
+                self._logger.info(
+                    "emanation module %r dropped %d output(s) while closing",
+                    self._meta.kind(), self._dropped,
+                )
+            alive = sum(1 for task in self._abandoned if not task.done())
+            if alive:
+                self._logger.error(
+                    "%d abandoned emanation task(s) are still running", alive,
+                )
+        finally:
+            self._running = False
+            self._closing = False
+            self._dropped = 0
+            self._running_loops.clear()
+            self._loop_tasks.clear()
+            self._pending_loops.clear()
+            self._live.clear()
+            try:
+                await self._close()
+            except Exception:
+                self._logger.exception("emanation module %r failed to close", self._meta.kind())
+
+    # ── starting ─────────────────────────────────────────────────────────────
+
+    async def add(self, loop: LOOP) -> str:
+        if not self._running:
+            raise EmanationNotRunningError(
+                f"module {self._meta.kind()!r} is not running; start its channel first"
+            )
+        loop.validate_against(self)
+        name = loop.info.name
+        # Queued counts as taken: the queued loop is a promise that this name belongs to it,
+        # and silently replacing it would drop a request nobody was told about.
+        if name in self._running_loops or name in self._pending_loops:
+            raise EmanationAlreadyRunningError(
+                f"{self._meta.kind()}/{name} is already queued or running"
+            )
+        # The run is live from the moment it is accepted: a queued loop can still end before it
+        # starts, and that ending must reach the ego like any other.
+        self._live.add(loop.id)
+        if loop.depend_next_ego_step:
+            self._pending_loops[name] = loop
+            return (
+                f"{loop.unique_name} queued; it starts when your next step ends, "
+                "forked at that edge"
+            )
+        self._start_loop(loop, self._last_anchor)
+        return f"{loop.unique_name} started"
+
+    async def tick(self, anchor: DshSessionAnchor) -> int:
+        if not self._running:
+            return 0
+        if self._ego_session_id is None:
+            self._ego_session_id = anchor.session_id
+        elif anchor.session_id != self._ego_session_id:
+            # The ego was rebuilt: every coordinate this module holds points into a session that
+            # is no longer readable. End the queue instead of forking from a dead edge.
+            self._ego_session_id = anchor.session_id
+            self._last_anchor = None
+            self._abort_pending(
+                f"the ego session changed to {anchor.session_id} before this run started"
+            )
+        self._last_anchor = anchor
+        started = 0
+        for name in list(self._pending_loops):
+            loop = self._pending_loops.get(name)
+            if loop is None:
+                continue
+            # Start first, then drop the queue entry: a loop's ending always has an owner, and
+            # ``stop`` prefers the task, so the overlap between the two dicts is never ambiguous.
+            self._start_loop(loop, anchor)
+            self._pending_loops.pop(name, None)
+            started += 1
+        return started
+
+    def _start_loop(self, loop: LOOP, anchor: DshSessionAnchor | None) -> None:
+        """Register the run and hand it what it needs: this module, and its coordinate.
+
+        Both travel with the run rather than living on it, so a later edge cannot retarget a run
+        that already has one, and a finished loop holds no way back to its module.
+        """
+        name = loop.info.name
+        task = asyncio.create_task(
+            self._drive(loop, anchor), name=f"emanation[{loop.unique_name}]",
+        )
+        self._running_loops[name] = loop
+        self._loop_tasks[name] = task
+
+    async def _drive(self, loop: LOOP, anchor: DshSessionAnchor | None) -> None:
+        """Run one loop to its end, and report that it ended — however it ended.
+
+        The only place a run's ending is consumed, because an un-awaited task would end invisibly.
+        A plain return is the most common ending of all, so it is reported like the others.
+        """
+        try:
+            await loop.run(self, anchor, self._emit)
+        except asyncio.CancelledError:
+            self._emit(self._outcome(loop, EmanationLoopState.stopped, "cancelled"))
+            raise
+        except Exception as error:
+            self._logger.exception("emanation %s failed", loop.unique_name)
+            self._emit(self._outcome(
+                loop, EmanationLoopState.error, f"{type(error).__name__}: {error}",
+            ))
+        else:
+            self._emit(self._outcome(loop, EmanationLoopState.done, ""))
+        finally:
+            self._forget(loop)
+
+    def _outcome(
+            self, loop: EmanationLoop, state: EmanationLoopState, reason: str,
+    ) -> EmanationOutput:
+        return EmanationOutput(info=loop.info, loop_id=loop.id, state=state, reason=reason)
+
+    def _forget(self, loop: EmanationLoop) -> None:
+        name = loop.info.name
+        if self._running_loops.get(name) is loop:
+            self._running_loops.pop(name, None)
+        if self._loop_tasks.get(name) is asyncio.current_task():
+            self._loop_tasks.pop(name, None)
+        self._last_state.pop(name, None)
+        self._live.discard(loop.id)
+
+    def _drop_pending(self, name: str, reason: str) -> EmanationLoop | None:
+        """End a queued loop without starting it. An accepted request always gets an ending."""
+        loop = self._pending_loops.pop(name, None)
+        if loop is None:
+            return None
+        self._emit(self._outcome(loop, EmanationLoopState.stopped, reason))
+        self._last_state.pop(name, None)
+        self._live.discard(loop.id)
+        return loop
+
+    def _abort_pending(self, reason: str) -> int:
+        names = list(self._pending_loops)
+        if not names:
+            return 0
+        # A shutdown is expected; any other reason means the queue was invalidated, which is
+        # worth a louder line. Neither is silent: every one of them ends as an output.
+        log = self._logger.info if self._closing else self._logger.warning
+        log("emanation module %r ends %d queued run(s): %s", self._meta.kind(), len(names), reason)
+        return sum(1 for name in names if self._drop_pending(name, reason) is not None)
+
+    # ── stopping ─────────────────────────────────────────────────────────────
+
+    async def stop(self, name: str, reason: str = "") -> str:
+        """End one run: cancel it, and stop waiting once the deadline passes."""
+        loop = self._running_loops.get(name)
+        task = self._loop_tasks.get(name)
+        if loop is None or task is None:
+            # Never started: nothing to wait on, but it is still a request that must be closed.
+            if self._drop_pending(name, reason or "stopped before it started") is not None:
+                return f"{self._meta.kind()}/{name} cancelled before it started"
+            raise EmanationNotRunningError(f"{self._meta.kind()}/{name} is not running")
+        task.cancel(reason)
+        # ``asyncio.wait`` does not raise when the task it waits on was cancelled — the reason
+        # it is used here instead of ``await task``.
+        done, _ = await asyncio.wait({task}, timeout=self._stop_grace)
+        if task in done:
+            # Retrieve the outcome, so a failure does not surface later as "never retrieved".
+            with contextlib.suppress(BaseException):
+                task.exception()
+            return f"{loop.unique_name} stopped"
+        self._logger.error(
+            "emanation %s did not stop within %.1fs; abandoning the task",
+            loop.unique_name, self._stop_grace,
+        )
+        self._forget(loop)
+        self._abandoned.add(task)
+        return (
+            f"{loop.unique_name} did not stop within {self._stop_grace:g}s; "
+            "its task was abandoned"
+        )
+
+    async def stop_all(self, reason: str = "") -> str:
+        # Queued first: they have no task, so waiting for them would be waiting for nothing —
+        # but they are still requests the caller made, and every one of them gets an ending.
+        queued = self._abort_pending(reason or "stopped before it started")
+        names = list(self._loop_tasks)
+        if not names:
+            if queued:
+                return f"{queued} queued {self._meta.kind()} emanation(s) cancelled before start"
+            return f"no running {self._meta.kind()} emanation"
+        results = await asyncio.gather(
+            *(self.stop(name, reason) for name in names), return_exceptions=True,
+        )
+        failed = 0
+        for result in results:
+            if isinstance(result, BaseException):
+                failed += 1
+                self._logger.error(
+                    "emanation %r failed to stop: %s", self._meta.kind(), result,
+                )
+        stopped = len(results) - failed
+        parts = [f"{stopped} stopped"]
+        if queued:
+            parts.append(f"{queued} cancelled before start")
+        if failed:
+            parts.append(f"{failed} failed to stop")
+        return ", ".join(parts)
+
+    # ── sessions ─────────────────────────────────────────────────────────────
+
+    async def new_emanation_session(
+            self,
+            *,
+            name: str,
+            description: str,
+            reminder: str,
+            anchor: DshSessionAnchor | None = None,
+            workspace: Path | None = None,
+            writable: Path | None = None,
+            exclude_tools: list[str] | None = None,
+    ) -> EmanationSession:
+        """Build one run's transport, bound to this ghost's connection and context.
+
+        A loop calls this inside ``run``, once it has the coordinate it was dispatched with; it
+        never resolves the container itself. The adapter is imported here so the contract module
+        stays free of the harness implementation.
+        """
+        from .session import DshEmanationSession
+
+        kwargs = {
+            **self._emanation_session_kwargs(),
+            "info": self.meta.new_info(name, description=description),
+            "ctx": self._ctx,
+            "reminder": reminder,
+            "workspace": workspace or self._ctx.project_home,
+            "writable": writable,
+            "anchor": anchor,
+            "exclude_tools": exclude_tools,
+            "logger": self._logger,
+        }
+
+        return DshEmanationSession(
+            self._connection,
+            **kwargs,
+        )
+
+    def _emanation_session_kwargs(self) -> dict[str, Any]:
+        # override this method to define more default kwargs
+        return {}
+
+    # ── channel ──────────────────────────────────────────────────────────────
+
+    @abstractmethod
+    def build_ego_channel(self, channel: PrimeChannel) -> PrimeChannel:
+        """The ego's command surface for this kind — the one business extension point."""
+
+    async def _open(self) -> None:
+        """Optional: open what the kind shares. Runs when the channel starts."""
+
+    async def _close(self) -> None:
+        """Optional: release what ``_open`` acquired. Runs after every loop has stopped."""
+
+    def as_ego_channel(self) -> PrimeChannel:
+        if self._ego_channel is not None:
+            return self._ego_channel
+        channel = new_prime_channel(
+            name=self.meta.kind(),
+            description=self.meta.description,
+            # Identity belongs to the kind, not to the object: a module rebuilt at runtime hands
+            # the runtime the same channel id, so nothing downstream reads it as a new organ.
+            uid=f"emanation:{self.meta.kind()}",
+        )
+        channel.build.instruction(self.meta.ego_instruction)
+
+        async def _start() -> None:
+            await self.__aenter__()
+
+        async def _stop() -> None:
+            await self.__aexit__(None, None, None)
+
+        channel.build.startup(_start)
+        channel.build.close(_stop)
+        channel.build.named_notices(self.loop_states)
+
+        self._ego_channel = self.build_ego_channel(channel)
+        return self._ego_channel

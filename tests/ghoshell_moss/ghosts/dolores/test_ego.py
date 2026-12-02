@@ -704,7 +704,7 @@ class TestDoloresEgoCommit:
             await ego._on_step_end(self._step_end(turn=3, step=7, seq=42))
             await lifecycle.wait_all_done(timeout=1.0)
 
-        assert seen == [StepEndEvent(turn=3, step=7, seq=42)]
+        assert seen == [StepEndEvent(session_id="s1", turn=3, step=7, seq=42)]
 
     @pytest.mark.asyncio
     async def test_each_turn_commit_span_is_chained(self, tmp_path: Path):

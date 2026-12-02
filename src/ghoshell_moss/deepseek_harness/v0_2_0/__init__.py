@@ -35,6 +35,7 @@ from ghoshell_dsh.blueprint.models.sessions import (
     ModelReasoning,
     ModelReasoningEffort,
     SessionSummary,
+    SessionState,
 )
 from ghoshell_dsh.v0_2_0.install import bundle_dir, install_bundle, installed_patch, refresh_bundle
 from ghoshell_dsh.v0_2_0.launcher import (
@@ -45,7 +46,7 @@ from ghoshell_dsh.v0_2_0.launcher import (
     DshLauncherConfig,
     resolve_dsh_binary,
 )
-from ghoshell_dsh.v0_2_0.session import DshSession
+from ghoshell_dsh.v0_2_0.session import DshSession, DshRunResult
 from ghoshell_dsh.v0_2_0.trajectory import render_transcript
 from ghoshell_dsh.v0_2_0.wire import event_from_dict, event_to_dict, model_from_event, model_to_event
 
@@ -70,6 +71,7 @@ __all__ = [
     "installed_patch",
     # one session
     "DshSession",
+    "DshRunResult",
     # what a session hands back
     "render_transcript",
     "event_from_dict",
@@ -98,4 +100,5 @@ __all__ = [
     "ModelReasoning",
     "ModelReasoningEffort",
     "SessionSummary",
+    "SessionState",
 ]

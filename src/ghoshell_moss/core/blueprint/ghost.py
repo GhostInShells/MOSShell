@@ -10,7 +10,7 @@ from ghoshell_moss.core.blueprint.channel_builder import Channel, ChannelFactory
 from ghoshell_moss.message import Message
 from pydantic import BaseModel, Field
 
-__all__ = ['Ghost', 'GhostMeta', 'GhostEvent', 'GhostHome']
+__all__ = ['Ghost', 'GhostMeta', 'GhostEvent', 'GhostHome', 'Logos']
 
 
 @runtime_checkable

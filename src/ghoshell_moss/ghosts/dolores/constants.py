@@ -26,14 +26,14 @@ NIRMANAKAYA_REMINDER = "emanation-reminder"
 
 EGO_OWNER_NAME = 'ego'
 
-ALIVE_EGO_SESSION = "Ψ"
+ALIVE_EGO_SESSION_PREFIX = "Ψ"
 """The title of the one live ego session — the current breathing span, and only that one.
 
 The title template (``DoloresEgoConfig.session_title``) prefixes every new ego session with it;
 the boot rule archives every other Ψ/Ω-titled session, so "exactly one live Ψ" stays true.
 """
 
-ARCHIVED_EGO_SESSION = "Ω"
+ARCHIVED_EGO_SESSION_PREFIX = "Ω"
 """The title prefix of a closed ego session — the span that has ended.
 
 Omega is the letter after psi and the last of the alphabet: Ψ → Ω reads as one life span. It is
@@ -49,12 +49,12 @@ gloss in the prompt, where it costs two tokens and carries the reading "the same
 in several places" rather than "a lesser copy".
 """
 
-NIRMANAKAYA_SESSION = "Δ"
+NIRMANAKAYA_SESSION_PREFIX = "Δ"
 """The title prefix of a concurrent emanation session — the delta of the same self: a branching
 distributary, not a lesser copy. Together with Ψ / Ω / Σ it forms the session-title vocabulary:
 Σ supervises, Ψ faces, Δ branches, Ω closes."""
 
-SUPER_EGO_SESSION = "Σ"
+SUPER_EGO_SESSION_PREFIX = "Σ"
 """The title prefix of a superego session.
 
 Sigma is the summation operator: the superego's function is governance, its goal is integration,

@@ -1,29 +1,39 @@
-"""The emanation nucleus — the matrix adapter between emanation signals and the runtime.
+"""The emanation nucleus — the only bridge from a run's output to the ghost's attention.
 
-Two directions, two rules:
+One direction, on purpose: the ego speaks to a run through its kind's channel, and the run
+speaks back through here. Nothing is routed into a run by this file, and it listens to no
+signal — an output is a message to the ego, not a matrix signal for other nuclei to parse.
 
-- **into an emanation** — an input signal addressed by ``kind/name`` goes straight to the
-  runtime, which routes it to the live loop (queue / interrupt). Nothing else is involved.
-- **out of an emanation** — the runtime produces an output signal and hands it to this
-  nucleus through its output hook; the nucleus's own consumer turns it into an ``Impulse``
-  for the ghost. It is *not* broadcast back into the matrix: an output is the ghost's
-  notification, not a signal other nuclei should parse.
+What it does with one output: fold every message the run produced into **one container** that
+says which run said it, in what state, and when — then hand that container to the ghost as an
+impulse.
 
-The runtime, not the nucleus, is the IoC singleton. The nucleus factory creates it on
-demand (once) and sets it into the container; the nucleus owns the runtime's async lifecycle
-when it is the creator, and it is the only thing that ever calls ``runtime.on_output``.
+The impulse lifecycle is the same one every "own mind delivery" nucleus uses:
+
+- an impulse is **fired but kept** — losing an arbitration must never lose the delivery;
+- ``suppress`` keeps the buffer and only stops the proactive firing for a moment;
+- ``peek`` answers the ranking without consuming anything;
+- ``attended`` merges everything buffered into one carrier, so a whole burst of reports arrives
+  as one moment instead of competing with itself;
+- ``ignored`` and ``clear`` are the only ways content leaves without being delivered.
+
+Arbitration is fixed and deliberately unambitious: ``BACKGROUND`` + ``next``. A run's word never
+preempts the ego's current attention, and if it misses, it is delivered on the next frame.
+Priority becomes a per-kind decision only when a kind can show it needs one.
 """
 
 from __future__ import annotations
 
-import asyncio
+import logging
+import time
 from collections.abc import Callable, Iterable
+from datetime import datetime
 from typing import Self
 
 from ghoshell_container import IoCContainer
 
-from ghoshell_moss.contracts.logger import LoggerItf
 from ghoshell_moss.core.blueprint.mindflow import (
+    ChallengeMode,
     Impulse,
     Nucleus,
     NucleusMeta,
@@ -32,158 +42,144 @@ from ghoshell_moss.core.blueprint.mindflow import (
     SignalMeta,
     SignalName,
 )
-from ghoshell_moss.message import Message
+from ghoshell_moss.message import Message, unique_id
 
-from .module import EmanationInput, EmanationRuntime, resolve_runtime
-from .signals import (
-    EMANATION_INPUT_SIGNAL,
-    EMANATION_OUTPUT_SIGNAL,
-    EmanationInputSignalMeta,
-    EmanationOutputSignalMeta,
-)
+from .blueprint import EmanationOutput, EmanationsManager
 
 __all__ = [
     "NAME",
+    "OUTPUT_TAG",
     "EmanationNucleus",
     "EmanationNucleusMeta",
 ]
 
-NAME = "dolores_emanation_nucleus"
-"""Nucleus name — also the impulse source for emanation outputs."""
+NAME = "dolores_emanation"
+"""Nucleus name — also the source stamped on every impulse it fires."""
 
-OUTPUT_ROLE = "emanation"
-"""Role of the output impulse — the moment bucket the ghost reads the delivery from."""
+OUTPUT_TAG = "emanation"
+"""The container tag the ego reads one output as."""
 
 
 class EmanationNucleusMeta(NucleusMeta):
-    """Meta for the emanation nucleus — it references the shared signal contracts."""
+    """Declaration of the emanation nucleus — no signals, only impulses leaving."""
 
     def name(self) -> str:
         return NAME
 
     def description(self) -> str:
-        return "route emanation input signals to live loops and output signals to the ghost"
+        return "deliver what the ghost's parallel selves report back"
 
     def signals(self) -> Iterable[type[SignalMeta]]:
-        return [EmanationInputSignalMeta, EmanationOutputSignalMeta]
+        # Output-only: a run's word reaches the ego as an impulse, never as a matrix signal.
+        return []
 
     def factory(self, container: IoCContainer) -> Nucleus:
-        # The ghost owns the runtime's lifecycle and registers it before the channel tree is
-        # built, so this is a lookup, not a creation. A missing runtime is a wiring bug.
-        runtime = resolve_runtime(container)
-        return EmanationNucleus(runtime, logger=container.get(LoggerItf))
+        manager = container.force_fetch(EmanationsManager)
+        return EmanationNucleus(manager, logger=manager.logger)
 
 
 class EmanationNucleus(Nucleus):
-    """Signal adapter over the emanation runtime.
+    """Buffer every run's output and deliver the buffer as one impulse."""
 
-    The consumer task is the heart of the output direction: the runtime's hook only enqueues,
-    and one ordered consumer turns each signal into an impulse (so delivery order is the
-    production order, and a slow impulse sink never blocks a loop).
-    """
-
-    def __init__(self, runtime: EmanationRuntime, *, logger: LoggerItf | None = None) -> None:
-        self._runtime = runtime
-        self._pending: dict[str, Impulse] = {}
-        self._signal_broadcast: Callable[[Signal], None] | None = None
+    def __init__(
+            self,
+            manager: EmanationsManager,
+            *,
+            name: str = NAME,
+            logger: logging.Logger | None = None,
+            suppress_seconds: float = 0.5,
+    ) -> None:
+        self._manager = manager
+        self._name = name
+        self._logger = logger or manager.logger
+        self._suppress_seconds = suppress_seconds
+        self._suppress_until = 0.0
+        self._buffer: list[Impulse] = []
         self._fire_impulse: Callable[[Impulse], None] | None = None
+        self._signal_broadcast: Callable[[Signal], None] | None = None
         self._running = False
-        self._outbox: asyncio.Queue[Signal] = asyncio.Queue()
-        self._consumer: asyncio.Task | None = None
-        # The factory injects the container's LoggerItf; a nucleus built by hand (tests,
-        # embedding) falls back to the runtime's shared logger, never to a private one.
-        self._logger: LoggerItf = logger or runtime.logger
 
-    @property
-    def runtime(self) -> EmanationRuntime:
-        return self._runtime
-
-    # ── Nucleus read surface ──────────────────────────────────────────
+    # ── what the nucleus is ──────────────────────────────────────────────────
 
     def name(self) -> str:
-        return NAME
+        return self._name
 
     def description(self) -> str:
-        return "route emanation input signals to live loops and output signals to the ghost"
+        return "deliver what the ghost's parallel selves report back"
 
     def status(self) -> str:
-        return self._runtime.describe()
+        if not self._buffer:
+            return ""
+        top = self._best()
+        detail = f", top: {top.description[:50]}" if top is not None and top.description else ""
+        return f"pending: {len(self._buffer)}{detail}"
 
     def signals(self) -> list[SignalName]:
-        return [EMANATION_INPUT_SIGNAL, EMANATION_OUTPUT_SIGNAL]
+        return []
 
-    def clear(self) -> None:
-        self._pending.clear()
+    # ── the output path ──────────────────────────────────────────────────────
 
-    # ── signal direction ──────────────────────────────────────────────
+    def _on_output(self, output: EmanationOutput) -> None:
+        """Synchronous by contract: the module calls this inline, on the emitting task.
 
-    def add_signal(self, signal: Signal) -> None:
-        """Every signal in the matrix passes here; only this nucleus's two types matter.
-
-        Inputs go to the runtime's queue; outputs (e.g. from a remote cell) take the same
-        path as the runtime's own hook — one consumer, one order.
+        Nothing here may raise into the run, and nothing may block it — so the impulse is
+        buffered, fired, and stays buffered until mindflow returns a verdict.
         """
-        if not self._running:
-            return
-        input_meta = EmanationInputSignalMeta.from_signal(signal)
-        if input_meta is not None:
-            self._runtime.submit(EmanationInput(
-                emanation_name=input_meta.emanation_name,
-                messages=signal.messages,
-                op=input_meta.op,
-            ))
-            return
-        if EmanationOutputSignalMeta.from_signal(signal) is not None:
-            self._enqueue(signal)
-
-    def _enqueue(self, signal: Signal) -> None:
-        """Put one output into the consumer's queue — safe from any thread."""
-        loop = asyncio.get_running_loop()
         try:
-            loop.call_soon_threadsafe(self._outbox.put_nowait, signal)
-        except RuntimeError:
-            # No running loop (shutdown); dropping is correct — nobody would consume it.
-            self._logger.debug("emanation output dropped: the event loop is closed")
+            impulse = self._impulse(output)
+        except Exception:
+            self._logger.exception(
+                "emanation output could not be wrapped (%s)", output.info.unique_name,
+            )
+            return
+        self._buffer.append(impulse)
+        self._fire(impulse)
 
-    async def _consume(self) -> None:
-        while True:
-            signal = await self._outbox.get()
-            try:
-                meta = EmanationOutputSignalMeta.from_signal(signal)
-                if meta is None:
-                    continue
-                impulse = self._output_impulse(signal, meta)
-                self._pending[impulse.id] = impulse
-                if self._fire_impulse is not None:
-                    self._fire_impulse(impulse)
-            except Exception:  # a bad envelope must not kill the consumer
-                self._logger.exception("emanation nucleus could not deliver an output")
-
-    def _output_impulse(
-            self,
-            signal: Signal,
-            meta: EmanationOutputSignalMeta,
-    ) -> Impulse:
-        messages = list(signal.messages)
-        if not messages and signal.description:
-            messages = [Message.new(tag=OUTPUT_ROLE).with_content(signal.description)]
-        description = meta.emanation_name
-        if meta.coord:
-            # The impulse has no metadata field: the coordinate must ride the short description,
-            # or the ego receives a "done" it cannot follow back to the branch.
-            description = f"{description} @ {meta.owner or 'ego'}:{meta.coord}"
-        if meta.final:
-            description = f"{description} (final)"
+    def _impulse(self, output: EmanationOutput) -> Impulse:
+        at = datetime.now().astimezone().isoformat(timespec="seconds")
+        container = Message.new(
+            tag=OUTPUT_TAG,
+            attributes={
+                "name": output.info.unique_name,
+                "state": output.state.value,
+                "at": at,
+            },
+        ).with_messages(*output.messages)
+        description = f"{output.info.unique_name}: {output.state.value}"
+        if output.reason:
+            description = f"{description} ({output.reason})"
         return Impulse(
-            id=signal.id,
-            source=NAME,
-            role=OUTPUT_ROLE,
-            priority=Priority.NOTICE,
+            id=unique_id(),
+            source=self._name,
+            # "mind" is the DEFAULT_ROLES word for "this ghost's own cognition on another
+            # timeline"; an emanation is exactly that. Not re-declared here: a local constant
+            # would look like a contract while only copying a vocabulary.
+            role="mind",
+            priority=Priority.BACKGROUND,
+            mode=ChallengeMode.next.value,
+            complete=True,
             description=description,
-            messages=messages,
+            messages=[container],
         )
 
-    # ── Nucleus bus / arbitration ─────────────────────────────────────
+    def _fire(self, impulse: Impulse) -> None:
+        """Offer one impulse to the mindflow — unless a recent loss asked us to hold."""
+        if time.monotonic() < self._suppress_until:
+            return
+        fire = self._fire_impulse
+        if fire is None:
+            self._logger.warning(
+                "emanation output buffered but not offered: no impulse bus (%s)",
+                impulse.description,
+            )
+            return
+        try:
+            fire(impulse)
+        except Exception:
+            # The buffer still holds it: a dead bus is not a lost delivery yet.
+            self._logger.exception("emanation impulse could not be offered: %s", impulse.id)
+
+    # ── nucleus bus / arbitration ────────────────────────────────────────────
 
     def with_bus(
             self,
@@ -193,60 +189,68 @@ class EmanationNucleus(Nucleus):
         self._signal_broadcast = signal_broadcast
         self._fire_impulse = fire_impulse
 
+    def add_signal(self, signal: Signal) -> None:
+        """No signal is addressed to this nucleus; the router never gets here."""
+        self._logger.debug("emanation nucleus ignored signal %r", signal.id)
+
     def suppress(self, suppress_by: Impulse, suppressed: Impulse | None = None) -> None:
-        if suppressed is not None:
-            self._pending.pop(suppressed.id, None)
+        # A lost arbitration is not a lost delivery: keep the buffer, and stop offering for a
+        # moment so the same content does not fight the winner round after round.
+        self._suppress_until = time.monotonic() + self._suppress_seconds
 
     def attended(self, impulse: Impulse) -> Impulse | None:
-        self._pending.pop(impulse.id, None)
-        return None
+        """Deliver the whole buffer as one carrier — a burst arrives as one moment."""
+        if not self._buffer:
+            return impulse
+        buffered = list(self._buffer)
+        self._buffer.clear()
+        messages = [message for item in buffered for message in item.messages]
+        if not messages:
+            return impulse
+        return impulse.model_copy(update={
+            "id": unique_id(),
+            "priority": max(item.priority for item in buffered),
+            "messages": messages,
+            "role": "mind",
+            "mode": ChallengeMode.next.value,
+            "complete": True,
+        })
 
     def ignored(self, impulse: Impulse) -> None:
-        self._pending.pop(impulse.id, None)
+        self._buffer = [item for item in self._buffer if item.id != impulse.id]
 
     def peek(self, no_stale: bool = True) -> Impulse | None:
-        if not self._pending:
-            return None
-        # Delivery order is insertion order; the outputs are notifications, not ranked work.
-        return next(iter(self._pending.values()))
+        if no_stale:
+            self._buffer = [item for item in self._buffer if not item.is_stale()]
+        return self._best()
 
-    # ── lifecycle ─────────────────────────────────────────────────────
+    def clear(self) -> None:
+        self._buffer.clear()
+        self._suppress_until = 0.0
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
 
     def is_running(self) -> bool:
-        return self._running and self._runtime.is_running()
+        return self._running
 
     async def __aenter__(self) -> Self:
         if self._running:
             return self
-        # The ghost enters the runtime before the channel tree is built; this adapter must
-        # never drive that lifecycle. A missing runtime here is a wiring bug.
-        if not self._runtime.is_running():
-            raise RuntimeError(
-                "emanation runtime is not running — the ghost owns its lifecycle"
-            )
+        self._manager.on_output(self._on_output)
         self._running = True
-        # The one wiring that makes outputs reach the ghost. The runtime never sends by itself.
-        self._runtime.on_output(self._enqueue_async)
-        self._consumer = asyncio.create_task(
-            self._consume(), name="emanation-nucleus-outputs",
-        )
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        if not self._running:
+            return
         self._running = False
+        self._manager.on_output(None)
         self.clear()
-        self._runtime.on_output(None)
-        if self._consumer is not None:
-            self._consumer.cancel()
-            try:
-                await self._consumer
-            except (asyncio.CancelledError, Exception):  # shutdown path
-                self._logger.debug("emanation nucleus: consumer task ended during shutdown")
-            self._consumer = None
-        # Whatever is still queued has no reader left; drop it explicitly.
-        while not self._outbox.empty():
-            self._outbox.get_nowait()
 
-    async def _enqueue_async(self, signal: Signal) -> None:
-        """The runtime's output hook: awaited by the emitting task, never blocking it."""
-        self._outbox.put_nowait(signal)
+    # ── internals ────────────────────────────────────────────────────────────
+
+    def _best(self) -> Impulse | None:
+        if not self._buffer:
+            return None
+        # max() keeps the first maximum; ties stay in arrival order.
+        return max(self._buffer, key=lambda item: item.priority_strength())

@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +22,7 @@ from ghoshell_moss.core.blueprint.host import MossSystemPrompter
 from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.blueprint.mindflow import Mindflow, Thinking
 from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
+from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.ground import DefaultGroundSet
 from ghoshell_moss.message import Message
@@ -30,7 +31,6 @@ from ._ego import DoloresEgo, EgoState
 from ._ego_memento import EgoMementoManager
 from ._meta import DoloresProviderSpec
 from ._startup import StartupDoc
-from .channel import build_dolores_channel
 from .configs import DoloresConfigStore
 from .constants import DOLORES_META_DIRECTORY
 from .context import DoloresContext
@@ -48,7 +48,8 @@ if TYPE_CHECKING:
     from .model_channel import ModelOrgan
     from ._meta import DoloresMeta
     from ._ego import DoloresConfig
-    from .emanation.blueprint import EmanationRuntime
+    from .emanation.blueprint import EmanationsManager
+    from .mindset.ego_lifecycle import StepEndEvent
 
 __all__ = ["Dolores"]
 
@@ -314,7 +315,9 @@ class Dolores(Ghost):
         self._beside_runtime: BesideRuntime | None = None
         # emanation runtime — a ghost-level service: created and entered here, before the
         # channel tree is built, so kind channels and the mindflow nucleus share one instance.
-        self._emanation_runtime: EmanationRuntime | None = None
+        self._emanation_runtime: EmanationsManager | None = None
+        # The step-end listener that feeds the registry; released when this runtime closes.
+        self._step_end_discard: Callable[[], None] | None = None
         # opening-context cache — rendered async by the ego at every epoch boundary through
         # ``refresh_memory`` and read synchronously by ``memories()``. ``_journal_view`` is the
         # ``<journal>`` that rides ``<memory>``; the memento is the ego's ``<memento>`` epoch
@@ -331,7 +334,7 @@ class Dolores(Ghost):
         # hand the same instance to controllers. Materialized on first mindflow() call.
         self._mindflow: Mindflow | None = None
         # reflexive control channel — built lazily in channel(), registered by the runtime as 'ghost'.
-        self._channel: MutableChannel | None = None
+        self._channel: PrimeChannel | None = None
         # startup doc (StartupDoc) — loaded once in __aenter__, read by channel() and startup().
         self._startup_doc: StartupDoc | None = None
         # one gate for every unit built in __aenter__; public methods require it instead of
@@ -485,58 +488,140 @@ class Dolores(Ghost):
             declare=declare,
         )
 
-    def channel(self) -> "MutableChannel | None":
-        """The ghost's reflexive control channel — its own organs as sub-channels.
+    def channel(self) -> PrimeChannel:
+        """The ghost's control surface: a thin root over the organs this runtime holds.
 
-        The runtime calls this once, after __aenter__ (the ground set and the memento manager are
-        held by then), and registers the result as the ``ghost`` channel. Cached so every caller
-        gets the same instance: the channel closes over live resources (shared GroundSet, memento
-        manager), and rebuilding it would hand out a second view of the same organs.
+        The runtime calls this once, after __aenter__, and registers the result as the ``ghost``
+        channel. It decides *which* organs exist — each is a source, an instance or ``None`` — and
+        the root only mounts them. Cached so every caller gets the same instance: the channel
+        closes over live resources, and rebuilding it would hand out a second view of them.
         """
         self._require_entered()
         if self._channel is None:
-            prompt_manager = self._container.force_fetch(PromptManager)
-            journal = self._container.force_fetch(DoloresJournal)
-            candidate = Path(self._matrix.env.project_path)
-            project_ground = candidate if (candidate / "GROUND.md").is_file() else None
-            self._channel = build_dolores_channel(
-                project_ground=project_ground,
-                memento_manager=self._memento_manager,
-                prompt_manager=prompt_manager,
-                commit_anchor=self._commit_anchor,
-                checkout_hook=self._checkout_hook,
-                model=self._model_organ(),
-                journal=journal,
-                emanation=self._emanation_channel(),
-            )
-            # Bind what the beside factory resolves from IoC. The factory sees the channel's
-            # container, not this one; binding here keeps the dependency explicit instead of
-            # relying on parent-scope lookup that a raw container would not provide.
-            if self._beside_runtime is not None:
-                from .mindset.beside import BesideRuntime
+            from .channel import new_ghost_channel
+            from .mindset.beside.channel import EgoBesideChannel
 
-                self._channel.build.with_binding(BesideRuntime, self._beside_runtime)
-                self._channel.build.with_binding(
-                    DoloresConfigStore, self._container.force_fetch(DoloresConfigStore)
-                )
+            channel = new_ghost_channel(notices=self._named_notices)
+            # Mount what exists right now. A factory is mounted as a factory: the channel
+            # resolves it with its own container, which is this runtime's container — so the
+            # beside factory reads the config store and the runtime from where they already are,
+            # with nothing bound a second time.
+            channel.import_channels(*(
+                organ for organ in (
+                    self._ground_channel(),
+                    self._memento_channel(),
+                    self._model_channel(),
+                    EgoBesideChannel.factory,
+                    self._emanation_channel(),
+                ) if organ is not None
+            ))
+            # The journal's read face belongs in memory; its channel is a debug surface, so it
+            # arrives through the catalog and is opened on request.
+            journal = self._journal_channel()
+            if journal is not None:
+                channel.build.virtual_children(lambda: {"journal": journal})
+            self._channel = channel
         return self._channel
 
-    def _emanation_channel(self) -> "Channel | None":
-        """Assemble the emanation root from discovered, enabled kinds.
+    # ── organ sources ────────────────────────────────────────────────────
+    #
+    # One method per organ, each answering "is it here right now". The rule they share: return
+    # None instead of a channel that can only say "I cannot do that" — a stub organ is a lie the
+    # model pays for. Nothing here knows about the root channel; they are passed in as sources.
 
-        Optional organ: a broken kind must not block the ego's boot, so the failure is
-        logged and the ghost simply wakes without an ``emanation`` channel. The builder
-        returns None when nothing is enabled, which is the ordinary state today.
-        """
-        from .emanation.channel import build_emanation_channel
+    def _ground_channel(self) -> "Channel | None":
+        """The project's field, when the project has one — an environment, not an organ."""
+        from ghoshell_moss.channels.ground_channel import new_ground_channel
 
-        try:
-            return build_emanation_channel(self._container)
-        except Exception:
-            self.logger.exception(
-                "emanation channel assembly failed; booting without the emanation organ"
-            )
+        candidate = Path(self._matrix.env.project_path)
+        if not (candidate / "GROUND.md").is_file():
             return None
+        return new_ground_channel(
+            candidate,
+            name="project_ground",
+            description=(
+                "The project's cognitive field — call `render` for a face of any position "
+                "inside the project."
+            ),
+        )
+
+    def _memento_channel(self) -> "Channel | None":
+        from .memento_channel import build_memento_channel
+
+        if self._memento_manager is None:
+            return None
+        return build_memento_channel(
+            self._memento_manager,
+            prompt_manager=self._container.force_fetch(PromptManager),
+            commit_anchor=self._commit_anchor,
+            checkout_hook=self._checkout_hook,
+        )
+
+    def _journal_channel(self) -> "Channel | None":
+        from .journal.channel import build_journal_channel
+
+        return build_journal_channel(self._container.force_fetch(DoloresJournal))
+
+    def _named_notices(self) -> dict[str, str | None]:
+        """The root's warm face — only what changes: which model is actually running.
+
+        Its source is the request header the ego observes, not the catalog's default: the
+        question is "what is thinking right now", not "where would a new session start".
+        """
+        from .model_channel import identity_text
+
+        return {"model": identity_text(self._model_organ().read_identity())}
+
+    def _model_channel(self) -> "Channel | None":
+        from .model_channel import new_model_channel
+
+        return new_model_channel(self._model_organ())
+
+    async def _on_step_end(self, event: "StepEndEvent") -> None:
+        """Carry one ego step edge into the emanation registry.
+
+        Async on purpose: ``tick`` creates the runs' tasks, and task creation belongs on the
+        loop. The await here does not wait for any run — the bus already dispatched this as its
+        own task, and each run walks away on its own.
+        """
+        from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
+
+        manager = self._emanation_runtime
+        if manager is None:
+            return
+        await manager.tick(DshSessionAnchor(
+            session_id=event.session_id,
+            turn=event.turn,
+            seq=event.seq,
+        ))
+
+    def _emanation_channel(self) -> "Channel | None":
+        """The emanation organ: one child per kind, or nothing when the config disables it.
+
+        The manager is a ghost-level service; this only turns it into the ego-facing channel. A
+        kind's own defects are the manager's to isolate — they never cost the ghost its boot.
+        """
+        manager = self._emanation_runtime
+        if manager is None or not manager.enabled:
+            return None
+        return manager.as_ego_channel()
+
+    # def _emanation_channel(self) -> "Channel | None":
+    #     """Assemble the emanation root from discovered, enabled kinds.
+    #
+    #     Optional organ: a broken kind must not block the ego's boot, so the failure is
+    #     logged and the ghost simply wakes without an ``emanation`` channel. The builder
+    #     returns None when nothing is enabled, which is the ordinary state today.
+    #     """
+    #     from .emanation.channel import build_emanation_channel
+    #
+    #     try:
+    #         return build_emanation_channel(self._container)
+    #     except Exception:
+    #         self.logger.exception(
+    #             "emanation channel assembly failed; booting without the emanation organ"
+    #         )
+    #         return None
 
     def memories(self) -> list[Message]:
         """The ghost's dynamic memory — one ``<memory>`` container, not loose messages.
@@ -662,8 +747,8 @@ class Dolores(Ghost):
                 log=f"dolores stubs {action}",
             )
         # startup doc: read once, cache. channel() and startup() both read this snapshot —
-        # so the frame handed to build_dolores_channel and the signal handed to the ego
-        # boot come from the same file.
+        # so the frame handed to the ghost channel and the signal handed to the ego boot come
+        # from the same file.
         self._startup_doc = await asyncio.to_thread(self._load_startup)
         # assert the configured default model into the dsh settings document — dsh reads it at
         # startup, so it must land before the spawn below (and after .env, which carries the config).
@@ -733,15 +818,22 @@ class Dolores(Ghost):
         )
         self._container.set(DoloresContext, ctx)
 
-        # The emanation runtime is a ghost-level service: it must exist before the channel
-        # tree (and the mindflow adapter) is built. It takes the container for the kind
-        # declarations' to_runtime_instance hook, and releases it on its own exit.
-        # from .emanation.blueprint import EmanationRuntime
-        # from .emanation.runtime import LocalEmanationRuntime
-        # self._emanation_runtime = await self._exit_stack.enter_async_context(
-        #     LocalEmanationRuntime(self._container, self.logger)
-        # )
-        # self._container.set(EmanationRuntime, self._emanation_runtime)
+        # The emanation registry is a ghost-level service: it must exist before the channel tree
+        # and the mindflow adapter are built. Entered here — after the ghost's python path is on
+        # sys.path, so the ghost home's kinds are importable — so discovery runs once; published
+        # in IoC so a kind's factory and the nucleus resolve the same instance. The exit stack
+        # closes it before dsh goes away, which is what lets a run's finally still talk.
+        from .emanation.blueprint import EmanationsManager
+        from .emanation.manager import LocalEmanationsManager
+
+        self._emanation_runtime = await self._exit_stack.enter_async_context(
+            LocalEmanationsManager(self._container)
+        )
+        self._container.set(EmanationsManager, self._emanation_runtime)
+        # The step edge is the scheduler's only input: a run accepted inside a step starts when
+        # that same step ends. The bus dispatches this on its own task, so the handler only
+        # builds a coordinate and returns — see ``_on_step_end``.
+        self._step_end_discard = self._lifecycle.on_step_end(self._on_step_end)
 
         self._memento_manager = await self._exit_stack.enter_async_context(
             EgoMementoManager(
@@ -808,16 +900,14 @@ class Dolores(Ghost):
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         try:
+            if self._step_end_discard is not None:
+                self._step_end_discard()
+                self._step_end_discard = None
             # agentic class sessions are owned by this loop: archive them before dsh exits.
             from .agentic_class_driver import close_agent_class_runtime
 
             with contextlib.suppress(Exception):
                 await close_agent_class_runtime()
-            # Emanation loops hold dsh sessions: stop them before the stack closes dsh.
-            runtime = self._emanation_runtime
-            if runtime is not None and runtime.is_running():
-                with contextlib.suppress(Exception):
-                    await runtime.stop_all("ghost shutdown")
             await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
         finally:
             # The stack owns every unit it entered; the ego owner is the ghost's own pair.

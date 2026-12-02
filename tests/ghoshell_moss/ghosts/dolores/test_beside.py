@@ -69,7 +69,7 @@ async def test_think_returns_a_receipt_and_waits_for_the_step_edge():
             assert receipt == "beside-think #1: 2 direction(s)"
             assert session.calls == []
 
-            lifecycle.fire_step_end(StepEndEvent(turn=2, step=3, seq=30))
+            lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=2, step=3, seq=30))
             await _drain(lifecycle, runtime)
 
     assert len(session.calls) == 2
@@ -92,7 +92,7 @@ async def test_a_failed_direction_rides_the_same_delivery_as_an_error():
     async with lifecycle:
         async with _runtime(session, signals, lifecycle=lifecycle) as runtime:
             runtime.think("only\n\ntwo")
-            lifecycle.fire_step_end(StepEndEvent(turn=1, step=1, seq=7))
+            lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=1, seq=7))
             await _drain(lifecycle, runtime)
 
     text = signals[0].messages[0].to_content_string()
@@ -111,7 +111,7 @@ async def test_directions_are_capped_by_config():
                 session, signals, config=EgoBesideMindConfig(directions_max=2), lifecycle=lifecycle,
         ) as runtime:
             receipt = runtime.think("a\n\nb\n\nc\n\nd")
-            lifecycle.fire_step_end(StepEndEvent(turn=1, step=1, seq=1))
+            lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=1, seq=1))
             await _drain(lifecycle, runtime)
 
     assert len(session.calls) == 2
@@ -134,7 +134,7 @@ async def test_no_live_session_is_reported_as_content_not_silence():
     async with lifecycle:
         async with _runtime(None, signals, lifecycle=lifecycle) as runtime:
             runtime.think("a")
-            lifecycle.fire_step_end(StepEndEvent(turn=1, step=1, seq=1))
+            lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=1, seq=1))
             await _drain(lifecycle, runtime)
 
     text = signals[0].messages[0].to_content_string()
@@ -150,7 +150,7 @@ async def test_exit_discards_the_step_listener():
     async with lifecycle:
         async with _runtime(session, signals, lifecycle=lifecycle):
             pass
-        lifecycle.fire_step_end(StepEndEvent(turn=1, step=1, seq=1))
+        lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=1, seq=1))
         await asyncio.sleep(0)
 
     assert session.calls == []
@@ -170,7 +170,7 @@ async def test_a_tool_call_is_content_not_silence():
     async with lifecycle:
         async with _runtime(session, signals, lifecycle=lifecycle) as runtime:
             runtime.think("look at the world")
-            lifecycle.fire_step_end(StepEndEvent(turn=1, step=1, seq=1))
+            lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=1, seq=1))
             await _drain(lifecycle, runtime)
 
     text = signals[0].messages[0].to_content_string()
@@ -186,7 +186,7 @@ async def test_an_empty_reply_is_content_not_silence():
     async with lifecycle:
         async with _runtime(session, signals, lifecycle=lifecycle) as runtime:
             runtime.think("say nothing")
-            lifecycle.fire_step_end(StepEndEvent(turn=1, step=1, seq=1))
+            lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=1, seq=1))
             await _drain(lifecycle, runtime)
 
     text = signals[0].messages[0].to_content_string()
@@ -203,7 +203,7 @@ async def test_the_container_is_one_self_being_asked():
     async with lifecycle:
         async with _runtime(session, signals, lifecycle=lifecycle) as runtime:
             runtime.think("what do I know")
-            lifecycle.fire_step_end(StepEndEvent(turn=1, step=1, seq=1))
+            lifecycle.fire_step_end(StepEndEvent(session_id="s-1", turn=1, step=1, seq=1))
             await _drain(lifecycle, runtime)
 
     container = session.calls[0][0][0][0].text

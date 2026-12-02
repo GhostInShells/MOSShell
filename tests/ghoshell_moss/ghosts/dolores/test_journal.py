@@ -304,9 +304,12 @@ class TestJournalStatus:
 
 class TestJournalChannel:
     def test_journal_is_a_gated_virtual_child_of_ghost(self, tmp_path):
-        from ghoshell_moss.ghosts.dolores.channel import build_dolores_channel
+        from ghoshell_moss.ghosts.dolores.channel import new_ghost_channel
+        from ghoshell_moss.ghosts.dolores.journal.channel import build_journal_channel
 
-        ghost = build_dolores_channel(journal=_journal(tmp_path))
+        ghost = new_ghost_channel()
+        journal = build_journal_channel(_journal(tmp_path))
+        ghost.build.virtual_children(lambda: {"journal": journal})
         assert ghost.gate() is True
         children = ghost.build.get_virtual_children()
         assert "journal" in children

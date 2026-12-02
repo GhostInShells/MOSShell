@@ -1,0 +1,13 @@
+---
+created: 2026-11-30 17:18:43.056554+00:00
+format_version: 1
+summary: 十二月：应身从“控制器写死”收回契约，再集成进 ghost 能空启动。
+---
+
+# 2026-12
+
+这个月从 emanation 的契约重写开始。12-01 定下协作节奏：他改一轮并 staging，我基于 diff review，不再由我整篇返工；同一天他纠正我两个思维错误——把“旧实现的差异”当缺陷报、把 module 的所有权放错——并把 manager 的调度输入定在 ego 的 `on_step_end`。
+
+12-02 一整天把契约落定并实现：删 `prepare`、anchor 随 run 走、补 `done`、pending 每条都有 ending；`add`/`tick` 改成 async，理由是**会创建 task 的接口必须在 loop 上被 await**；loop 不再持有 module（运行时注入），依赖只剩一条线。manager 从零写（扫描 `DOLORES.emanations`、过滤在建之前、virtual children 是活视图、子 channel 稳定 uid），nucleus 重写（buffer / fire-but-keep / suppress 冷却 / attended 合并），session 简化（`ctx`、`DshRunResult`、archive 进 `__aexit__`）。集成后 ghost 在没有任何 kind 的情况下能正常启动，dolores 单测 487 通过。
+
+同一天修掉一个线程契约缺陷：lifecycle bus 把 sync 监听器丢进线程，导致 tick 无法创建 task。规则写进了抽象：监听器都跑在 loop 上，需要线程的话自己显式要。
