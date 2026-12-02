@@ -559,7 +559,7 @@ class Dolores(Ghost):
         )
 
     def _journal_channel(self) -> "Channel | None":
-        from .journal.channel import build_journal_channel
+        from .channels.journal_channel import build_journal_channel
 
         return build_journal_channel(self._container.force_fetch(DoloresJournal))
 

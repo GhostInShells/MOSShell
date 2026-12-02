@@ -2,7 +2,7 @@
 
 The root owns three things: its name, its instruction, and the gate that keeps on-demand
 children closed. It does **not** build its organs: each one is built where the resource behind
-it lives (``memento_channel``, ``journal.channel``, ``model_channel``, the beside factory), and
+it lives (``memento_channel``, ``channels.journal_channel``, ``model_channel``, the beside factory), and
 the runtime mounts them at ``Dolores.channel()``.
 
 That split is the point. A builder that takes one parameter per organ turns every new organ into

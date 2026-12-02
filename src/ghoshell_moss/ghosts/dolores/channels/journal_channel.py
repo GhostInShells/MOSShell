@@ -15,8 +15,7 @@ import json
 from datetime import date
 
 from ghoshell_moss.core.blueprint.channel_builder import MutableChannel, new_channel
-
-from .contract import DoloresJournal
+from ghoshell_moss.ghosts.dolores.journal.contract import DoloresJournal
 
 __all__ = ["build_journal_channel"]
 

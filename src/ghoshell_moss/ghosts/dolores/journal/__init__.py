@@ -1,6 +1,5 @@
 """Dolores journal — the ghost's second-order memory of its own days."""
 
-from .channel import build_journal_channel
 from .contract import (
     BudgetLevel,
     BudgetReport,
@@ -31,5 +30,4 @@ __all__ = [
     "JournalStatus",
     "Monthly",
     "Yearly",
-    "build_journal_channel",
 ]

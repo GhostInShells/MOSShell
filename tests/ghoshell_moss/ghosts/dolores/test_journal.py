@@ -305,7 +305,7 @@ class TestJournalStatus:
 class TestJournalChannel:
     def test_journal_is_a_gated_virtual_child_of_ghost(self, tmp_path):
         from ghoshell_moss.ghosts.dolores.channel import new_ghost_channel
-        from ghoshell_moss.ghosts.dolores.journal.channel import build_journal_channel
+        from ghoshell_moss.ghosts.dolores.channels.journal_channel import build_journal_channel
 
         ghost = new_ghost_channel()
         journal = build_journal_channel(_journal(tmp_path))
