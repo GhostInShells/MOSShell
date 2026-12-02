@@ -30,9 +30,8 @@ from ghoshell_moss.core.blueprint.mindflow import Signal
 from ghoshell_moss.core.codex.sandbox import SANDBOX_BUILTINS, Sandbox
 from ghoshell_moss.core.mindflow.mind_delivery_nucleus import new_mind_delivery_signal
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor, DshSessionRef
+from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks
 from ghoshell_moss.memento import Memento
-
-from ghoshell_moss.ghosts.dolores.mindset.emanation_task import EmanationTasks
 
 __all__ = ["build_debug_channel", "load_debug_model"]
 

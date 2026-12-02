@@ -36,8 +36,8 @@ class JournalProvider(Provider[DoloresJournal]):
         return True
 
     def factory(self, con: IoCContainer) -> INSTANCE:
-        from ..configs import DoloresConfigStore
-        from ..mindset.prompter import PromptManager
+        from ghoshell_moss.ghosts.dolores.configs import DoloresConfigStore
+        from ghoshell_moss.ghosts.dolores.mindset.prompter import PromptManager
 
         home = con.force_fetch(GhostHome)
         store = con.force_fetch(DoloresConfigStore)

@@ -42,6 +42,7 @@ select = [
     "G004",   # don't use f-strings to format logging messages
     "UP042",  # use StrEnum,
     "S110",   # disallow the try-except-pass pattern.
+    "TID252", # no relative imports from parent packages (two or more dots)
 
     # security related linting rules
     # RCE proctection (sort of)
@@ -86,6 +87,9 @@ ignore = [
     "SIM117",  # multiple-with-statements
     "SIM210",  # if-expr-with-true-false
 ]
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
 
 [lint.per-file-ignores]
 "__init__.py" = [

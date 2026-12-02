@@ -24,18 +24,19 @@ from __future__ import annotations
 import contextlib
 import itertools
 import json
+from datetime import datetime
 from typing import TYPE_CHECKING, TypeVar
 from xml.sax.saxutils import escape
 
+from ghoshell_container import IoCContainer, Provider
 from pydantic import BaseModel, ValidationError
 
-from ghoshell_container import IoCContainer, Provider
-
-from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 from ghoshell_moss.contracts.configs import ConfigType
+from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 from ghoshell_moss.core.concepts.tools import model_json_schema_simplified
 from ghoshell_moss.deepseek_harness.v0_2_0 import ContentBlock, DshSessionAnchor, TokenUsage
 from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_REMINDER
+from ghoshell_moss.message import format_zone
 
 if TYPE_CHECKING:
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection
@@ -48,6 +49,7 @@ __all__ = [
     "EmanationTasks",
     "EmanationTasksProvider",
     "TOOL_NAME",
+    "emanation_position",
     "log_emanation_usage",
 ]
 
@@ -68,6 +70,20 @@ _RETRY = (
     "Answer again with exactly one {tool} call carrying this id.\n"
     "</emanation-task-retry>"
 )
+
+
+def emanation_position(*, coord: str = "", at: datetime | None = None) -> str:
+    """Render `` at="2026-11-17 00:04:53+8" coord="1-756"`` for a beside container.
+
+    ``at`` defaults to now. An aware value is converted to this body's zone; a naive one is
+    read as local — the same rule the rest of the ghost's stamps follow. ``coord`` is omitted
+    when empty (a note that has no commit, a path with no address), never rendered blank.
+    """
+    moment = (at or datetime.now()).astimezone()
+    position = f' at="{moment:%Y-%m-%d %H:%M:%S}{format_zone(moment)}"'
+    if coord:
+        position += f' coord="{coord}"'
+    return position
 
 
 def log_emanation_usage(logger: LoggerItf, *, kind: str, subject: str, usage: TokenUsage) -> None:
@@ -301,7 +317,6 @@ class EmanationTasksProvider(Provider[EmanationTasks]):
 
     def factory(self, con: IoCContainer) -> EmanationTasks:
         from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection
-
         from ghoshell_moss.ghosts.dolores.configs import DoloresConfigStore
         from ghoshell_moss.ghosts.dolores.mindset.prompter import PromptManager
 

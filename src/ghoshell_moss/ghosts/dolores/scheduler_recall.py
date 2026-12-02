@@ -25,8 +25,7 @@ from ghoshell_moss.core.mindflow.scheduler import (
 )
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
 from ghoshell_moss.ghosts.dolores._ego import EgoState
-from ghoshell_moss.ghosts.dolores.mindset.emanation import emanation_position
-from ghoshell_moss.ghosts.dolores.mindset.emanation_task import EmanationTasks
+from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks, emanation_position
 from ghoshell_moss.ghosts.dolores.mindset.prompter import DefaultPrompterKeys
 from ghoshell_moss.ghosts.dolores.mindset.seeds import SCHEDULER_CHAT_SEED
 

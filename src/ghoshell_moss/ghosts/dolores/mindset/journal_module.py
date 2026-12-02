@@ -32,7 +32,7 @@ class JournalModule:
         self._discards: list[Discard] = []
 
     async def __aenter__(self) -> Self:
-        from ..journal.contract import DoloresJournal
+        from ghoshell_moss.ghosts.dolores.journal.contract import DoloresJournal
 
         self._journal = self._container.force_fetch(DoloresJournal)
         self._day = await self._journal.establish()

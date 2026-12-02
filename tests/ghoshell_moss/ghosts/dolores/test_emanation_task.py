@@ -13,7 +13,7 @@ import pytest
 from pydantic import BaseModel
 
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
-from ghoshell_moss.ghosts.dolores.mindset.emanation_task import (
+from ghoshell_moss.ghosts.dolores.emanation.task import (
     TOOL_NAME,
     EmanationChatError,
     EmanationTaskError,

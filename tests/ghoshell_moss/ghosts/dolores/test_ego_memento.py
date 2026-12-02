@@ -1002,7 +1002,7 @@ class TestEmanationPosition:
     def test_renders_the_ask_instant_on_the_body_clock(self):
         from datetime import datetime
 
-        from ghoshell_moss.ghosts.dolores.mindset.emanation import emanation_position
+        from ghoshell_moss.ghosts.dolores.emanation.task import emanation_position
 
         text = emanation_position(at=datetime(2026, 11, 17, 0, 4, 53), coord="1-756")
 
@@ -1011,7 +1011,7 @@ class TestEmanationPosition:
     def test_omits_an_empty_coordinate_instead_of_rendering_it_blank(self):
         from datetime import datetime
 
-        from ghoshell_moss.ghosts.dolores.mindset.emanation import emanation_position
+        from ghoshell_moss.ghosts.dolores.emanation.task import emanation_position
 
         text = emanation_position(at=datetime(2026, 11, 17, 0, 4, 53))
 

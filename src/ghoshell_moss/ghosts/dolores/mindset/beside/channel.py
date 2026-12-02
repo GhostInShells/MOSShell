@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from ghoshell_container import IoCContainer
 
-from ghoshell_moss.core.blueprint.channel_builder import MutableChannel, Channel, new_channel
+from ghoshell_moss.core.blueprint.channel_builder import Channel, MutableChannel, new_channel
 
 from .config import EgoBesideMindConfig
 from .runtime import BesideRuntime
@@ -86,9 +86,9 @@ class EgoBesideChannel:
 
         # The debug child is mounted only when the mechanism it exercises is actually wired:
         # a task runner and a trajectory. A debug verb that can only fail is worse than none.
+        from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks
         from ghoshell_moss.memento import Memento
 
-        from ghoshell_moss.ghosts.dolores.mindset.emanation_task import EmanationTasks
         from .debug import build_debug_channel
 
         tasks = container.get(EmanationTasks)

@@ -49,13 +49,13 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
     render_transcript,
 )
 from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA, NIRMANAKAYA_REMINDER
-from ghoshell_moss.ghosts.dolores.mindset.ego_lifecycle import CommitEvent, CommitNoteEvent
-from ghoshell_moss.ghosts.dolores.mindset.emanation import emanation_position
-from ghoshell_moss.ghosts.dolores.mindset.emanation_task import (
+from ghoshell_moss.ghosts.dolores.emanation.task import (
     EmanationChatError,
     EmanationTasks,
+    emanation_position,
     log_emanation_usage,
 )
+from ghoshell_moss.ghosts.dolores.mindset.ego_lifecycle import CommitEvent, CommitNoteEvent
 from ghoshell_moss.ghosts.dolores.mindset.prompter import (
     DefaultPrompterKeys,
     PromptManager,

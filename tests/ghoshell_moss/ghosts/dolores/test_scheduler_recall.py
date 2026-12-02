@@ -15,7 +15,7 @@ import pytest
 
 from ghoshell_moss.core.mindflow.scheduler import decode_anchor, encode_anchor
 from ghoshell_moss.ghosts.dolores._ego import EgoState
-from ghoshell_moss.ghosts.dolores.mindset.emanation_task import EmanationTasks
+from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks
 from ghoshell_moss.ghosts.dolores.mindset.prompter import DefaultPrompterKeys
 from ghoshell_moss.ghosts.dolores.mindset.seeds import SCHEDULER_CHAT_SEED
 from ghoshell_moss.ghosts.dolores.scheduler_recall import (

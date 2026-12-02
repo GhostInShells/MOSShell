@@ -34,22 +34,23 @@ from ._startup import StartupDoc
 from .configs import DoloresConfigStore
 from .constants import DOLORES_META_DIRECTORY
 from .context import DoloresContext
+from .emanation.task import EmanationTasks
 from .journal.contract import DoloresJournal
 from .mementos import DoloresMementoManager
 from .mindset.beside import BesideRuntime, EgoBesideMindConfig
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
-from .mindset.emanation_task import EmanationTasks
 from .mindset.prompter import PromptManager
 
 if TYPE_CHECKING:
     from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
     from ghoshell_moss.core.concepts.channel import Channel
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshLauncher
-    from .model_channel import ModelOrgan
-    from ._meta import DoloresMeta
+
     from ._ego import DoloresConfig
+    from ._meta import DoloresMeta
     from .emanation.blueprint import EmanationsManager
     from .mindset.ego_lifecycle import StepEndEvent
+    from .model_channel import ModelOrgan
 
 __all__ = ["Dolores"]
 

@@ -21,7 +21,7 @@ from ghoshell_moss.matrix.parameters import ZenohParametersBroadcaster
 from ghoshell_moss.depends import depend_matrix
 from ghoshell_moss.message import unique_id
 from ghoshell_moss.core.session.utils import SimpleOutputBuffer
-from ...core.blueprint.cell import Cell
+from ghoshell_moss.core.blueprint.cell import Cell
 
 depend_matrix()
 from .zenoh_stream_subscriber import ZenohStreamSubscriber

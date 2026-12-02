@@ -151,9 +151,9 @@ class DoloresMeta(GhostMeta):
         """dolores prototype private providers."""
 
         from .configs import DoloresConfigStoreProvider
+        from .emanation.task import EmanationTasksProvider
         from .journal.provider import JournalProvider
         from .mementos import FsDoloresMementosProvider
-        from .mindset.emanation_task import EmanationTasksProvider
         from .mindset.journal_module import EgoLifecycleRegistryProvider, JournalModuleProvider
         from .mindset.prompter import PromptManagerProvider
         from .scheduler_recall import SchedulerRecallerProvider

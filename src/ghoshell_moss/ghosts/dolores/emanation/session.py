@@ -41,9 +41,9 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
     ToolCallEvent,
     model_from_event,
 )
+from ghoshell_moss.ghosts.dolores import DoloresContext
 from ghoshell_moss.message import Message
 
-from .. import DoloresContext
 from .blueprint import EmanationInfo, EmanationSession
 
 __all__ = [
