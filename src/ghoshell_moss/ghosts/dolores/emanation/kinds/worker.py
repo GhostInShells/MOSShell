@@ -7,8 +7,8 @@ Four things stay distinct here, because collapsing any two of them loses the mec
   the run knows it is a parallel world, not a continuation.
 - **the loop** — one run of that mind. It may open more than one dsh session over its life
   (a review session is the planned second one); a session ending is not the loop ending.
-- **the dsh session** — one transport. It is created when the loop enters it, archived when it
-  leaves; the loop can enter another one and still be the same run.
+- **the dsh session** — one transport. It is created when the loop enters it and **detached**
+  when it leaves; the next run on the same scope re-enters it. Only an explicit archive closes it.
 - **the memento branch** — the *improvement trajectory of a scope*, not of the loop. It is keyed
   by the directory, so a later run on the same directory continues the same line. Archiving the
   line releases the name; the next run creates it again, because the key is the path.
@@ -19,14 +19,17 @@ The flow this kind implements:
 
 1. `develop(target, task)` creates the loop (or feeds the one already bound to that target).
 2. The loop ensures the scope's line, mounts journal / ground / memento as **gated** children
-   of the body, and forks a dsh session from the ego anchor the module dispatched it with.
-3. Each round: steer one `<worker_task>`, publish the answer, cut an anchor, commit the round
-   (task + answer) to the scope's line with op `dev`.
-4. After a round it parks for `idle_timeout`; a new `develop` on the same target wakes it with
-   the next task in the same session. If nobody comes, the loop ends and the session is
-   archived. The next `develop` forks a fresh session from the ego as it is then.
+   of the body, and creates or resumes the scope's dsh session.
+3. One task is delivered as an `<inputs>` moment; a `<worker_wake>` opens the turn. The worker
+   has two explicit acts: `reply` (the answer to the ego) and `commit` (the line's record).
+   Neither is derived from the final assistant message — a human may be talking in the same
+   session, and the last thing said is not necessarily the reply. If either act is missing at
+   the turn boundary, the loop nudges with a new moment.
+4. After a task it parks for `idle_timeout`; a new `develop` on the same target continues in
+   the same session. If nobody comes, the loop ends and the session stays unarchived for the
+   next run.
 
-The motive — scope, task, round, branch — is an epoch bucket, not just a prompt line: it is
+The motive — scope, task, line, commits — is an epoch bucket, not just a prompt line: it is
 re-delivered after every compaction, so a long run never forgets why it exists.
 """
 
@@ -49,13 +52,11 @@ from ghoshell_moss.contracts.configs import ConfigType
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
-    AssistantMessageEvent,
     DshConnection,
     DshRunResult,
     DshSessionAnchor,
     DshSessionRef,
     event_from_dict,
-    model_from_event,
     render_transcript,
 )
 from ghoshell_moss.ghosts.dolores.channels.journal_channel import build_journal_channel
@@ -87,7 +88,6 @@ __all__ = [
     "commit_note",
     "instance_name_for",
     "normalize_target",
-    "parse_answer",
     "scope_conflict",
     "task_note",
     "worker",
@@ -173,15 +173,10 @@ def scope_conflict(a: Path, b: Path) -> bool:
 
 @dataclass(frozen=True)
 class Answer:
-    """The final assistant message, split into the two parts a commit and a notice need."""
+    """An explicit reply to the ego — title and body, as the worker stated them."""
 
     title: str
     body: str
-
-
-_ANSWER_CONTAINER = re.compile(r"<worker_answer>(.*?)</worker_answer>", re.DOTALL)
-_ANSWER_TITLE = re.compile(r"<title>(.*?)</title>", re.DOTALL)
-_ANSWER_BODY = re.compile(r"<body>(.*?)</body>", re.DOTALL)
 
 
 def _split_first_line(text: str) -> tuple[str, str]:
@@ -194,49 +189,19 @@ def _split_first_line(text: str) -> tuple[str, str]:
     return "", ""
 
 
-def _first_line(text: str) -> str:
-    return _split_first_line(text)[0]
-
-
-def parse_answer(text: str, round_index: int) -> Answer:
-    """Read the final assistant message as a titled answer.
-
-    The prompt asks for prose, not a tag: one line naming the conclusion, then the body. A
-    legacy answer may still carry a ``<worker_answer>`` container — that shape is accepted, not
-    required, so a model that remembers an older protocol is not punished for it. An empty
-    answer is named after the round, never dropped.
-    """
-    raw = (text or "").strip()
-    container = _ANSWER_CONTAINER.search(raw)
-    inner = container.group(1).strip() if container else raw
-    title_match = _ANSWER_TITLE.search(inner)
-    body_match = _ANSWER_BODY.search(inner)
-    if title_match and body_match:
-        title = title_match.group(1).strip()
-        body = body_match.group(1).strip()
-    elif body_match:
-        body = body_match.group(1).strip()
-        title = _first_line(body)
-    elif title_match:
-        title = title_match.group(1).strip()
-        body = ""
-    else:
-        title, body = _split_first_line(inner)
-    return Answer(title=title or f"worker round {round_index}", body=body)
-
-
-def task_note(task: str, round_index: int) -> str:
-    """The round's ask, as its own marker commit.
+def task_note(task: str) -> str:
+    """The task's ask, as its own marker commit.
 
     An ask is a point, not a span: it is what the answer commit is an answer *to*. Keeping it
     as a separate commit is what makes the following answer readable months later, after the
-    ego's own memory of the request has compacted away.
+    ego's own memory of the request has compacted away. No round number: a loop's counter
+    resets every run and says nothing about the line; the line's own commit count is the
+    honest measure.
     """
     title, rest = _split_first_line(task)
-    parts = [title or f"worker round {round_index} task"]
+    parts = [title or "worker task"]
     if rest:
         parts.append(rest)
-    parts.append(f"round: {round_index}")
     return "\n\n".join(parts)
 
 
@@ -264,7 +229,15 @@ class WorkerConfig(ConfigType):
 
     idle_timeout: float = Field(
         default=300.0,
-        description="How long a finished round parks for the next task before the loop ends.",
+        description="How long a finished task parks for the next one before the loop ends.",
+    )
+    max_nudges: int = Field(
+        default=2,
+        description=(
+            "How many times a task is nudged when reply or commit is still missing at the turn "
+            "boundary. The loop sends a new moment each time; it never infers the answer from "
+            "the final message."
+        ),
     )
     effort: str = Field(
         default="high",
@@ -308,32 +281,37 @@ class WorkerLoop(EmanationLoop):
             config: WorkerConfig,
             journal: DoloresJournal | None = None,
             ask_ref: DshSessionRef | None = None,
-            multi_round: bool = True,
+            multi_task: bool = True,
     ) -> None:
         self._info = info
         self._target = Path(target)
         self._project_home = Path(project_home)
         self._task = (task or "").strip()
-        # The ask's anchor: the ego turn that proposed this round. It comes from the module at
+        # The ask's anchor: the ego turn that proposed this task. It comes from the module at
         # create/feed time and travels with the task, not with the loop.
         self._ask_ref = ask_ref
         self._config = config
         self._journal = journal
-        self._multi_round = multi_round
+        self._multi_task = multi_task
         self._run_id = f"{info.unique_name}#{uuid.uuid4().hex[:8]}"
         self._inbox: asyncio.Queue[tuple[str, DshSessionRef | None]] = asyncio.Queue()
         self._session: EmanationSession | None = None
         self._closed = False
         self._parked = False
-        self._round = 1
-        self._round_turn: int | None = None
+        self._turn_number: int | None = None
         self._committed_turn = 0
+        self._asks = 0
         self._commits = 0
         self._pending_ref: DshSessionRef | None = None
         self._fork_anchor: DshSessionAnchor | None = None
         self._ask_coord = ""
         self._answer_coord = ""
-        self._last_answer_text = ""
+        # One task's explicit acts. `reply` is the answer to the ego; `commit` is the line's
+        # record. Neither is derived from the final assistant message: a human can be talking
+        # in the same session, and "last thing said" is not "answer to the ego".
+        self._reply: Answer | None = None
+        self._committed = False
+        self._output: Callable[[EmanationOutput], None] | None = None
         self._branch = branch_name_for(self._target, self._project_home)
         # Descriptions for the ego and for the body; both are refreshed from the line at run time.
         self._total = 0
@@ -366,12 +344,9 @@ class WorkerLoop(EmanationLoop):
         """
         if self._closed:
             return ""
-        if self._parked:
-            phase = f"idled · parked up to {self._config.idle_timeout:g}s"
-        else:
-            phase = f"progress · round {self._round}"
+        phase = "idled · parked" if self._parked else "progress"
         where = f" @ {self._answer_coord}" if self._answer_coord else ""
-        return f"{phase}{where} — {self._target}; line {self._branch}"
+        return f"{phase}{where} — {self._target}; line {self._branch}, {self._line_commits()} commit(s)"
 
     @property
     def session(self) -> EmanationSession:
@@ -388,7 +363,7 @@ class WorkerLoop(EmanationLoop):
             raise TypeError("a worker loop runs only in a worker module")
         module.validate_scope(self._target)
 
-    # ── multi-round ──────────────────────────────────────────────────────────
+    # ── multiple tasks ───────────────────────────────────────────────────────
 
     def feed(self, task: str, ask_ref: DshSessionRef | None = None) -> bool:
         """Hand the running loop one more task. False once it is closing.
@@ -422,12 +397,13 @@ class WorkerLoop(EmanationLoop):
             description=f"worker for {self._target} — line {self._branch}, {self._total} commit(s)",
             reminder=self._reminder(anchor, resumed=remembered is not None),
             anchor=anchor,
-            # The scope is the cognitive surface (cwd, relative paths, project docs); the write
-            # fence is the target. They are two different things, and the plugin enforces the
-            # difference. Before the plugin, both were the target.
-            workspace=self._project_home,
+            # dsh 0.2.0 has one root per session: the cognitive scope and the write fence are
+            # the same directory. The read range is already wider than the box (reads are
+            # unfenced), and the project root prompt is in context; `writable` stays future-facing.
+            workspace=self._target,
             writable=self._target,
             resume_session_id=remembered[0] if remembered is not None else None,
+            main_commands=self._main_commands(control),
             channels=channels,
             epoch_context={"worker_motive": self._motive_messages},
             effort=self._config.effort,
@@ -448,8 +424,8 @@ class WorkerLoop(EmanationLoop):
                         scope, session.session_id, session.thinking_token or "",
                     )
                 while True:
-                    await self._one_round(session, control, output)
-                    if not self._multi_round:
+                    await self._one_task(session, control, output)
+                    if not self._multi_task:
                         return
                     pair = self._take_nowait()
                     if pair is None:
@@ -467,69 +443,125 @@ class WorkerLoop(EmanationLoop):
                         finally:
                             self._parked = False
                     self._task, self._ask_ref = pair
-                    self._round += 1
                     await self._commit_task(control, output)
         finally:
             self._closed = True
             self._session = None
 
-    def _watch_steps(
-            self,
-            session: EmanationSession,
-            output: Callable[[EmanationOutput], None],
-    ) -> Callable[[], None]:
-        """Relay the in-flight assistant messages of one round, one message behind.
+    def _line_commits(self) -> int:
+        """The line's size — stable across loops and compaction, unlike a loop counter."""
+        return self._total + self._asks + self._commits
 
-        The turn boundary already delimits the answer: the **last** assistant message is what the
-        ego gets, and every message before it is progress. Holding one message back is what makes
-        that distinction without a tag in the prompt — when the next message arrives, the held one
-        is provably not the last. On dispose, the held text becomes the fallback answer.
+    # ── the explicit acts ────────────────────────────────────────────────────
+
+    def record_reply(self, title: str, body: str = "") -> str:
+        """Record the worker's answer to the ego, and emit it if a task is running.
+
+        A reply is an act, not the final message: a human may be talking in the same session,
+        and the last thing said is not necessarily addressed to the ego.
         """
-        pending: list[str] = []
-
-        def _emit(text: str) -> None:
+        title = (title or "").strip()[:_TITLE_LIMIT]
+        if not title:
+            return "[worker] reply needs a one-line title"
+        self._reply = Answer(title=title, body=(body or "").strip())
+        output = self._output
+        if output is not None:
             output(self.new_output(
                 EmanationLoopState.progress,
                 Message.new(
-                    tag="worker_step",
+                    tag="worker_reply",
                     attributes={
                         "owner": self._config.owner,
                         "line": self._branch,
-                        "round": str(self._round),
                         "scope": str(self._target),
+                        "ask": self._ask_coord,
+                        "coord": self._answer_coord,
+                        "commits": str(self._line_commits()),
                     },
-                ).with_content(text),
+                ).with_messages(
+                    Message.new(tag="title").with_content(self._reply.title),
+                    *(
+                        [Message.new(tag="body").with_content(self._reply.body)]
+                        if self._reply.body else []
+                    ),
+                ),
             ))
+        return f"[worker] reply recorded: {self._reply.title}"
 
-        async def _on_message(event) -> None:
-            message = model_from_event(AssistantMessageEvent, event)
-            if message is None:
-                return
-            text = "".join(
-                block.text or "" for block in message.message.content if block.type == "text"
-            ).strip()
-            if not text:
-                return
-            if pending:
-                _emit(pending[0])
-                pending.clear()
-            pending.append(text)
+    async def record_commit(self, control: MementoControl, title: str, body: str = "") -> str:
+        """Record the task on the scope's line — the history's own act, explicit and separate."""
+        title = (title or "").strip()[:_TITLE_LIMIT]
+        if not title:
+            return "[worker] commit needs a title"
+        self._pending_ref = await self._cut_ref()
+        if self._pending_ref is None:
+            return "[worker] commit skipped: no new span since the last record"
+        note = commit_note(title, body)
+        async with control:
+            ref = await control.commit(note, op="dev", metadata=self._replay_metadata())
+        if ref is None:
+            return "[worker] commit skipped: the line refused the write"
+        self._committed = True
+        self._committed_turn = self._pending_ref.end_turn
+        self._commits += 1
+        index = await control.branch_index()
+        self._answer_coord = f"{index}-{ref.seq}" if index is not None else f"?-{ref.seq}"
+        output = self._output
+        if output is not None:
+            output(self.new_output(
+                EmanationLoopState.progress,
+                Message.new(
+                    tag="worker_committed",
+                    attributes={
+                        "owner": self._config.owner,
+                        "line": self._branch,
+                        "scope": str(self._target),
+                        "coord": self._answer_coord,
+                        "commits": str(self._line_commits()),
+                    },
+                ).with_content(f"recorded at `{self._answer_coord}`"),
+            ))
+        return f"[worker] committed at `{self._answer_coord}`"
 
-        dispose = session.session.on_session_event("assistant/message", _on_message)
+    def _main_commands(self, control: MementoControl) -> Callable[[Any], None]:
+        """The worker's two explicit acts, mounted on the body's main channel.
 
-        def _dispose() -> None:
-            # The held message is the round's answer; it is emitted once, structured, by
-            # ``_emit_round``. Keeping it here covers a turn whose ``final_response`` is empty.
-            if pending:
-                self._last_answer_text = pending[0]
-            dispose()
+        Not gated children: answering the ego and recording the task are the point of the
+        body, not an organ it mounts on demand. The handlers are thin closures over the loop,
+        so the loop still owns the line and the output.
+        """
+        def _install(channel: Any) -> None:
+            @channel.build.command()
+            async def reply(title: str, body: str = "") -> str:
+                """Answer the ego — one line naming the conclusion, then the body.
 
-        return _dispose
+                This is the answer. The final assistant message is not read as one: a human may
+                be talking in this session, and the last thing said is not necessarily the reply.
 
-    # ── one round ────────────────────────────────────────────────────────────
+                :param title: one line naming what you concluded.
+                :param body: what holds, what to check, what is left.
+                """
+                return self.record_reply(title, body)
+
+            @channel.build.command()
+            async def commit(title: str, body: str = "") -> str:
+                """Record this task on the scope's line — the history's own act.
+
+                `reply` is for the ego; `commit` is for the line. They are separate on purpose:
+                a task may be recorded without a reply (a human conversation), and a reply may
+                be given without a record.
+
+                :param title: one line naming the record.
+                :param body: the details worth reading later.
+                """
+                return await self.record_commit(control, title, body)
+
+        return _install
+
+    # ── one task ─────────────────────────────────────────────────────────────
 
     def _ask_anchor(self) -> DshSessionRef | None:
-        """The ego turn that proposed this round — the ask's readable span."""
+        """The ego turn that proposed this task — the ask's readable span."""
         if self._ask_ref is not None:
             return self._ask_ref
         anchor = self._fork_anchor
@@ -550,13 +582,13 @@ class WorkerLoop(EmanationLoop):
             control: MementoControl,
             output: Callable[[EmanationOutput], None],
     ) -> None:
-        """Write the round's ask as its own commit before any work starts.
+        """Write the task's ask as its own commit before any work starts.
 
         The ask's anchor is the **ego's** turn — the span that proposed the task — not the
         worker's session. A long directory history must still answer "how was this asked?",
         and `read` / `chat` at that coordinate reach the conversation that framed it.
         """
-        note = task_note(self._task, self._round)
+        note = task_note(self._task)
         async with control:
             ref = await control.commit(
                 note, op="task", anchor=self._ask_anchor(), metadata=self._replay_metadata(),
@@ -564,6 +596,7 @@ class WorkerLoop(EmanationLoop):
         if ref is None:
             self._ask_coord = ""
         else:
+            self._asks += 1
             index = await control.branch_index()
             self._ask_coord = f"{index}-{ref.seq}" if index is not None else f"?-{ref.seq}"
         where = f"`{self._ask_coord}`" if self._ask_coord else "(no anchor)"
@@ -574,61 +607,101 @@ class WorkerLoop(EmanationLoop):
                 attributes={
                     "owner": self._config.owner,
                     "line": self._branch,
-                    "round": str(self._round),
                     "scope": str(self._target),
                     "coord": self._ask_coord,
+                    "commits": str(self._line_commits()),
                 },
-            ).with_content(f"round {self._round} ask committed at {where}"),
+            ).with_content(f"ask committed at {where}"),
         ))
 
-    async def _one_round(
+    async def _one_task(
             self,
             session: EmanationSession,
             control: MementoControl,
             output: Callable[[EmanationOutput], None],
     ) -> None:
-        self._last_answer_text = ""
-        # One watcher per round: the lookback resets with each turn, so last round's answer can
-        # never be mistaken for this round's progress.
-        dispose_steps = self._watch_steps(session, output)
-        try:
-            result: DshRunResult = await session.steer([self._task_message()])
-        finally:
-            dispose_steps()
-        self._round_turn = result.turn
-        final_text = (result.final_response or "").strip() or self._last_answer_text
-        answer = parse_answer(final_text, self._round)
-        coord = ""
-        try:
-            coord = await self._commit_round(control, answer)
-        finally:
-            # The answer reaches the ego even when the commit failed; the empty coord is the
-            # honest signal that this round has no readable span.
-            self._emit_round(output, answer, coord)
+        """Deliver one task as a moment, then drive turns until reply and commit are both done.
 
-    def _emit_round(
-            self,
-            output: Callable[[EmanationOutput], None],
-            answer: Answer,
-            coord: str,
-    ) -> None:
-        message = Message.new(
-            tag="worker_round",
+        The task is an `<inputs>` moment, not the steer text: the wake only opens the turn, and
+        the envelope carries who is speaking. A missing reply/commit is nudged with a new
+        moment — never inferred from the final assistant message.
+        """
+        self._reply = None
+        self._committed = False
+        self._answer_coord = ""
+        self._output = output
+        try:
+            await session.inject([self._task_message()])
+            for attempt in range(self._config.max_nudges + 1):
+                result: DshRunResult = await session.steer([self._wake_message()])
+                self._turn_number = result.turn
+                if self._reply is not None and self._committed:
+                    return
+                if attempt < self._config.max_nudges:
+                    await session.inject([self._nudge_message()])
+            self._emit_incomplete(output)
+        finally:
+            self._output = None
+
+    def _task_message(self) -> Message:
+        return Message.new(
+            tag="worker_task",
             attributes={
+                "from": "ego",
                 "owner": self._config.owner,
                 "line": self._branch,
-                "round": str(self._round),
+                "coord": self._ask_coord,
                 "scope": str(self._target),
-                "ask": self._ask_coord,
-                "coord": coord,
+                "commits": str(self._line_commits()),
             },
-        ).with_messages(Message.new(tag="title").with_content(answer.title))
-        if answer.body:
-            message.with_messages(Message.new(tag="body").with_content(answer.body))
-        output(self.new_output(EmanationLoopState.progress, message))
+        ).with_content(self._task)
+
+    def _wake_message(self) -> Message:
+        return Message.new(tag="worker_wake").with_content(
+            "continue — the task is in the inputs above"
+        )
+
+    def _nudge_message(self) -> Message:
+        missing = []
+        if self._reply is None:
+            missing.append("reply")
+        if not self._committed:
+            missing.append("commit")
+        return Message.new(
+            tag="worker_nudge",
+            attributes={"missing": ",".join(missing)},
+        ).with_content(
+            "This task is not closed: "
+            + " and ".join(missing)
+            + " still missing. If the work is done, call the missing command(s); if not, "
+            "continue and call them when it is. Use wait_next only after both are done."
+        )
+
+    def _emit_incomplete(self, output: Callable[[EmanationOutput], None]) -> None:
+        missing = []
+        if self._reply is None:
+            missing.append("reply")
+        if not self._committed:
+            missing.append("commit")
+        output(self.new_output(
+            EmanationLoopState.idled,
+            Message.new(
+                tag="worker_incomplete",
+                attributes={
+                    "owner": self._config.owner,
+                    "line": self._branch,
+                    "scope": str(self._target),
+                    "missing": ",".join(missing),
+                    "commits": str(self._line_commits()),
+                },
+            ).with_content(
+                "the task ended without " + " and ".join(missing)
+                + "; the session stays for the next task"
+            ),
+        ))
 
     def _replay_metadata(self) -> dict[str, Any]:
-        """What a later RSI pass needs to run this case again: fork, ask, scope, round."""
+        """What a later RSI pass needs to run this case again: fork, ask, scope, commits."""
         metadata: dict[str, Any] = {
             "emanation": {
                 "kind": self._info.kind,
@@ -636,40 +709,18 @@ class WorkerLoop(EmanationLoop):
                 "target": str(self._target),
             },
             "task": self._task,
-            "round": self._round,
+            "commits": self._line_commits(),
         }
         if self._fork_anchor is not None:
             metadata["fork"] = self._fork_anchor.model_dump(mode="json")
         return metadata
-
-    async def _commit_round(self, control: MementoControl, answer: Answer) -> str:
-        """Cut the round's anchor, then write one commit on the scope's line; return its coord.
-
-        The anchor is cut *before* the memento write block is taken: ``to_anchor`` is a round
-        trip, and holding the owner's single write block across it would serialize every other
-        worker for no reason.
-        """
-        self._pending_ref = await self._cut_ref()
-        if self._pending_ref is None:
-            return ""
-        note = commit_note(answer.title, answer.body)
-        metadata = self._replay_metadata()
-        async with control:
-            ref = await control.commit(note, op="dev", metadata=metadata)
-        if ref is None:
-            return ""
-        self._committed_turn = self._pending_ref.end_turn
-        self._commits += 1
-        index = await control.branch_index()
-        self._answer_coord = f"{index}-{ref.seq}" if index is not None else f"?-{ref.seq}"
-        return self._answer_coord
 
     async def _cut_ref(self) -> DshSessionRef | None:
         session = self._session
         if session is None:
             return None
         anchor = await session.to_anchor()
-        end_turn = anchor.turn if anchor.turn is not None else self._round_turn
+        end_turn = anchor.turn if anchor.turn is not None else self._turn_number
         if end_turn is None or end_turn <= self._committed_turn:
             return None
         return DshSessionRef(
@@ -735,25 +786,13 @@ class WorkerLoop(EmanationLoop):
             description=(
                 f"History of this scope's changes — line `{self._branch}` of owner "
                 f"`{self._config.owner}`, {self._total} commit(s)"
-                f"{f', latest {self._latest}' if self._latest else ''}. Read-only here; the loop "
-                "commits each round. Use `view` / `history` / `read`."
+                f"{f', latest {self._latest}' if self._latest else ''}. Read-only here; the "
+                "worker's `commit` act writes it. Use `view` / `history` / `read`."
             ),
         ))
         return channels
 
     # ── the words ────────────────────────────────────────────────────────────
-
-    def _task_message(self) -> Message:
-        return Message.new(
-            tag="worker_task",
-            attributes={
-                "owner": self._config.owner,
-                "line": self._branch,
-                "coord": self._ask_coord,
-                "round": str(self._round),
-                "scope": str(self._target),
-            },
-        ).with_content(self._task)
 
     def _motive_messages(self) -> list[Message]:
         """Epoch bucket: re-delivered after every compaction, so the motive cannot be lost."""
@@ -766,16 +805,15 @@ class WorkerLoop(EmanationLoop):
         text = (
             f"task: {self._task}\n"
             f"scope: {self._target}\n"
-            f"round: {self._round}\n"
             f"history: memento line `{self._branch}` (owner `{self._config.owner}`), "
-            f"{self._total} commit(s) when this session opened{committed}"
+            f"{self._line_commits()} commit(s){committed}"
         )
         return [Message.new(
             tag="worker_motive",
             attributes={
                 "path": str(self._target),
                 "branch": self._branch,
-                "round": str(self._round),
+                "commits": str(self._line_commits()),
             },
         ).with_content(text)]
 
@@ -799,20 +837,27 @@ class WorkerLoop(EmanationLoop):
             f'line="{self._branch}" owner="{self._config.owner}" {lineage}>',
             *opening,
             "",
-            "We run on the project the ego runs on: paths resolve against the project (not the",
-            f"scope), reads reach the whole project, and only {self._target} is writable. A write",
-            "outside it is denied, not escalated — do not widen the boundary.",
-            f"Line: `{self._branch}` (owner `{self._config.owner}`) — each round is committed",
-            "there: the ask first, the answer second.",
+            f"We run in {self._target}: paths resolve against it, reads reach the whole project,",
+            "and writes stop at this scope. The boundary is already set — do not widen it.",
+            f"Line: `{self._branch}` (owner `{self._config.owner}`), {self._line_commits()} commit(s).",
+            "The ego reads it through the memento channel with owner `worker`; this body also has",
+            "a read-only view of it.",
             "Body: gated children; mount one before using it — `ground` (this scope's field),",
-            f"`memento` (this scope's history: {self._total} commit(s){latest})"
+            f"`memento` (this scope's history{latest})"
             + (", and `journal` (the shared temporal face)." if self._journal is not None else "."),
             "",
-            "Each round arrives as a <worker_task>. Work it, then close the turn with your answer",
-            "to the ego: one line naming what you concluded, then the body — what holds, what to",
-            "check, what is left. Earlier assistant messages are relayed as progress; the last",
-            "one is the answer. We may receive further tasks in this session; the loop parks it",
-            "between rounds, and the session stays for the next round.",
+            "A task arrives as an <inputs> moment; a <worker_wake> message only opens the turn.",
+            "Anything else in this conversation is a human speaking to us, not a task from the ego.",
+            "",
+            "A task has two explicit acts; neither is the final assistant message:",
+            "- `reply(title, body)`: the answer to the ego — one line naming the conclusion, then",
+            "  the body: what holds, what to check, what is left.",
+            "- `commit(title, body)`: the record on this scope's line.",
+            "Call both when the task is done. If the loop nudges us, one is missing: finish it.",
+            "wait_next ends the turn; it does not substitute for reply or commit.",
+            "",
+            "We may receive further tasks in this session; the loop parks it between tasks and the",
+            "session stays for the next one.",
             "</emanation-reminder>",
         ]
         return "\n".join(body)
@@ -823,10 +868,10 @@ class WorkerLoop(EmanationLoop):
             marks.append(f"ask `{self._ask_coord}`")
         if self._answer_coord:
             marks.append(f"answer `{self._answer_coord}`")
-        where = f"{', '.join(marks)}" if marks else "no commit this round"
+        where = f"{', '.join(marks)}" if marks else "no record this task"
         return (
-            f"[worker] round {self._round} done; `{self._branch}` — {where}, "
-            f"{self._commits} commit(s) this run. Parked for up to "
+            f"[worker] task done; `{self._branch}` — {where}, line "
+            f"{self._line_commits()} commit(s). Parked for up to "
             f"{self._config.idle_timeout:g}s — call `develop` with the same target to continue; "
             "if nobody comes, this run ends and the session stays for the next one."
         )
@@ -1190,7 +1235,7 @@ class WorkerEmanation(EmanationMeta):
             "reads the whole project but writes only inside its target; reviewing the result "
             "stays yours.\n"
             "\n"
-            "Every round writes two commits to a memento line named after the directory, in "
+            "Every task writes two commits to a memento line named after the directory, in "
             "owner `worker`: the **ask** (op `task`, anchored at your turn that proposed it) and "
             "the **answer** (op `dev`, anchored at the worker's own span). `read` and `chat` on "
             "the ask reach the conversation that framed the task; the notice lists every active "
@@ -1201,7 +1246,7 @@ class WorkerEmanation(EmanationMeta):
             "directory re-enters it with the same context. `archive` is the explicit ending — "
             "it stops the run, archives the session, and drops the plugin record; the line stays "
             "until memento archives it. Use `archive` when the scope is done, not after every "
-            "round."
+            "task."
         ),
         description="How to use this kind's channel.",
     )

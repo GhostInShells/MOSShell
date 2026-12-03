@@ -463,6 +463,7 @@ class EmanationModule(Generic[LOOP], ABC):
             workspace: Path | None = None,
             writable: Path | Sequence[Path] | None = None,
             resume_session_id: str | None = None,
+            main_commands: Callable[[PrimeChannel], None] | None = None,
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
@@ -485,6 +486,8 @@ class EmanationModule(Generic[LOOP], ABC):
             It may narrow ``workspace`` (the plugin enforces it); it never widens it silently.
         :param resume_session_id: an existing emanation session to re-enter instead of creating
             one. The plugin keeps it alive across runs; an unknown id falls back to a new one.
+        :param main_commands: a builder for the body's primary verbs (e.g. reply / commit).
+            Applied to the main channel after the system primitives; not gated.
         :param anchor: the coordinate to fork from; None starts from an empty conversation.
         :param exclude_tools: inherited ego tools to disable — disabled, never hidden.
         :param channels: this body's organs. They are mounted as **gated** virtual children of
@@ -1318,6 +1321,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             workspace: Path | None = None,
             writable: Path | Sequence[Path] | None = None,
             resume_session_id: str | None = None,
+            main_commands: Callable[[PrimeChannel], None] | None = None,
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
@@ -1344,6 +1348,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "workspace": workspace or self._ctx.project_home,
             "writable": writable,
             "resume_session_id": resume_session_id,
+            "main_commands": main_commands,
             "anchor": anchor,
             "exclude_tools": exclude_tools,
             "channels": list(channels) if channels else None,

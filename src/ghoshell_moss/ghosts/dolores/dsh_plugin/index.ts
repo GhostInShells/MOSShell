@@ -328,15 +328,6 @@ interface EmanationRecord {
   id: SessionId
   token: string
   instruction: string
-  /**
-   * The strict write fence. `undefined` means the session's cwd is also its sandbox root (the
-   * old behavior). Set, it overrides the resolved policy's `workspaceRoot` while the session
-   * keeps its cognitive cwd — dsh 0.2.0 has no separate writable-root field, so this is the
-   * one place the two scopes can be made to differ.
-   */
-  writable?: string
-  /** The session's cognitive cwd (project home) — the base relative paths resolve against. */
-  scope?: string
   pending: MomentFrame[]
   activeTurn: number | null
   cancelTurn: number | null
@@ -350,81 +341,6 @@ const emanationRecords = new Map<SessionId, EmanationRecord>()
 function emanationOf(id: SessionId | null | undefined): EmanationRecord | undefined {
   if (id === null || id === undefined) return undefined
   return emanationRecords.get(id)
-}
-
-/**
- * The writable fence, when it differs from the session's cwd.
- *
- * dsh 0.2.0 resolves one root per session: `SandboxPolicyService.resolve` returns
- * `workspaceRoot = session.header.cwd`, and the fs/bash/terminal backends all read that same
- * policy. An emanation wants two scopes — the project it reads (and whose docs/relative paths
- * it inherits from the ego) and the directory it may write — so we wrap `resolve` for our own
- * sessions only. This is an instance-method patch, not a service replacement: cordis forbids
- * setting a service from another fiber, while the instance itself is mutable. The patch is
- * idempotent and retried at create time in case the policy mounts after this plugin.
- *
- * Two patches, because the policy root is also the *resolution base* for write/edit tools —
- * `tool-fs` passes `policy.workspaceRoot` as the `cwd` for relative paths. Left alone, a
- * project-relative path would silently resolve against the scope. The second patch rewrites
- * that base back to the session's cognitive cwd, so reads and writes agree; only the fence
- * stays narrow. Both are required: a half-wired pair is worse than the old cwd=scope fallback.
- */
-interface WritableSandboxPolicy {
-  resolve(request?: { session?: Session; mode?: unknown }): { workspaceRoot?: string; [key: string]: unknown }
-  __mossEmanationWritable?: boolean
-}
-
-interface ResolvableFs {
-  resolve(path: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<unknown>
-  __mossEmanationResolve?: boolean
-}
-
-function ensureWritableFence(ctx: Context): boolean {
-  const policy = ctx.get('sandboxPolicy') as unknown as WritableSandboxPolicy | undefined
-  const fs = ctx.get('fs') as unknown as ResolvableFs | undefined
-  if (policy === undefined || typeof policy.resolve !== 'function') return false
-  if (fs === undefined || typeof fs.resolve !== 'function') return false
-  if (policy.__mossEmanationWritable !== true) {
-    try {
-      const original = policy.resolve.bind(policy)
-      policy.resolve = request => {
-        const resolved = original(request)
-        const id = request?.session?.id
-        if (id === undefined) return resolved
-        const record = emanationRecords.get(id)
-        if (record?.writable === undefined) return resolved
-        return { ...resolved, workspaceRoot: record.writable }
-      }
-      policy.__mossEmanationWritable = true
-    } catch (error) {
-      ctx.logger.warn(
-        'dolores: cannot patch sandboxPolicy.resolve for emanation writable roots: %s',
-        String(error),
-      )
-      return false
-    }
-  }
-  if (fs.__mossEmanationResolve !== true) {
-    try {
-      const original = fs.resolve.bind(fs)
-      fs.resolve = (path, opts) => {
-        const cwd = opts?.cwd
-        if (cwd !== undefined) {
-          for (const record of emanationRecords.values()) {
-            if (record.writable === cwd && record.scope !== undefined) {
-              return original(path, { ...opts, cwd: record.scope })
-            }
-          }
-        }
-        return original(path, opts)
-      }
-      fs.__mossEmanationResolve = true
-    } catch (error) {
-      ctx.logger.warn('dolores: cannot patch fs.resolve for emanation write bases: %s', String(error))
-      return false
-    }
-  }
-  return true
 }
 
 /** Body shared by emanation inject/close — session-addressed, token-guarded. */
@@ -1270,14 +1186,6 @@ function installEgoAgentStart(ctx: Context, assemble: (agent: Agent) => void): v
 }
 
 export function apply(ctx: Context) {
-  // ── 0. emanation writable fence: patch the sandbox policy before any session exists ──
-  // The policy service may mount after this plugin; the create route retries the patch, so a
-  // false here is not fatal. It only means an emanation create will verify before using a
-  // narrower root.
-  if (!ensureWritableFence(ctx)) {
-    ctx.logger.info('dolores: sandboxPolicy is not mounted yet; emanation writable fence will be installed on demand')
-  }
-
   // ── 0. agent preset: 程序化注册 dolores-ego (0.2.0 起替代 .agent-presets/ 目录发现) ──
   // register 同步把定义写入 registry (mount 前可见), 激活异步完成; 失败仅告警不打断 boot.
   ctx.get('agentPresets').register({
@@ -1954,10 +1862,18 @@ function compactSurface(
         if (typeof title !== 'string' || title === '') throw new Error('title must be a non-empty string')
         if (typeof instruction !== 'string') throw new Error('instruction must be a string')
         if (typeof permission !== 'string' || permission === '') throw new Error('permission must be a non-empty string')
+        // `writable` is a future-facing field: dsh 0.2.0 has one root per session (the cwd), so
+        // a fence narrower than the cwd cannot be enforced here. The emanation runs in its
+        // scope; if a caller sends a different root, say so instead of pretending.
         const writable = Array.isArray(body.writable)
           ? body.writable.filter((entry: unknown): entry is string => typeof entry === 'string' && entry !== '')
           : []
-        const writableRoot = writable[0]
+        if (writable.length > 0 && writable[0] !== projectHome) {
+          ctx.logger.warn(
+            'dolores: emanation writable %s is not enforceable on dsh 0.2.0; running in %s',
+            writable[0], projectHome,
+          )
+        }
         // Resume: the loop ended but did not close. The record is the live session's address;
         // returning its id and token re-enters the same conversation. An unknown id (dsh
         // restarted, record dropped) falls through and mints a fresh session.
@@ -1967,16 +1883,8 @@ function compactSurface(
         if (resumeId !== undefined) {
           const existing = emanationRecords.get(resumeId)
           const stillLive = existing !== undefined && ctx.agents.get(existing.id) !== undefined
-          // A resumed session keeps its original cwd; if the fence is no longer installable the
-          // session is unsafe to reuse (its cwd is the project, not the target), so fall through
-          // to a fresh session with cwd = writable instead.
-          const resumeFence = writableRoot === undefined
-            || writableRoot === projectHome
-            || ensureWritableFence(ctx)
-          if (existing !== undefined && stillLive && (writableRoot === undefined || writableRoot === projectHome || resumeFence)) {
+          if (existing !== undefined && stillLive) {
             existing.instruction = instruction
-            existing.writable = resumeFence && writableRoot !== projectHome ? writableRoot : undefined
-            existing.scope = projectHome
             // A new run starts a new frame: the previous loop's undelivered frames are stale,
             // and its epoch counter must not reject the new loop's first epoch.
             existing.pending = []
@@ -1995,26 +1903,12 @@ function compactSurface(
           if (existing !== undefined) {
             if (!stillLive) emanationRecords.delete(existing.id)
             ctx.logger.warn(
-              'dolores: refusing to resume emanation %s (live=%s, fence=%s); creating a fresh session',
-              resumeId, String(stillLive), String(resumeFence),
+              'dolores: resume %s is not live; creating a fresh session',
+              resumeId,
             )
           } else {
             ctx.logger.warn('dolores: emanation resume id %s is unknown; creating a new session', resumeId)
           }
-        }
-        // The strict write fence needs the policy override. If the patch cannot be installed
-        // (an upstream change), fall back to cwd = writable so the fence is still strict; the
-        // cognitive scope degrades to the target instead of the write scope widening to the
-        // project. Never the other way around.
-        const policyReady = writableRoot === undefined
-          || writableRoot === projectHome
-          || ensureWritableFence(ctx)
-        const cwd = writableRoot !== undefined && !policyReady ? writableRoot : projectHome
-        if (writableRoot !== undefined && !policyReady) {
-          ctx.logger.warn(
-            'dolores: emanation writable fence unavailable; falling back to cwd=%s (scope %s)',
-            writableRoot, projectHome,
-          )
         }
         const sessionId = randomUUID()
         const token = randomUUID()
@@ -2022,8 +1916,6 @@ function compactSurface(
           id: sessionId,
           token,
           instruction,
-          writable: policyReady && writableRoot !== projectHome ? writableRoot : undefined,
-          scope: projectHome,
           pending: [],
           activeTurn: null,
           cancelTurn: null,
@@ -2074,7 +1966,7 @@ function compactSurface(
             ...(seed === undefined ? {} : { seed, inheritedEventCount }),
             agentOptions: { provider: defaultSelection.provider, model: defaultSelection.model },
             meta: {
-              cwd,
+              cwd: projectHome,
               agentPreset: DOLORES_EGO_PRESET,
               ...(seed === undefined ? {} : { isSeeded: true }),
               ...(parentSession === undefined ? {} : { parentSession }),

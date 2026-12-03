@@ -497,6 +497,9 @@ class DshEmanationSession(EmanationSession):
             # An existing emanation session to re-enter instead of creating a new one. Unknown
             # ids fall back to a fresh session (the plugin decides), so a stale id is harmless.
             resume_session_id: str | None = None,
+            # The body's primary verbs (e.g. reply / commit), applied to the main channel after
+            # the system primitives. Not gated: they are why the body exists, not organs.
+            main_commands: Callable[[PrimeChannel], None] | None = None,
             anchor: DshSessionAnchor | None = None,
             # Thinking depth for this session, when the caller needs a fixed one. Empty = inherit.
             effort: str = "",
@@ -524,6 +527,7 @@ class DshEmanationSession(EmanationSession):
         :param workspace: the cognitive scope — cwd, relative paths, project docs.
         :param writable: the strict write fence; None means read-only.
         :param resume_session_id: an existing session to re-enter; None creates a new one.
+        :param main_commands: a builder for the body's primary verbs, applied to the main channel.
         :param anchor: the coordinate to fork from; None starts an empty conversation.
         :param exclude_tools: inherited ego tools to refuse when called.
         :param compact_after_turns: the fallback turn budget for an automatic compaction.
@@ -538,6 +542,7 @@ class DshEmanationSession(EmanationSession):
         self._workspace = Path(workspace)
         self._writable = _writable_roots(writable)
         self._resume_session_id = resume_session_id
+        self._main_commands = main_commands
         self._anchor = anchor
         self._effort = effort
         self._turn_timeout = turn_timeout
@@ -622,6 +627,8 @@ class DshEmanationSession(EmanationSession):
             gate=bool(self._channels),
         )
         inject_system_primitives(main)
+        if self._main_commands is not None:
+            self._main_commands(main)
         if self._channels:
             children: dict[str, Channel] = {}
             for channel in self._channels:

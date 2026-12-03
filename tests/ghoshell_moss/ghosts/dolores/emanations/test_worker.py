@@ -27,7 +27,6 @@ from ghoshell_moss.ghosts.dolores.emanation.kinds.worker import (
     commit_note,
     instance_name_for,
     normalize_target,
-    parse_answer,
     scope_conflict,
     task_note,
 )
@@ -230,11 +229,11 @@ async def test_a_line_exists_at_definition_and_returns_after_archive(tmp_path: P
 
 
 def test_the_ask_is_its_own_marker_note():
-    note = task_note("write the parser\nwith tests", 3)
+    note = task_note("write the parser\nwith tests")
 
     assert note.splitlines()[0] == "write the parser"
     assert "with tests" in note
-    assert "round: 3" in note
+    assert "round" not in note
 
 
 def test_the_answer_note_is_title_plus_body():
@@ -242,23 +241,12 @@ def test_the_answer_note_is_title_plus_body():
     assert commit_note("Only a title", "") == "Only a title"
 
 
-def test_parse_answer_reads_the_container_and_ignores_leading_prose():
-    text = (
-        "some progress prose\n"
-        "<worker_answer><title>Parser landed</title><body>all tests green</body></worker_answer>"
-    )
+def test_a_reply_is_an_explicit_act_with_a_title(tmp_path: Path):
+    module = _module(tmp_path)
+    loop = _loop(module, _scope(tmp_path, "foo"))
 
-    answer = parse_answer(text, 1)
-
-    assert (answer.title, answer.body) == ("Parser landed", "all tests green")
-
-
-def test_parse_answer_falls_back_to_prose_and_names_an_empty_answer():
-    prose = parse_answer("## Parser landed\nall tests green", 2)
-    empty = parse_answer("", 3)
-
-    assert (prose.title, prose.body) == ("Parser landed", "all tests green")
-    assert (empty.title, empty.body) == ("worker round 3", "")
+    assert "needs a one-line title" in loop.record_reply("", "")
+    assert "Parser landed" in loop.record_reply("Parser landed", "all tests green")
 
 
 def test_state_notice_describes_the_live_round_and_scope(tmp_path: Path):
@@ -268,7 +256,8 @@ def test_state_notice_describes_the_live_round_and_scope(tmp_path: Path):
 
     notice = loop.state_notice()
 
-    assert "round 1" in notice
+    assert "progress" in notice
+    assert "0 commit(s)" in notice
     assert str(target) in notice
     assert branch_name_for(target, module.context.project_home) in notice
 
@@ -338,10 +327,11 @@ async def test_a_run_works_on_the_project_and_writes_only_in_its_scope(tmp_path:
             lambda output: None,
         )
 
-    # The cognitive scope is the ego's project; the write fence is the scope. The transport
-    # keeps them separate; before this, both were the target.
-    assert seen["workspace"] == module.context.project_home
+    # dsh 0.2.0 has one root per session: the scope is the target, and so is the write fence.
+    # The payload keeps `writable` as a future-facing field, but it does not narrow a wider cwd.
+    assert seen["workspace"] == target
     assert seen["writable"] == target
+    assert callable(seen["main_commands"])
 
 
 @pytest.mark.asyncio
