@@ -67,6 +67,59 @@ async def test_commit_with_op_writes_the_message_and_the_view_reads_it(tmp_path:
 
 
 @pytest.mark.asyncio
+async def test_caller_metadata_is_kept_and_the_coordinate_keys_win(tmp_path: Path):
+    mementos = _manager(tmp_path)
+    control = mementos.control(
+        "emanation", "main", or_create=True, commit_anchor=_anchor(),
+    )
+    async with control:
+        await control.ensure_branch("main")
+        ref = await control.commit(
+            "note",
+            metadata={
+                "fork": {"session_id": "ego", "seq": 3},
+                "task": "the ask",
+                "ref": {"session_id": "forged"},  # reserved: the control's own ref wins
+            },
+        )
+        view = await control.resolve(f"1-{ref.seq}")
+
+    assert view is not None
+    assert view.ref.metadata["task"] == "the ask"
+    assert view.ref.metadata["fork"]["seq"] == 3
+    assert view.ref.metadata["ref"]["session_id"] == "s1"
+    assert view.ref.metadata["prev_turn"] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_anchor_overrides_the_bound_hook(tmp_path: Path):
+    """A line can carry an ask anchored in the ego's turn and an answer in its own session."""
+    mementos = _manager(tmp_path)
+    hook_called = False
+
+    async def hook():
+        nonlocal hook_called
+        hook_called = True
+        return DshSessionRef(session_id="worker-session", start_turn=0, end_turn=1)
+
+    control = mementos.control("emanation", "main", or_create=True, commit_anchor=hook)
+    ego_ref = DshSessionRef(session_id="ego-session", start_turn=2, end_turn=3)
+    async with control:
+        await control.ensure_branch("main")
+        ref = await control.commit(
+            "the ask", op="task", anchor=ego_ref, metadata={"task": "the ask"},
+        )
+        view = await control.resolve(f"1-{ref.seq}")
+
+    assert hook_called is False
+    assert view is not None
+    assert view.ref.metadata["ref"]["session_id"] == "ego-session"
+    assert view.ref.metadata["prev_turn"] == 2
+    assert view.note is not None
+    assert "the ask" in (view.note.message or "")
+
+
+@pytest.mark.asyncio
 async def test_op_without_a_note_is_refused(tmp_path: Path):
     mementos = _manager(tmp_path)
     control = mementos.control(

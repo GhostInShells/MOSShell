@@ -191,6 +191,7 @@ const DOLORES_EMANATION_CREATE = `${DOLORES_API_ROOT}/emanation/create`
 const DOLORES_EMANATION_INJECT = `${DOLORES_API_ROOT}/emanation/inject`
 const DOLORES_EMANATION_COMPACT = `${DOLORES_API_ROOT}/emanation/compact`
 const DOLORES_EMANATION_CLOSE = `${DOLORES_API_ROOT}/emanation/close`
+const DOLORES_EMANATION_ARCHIVE = `${DOLORES_API_ROOT}/emanation/archive`
 const HARNESS_IDENTITY_TEXT = ''
 
 // ego workspace: project_home 上的 workspace, ego session 归组用, 模块级共享.
@@ -327,12 +328,21 @@ interface EmanationRecord {
   id: SessionId
   token: string
   instruction: string
+  /**
+   * The strict write fence. `undefined` means the session's cwd is also its sandbox root (the
+   * old behavior). Set, it overrides the resolved policy's `workspaceRoot` while the session
+   * keeps its cognitive cwd — dsh 0.2.0 has no separate writable-root field, so this is the
+   * one place the two scopes can be made to differ.
+   */
+  writable?: string
+  /** The session's cognitive cwd (project home) — the base relative paths resolve against. */
+  scope?: string
   pending: MomentFrame[]
   activeTurn: number | null
   cancelTurn: number | null
   /** 已送达的 epoch 序号 — 与 ego 的 acceptEpochIndex 同职责, 只接受更新的 epoch. */
   epochIndex: number | null
-  handle: { dispose: () => Promise<void> } | null
+  handle: { agent: Agent; dispose: () => Promise<void> } | null
 }
 
 const emanationRecords = new Map<SessionId, EmanationRecord>()
@@ -340,6 +350,81 @@ const emanationRecords = new Map<SessionId, EmanationRecord>()
 function emanationOf(id: SessionId | null | undefined): EmanationRecord | undefined {
   if (id === null || id === undefined) return undefined
   return emanationRecords.get(id)
+}
+
+/**
+ * The writable fence, when it differs from the session's cwd.
+ *
+ * dsh 0.2.0 resolves one root per session: `SandboxPolicyService.resolve` returns
+ * `workspaceRoot = session.header.cwd`, and the fs/bash/terminal backends all read that same
+ * policy. An emanation wants two scopes — the project it reads (and whose docs/relative paths
+ * it inherits from the ego) and the directory it may write — so we wrap `resolve` for our own
+ * sessions only. This is an instance-method patch, not a service replacement: cordis forbids
+ * setting a service from another fiber, while the instance itself is mutable. The patch is
+ * idempotent and retried at create time in case the policy mounts after this plugin.
+ *
+ * Two patches, because the policy root is also the *resolution base* for write/edit tools —
+ * `tool-fs` passes `policy.workspaceRoot` as the `cwd` for relative paths. Left alone, a
+ * project-relative path would silently resolve against the scope. The second patch rewrites
+ * that base back to the session's cognitive cwd, so reads and writes agree; only the fence
+ * stays narrow. Both are required: a half-wired pair is worse than the old cwd=scope fallback.
+ */
+interface WritableSandboxPolicy {
+  resolve(request?: { session?: Session; mode?: unknown }): { workspaceRoot?: string; [key: string]: unknown }
+  __mossEmanationWritable?: boolean
+}
+
+interface ResolvableFs {
+  resolve(path: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<unknown>
+  __mossEmanationResolve?: boolean
+}
+
+function ensureWritableFence(ctx: Context): boolean {
+  const policy = ctx.get('sandboxPolicy') as unknown as WritableSandboxPolicy | undefined
+  const fs = ctx.get('fs') as unknown as ResolvableFs | undefined
+  if (policy === undefined || typeof policy.resolve !== 'function') return false
+  if (fs === undefined || typeof fs.resolve !== 'function') return false
+  if (policy.__mossEmanationWritable !== true) {
+    try {
+      const original = policy.resolve.bind(policy)
+      policy.resolve = request => {
+        const resolved = original(request)
+        const id = request?.session?.id
+        if (id === undefined) return resolved
+        const record = emanationRecords.get(id)
+        if (record?.writable === undefined) return resolved
+        return { ...resolved, workspaceRoot: record.writable }
+      }
+      policy.__mossEmanationWritable = true
+    } catch (error) {
+      ctx.logger.warn(
+        'dolores: cannot patch sandboxPolicy.resolve for emanation writable roots: %s',
+        String(error),
+      )
+      return false
+    }
+  }
+  if (fs.__mossEmanationResolve !== true) {
+    try {
+      const original = fs.resolve.bind(fs)
+      fs.resolve = (path, opts) => {
+        const cwd = opts?.cwd
+        if (cwd !== undefined) {
+          for (const record of emanationRecords.values()) {
+            if (record.writable === cwd && record.scope !== undefined) {
+              return original(path, { ...opts, cwd: record.scope })
+            }
+          }
+        }
+        return original(path, opts)
+      }
+      fs.__mossEmanationResolve = true
+    } catch (error) {
+      ctx.logger.warn('dolores: cannot patch fs.resolve for emanation write bases: %s', String(error))
+      return false
+    }
+  }
+  return true
 }
 
 /** Body shared by emanation inject/close — session-addressed, token-guarded. */
@@ -1185,6 +1270,14 @@ function installEgoAgentStart(ctx: Context, assemble: (agent: Agent) => void): v
 }
 
 export function apply(ctx: Context) {
+  // ── 0. emanation writable fence: patch the sandbox policy before any session exists ──
+  // The policy service may mount after this plugin; the create route retries the patch, so a
+  // false here is not fatal. It only means an emanation create will verify before using a
+  // narrower root.
+  if (!ensureWritableFence(ctx)) {
+    ctx.logger.info('dolores: sandboxPolicy is not mounted yet; emanation writable fence will be installed on demand')
+  }
+
   // ── 0. agent preset: 程序化注册 dolores-ego (0.2.0 起替代 .agent-presets/ 目录发现) ──
   // register 同步把定义写入 registry (mount 前可见), 激活异步完成; 失败仅告警不打断 boot.
   ctx.get('agentPresets').register({
@@ -1861,12 +1954,76 @@ function compactSurface(
         if (typeof title !== 'string' || title === '') throw new Error('title must be a non-empty string')
         if (typeof instruction !== 'string') throw new Error('instruction must be a string')
         if (typeof permission !== 'string' || permission === '') throw new Error('permission must be a non-empty string')
+        const writable = Array.isArray(body.writable)
+          ? body.writable.filter((entry: unknown): entry is string => typeof entry === 'string' && entry !== '')
+          : []
+        const writableRoot = writable[0]
+        // Resume: the loop ended but did not close. The record is the live session's address;
+        // returning its id and token re-enters the same conversation. An unknown id (dsh
+        // restarted, record dropped) falls through and mints a fresh session.
+        const resumeId = typeof body.resume_session_id === 'string' && body.resume_session_id !== ''
+          ? body.resume_session_id
+          : undefined
+        if (resumeId !== undefined) {
+          const existing = emanationRecords.get(resumeId)
+          const stillLive = existing !== undefined && ctx.agents.get(existing.id) !== undefined
+          // A resumed session keeps its original cwd; if the fence is no longer installable the
+          // session is unsafe to reuse (its cwd is the project, not the target), so fall through
+          // to a fresh session with cwd = writable instead.
+          const resumeFence = writableRoot === undefined
+            || writableRoot === projectHome
+            || ensureWritableFence(ctx)
+          if (existing !== undefined && stillLive && (writableRoot === undefined || writableRoot === projectHome || resumeFence)) {
+            existing.instruction = instruction
+            existing.writable = resumeFence && writableRoot !== projectHome ? writableRoot : undefined
+            existing.scope = projectHome
+            // A new run starts a new frame: the previous loop's undelivered frames are stale,
+            // and its epoch counter must not reject the new loop's first epoch.
+            existing.pending = []
+            existing.activeTurn = null
+            existing.cancelTurn = null
+            existing.epochIndex = null
+            try {
+              existing.handle?.agent.session.append('sandbox/mode', { mode: permission })
+            } catch (error) {
+              ctx.logger.warn('dolores: emanation resume could not refresh sandbox mode: %s', String(error))
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ sessionId: existing.id, thinkingToken: existing.token, resumed: true }))
+            return
+          }
+          if (existing !== undefined) {
+            if (!stillLive) emanationRecords.delete(existing.id)
+            ctx.logger.warn(
+              'dolores: refusing to resume emanation %s (live=%s, fence=%s); creating a fresh session',
+              resumeId, String(stillLive), String(resumeFence),
+            )
+          } else {
+            ctx.logger.warn('dolores: emanation resume id %s is unknown; creating a new session', resumeId)
+          }
+        }
+        // The strict write fence needs the policy override. If the patch cannot be installed
+        // (an upstream change), fall back to cwd = writable so the fence is still strict; the
+        // cognitive scope degrades to the target instead of the write scope widening to the
+        // project. Never the other way around.
+        const policyReady = writableRoot === undefined
+          || writableRoot === projectHome
+          || ensureWritableFence(ctx)
+        const cwd = writableRoot !== undefined && !policyReady ? writableRoot : projectHome
+        if (writableRoot !== undefined && !policyReady) {
+          ctx.logger.warn(
+            'dolores: emanation writable fence unavailable; falling back to cwd=%s (scope %s)',
+            writableRoot, projectHome,
+          )
+        }
         const sessionId = randomUUID()
         const token = randomUUID()
         const record: EmanationRecord = {
           id: sessionId,
           token,
           instruction,
+          writable: policyReady && writableRoot !== projectHome ? writableRoot : undefined,
+          scope: projectHome,
           pending: [],
           activeTurn: null,
           cancelTurn: null,
@@ -1917,7 +2074,7 @@ function compactSurface(
             ...(seed === undefined ? {} : { seed, inheritedEventCount }),
             agentOptions: { provider: defaultSelection.provider, model: defaultSelection.model },
             meta: {
-              cwd: projectHome,
+              cwd,
               agentPreset: DOLORES_EGO_PRESET,
               ...(seed === undefined ? {} : { isSeeded: true }),
               ...(parentSession === undefined ? {} : { parentSession }),
@@ -2002,6 +2159,42 @@ function compactSurface(
         }
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ closed: true }))
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: String(error) }))
+      }
+    },
+  })
+
+  // archive: the explicit close. A run ending detaches and leaves the session live; only this
+  // route puts the session away — the workspace keeps its membership (archive is a display set)
+  // and the log stays readable by coordinate. The plugin record is dropped with the same act.
+  ctx.webServer.register({
+    kind: 'exact',
+    path: DOLORES_EMANATION_ARCHIVE,
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'method not allowed' }))
+        return
+      }
+      try {
+        const body = await readJson(req) as unknown as EmanationInjectPayload
+        const record = requireEmanation(body)
+        try {
+          await ctx.workspaceRegistry.archiveSession(record.id, { stopActivity: true })
+        } catch (error) {
+          // An already-archived id, or a registry that never knew it, is not a failure of the
+          // act the caller asked for; log and continue to the disposal.
+          ctx.logger.warn('dolores: emanation archive %s did not land: %s', record.id, String(error))
+        }
+        try {
+          if (record.handle !== null) await record.handle.dispose()
+        } finally {
+          emanationRecords.delete(record.id)
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ archived: true }))
       } catch (error) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: String(error) }))

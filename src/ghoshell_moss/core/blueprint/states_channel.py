@@ -289,17 +289,20 @@ def new_prime_channel(
     return PyChannel(name=name, description=description, gate=gate, uid=uid)
 
 
-def new_shell_main_channel(description: str = "") -> PrimeChannel:
+def new_shell_main_channel(description: str = "", gate: bool = False) -> PrimeChannel:
     """
     创建 CTML shell 的主 channel (__main__)。
 
     FastAPI-like 入口。返回空的 main channel，
     可选调用 ``inject_system_primitives(main)`` 注入系统原语，
     可继续 import_channels / with_state / with_module 组合。
+
+    :param gate: 开启后本 channel 声明的虚拟子通道默认关闭，由 ``mount_child`` 逐一披露。
+        应身的身体这样挂 journal / ground / memento —— 根通道保持薄，器官按需出现。
     """
     from ghoshell_moss.core.py_channel import PyChannel
     description = description or "MOSS main channel"
-    return PyChannel(name="__main__", description=description, blocking=True)
+    return PyChannel(name="__main__", description=description, blocking=True, gate=gate)
 
 
 def new_moss_main_channel(

@@ -71,7 +71,28 @@ def test_a_session_is_read_only_unless_a_writable_path_is_given():
     writable = _session(writable=Path("/tmp/project/work"))
 
     assert read_only.create_payload("I")["permission"] == "read-only"
+    assert "writable" not in read_only.create_payload("I")
     assert writable.create_payload("I")["permission"] == "workspace-write"
+    assert writable.create_payload("I")["writable"] == ["/tmp/project/work"]
+
+
+def test_a_write_fence_may_name_several_roots_and_keeps_the_scope_separate():
+    session = _session(
+        workspace=Path("/tmp/project"),
+        writable=[Path("/tmp/project/work"), Path("/tmp/scratch")],
+    )
+
+    payload = session.create_payload("I")
+
+    assert payload["project_home"] == "/tmp/project"
+    assert payload["writable"] == ["/tmp/project/work", "/tmp/scratch"]
+
+
+def test_a_resume_id_rides_the_create_payload():
+    session = _session(resume_session_id="emanation-session")
+
+    assert session.create_payload("I")["resume_session_id"] == "emanation-session"
+    assert "resume_session_id" not in _session().create_payload("I")
 
 
 def test_the_payload_carries_the_ghost_home_the_title_and_the_instruction():

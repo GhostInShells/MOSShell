@@ -2,19 +2,20 @@
 
 An emanation is a separate self: its own shell (channels and command runtime), its own shell
 trajectory and moments observer, and one dsh session driven by an outer loop. This layer owns the
-transport only — create / inject / steer / answer tool calls / compact / archive. Commit and
-compaction *policy* belong to the loop; here there is one compact RPC and one automatic fallback.
+transport only — create / resume / inject / steer / answer tool calls / compact / archive. Commit
+and compaction *policy* belong to the loop; here there is one compact RPC and one automatic
+fallback.
 
 Lifecycle, and the order is load-bearing:
 
-    body (shell → trajectory → observer)  →  dsh session  →  turns  →  archive  →  close
+    body (shell → trajectory → observer)  →  dsh session  →  turns  →  detach
 
-The body starts first: the trajectory needs a running shell, and the epoch's baseline is the
-shell facade. Closing archives the dsh session — a run that ends leaves a history, not a live
-session — and only then disposes the plugin-side record.
+Exiting detaches: the dsh session survives the run so the next run on the same scope can resume
+it. Archiving is an explicit, separate act (the plugin route the kind calls), never a side effect
+of a run ending — a run that ends leaves a live session and a history.
 
-One shot per object, by design: a run creates a session, and a new run creates a new one, so the
-object never re-enters after ``__aexit__``.
+One shot per object, by design: a run creates or resumes a session, and the object never
+re-enters after ``__aexit__``.
 """
 
 from __future__ import annotations
@@ -23,15 +24,17 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from ghoshell_moss.core.blueprint.moment import BaseMomentsObserver, Moment, Observer
 from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade, MShellTrajectory
-from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
+from ghoshell_moss.core.blueprint.states_channel import PrimeChannel, new_shell_main_channel
+from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.core.ctml import new_ctml_shell
+from ghoshell_moss.core.ctml.shell.ctml_main import inject_system_primitives
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
     DshConnection,
     DshRunResult,
@@ -61,6 +64,20 @@ _INJECT_ROUTE = f"{_EMANATION_API}/inject"
 _COMPACT_ROUTE = f"{_EMANATION_API}/compact"
 _CLOSE_ROUTE = f"{_EMANATION_API}/close"
 _TOOL_RESULT_ROUTE = "/moss-api/ghost/dolores/tool-result"
+
+
+def _writable_roots(writable: Path | Sequence[Path] | None) -> tuple[Path, ...]:
+    """Normalize one root / several roots / none into the transport's immutable tuple.
+
+    ``Path`` is not a ``Sequence``, but ``str`` is — check the scalar cases first so a bare
+    string is one path, not a path per character.
+    """
+    if writable is None:
+        return ()
+    if isinstance(writable, (str, Path)):
+        return (Path(writable),)
+    return tuple(Path(path) for path in writable)
+
 
 # The tools an emanation may speak. They are the ego's names with the semantics this session
 # gives them: interpret is blocking, wait_next/react close the turn. Everything else is not
@@ -173,11 +190,13 @@ class _Body:
             *,
             main_channel: PrimeChannel | None = None,
             max_moments: int = 10,
+            epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
         self._name = name
         self._main_channel = main_channel
         self._max_moments = max_moments
+        self._epoch_context = dict(epoch_context or {})
         self._logger = logger or logging.getLogger(__name__)
         self._shell: Any = None
         self._trajectory: MShellTrajectory | None = None
@@ -197,6 +216,10 @@ class _Body:
             await self._trajectory.__aenter__()
             self._observer = BaseMomentsObserver(self._max_moments, logger=self._logger)
             self._wire()
+            # Providers first, epoch second: the first frame must already carry the loop's
+            # motive, not only the frames after a compaction.
+            for key, provider in self._epoch_context.items():
+                self._observer.with_epoch_context(key, provider)
             self._observer.new_epoch()
         except BaseException:
             # A partially started body must not leak its shell: the stack only calls __aexit__
@@ -465,10 +488,15 @@ class DshEmanationSession(EmanationSession):
             # One-time switch self-explanation. Topologically it is the message right before the
             # epoch refresh: memory → reminder → epoch. Empty means this kind has no reminder.
             reminder: str,
-            # Where the run may work; the module passes ``ctx.project_home`` unless it overrides.
+            # The cognitive scope: cwd, relative paths, project docs. The module passes
+            # ``ctx.project_home`` unless it overrides.
             workspace: Path,
-            # None means a read-only session (the create payload's permission).
-            writable: Path | None = None,
+            # The strict write fence: one root or several. None means a read-only session. It
+            # may be narrower than ``workspace``; the plugin enforces the difference.
+            writable: Path | Sequence[Path] | None = None,
+            # An existing emanation session to re-enter instead of creating a new one. Unknown
+            # ids fall back to a fresh session (the plugin decides), so a stale id is harmless.
+            resume_session_id: str | None = None,
             anchor: DshSessionAnchor | None = None,
             # Thinking depth for this session, when the caller needs a fixed one. Empty = inherit.
             effort: str = "",
@@ -480,6 +508,12 @@ class DshEmanationSession(EmanationSession):
             # the automatic trigger; ``compact`` stays callable by the loop.
             compact_after_turns: int | None = None,
             compact_notice: str = "",
+            # This body's organs. Mounted as gated virtual children of the main channel: the
+            # model sees the catalog and opens the one it needs, so an emanation starts thin.
+            channels: list[Channel] | None = None,
+            # Buckets re-delivered at every epoch boundary. The loop's motive lives here: a
+            # compaction may drop the conversation, never why this run exists.
+            epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
         """
@@ -487,18 +521,23 @@ class DshEmanationSession(EmanationSession):
         :param info: the identity of this session — its address and its description.
         :param ctx: the ghost's context; instruction and memory are read from it at their boundaries.
         :param reminder: the one-time switch message, delivered between memory and the epoch.
-        :param workspace: the readable workspace path.
-        :param writable: the writable path, inside ``workspace``; None means read-only.
+        :param workspace: the cognitive scope — cwd, relative paths, project docs.
+        :param writable: the strict write fence; None means read-only.
+        :param resume_session_id: an existing session to re-enter; None creates a new one.
         :param anchor: the coordinate to fork from; None starts an empty conversation.
         :param exclude_tools: inherited ego tools to refuse when called.
         :param compact_after_turns: the fallback turn budget for an automatic compaction.
         :param compact_notice: the notice that replaces the compacted surface.
+        :param channels: organs exposed as gated children of the body's main channel.
+        :param epoch_context: epoch buckets registered before the first frame and kept across
+            every compaction.
         """
         self._connection = connection
         self._info = info
         self._ctx = ctx
         self._workspace = Path(workspace)
-        self._writable = Path(writable) if writable is not None else None
+        self._writable = _writable_roots(writable)
+        self._resume_session_id = resume_session_id
         self._anchor = anchor
         self._effort = effort
         self._turn_timeout = turn_timeout
@@ -508,18 +547,20 @@ class DshEmanationSession(EmanationSession):
         self._compact_notice = compact_notice
         self._last_compact_turn = 0
         self._compacting = False
+        self._channels = list(channels or ())
+        self._epoch_context = dict(epoch_context or {})
         self._logger = logger or logging.getLogger(__name__)
         self._stack = contextlib.AsyncExitStack()
-        self._body: _Body = _Body(
-            self._info.unique_name,
-            logger=self._logger,
-        )
+        self._body: _Body | None = None
         self._session: DshSession | None = None
         self._session_id: str | None = None
         self._token: str | None = None
         self._pump: _ToolPump | None = None
         self._inject_index = 0
         self._running = False
+        # Whether this open re-entered an existing dsh session. A failed open of a resumed
+        # session must detach, never dispose the conversation the plugin already owns.
+        self._resumed = False
 
     # ── read surface ──────────────────────────────────────────────────
 
@@ -544,11 +585,11 @@ class DshEmanationSession(EmanationSession):
 
     @property
     def shell(self) -> MOSShell[PrimeChannel]:
-        return self._body.shell
+        return self._require_body().shell
 
     @property
     def observer(self) -> Observer:
-        return self._body.observer
+        return self._require_body().observer
 
     @property
     def session(self) -> DshSession:
@@ -562,7 +603,34 @@ class DshEmanationSession(EmanationSession):
     def session_id(self) -> str | None:
         return self._session_id
 
+    @property
+    def thinking_token(self) -> str | None:
+        return self._token
+
     # ── lifecycle ─────────────────────────────────────────────────────
+
+    def build_main_channel(self) -> PrimeChannel:
+        """Build this body's root channel: CTML primitives plus gated organs.
+
+        Public-internal: called by ``__aenter__`` and readable by tests without a live dsh.
+        The root stays thin — a channel passed here is declared as a **virtual** child, and
+        ``gate=True`` keeps every one of them closed until the model mounts it. The catalog
+        (name + description) is in the facade's notice, so the model knows what it can open.
+        """
+        main = new_shell_main_channel(
+            description=f"the body of {self._info.unique_name}",
+            gate=bool(self._channels),
+        )
+        inject_system_primitives(main)
+        if self._channels:
+            children: dict[str, Channel] = {}
+            for channel in self._channels:
+                name = channel.name()
+                if name in children:
+                    raise ValueError(f"duplicate channel name {name!r} in one emanation body")
+                children[name] = channel
+            main.build.virtual_children(lambda: dict(children))
+        return main
 
     async def __aenter__(self) -> DshEmanationSession:
         if self._running:
@@ -570,12 +638,19 @@ class DshEmanationSession(EmanationSession):
         self._running = True
         await self._stack.__aenter__()
         try:
+            self._body = _Body(
+                self._info.unique_name,
+                main_channel=self.build_main_channel(),
+                epoch_context=self._epoch_context,
+                logger=self._logger,
+            )
             await self._stack.enter_async_context(self._body)
             result = await self._connection.call(
                 _CREATE_ROUTE, self.create_payload(self._instruction())
             )
             self._session_id = str(result["sessionId"])
             self._token = result.get("thinkingToken")
+            self._resumed = bool(result.get("resumed", False))
             self._session = self._connection.attach_session(self._session_id, self._logger)
             await self._stack.enter_async_context(self._session)
             self._pump = _ToolPump(
@@ -595,7 +670,9 @@ class DshEmanationSession(EmanationSession):
             await self._inject_session_frame()
         except BaseException:
             self._running = False
-            if self._session_id is not None:
+            if self._session_id is not None and not self._resumed:
+                # A failed first open created this session in this very attempt: dispose it.
+                # A failed resume must only detach — the conversation predates this run.
                 with contextlib.suppress(Exception):
                     await self._connection.call(
                         _CLOSE_ROUTE,
@@ -607,6 +684,7 @@ class DshEmanationSession(EmanationSession):
             self._session = None
             self._session_id = None
             self._token = None
+            self._resumed = False
             raise
         self._logger.info(
             "emanation session %s opened (dsh session %s)", self._info.unique_name, self._session_id
@@ -619,16 +697,10 @@ class DshEmanationSession(EmanationSession):
                 await self._pump.stop()
             self._pump = None
         if self._session_id is not None:
-            # Archive before the record is gone: what outlives a run is its history, and a close
-            # that only disposes the plugin record leaves nothing to read back.
-            with contextlib.suppress(Exception):
-                await self._require_session().archive_session(stop=True)
-            with contextlib.suppress(Exception):
-                await self._connection.call(
-                    _CLOSE_ROUTE,
-                    {"sessionId": self._session_id, "thinkingToken": self._token},
-                )
-            self._logger.info("emanation session %s closed", self._info.unique_name)
+            # Detach, do not archive: the dsh session outlives this run, so the next run on the
+            # same scope can resume the same conversation. Archiving is the kind's explicit
+            # archive command; a run ending is not a close.
+            self._logger.info("emanation session %s detached", self._info.unique_name)
         self._session_id = None
         self._session = None
         self._token = None
@@ -648,7 +720,7 @@ class DshEmanationSession(EmanationSession):
         """
         self._require_session()
         self._inject_index += 1
-        moment_id = f"{self._body.observer.epoch.index}-{self._inject_index}"
+        moment_id = f"{self._require_body().observer.epoch.index}-{self._inject_index}"
         moment = Moment(id=moment_id, index=self._inject_index)
         moment.with_inputs("inputs", list(messages))
         await self._inject_frame(moment=moment, moment_id=moment_id)
@@ -660,7 +732,7 @@ class DshEmanationSession(EmanationSession):
         once after each compaction rebuild. The reminder is not an epoch bucket — it is the
         one message that splits the context before the epoch refresh.
         """
-        epoch_index, epoch = self._body.epoch_payload()
+        epoch_index, epoch = self._require_body().epoch_payload()
         reminder = [{"type": "text", "text": self._reminder}] if self._reminder else None
         await self._inject_frame(
             memory=self._memory_snapshot(),
@@ -709,7 +781,7 @@ class DshEmanationSession(EmanationSession):
             )
             await self.compact(cut_turn=turn, notice=notice)
             # A new epoch makes the emanation's own frame the latest one again.
-            self._body.observer.new_epoch()
+            self._require_body().observer.new_epoch()
             await self._inject_session_frame(reason="context compacted")
             self._logger.info(
                 "emanation session %s compacted at turn %s", self._info.unique_name, turn,
@@ -743,7 +815,7 @@ class DshEmanationSession(EmanationSession):
         """Internal transport: queue one frame at the session's pre-step."""
         self._require_session()
         if moment is not None and not moment_id:
-            moment_id = f"{self._body.observer.epoch.index}-{moment.index}"
+            moment_id = f"{self._require_body().observer.epoch.index}-{moment.index}"
         payload: dict[str, Any] = {
             "sessionId": self._session_id,
             "thinkingToken": self._token,
@@ -817,23 +889,35 @@ class DshEmanationSession(EmanationSession):
     def _instruction(self) -> str:
         base = self._ctx.instruction().strip()
         parts = [base] if base else []
-        meta = self._body.ctml_meta()
-        if meta:
-            parts.append(meta)
+        # The body is built in __aenter__; read its grammar only when it exists. ``create_payload``
+        # is readable before opening, and must not pretend to know the shell's meta then.
+        if self._body is not None:
+            meta = self._body.ctml_meta()
+            if meta:
+                parts.append(meta)
         return "\n\n".join(parts)
 
     def create_payload(self, instruction: str) -> dict[str, Any]:
         """The create RPC body. Public-internal: called by ``__aenter__``, read by the tests so
         what the session will ask dsh for is checkable without a live connection."""
         payload: dict[str, Any] = {
+            # The cognitive scope, not the write fence: cwd, relative paths and project docs all
+            # start here, so an emanation reads the project the way its ego does.
             "project_home": str(self._workspace),
             "project_name": f"emanation:{self._info.unique_name}",
             "title": self.title,
             "instruction": instruction,
             # Approvals never: an emanation runs without a human at the turn boundary. The
             # permission mode still bounds what its tools may write.
-            "permission": "workspace-write" if self._writable is not None else "read-only",
+            "permission": "workspace-write" if self._writable else "read-only",
         }
+        if self._writable:
+            # The strict fence. The plugin narrows the session's sandbox root to the first entry
+            # — dsh 0.2.0 has no separate writable-root field — while ``project_home`` stays the
+            # scope. Extra entries are accepted for generations that support them.
+            payload["writable"] = [str(path) for path in self._writable]
+        if self._resume_session_id:
+            payload["resume_session_id"] = self._resume_session_id
         anchor = self._anchor
         if anchor is not None:
             source: dict[str, Any] = {
@@ -847,6 +931,11 @@ class DshEmanationSession(EmanationSession):
         return payload
 
     # ── internals ─────────────────────────────────────────────────────
+
+    def _require_body(self) -> _Body:
+        if self._body is None:
+            raise RuntimeError("emanation body is not started — use it as an async context")
+        return self._body
 
     def _require_session(self) -> DshSession:
         if self._session is None:

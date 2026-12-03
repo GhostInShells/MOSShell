@@ -1,0 +1,423 @@
+"""The worker kind's promises that hold without a live dsh.
+
+What is real here: the scope rules, the branch identity, the commit note, the module's
+create-or-feed routing, and the gated body assembly. What is out of scope: anything that needs a
+dsh session (a round, a commit, a park). Those are the morning's live run, not a fake wire this
+file would have to maintain.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import pytest
+
+from ghoshell_moss.core.blueprint.channel_builder import new_channel
+from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
+from ghoshell_moss.ghosts.dolores._ego import EgoState
+from ghoshell_moss.ghosts.dolores.context import DoloresContext
+from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationInfo
+from ghoshell_moss.ghosts.dolores.emanation.kinds.worker import (
+    WorkerConfig,
+    WorkerEmanation,
+    WorkerLoop,
+    WorkerModule,
+    branch_name_for,
+    commit_note,
+    instance_name_for,
+    normalize_target,
+    parse_answer,
+    scope_conflict,
+    task_note,
+)
+from ghoshell_moss.ghosts.dolores.emanation.session import DshEmanationSession
+from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager
+
+
+def _ctx(project: Path, ghost: Path) -> DoloresContext:
+    async def _refresh() -> None:
+        return None
+
+    return DoloresContext(
+        project_home=project,
+        project_name="moss",
+        name="moss",
+        mode="default",
+        instruction=lambda: "the ghost's face",
+        memories=lambda: [],
+        refresh_memory=_refresh,
+        ghost_home=ghost,
+    )
+
+
+def _module(tmp_path: Path, *, ego_state: EgoState | None = None) -> WorkerModule:
+    project = tmp_path / "project"
+    ghost = tmp_path / "ghost"
+    project.mkdir()
+    ghost.mkdir()
+    return WorkerModule(
+        meta=WorkerEmanation(),
+        connection=None,  # type: ignore[arg-type] — no round runs in this file
+        context=_ctx(project, ghost),
+        mementos=DoloresMementoManager(tmp_path / "memento", logger=logging.getLogger("test")),
+        journal=None,
+        config=WorkerConfig(),
+        ego_state=ego_state,
+    )
+
+
+def _scope(tmp_path: Path, *parts: str) -> Path:
+    target = tmp_path / "project" / "packages" / Path(*parts)
+    target.mkdir(parents=True, exist_ok=True)
+    return target.resolve()
+
+
+def _loop(module: WorkerModule, target: Path, name: str = "probe") -> WorkerLoop:
+    return WorkerLoop(
+        info=EmanationInfo(kind="worker", name=name),
+        target=target,
+        project_home=module.context.project_home,
+        task="do the thing",
+        config=module.config,
+    )
+
+
+def test_the_shipped_aggregate_exposes_the_worker_declaration():
+    from ghoshell_moss.ghosts.dolores.emanation.kinds import openbox
+
+    assert "worker" in openbox.__all__
+    assert isinstance(openbox.worker, WorkerEmanation)
+
+
+# ── the scope identity ────────────────────────────────────────────────────
+
+
+def test_a_relative_target_is_resolved_against_the_project_home(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+
+    resolved = normalize_target("packages/foo", module.context.project_home)
+
+    assert resolved == target
+    assert resolved.is_absolute()
+
+
+def test_a_branch_is_named_from_the_relative_path_and_survives_a_rebuild(tmp_path: Path):
+    home = tmp_path / "project"
+    one = _scope(tmp_path, "one", "foo")
+    two = _scope(tmp_path, "two", "foo")
+
+    assert branch_name_for(one, home) == branch_name_for(one, home)
+    assert branch_name_for(one, home) != branch_name_for(two, home)
+    # A branch name is a file stem: one segment, no whitespace, not dot-leading.
+    name = branch_name_for(one, home)
+    assert "/" not in name
+    assert "\\" not in name
+    assert " " not in name
+    assert not name.startswith(".")
+
+
+def test_the_branch_key_is_stable_when_the_project_is_copied(tmp_path: Path):
+    """The identity is the relative path, not the host's absolute prefix."""
+    home_a = tmp_path / "host-a" / "project"
+    home_b = tmp_path / "host-b" / "project"
+    target_a = home_a / "packages" / "foo"
+    target_b = home_b / "packages" / "foo"
+    for target in (target_a, target_b):
+        target.mkdir(parents=True)
+
+    assert branch_name_for(target_a, home_a) == branch_name_for(target_b, home_b)
+
+    # A worktree outside the project home keeps its relative position too.
+    work_a = tmp_path / "host-a" / "worktrees" / "foo"
+    work_b = tmp_path / "host-b" / "worktrees" / "foo"
+    for target in (work_a, work_b):
+        target.mkdir(parents=True)
+    assert branch_name_for(work_a, home_a) == branch_name_for(work_b, home_b)
+
+
+def test_two_scopes_with_the_same_basename_get_distinct_instance_names(tmp_path: Path):
+    home = tmp_path / "project"
+    one = _scope(tmp_path, "one", "foo")
+    two = _scope(tmp_path, "two", "foo")
+
+    assert instance_name_for(one, home) != instance_name_for(two, home)
+    assert "/" not in instance_name_for(one, home)
+    assert instance_name_for(one, home)
+
+
+def test_scopes_conflict_only_when_one_contains_the_other(tmp_path: Path):
+    parent = _scope(tmp_path, "pkg")
+    child = _scope(tmp_path, "pkg", "inner")
+    sibling = _scope(tmp_path, "other")
+
+    assert scope_conflict(parent, child)
+    assert scope_conflict(child, parent)
+    assert scope_conflict(parent, parent)
+    assert not scope_conflict(child, sibling)
+
+
+# ── what a scope may be ───────────────────────────────────────────────────
+
+
+def test_the_project_root_the_ghost_home_and_the_filesystem_root_are_refused(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+    (target / "file.txt").write_text("x")
+
+    module.validate_target(target)  # the ordinary case passes
+
+    with pytest.raises(ValueError, match="project root"):
+        module.validate_target(module.context.project_home)
+    with pytest.raises(ValueError, match="ghost home"):
+        module.validate_target(module.context.ghost_home)
+    with pytest.raises(ValueError, match="filesystem root"):
+        module.validate_target(Path(target.anchor))
+    with pytest.raises(ValueError, match="not a directory"):
+        module.validate_target(target / "file.txt")
+    with pytest.raises(ValueError, match="not a directory"):
+        module.validate_target(target / "missing")
+
+
+# ── the ask's ego anchor ──────────────────────────────────────────────────
+
+
+def test_the_ask_is_anchored_to_the_ego_turn_that_proposed_it(tmp_path: Path):
+    state = EgoState()
+    state.session_id = "ego-session"
+    state.turn = 2
+    state.turn_in_flight = 3
+    module = _module(tmp_path, ego_state=state)
+
+    ref = module.task_ref()
+
+    assert ref is not None
+    assert ref.session_id == "ego-session"
+    assert (ref.start_turn, ref.end_turn) == (2, 3)
+
+
+def test_without_a_live_ego_state_there_is_no_ask_anchor(tmp_path: Path):
+    module = _module(tmp_path)
+
+    assert module.task_ref() is None
+
+
+# ── the scope's line exists before a run starts ──────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_line_exists_at_definition_and_returns_after_archive(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+
+    branch = await module.ensure_line(target)
+    lines = await module.describe_lines()
+    assert branch in lines
+    assert "packages/foo" in lines  # the portable relative scope key
+
+    memento = module.mementos.get("worker", or_create=True)
+    async with memento:
+        await memento.async_archive_branch(branch)
+    assert "no active development line" in await module.describe_lines()
+
+    again = await module.ensure_line(target)
+    assert again == branch
+    assert branch in await module.describe_lines()
+
+
+# ── what a commit remembers ───────────────────────────────────────────────
+
+
+def test_the_ask_is_its_own_marker_note():
+    note = task_note("write the parser\nwith tests", 3)
+
+    assert note.splitlines()[0] == "write the parser"
+    assert "with tests" in note
+    assert "round: 3" in note
+
+
+def test_the_answer_note_is_title_plus_body():
+    assert commit_note("Parser landed", "all tests green") == "Parser landed\n\nall tests green"
+    assert commit_note("Only a title", "") == "Only a title"
+
+
+def test_parse_answer_reads_the_container_and_ignores_leading_prose():
+    text = (
+        "some progress prose\n"
+        "<worker_answer><title>Parser landed</title><body>all tests green</body></worker_answer>"
+    )
+
+    answer = parse_answer(text, 1)
+
+    assert (answer.title, answer.body) == ("Parser landed", "all tests green")
+
+
+def test_parse_answer_falls_back_to_prose_and_names_an_empty_answer():
+    prose = parse_answer("## Parser landed\nall tests green", 2)
+    empty = parse_answer("", 3)
+
+    assert (prose.title, prose.body) == ("Parser landed", "all tests green")
+    assert (empty.title, empty.body) == ("worker round 3", "")
+
+
+def test_state_notice_describes_the_live_round_and_scope(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+    loop = _loop(module, target)
+
+    notice = loop.state_notice()
+
+    assert "round 1" in notice
+    assert str(target) in notice
+    assert branch_name_for(target, module.context.project_home) in notice
+
+
+# ── the ego's verb: create or feed ────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_develop_creates_one_loop_and_a_second_call_feeds_it(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+
+    async with module:
+        first = await module.develop("packages/foo", "first task")
+        loop = module.pending_loops()[instance_name_for(target, module.context.project_home)]
+        assert "queued" in first
+        assert loop.target == target
+
+        second = await module.develop("packages/foo", "second task")
+        assert "fed" in second
+        assert module.live_for(target) is loop
+        assert len(module.pending_loops()) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_overlapping_target_is_refused_while_the_first_is_live(tmp_path: Path):
+    module = _module(tmp_path)
+    _scope(tmp_path, "pkg", "inner")
+
+    async with module:
+        await module.develop("packages/pkg/inner", "work")
+        receipt = await module.develop("packages/pkg", "parent work")
+
+    assert "overlaps" in receipt
+
+
+@pytest.mark.asyncio
+async def test_a_scope_must_be_a_real_directory_and_a_real_task(tmp_path: Path):
+    module = _module(tmp_path)
+    _scope(tmp_path, "pkg")
+
+    async with module:
+        missing = await module.develop("packages/missing", "work")
+        empty = await module.develop("packages/pkg", "")
+
+    assert "not a directory" in missing
+    assert "task must not be empty" in empty
+
+
+@pytest.mark.asyncio
+async def test_a_run_works_on_the_project_and_writes_only_in_its_scope(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "pkg")
+    loop = _loop(module, target)
+    seen: dict = {}
+
+    async def _stop_before_the_transport(**kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop before the transport")
+
+    module.new_emanation_session = _stop_before_the_transport  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="stop before the transport"):
+        await loop.run(
+            module,
+            DshSessionAnchor(session_id="ego-session", turn=1, seq=1),
+            lambda output: None,
+        )
+
+    # The cognitive scope is the ego's project; the write fence is the scope. The transport
+    # keeps them separate; before this, both were the target.
+    assert seen["workspace"] == module.context.project_home
+    assert seen["writable"] == target
+
+
+@pytest.mark.asyncio
+async def test_archive_without_a_session_is_an_honest_receipt(tmp_path: Path):
+    module = _module(tmp_path)
+    _scope(tmp_path, "pkg")
+
+    async with module:
+        receipt = await module.archive_scope("packages/pkg")
+
+    assert "no session" in receipt
+
+
+# ── the loop refuses what the module would refuse ─────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_second_loop_on_an_overlapping_scope_is_refused_at_admission(tmp_path: Path):
+    module = _module(tmp_path)
+    outer = _scope(tmp_path, "pkg")
+    inner = _scope(tmp_path, "pkg", "inner")
+
+    async with module:
+        await module.add(_loop(module, outer, "outer"))
+        intruder = _loop(module, inner, "inner")
+        with pytest.raises(ValueError, match="overlaps"):
+            intruder.validate_against(module)
+
+
+# ── the body: gated organs ────────────────────────────────────────────────
+
+
+async def _session(tmp_path: Path, channels) -> DshEmanationSession:
+    project = tmp_path / "project"
+    ghost = tmp_path / "ghost"
+    project.mkdir(exist_ok=True)
+    ghost.mkdir(exist_ok=True)
+    return DshEmanationSession(
+        None,  # type: ignore[arg-type] — nothing enters
+        info=EmanationInfo(kind="worker", name="foo"),
+        ctx=_ctx(project, ghost),
+        reminder="you are not the ego",
+        workspace=_scope(tmp_path, "foo"),
+        channels=channels,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_body_declares_its_organs_as_gated_children(tmp_path: Path):
+    session = await _session(tmp_path, [
+        new_channel(name="ground", description="the ground"),
+        new_channel(name="memento", description="the history"),
+    ])
+
+    main = session.build_main_channel()
+
+    assert main.gate() is True
+    assert set(main.virtual_children()) == {"ground", "memento"}
+
+
+@pytest.mark.asyncio
+async def test_a_body_without_organs_is_not_gated(tmp_path: Path):
+    session = await _session(tmp_path, [])
+
+    main = session.build_main_channel()
+
+    assert main.gate() is False
+    assert main.virtual_children() == {}
+
+
+@pytest.mark.asyncio
+async def test_two_organs_with_the_same_name_are_refused(tmp_path: Path):
+    session = await _session(tmp_path, [
+        new_channel(name="same", description="one"),
+        new_channel(name="same", description="two"),
+    ])
+
+    with pytest.raises(ValueError, match="duplicate channel name"):
+        session.build_main_channel()

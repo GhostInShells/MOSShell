@@ -49,6 +49,9 @@ class _ProbeLoop(bp.EmanationLoop):
     def session(self) -> bp.EmanationSession:
         raise AssertionError("a loop has no transport before run()")
 
+    def state_notice(self) -> str:
+        return ""
+
     async def run(self, module, anchor, output) -> None:  # pragma: no cover
         return None
 
@@ -147,7 +150,7 @@ def test_new_info_carries_the_kind_and_the_description():
 
 def test_a_loop_owes_exactly_these_members():
     assert bp.EmanationLoop.__abstractmethods__ == frozenset(
-        {"id", "info", "validate_against", "session", "run"}
+        {"id", "info", "validate_against", "session", "state_notice", "run"}
     )
 
 
@@ -217,8 +220,9 @@ def test_the_manager_keeps_its_verbs_concrete(member: str):
 
 def test_a_session_owes_exactly_these_members():
     assert bp.EmanationSession.__abstractmethods__ == frozenset({
-        "info", "anchor", "ctx", "emanation_reminder", "excluded_tools", "shell", "observer",
-        "session", "steer", "inject", "is_running", "compact", "to_anchor",
+        "info", "anchor", "session_id", "thinking_token", "ctx", "emanation_reminder",
+        "excluded_tools", "shell", "observer", "session", "steer", "inject", "is_running",
+        "compact", "to_anchor",
         "__aenter__", "__aexit__",
     })
 

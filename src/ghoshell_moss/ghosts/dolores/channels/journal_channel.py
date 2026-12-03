@@ -36,7 +36,7 @@ def build_journal_channel(
         name: str = "journal",
         description: str | None = None,
 ) -> MutableChannel:
-    """Assemble the journal's debug face.
+    """Assemble the journal's read face.
 
     :param journal: the contract; the channel never sees the implementation.
     :param name: CTML tag name (``ghost.journal``, mounted on request).

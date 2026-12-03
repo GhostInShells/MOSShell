@@ -63,7 +63,7 @@ import inspect
 import logging
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
 from typing import Any, Generic, Self, TypeVar
@@ -317,6 +317,11 @@ class EmanationLoop(ABC):
         """
 
     @abstractmethod
+    def state_notice(self) -> str:
+        """the state of this loop, for emanation channel named notice"""
+        ...
+
+    @abstractmethod
     async def run(
             self,
             module: EmanationModule,
@@ -456,8 +461,15 @@ class EmanationModule(Generic[LOOP], ABC):
             reminder: str,
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
-            writable: Path | None = None,
+            writable: Path | Sequence[Path] | None = None,
+            resume_session_id: str | None = None,
             exclude_tools: list[str] | None = None,
+            channels: Sequence[Channel] | None = None,
+            epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
+            effort: str = "",
+            turn_timeout: float | None = None,
+            compact_after_turns: int | None = None,
+            compact_notice: str = "",
     ) -> EmanationSession:
         """Build one run's transport — bound now, opened when it is entered.
 
@@ -468,11 +480,21 @@ class EmanationModule(Generic[LOOP], ABC):
         :param name: unique within its kind.
         :param description: the human-facing line that rides the run's info.
         :param reminder: what tells the model it is not the ego.
-        :param workspace: where the run may work — under the project home, which is the default.
-        :param writable: the one directory the run may write in, under ``workspace``; None means
-            read-only.
+        :param workspace: the cognitive scope — the session's cwd, relative paths, project docs.
+        :param writable: the strict write fence: one root or several. None means read-only.
+            It may narrow ``workspace`` (the plugin enforces it); it never widens it silently.
+        :param resume_session_id: an existing emanation session to re-enter instead of creating
+            one. The plugin keeps it alive across runs; an unknown id falls back to a new one.
         :param anchor: the coordinate to fork from; None starts from an empty conversation.
         :param exclude_tools: inherited ego tools to disable — disabled, never hidden.
+        :param channels: this body's organs. They are mounted as **gated** virtual children of
+            the main channel: the model sees their catalog and mounts the one it needs.
+        :param epoch_context: buckets re-delivered at every epoch boundary. The loop's motive
+            belongs here: compaction may drop the conversation, never why the run exists.
+        :param effort: fixed thinking depth for this session; empty inherits.
+        :param turn_timeout: safety bound for one turn; None means the transport's own default.
+        :param compact_after_turns: turn-budget fallback for compaction; None disables it.
+        :param compact_notice: the text that replaces the compacted surface.
         """
         ...
 
@@ -783,10 +805,13 @@ class EmanationSession(ABC):
     ## Lifetime
 
     The module builds the object, but nothing is *opened* until ``async with``: the dsh session,
-    the shell and the epoch appear there and disappear on exit, which archives the dsh session
-    instead of leaving it resident. A loop enters it inside ``run`` — so the fork cut and the
-    prefix come from one instant — and leaves it when the run ends. Continuity across runs
-    belongs to memento, maintained by emanation name, outside this contract.
+    the shell and the epoch appear there and disappear on exit. Exiting **detaches**, it does not
+    archive: the dsh session survives the run, so the next run on the same scope can enter it
+    again and keep the conversation. Closing a session is a separate, explicit act — a kind's own
+    archive command — never a side effect of a loop ending. A loop enters it inside ``run`` — so
+    the fork cut and the prefix come from one instant — and leaves it when the run ends.
+    Continuity across runs is therefore two-layered: memento keeps the scope's history, and the
+    dsh session keeps the scope's conversation.
     """
 
     @property
@@ -803,6 +828,22 @@ class EmanationSession(ABC):
     @abstractmethod
     def anchor(self) -> DshSessionAnchor | None:
         """The coordinate this session was forked from, when it was forked at all."""
+        ...
+
+    @property
+    @abstractmethod
+    def session_id(self) -> str | None:
+        """The live dsh session's id, or None while the object is closed.
+
+        The loop records it when the run opens and hands it back on the next run: the same
+        scope resumes the same session instead of minting a new one.
+        """
+        ...
+
+    @property
+    @abstractmethod
+    def thinking_token(self) -> str | None:
+        """The token the plugin minted for this emanation session — the archive path needs it."""
         ...
 
     @property
@@ -1007,9 +1048,9 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
 
     def loop_states(self) -> dict[str, str]:
         states: dict[str, str] = dict.fromkeys(self._pending_loops, "queued")
-        for name in self._running_loops:
-            state = self._last_state.get(name, EmanationLoopState.progress)
-            states[name] = state.value
+        for name, loop in self._running_loops.items():
+            state = loop.state_notice() or self._last_state.get(name, None)
+            states[name] = state
         return states
 
     # ── outputs ──────────────────────────────────────────────────────────────
@@ -1275,8 +1316,15 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             reminder: str,
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
-            writable: Path | None = None,
+            writable: Path | Sequence[Path] | None = None,
+            resume_session_id: str | None = None,
             exclude_tools: list[str] | None = None,
+            channels: Sequence[Channel] | None = None,
+            epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
+            effort: str = "",
+            turn_timeout: float | None = None,
+            compact_after_turns: int | None = None,
+            compact_notice: str = "",
     ) -> EmanationSession:
         """Build one run's transport, bound to this ghost's connection and context.
 
@@ -1286,15 +1334,24 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         """
         from .session import DshEmanationSession
 
-        kwargs = {
+        # Defaults from the kind first, then the call's own values: an explicit argument always
+        # wins over the kind's blanket default.
+        kwargs: dict[str, Any] = {
             **self._emanation_session_kwargs(),
             "info": self.meta.new_info(name, description=description),
             "ctx": self._ctx,
             "reminder": reminder,
             "workspace": workspace or self._ctx.project_home,
             "writable": writable,
+            "resume_session_id": resume_session_id,
             "anchor": anchor,
             "exclude_tools": exclude_tools,
+            "channels": list(channels) if channels else None,
+            "epoch_context": epoch_context,
+            "effort": effort,
+            "turn_timeout": turn_timeout,
+            "compact_after_turns": compact_after_turns,
+            "compact_notice": compact_notice,
             "logger": self._logger,
         }
 

@@ -156,9 +156,14 @@ class MementoControl:
         return branch
 
     async def ensure_branch(self, name: str | None = None, description: str = "") -> AioBranch:
-        """Create the branch when absent; the write block must be held."""
+        """Create the branch when absent; the write block must be held.
+
+        "Absent" means no **active** pointer. An archived line is readable by name, but that is
+        not the line being ensured: the name was released, and a new task on the same scope must
+        create it again rather than write into the archived one.
+        """
         target = _validate_branch_name(name or self._branch)
-        branch = await self._memento.aget_branch(target)
+        branch = await self._memento.aget_branch(target, archived=False)
         if branch is None:
             branch = await self._memento.acreate_branch(target, description)
         self._branch = target
@@ -289,22 +294,42 @@ class MementoControl:
 
     # ── writes ───────────────────────────────────────────────────────────────
 
-    async def commit(self, note: str = "", op: str = "", *, branch: str | None = None) -> CommitRef | None:
-        """Write one anchor at the caller-supplied anchor; empty span means no commit."""
-        if self._commit_anchor is None:
-            raise RuntimeError("no memento commit anchor is bound")
-        anchor = await self._commit_anchor()
+    async def commit(
+            self,
+            note: str = "",
+            op: str = "",
+            *,
+            branch: str | None = None,
+            metadata: dict | None = None,
+            anchor: DshSessionRef | None = None,
+    ) -> CommitRef | None:
+        """Write one anchor at the caller-supplied anchor; empty span means no commit.
+
+        ``metadata`` is the caller's replay convention: an emanation records the fork anchor,
+        the task and its scope there, so (anchor, note) is enough to run the same case again.
+        The two coordinate keys always come from this control and cannot be overwritten — they
+        are what every reader resolves the commit by.
+
+        ``anchor`` overrides the bound hook for one call. A branch's ask belongs to the *ego's*
+        turn — the span that proposed the task — while its answer belongs to the worker's own
+        session; the same line therefore carries both kinds of anchors. An explicit anchor is
+        written as given (the caller has already decided its span).
+        """
+        if anchor is None:
+            if self._commit_anchor is None:
+                raise RuntimeError("no memento commit anchor is bound")
+            anchor = await self._commit_anchor()
         if anchor is None:
             return None
         message = self._message(note, op)
         target = await self._branch_handle(branch)
+        payload = dict(metadata or {})
+        payload[_REF_KEY] = anchor.model_dump(mode="json")
+        payload[_PREV_TURN_KEY] = anchor.start_turn
         return await target.acommit(
             message=message,
             metatype="session",
-            metadata={
-                _REF_KEY: anchor.model_dump(mode="json"),
-                _PREV_TURN_KEY: anchor.start_turn,
-            },
+            metadata=payload,
         )
 
     @staticmethod

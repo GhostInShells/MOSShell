@@ -60,6 +60,11 @@ class GatedLoop(bp.EmanationLoop):
     def session(self) -> bp.EmanationSession:
         raise AssertionError("a gated loop opens no transport")
 
+    def state_notice(self) -> str:
+        # An empty notice means "no self-description": the module falls back to the last
+        # published output state, which is what this probe wants to exercise.
+        return ""
+
     async def run(self, module, anchor, output) -> None:
         while True:
             state, texts, reason, ack = await self._queue.get()
