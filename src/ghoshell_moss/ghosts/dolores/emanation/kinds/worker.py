@@ -471,6 +471,10 @@ class WorkerLoop(EmanationLoop):
         that will answer them as an emanation, and expiring under them cuts the conversation. The
         inbox read is kept pending across probes, so a task that lands on a probe boundary is
         never lost.
+
+        A task is taken as soon as it lands, even if a human turn is in flight: the thread
+        belongs to the ego, and human talk in this session is a side path, not a priority that
+        reorders the loop.
         """
         getter = asyncio.ensure_future(self._inbox.get())
         deadline = time.monotonic() + self._config.idle_timeout
@@ -788,7 +792,7 @@ class WorkerLoop(EmanationLoop):
                 },
             ).with_content(
                 "the task ended without " + " and ".join(missing)
-                + "; the session stays for the next task"
+                + "; the ask stays on the line without an answer"
             ),
         ))
 
@@ -942,8 +946,9 @@ class WorkerLoop(EmanationLoop):
             "Call both when the task is done. If the loop nudges us, one is missing: finish it.",
             "wait_next ends the turn; it does not substitute for reply or commit.",
             "",
-            "We may receive further tasks in this session; the loop parks it between tasks and the",
-            "session stays for the next one.",
+            "We may receive further tasks while this run is parked. If none comes, the run ends",
+            "and this conversation is archived; the next `develop` on this scope forks a fresh",
+            "session at its ask. The line, not this conversation, is the memory across rounds.",
             "</emanation-reminder>",
         ]
         return "\n".join(body)
@@ -959,7 +964,8 @@ class WorkerLoop(EmanationLoop):
             f"[worker] task done; `{self._branch}` — {where}, line "
             f"{self._line_commits()} commit(s). Parked for up to "
             f"{self._config.idle_timeout:g}s — call `develop` with the same target to continue; "
-            "if nobody comes, this run ends and the session stays for the next one."
+            "if nobody comes, this run ends and its conversation is archived; the next `develop` "
+            "forks a fresh session at its ask on this line."
         )
 
     def _take_nowait(self) -> tuple[str, DshSessionRef | None] | None:
@@ -1170,8 +1176,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
 
             The target is the scope: a worker writes only inside it, and two live workers may
             not own overlapping scopes (a parent and its child conflict). Calling again with the
-            same target is how a parked worker gets its next round, in the same session. If the
-            run already ended, the next call starts a fresh session forked at this ask — the
+            same target while the run is parked gives it its next round in the same session. If
+            the run already ended, the next call starts a fresh session forked at this ask — the
             earlier rounds live on the line, not in the conversation.
 
             :param target: the directory, absolute or relative to the project home.
