@@ -2,20 +2,19 @@
 
 An emanation is a separate self: its own shell (channels and command runtime), its own shell
 trajectory and moments observer, and one dsh session driven by an outer loop. This layer owns the
-transport only — create / resume / inject / steer / answer tool calls / compact / archive. Commit
-and compaction *policy* belong to the loop; here there is one compact RPC and one automatic
-fallback.
+transport only — create / inject / steer / answer tool calls / compact / archive. Commit and
+compaction *policy* belong to the loop; here there is one compact RPC and one automatic fallback.
 
 Lifecycle, and the order is load-bearing:
 
-    body (shell → trajectory → observer)  →  dsh session  →  turns  →  detach
+    body (shell → trajectory → observer)  →  dsh session  →  turns  →  close
 
-Exiting detaches: the dsh session survives the run so the next run on the same scope can resume
-it. Archiving is an explicit, separate act (the plugin route the kind calls), never a side effect
-of a run ending — a run that ends leaves a live session and a history.
+Exiting revokes the emanation identity: with no record the session is no longer an emanation, and
+its next step runs as a bypass session (read-only, stamped). Putting it away — archiving the
+conversation and releasing its live handle — is a separate act the loop decides on.
 
-One shot per object, by design: a run creates or resumes a session, and the object never
-re-enters after ``__aexit__``.
+One shot per object, by design: a run creates a session, and the object never re-enters after
+``__aexit__``. Continuity across runs is the line's, never the session's.
 """
 
 from __future__ import annotations
@@ -63,6 +62,7 @@ _CREATE_ROUTE = f"{_EMANATION_API}/create"
 _INJECT_ROUTE = f"{_EMANATION_API}/inject"
 _COMPACT_ROUTE = f"{_EMANATION_API}/compact"
 _CLOSE_ROUTE = f"{_EMANATION_API}/close"
+_ARCHIVE_ROUTE = f"{_EMANATION_API}/archive"
 _TOOL_RESULT_ROUTE = "/moss-api/ghost/dolores/tool-result"
 
 
@@ -494,9 +494,6 @@ class DshEmanationSession(EmanationSession):
             # The strict write fence: one root or several. None means a read-only session. It
             # may be narrower than ``workspace``; the plugin enforces the difference.
             writable: Path | Sequence[Path] | None = None,
-            # An existing emanation session to re-enter instead of creating a new one. Unknown
-            # ids fall back to a fresh session (the plugin decides), so a stale id is harmless.
-            resume_session_id: str | None = None,
             # The body's primary verbs (e.g. reply / commit), applied to the main channel after
             # the system primitives. Not gated: they are why the body exists, not organs.
             main_commands: Callable[[PrimeChannel], None] | None = None,
@@ -526,7 +523,6 @@ class DshEmanationSession(EmanationSession):
         :param reminder: the one-time switch message, delivered between memory and the epoch.
         :param workspace: the cognitive scope — cwd, relative paths, project docs.
         :param writable: the strict write fence; None means read-only.
-        :param resume_session_id: an existing session to re-enter; None creates a new one.
         :param main_commands: a builder for the body's primary verbs, applied to the main channel.
         :param anchor: the coordinate to fork from; None starts an empty conversation.
         :param exclude_tools: inherited ego tools to refuse when called.
@@ -541,7 +537,6 @@ class DshEmanationSession(EmanationSession):
         self._ctx = ctx
         self._workspace = Path(workspace)
         self._writable = _writable_roots(writable)
-        self._resume_session_id = resume_session_id
         self._main_commands = main_commands
         self._anchor = anchor
         self._effort = effort
@@ -563,9 +558,6 @@ class DshEmanationSession(EmanationSession):
         self._pump: _ToolPump | None = None
         self._inject_index = 0
         self._running = False
-        # Whether this open re-entered an existing dsh session. A failed open of a resumed
-        # session must detach, never dispose the conversation the plugin already owns.
-        self._resumed = False
 
     # ── read surface ──────────────────────────────────────────────────
 
@@ -657,7 +649,6 @@ class DshEmanationSession(EmanationSession):
             )
             self._session_id = str(result["sessionId"])
             self._token = result.get("thinkingToken")
-            self._resumed = bool(result.get("resumed", False))
             self._session = self._connection.attach_session(self._session_id, self._logger)
             await self._stack.enter_async_context(self._session)
             self._pump = _ToolPump(
@@ -677,21 +668,17 @@ class DshEmanationSession(EmanationSession):
             await self._inject_session_frame()
         except BaseException:
             self._running = False
-            if self._session_id is not None and not self._resumed:
-                # A failed first open created this session in this very attempt: dispose it.
-                # A failed resume must only detach — the conversation predates this run.
-                with contextlib.suppress(Exception):
-                    await self._connection.call(
-                        _CLOSE_ROUTE,
-                        {"sessionId": self._session_id, "thinkingToken": self._token},
-                    )
+            session_id, token = self._session_id, self._token
             with contextlib.suppress(Exception):
                 await self._stack.__aexit__(None, None, None)
             self._body = None
             self._session = None
             self._session_id = None
             self._token = None
-            self._resumed = False
+            if session_id is not None:
+                # The open failed after the session was minted. Revoke the identity so the
+                # half-open conversation cannot answer as an emanation; its log stays readable.
+                await self._revoke(session_id, token)
             raise
         self._logger.info(
             "emanation session %s opened (dsh session %s)", self._info.unique_name, self._session_id
@@ -703,11 +690,7 @@ class DshEmanationSession(EmanationSession):
             with contextlib.suppress(Exception):
                 await self._pump.stop()
             self._pump = None
-        if self._session_id is not None:
-            # Detach, do not archive: the dsh session outlives this run, so the next run on the
-            # same scope can resume the same conversation. Archiving is the kind's explicit
-            # archive command; a run ending is not a close.
-            self._logger.info("emanation session %s detached", self._info.unique_name)
+        session_id, token = self._session_id, self._token
         self._session_id = None
         self._session = None
         self._token = None
@@ -715,6 +698,55 @@ class DshEmanationSession(EmanationSession):
         with contextlib.suppress(Exception):
             await self._stack.__aexit__(exc_type, exc_val, exc_tb)
         self._body = None
+        if session_id is not None:
+            # The gate closes: the identity is revoked, nothing else. The conversation keeps its
+            # log and its live agent; with no record it is no longer an emanation, so its next
+            # step takes the plugin's bypass branch (read-only, stamped). Archiving is a separate
+            # act, and whether to take it is the loop's business — not this bracket's.
+            await self._revoke(session_id, token)
+            self._logger.info("emanation session %s closed", self._info.unique_name)
+
+    async def _revoke(self, session_id: str, token: str | None) -> None:
+        """Drop the emanation identity. Idempotent: an already-revoked id is not an error."""
+        with contextlib.suppress(Exception):
+            await self._connection.call(
+                _CLOSE_ROUTE, {"sessionId": session_id, "thinkingToken": token},
+            )
+
+    async def archive(self) -> None:
+        """Put this conversation away — hide it and release its live handle.
+
+        A one-way act on the session; whether to take it is decided by the loop. Re-entering
+        afterwards is a fresh session, never this one. The tool pump stops first: archiving tears
+        the agent down, and a pump reading a torn-down session is a race with no reader.
+        """
+        if self._session_id is None:
+            return
+        if self._pump is not None:
+            with contextlib.suppress(Exception):
+                await self._pump.stop()
+            self._pump = None
+        await self._connection.call(
+            _ARCHIVE_ROUTE, {"sessionId": self._session_id, "thinkingToken": self._token},
+        )
+
+    async def is_busy(self) -> bool:
+        """Whether someone is mid-turn (or queued) in this conversation right now.
+
+        Answered by the kernel, not by the last event seen. An unreadable state answers True:
+        a conversation that cannot be checked is not one to put away under its speaker.
+        """
+        session = self._session
+        if session is None:
+            return False
+        try:
+            state = await session.session_state()
+        except Exception:
+            self._logger.warning(
+                "emanation session %s: state unreadable", self._info.unique_name, exc_info=True,
+            )
+            return True
+        return bool(getattr(state, "running", False) or getattr(state, "hasPending", False))
 
     # ── verbs ─────────────────────────────────────────────────────────
 
@@ -923,8 +955,6 @@ class DshEmanationSession(EmanationSession):
             # — dsh 0.2.0 has no separate writable-root field — while ``project_home`` stays the
             # scope. Extra entries are accepted for generations that support them.
             payload["writable"] = [str(path) for path in self._writable]
-        if self._resume_session_id:
-            payload["resume_session_id"] = self._resume_session_id
         anchor = self._anchor
         if anchor is not None:
             source: dict[str, Any] = {
@@ -950,7 +980,7 @@ class DshEmanationSession(EmanationSession):
         return self._session
 
     async def to_anchor(self) -> DshSessionAnchor:
-        """Cut a coordinate at the current position, so this run can be resumed or forked here."""
+        """Cut a coordinate at the current position, so a later run can fork here."""
         return await self._require_session().anchor()
 
 

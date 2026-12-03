@@ -222,7 +222,7 @@ def test_a_session_owes_exactly_these_members():
     assert bp.EmanationSession.__abstractmethods__ == frozenset({
         "info", "anchor", "session_id", "thinking_token", "ctx", "emanation_reminder",
         "excluded_tools", "shell", "observer", "session", "steer", "inject", "is_running",
-        "compact", "to_anchor",
+        "compact", "to_anchor", "archive", "is_busy",
         "__aenter__", "__aexit__",
     })
 

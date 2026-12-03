@@ -1,13 +1,14 @@
 """The worker kind's promises that hold without a live dsh.
 
 What is real here: the scope rules, the branch identity, the commit note, the module's
-create-or-feed routing, and the gated body assembly. What is out of scope: anything that needs a
-dsh session (a round, a commit, a park). Those are the morning's live run, not a fake wire this
-file would have to maintain.
+create-or-feed routing, the gated body assembly, and the park/settle rules that decide when a
+run lets go. What is out of scope: anything that needs a live dsh wire (a round, a real commit) —
+those are the live run, not a fake this file would have to maintain.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -211,18 +212,19 @@ async def test_a_line_exists_at_definition_and_returns_after_archive(tmp_path: P
     target = _scope(tmp_path, "foo")
 
     branch = await module.ensure_line(target)
-    lines = await module.describe_lines()
-    assert branch in lines
-    assert "packages/foo" in lines  # the portable relative scope key
+    works = await module.describe_works()
+    assert branch in works
+    assert "packages/foo" in works  # the portable relative scope key
+    assert "idle" in works  # no loop on it yet — a work, not a running executor
 
     memento = module.mementos.get("worker", or_create=True)
     async with memento:
         await memento.async_archive_branch(branch)
-    assert "no active development line" in await module.describe_lines()
+    assert "no work yet" in await module.describe_works()
 
     again = await module.ensure_line(target)
     assert again == branch
-    assert branch in await module.describe_lines()
+    assert branch in await module.describe_works()
 
 
 # ── what a commit remembers ───────────────────────────────────────────────
@@ -366,14 +368,14 @@ async def test_a_run_works_on_the_project_and_writes_only_in_its_scope(tmp_path:
 
 
 @pytest.mark.asyncio
-async def test_archive_without_a_session_is_an_honest_receipt(tmp_path: Path):
+async def test_archive_without_a_work_is_an_honest_receipt(tmp_path: Path):
     module = _module(tmp_path)
     _scope(tmp_path, "pkg")
 
     async with module:
         receipt = await module.archive_scope("packages/pkg")
 
-    assert "no session" in receipt
+    assert "no work" in receipt
 
 
 # ── the loop refuses what the module would refuse ─────────────────────────
@@ -442,3 +444,91 @@ async def test_two_organs_with_the_same_name_are_refused(tmp_path: Path):
 
     with pytest.raises(ValueError, match="duplicate channel name"):
         session.build_main_channel()
+
+
+# ── a run's ending: settle the conversation, not the work ─────────────────
+
+
+class _Talking:
+    """Stand-in for a session: only the two answers `_settle` and `_park` ask for."""
+
+    def __init__(self, *, busy: bool = False) -> None:
+        self.busy = busy
+        self.archived = False
+
+    async def is_busy(self) -> bool:
+        return self.busy
+
+    async def archive(self) -> None:
+        self.archived = True
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_run_puts_its_conversation_away(tmp_path: Path):
+    module = _module(tmp_path)
+    loop = _loop(module, _scope(tmp_path, "pkg"))
+    session = _Talking(busy=False)
+
+    await loop._settle(session)
+
+    assert session.archived is True
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_someone_is_talking_in_is_left_alive(tmp_path: Path):
+    module = _module(tmp_path)
+    loop = _loop(module, _scope(tmp_path, "pkg"))
+    session = _Talking(busy=True)
+
+    await loop._settle(session)
+
+    # Archiving here would cut a human's conversation: the identity is revoked by __aexit__, and
+    # the session goes on as a bypass one.
+    assert session.archived is False
+
+
+@pytest.mark.asyncio
+async def test_a_task_arriving_during_the_park_is_returned(tmp_path: Path):
+    module = _module(tmp_path)
+    loop = _loop(module, _scope(tmp_path, "pkg"))
+    session = _Talking(busy=False)
+    loop._inbox.put_nowait(("next round", None))
+
+    pair = await asyncio.wait_for(loop._park(session), timeout=2.0)
+
+    assert pair is not None
+    assert pair[0] == "next round"
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_park_expires(tmp_path: Path):
+    module = _module(tmp_path)
+    loop = _loop(module, _scope(tmp_path, "pkg"))
+    loop._config.idle_timeout = 0.02
+    session = _Talking(busy=False)
+
+    assert await asyncio.wait_for(loop._park(session), timeout=2.0) is None
+
+
+@pytest.mark.asyncio
+async def test_a_talked_in_session_keeps_restarting_the_park_clock(tmp_path: Path):
+    module = _module(tmp_path)
+    loop = _loop(module, _scope(tmp_path, "pkg"))
+    loop._config.idle_timeout = 0.02
+
+    class _BusyTwice(_Talking):
+        def __init__(self) -> None:
+            super().__init__(busy=True)
+            self.asked = 0
+
+        async def is_busy(self) -> bool:
+            self.asked += 1
+            if self.asked > 2:
+                self.busy = False
+            return self.busy
+
+    session = _BusyTwice()
+    assert await asyncio.wait_for(loop._park(session), timeout=2.0) is None
+    # Three asks can only happen if the first two restarted the clock: one window would have
+    # expired after a single ask.
+    assert session.asked >= 3

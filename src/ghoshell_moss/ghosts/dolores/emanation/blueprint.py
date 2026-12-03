@@ -462,7 +462,6 @@ class EmanationModule(Generic[LOOP], ABC):
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | Sequence[Path] | None = None,
-            resume_session_id: str | None = None,
             main_commands: Callable[[PrimeChannel], None] | None = None,
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
@@ -484,8 +483,6 @@ class EmanationModule(Generic[LOOP], ABC):
         :param workspace: the cognitive scope — the session's cwd, relative paths, project docs.
         :param writable: the strict write fence: one root or several. None means read-only.
             It may narrow ``workspace`` (the plugin enforces it); it never widens it silently.
-        :param resume_session_id: an existing emanation session to re-enter instead of creating
-            one. The plugin keeps it alive across runs; an unknown id falls back to a new one.
         :param main_commands: a builder for the body's primary verbs (e.g. reply / commit).
             Applied to the main channel after the system primitives; not gated.
         :param anchor: the coordinate to fork from; None starts from an empty conversation.
@@ -974,10 +971,26 @@ class EmanationSession(ABC):
 
     @abstractmethod
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        """Stop what is running and archive the dsh session.
+        """Stop what is running and revoke the identity — the gate closes.
 
-        A session that is killed too hard to archive degrades to a bypass session: the
-        conversation survives, the tooling around it does not.
+        With no identity the session is no longer an emanation: its next step runs as a bypass
+        session (read-only, stamped as a sidecar). The conversation itself is untouched — its log
+        stays and its turn keeps its own history. Putting it away is ``archive``, taken by the
+        loop when it means to end the conversation rather than hand it over.
+        """
+        ...
+
+    @abstractmethod
+    async def archive(self) -> None:
+        """Put this conversation away: hide it, release its live handle. One way, once."""
+        ...
+
+    @abstractmethod
+    async def is_busy(self) -> bool:
+        """Whether a turn is in flight (or queued) right now — asked before archiving.
+
+        An unreadable state answers True: a conversation that cannot be checked must not be put
+        away under the person who may be talking in it.
         """
         ...
 
@@ -1320,7 +1333,6 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | Sequence[Path] | None = None,
-            resume_session_id: str | None = None,
             main_commands: Callable[[PrimeChannel], None] | None = None,
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
@@ -1347,7 +1359,6 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "reminder": reminder,
             "workspace": workspace or self._ctx.project_home,
             "writable": writable,
-            "resume_session_id": resume_session_id,
             "main_commands": main_commands,
             "anchor": anchor,
             "exclude_tools": exclude_tools,

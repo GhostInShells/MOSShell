@@ -7,8 +7,9 @@ Four things stay distinct here, because collapsing any two of them loses the mec
   the run knows it is a parallel world, not a continuation.
 - **the loop** — one run of that mind. It may open more than one dsh session over its life
   (a review session is the planned second one); a session ending is not the loop ending.
-- **the dsh session** — one transport. It is created when the loop enters it and **detached**
-  when it leaves; the next run on the same scope re-enters it. Only an explicit archive closes it.
+- **the dsh session** — one transport, one run. It is created when the loop enters it, its
+  identity is revoked when the loop leaves, and it is archived unless someone is talking in it.
+  The next run on the same scope is a fresh session forked at the new ask.
 - **the memento branch** — the *improvement trajectory of a scope*, not of the loop. It is keyed
   by the directory, so a later run on the same directory continues the same line. Archiving the
   line releases the name; the next run creates it again, because the key is the path.
@@ -19,7 +20,7 @@ The flow this kind implements:
 
 1. `develop(target, task)` creates the loop (or feeds the one already bound to that target).
 2. The loop ensures the scope's line, mounts journal / ground / memento as **gated** children
-   of the body, and creates or resumes the scope's dsh session.
+   of the body, and creates a dsh session forked at the ask.
 3. One task is delivered as an `<inputs>` moment; a `<worker_wake>` opens the turn. The worker
    has two explicit acts: `reply` (the answer to the ego) and `commit` (the line's record).
    Neither is derived from the final assistant message — a human may be talking in the same
@@ -27,9 +28,10 @@ The flow this kind implements:
    the turn boundary, the loop nudges with a new moment. The acts are channel commands whose
    closures capture the run's output, so they speak for as long as the run lives — a human
    talking to the worker between tasks gets a reply through, not a silent receipt.
-4. After a task it parks for `idle_timeout`; a new `develop` on the same target continues in
-   the same session. If nobody comes, the loop ends and the session stays unarchived for the
-   next run.
+4. After a task it parks for `idle_timeout`; a new `develop` on the same target continues the
+   same run. If nobody comes — no task and nobody talking in the session — the loop ends: the
+   identity is revoked and the conversation is archived unless a human is holding it. The next
+   `develop` starts a fresh session forked at that ask; continuity is the line's.
 
 The motive — scope, task, line, commits — is an epoch bucket, not just a prompt line: it is
 re-delivered after every compaction, so a long run never forgets why it exists.
@@ -38,10 +40,12 @@ re-delivered after every compaction, so a long run never forgets why it exists.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -101,8 +105,9 @@ WORKER_OWNER = "worker"
 _READ_ROUTE = "/moss-api/ghost/dolores/read"
 """The plugin's session-span read route. Shared with the ego's memento read; keep in sync."""
 
-_ARCHIVE_ROUTE = "/moss-api/ghost/dolores/emanation/archive"
-"""The explicit close: archive the scope's dsh session and drop its plugin record."""
+_PARK_PROBE = 5.0
+"""How often a parked run asks whether someone is talking in it. Small enough that a human
+conversation keeps the run alive, large enough that idling costs one query every few seconds."""
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _BRANCH_STEM_LIMIT = 48
@@ -160,6 +165,20 @@ def branch_name_for(target: Path, project_home: Path) -> str:
     unarchived development history.
     """
     return f"worker-{_slug(target.name, _BRANCH_STEM_LIMIT)}-{scope_digest(target, project_home)}"
+
+
+_SCOPE_PREFIX = "worker improvements: "
+"""The line's description prefix. The scope key follows it, so the branch list is invertible."""
+
+
+def _target_from_description(description: str, project_home: Path) -> Path | None:
+    """Read the scope back from a line's description — the branch list is the work registry."""
+    if not description.startswith(_SCOPE_PREFIX):
+        return None
+    key = description[len(_SCOPE_PREFIX):].strip()
+    if not key:
+        return None
+    return (Path(project_home) / key).resolve()
 
 
 def instance_name_for(target: Path, project_home: Path) -> str:
@@ -394,19 +413,16 @@ class WorkerLoop(EmanationLoop):
         self._fork_anchor = anchor
         control = await self._open_line(module)
         channels = self._channels(module, control)
-        scope = scope_key(self._target, self._project_home)
-        remembered = module.session_ref(scope)
         session = await module.new_emanation_session(
             name=self._info.name,
             description=f"worker for {self._target} — line {self._branch}, {self._total} commit(s)",
-            reminder=self._reminder(anchor, resumed=remembered is not None),
+            reminder=self._reminder(anchor),
             anchor=anchor,
             # dsh 0.2.0 has one root per session: the cognitive scope and the write fence are
             # the same directory. The read range is already wider than the box (reads are
             # unfenced), and the project root prompt is in context; `writable` stays future-facing.
             workspace=self._target,
             writable=self._target,
-            resume_session_id=remembered[0] if remembered is not None else None,
             main_commands=self._main_commands(control, output),
             channels=channels,
             epoch_context={"worker_motive": self._motive_messages},
@@ -421,36 +437,76 @@ class WorkerLoop(EmanationLoop):
             # records it even if this session never comes up.
             await self._commit_task(control, output)
             async with session:
-                # The run's own address, remembered for the next run: a loop ending detaches,
-                # it does not close — the same scope re-enters the same conversation.
-                if session.session_id:
-                    module.remember_session(
-                        scope, session.session_id, session.thinking_token or "",
-                    )
-                while True:
-                    await self._one_task(session, control, output)
-                    if not self._multi_task:
-                        return
-                    pair = self._take_nowait()
-                    if pair is None:
-                        output(self.new_output(
-                            EmanationLoopState.idled,
-                            self._park_text(),
-                        ))
-                        self._parked = True
-                        try:
-                            pair = await asyncio.wait_for(
-                                self._inbox.get(), timeout=self._config.idle_timeout,
-                            )
-                        except asyncio.TimeoutError:
+                try:
+                    while True:
+                        await self._one_task(session, control, output)
+                        if not self._multi_task:
                             return
-                        finally:
-                            self._parked = False
-                    self._task, self._ask_ref = pair
-                    await self._commit_task(control, output)
+                        pair = self._take_nowait()
+                        if pair is None:
+                            output(self.new_output(
+                                EmanationLoopState.idled,
+                                self._park_text(),
+                            ))
+                            self._parked = True
+                            try:
+                                pair = await self._park(session)
+                            finally:
+                                self._parked = False
+                            if pair is None:
+                                return
+                        self._task, self._ask_ref = pair
+                        await self._commit_task(control, output)
+                finally:
+                    await self._settle(session)
         finally:
             self._closed = True
             self._session = None
+
+    async def _park(self, session) -> tuple | None:
+        """Wait for the next task, or for the session to fall quiet.
+
+        The timeout is not "how long the queue has been empty" — it is "how long nobody has been
+        here". A human talking in this session keeps the run alive: this loop is the only thing
+        that will answer them as an emanation, and expiring under them cuts the conversation. The
+        inbox read is kept pending across probes, so a task that lands on a probe boundary is
+        never lost.
+        """
+        getter = asyncio.ensure_future(self._inbox.get())
+        deadline = time.monotonic() + self._config.idle_timeout
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                await asyncio.wait({getter}, timeout=min(_PARK_PROBE, remaining))
+                if getter.done():
+                    return getter.result()
+                if await session.is_busy():
+                    # Someone is mid-turn: the clock restarts from here, not from the park's start.
+                    deadline = time.monotonic() + self._config.idle_timeout
+        finally:
+            if not getter.done():
+                getter.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await getter
+
+    async def _settle(self, session) -> None:
+        """Put the run's conversation away — unless someone is holding it.
+
+        The run ending is not a close. A conversation someone is talking in stays alive (the
+        identity is revoked by ``__aexit__``; it continues as a bypass session), and a quiet one
+        is archived so no live agent outlives its driver. The choice is the loop's: the transport
+        only offers ``archive``.
+        """
+        try:
+            if await session.is_busy():
+                return
+            await session.archive()
+        except Exception:
+            self._logger.warning(
+                "worker: could not settle the session for %s", self._target, exc_info=True,
+            )
 
     def _line_commits(self) -> int:
         """The line's size — stable across loops and compaction, unlike a loop counter."""
@@ -853,21 +909,15 @@ class WorkerLoop(EmanationLoop):
             },
         ).with_content(text)]
 
-    def _reminder(self, anchor: DshSessionAnchor | None, *, resumed: bool = False) -> str:
+    def _reminder(self, anchor: DshSessionAnchor | None) -> str:
         fork = anchor.describe() if anchor is not None else "the step edge this run was accepted at"
         latest = f", latest `{self._latest}`" if self._latest else ""
-        if resumed:
-            lineage = 'resumed="true"'
-            opening = [
-                "THIS SESSION is one of us: it continues the earlier run on this scope. The",
-                "record above is our own conversation, not the ego's current turn.",
-            ]
-        else:
-            lineage = f'fork="{fork}"'
-            opening = [
-                "THIS SESSION is one of us: forked from the ego session above at that step edge.",
-                "The record above is ours — we are reading our own prefix, nothing was misdelivered.",
-            ]
+        lineage = f'fork="{fork}"'
+        opening = [
+            "THIS SESSION is one of us: forked from the ego session above at that step edge.",
+            "The record above is ours — we are reading our own prefix, nothing was misdelivered.",
+            "Earlier rounds on this scope are not in this conversation: they are on the line below.",
+        ]
         body = [
             f'<emanation-reminder task="worker" scope="{self._target}" '
             f'line="{self._branch}" owner="{self._config.owner}" {lineage}>',
@@ -942,11 +992,6 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         self._journal = journal
         self._config = config or WorkerConfig()
         self._ego_state = ego_state
-        # scope key → (dsh session id, plugin token). A loop ending detaches; the session stays
-        # live in dsh, and the next loop on the same scope re-enters it. In-memory on purpose:
-        # the plugin's record is in-memory too, so after a process restart the two sides agree —
-        # both fall back to a fresh session.
-        self._sessions: dict[str, tuple[str, str]] = {}
 
     @property
     def connection(self) -> DshConnection:
@@ -1024,18 +1069,6 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
                 "stop it first or pick a non-overlapping directory"
             )
 
-    # ── the scope's live session ─────────────────────────────────────────────
-
-    def session_ref(self, scope: str) -> tuple[str, str] | None:
-        """The dsh session this scope's line already owns, if one was opened."""
-        return self._sessions.get(scope)
-
-    def remember_session(self, scope: str, session_id: str, token: str) -> None:
-        self._sessions[scope] = (session_id, token)
-
-    def forget_session(self, scope: str) -> None:
-        self._sessions.pop(scope, None)
-
     # ── the task's ego anchor ────────────────────────────────────────────────
 
     def task_ref(self) -> DshSessionRef | None:
@@ -1085,17 +1118,34 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             )
         return branch
 
-    async def describe_lines(self, limit: int = 12) -> str:
-        """The warm face of the worker channel: active development lines, not live loops only."""
+    async def describe_works(self, limit: int = 12) -> str:
+        """The warm face of the channel: the works the ego has touched, live or not.
+
+        A work is a directory with a line. It is `running` when a loop is on it and `idle`
+        otherwise — there is no "open" state to keep tidy, so nothing on this face is a debt.
+        Live works come first; the rest are the most recently created lines.
+        """
         memento = self._mementos.get(self._config.owner, or_create=True)
         entries = await memento.alist_branch_entries()
         if not entries:
-            return "no active development line"
-        lines = [f"active lines (owner `{self._config.owner}`):"]
-        for index, ref in entries[:limit]:
-            lines.append(f"  {ref.name} #{index} — {ref.description or '(no scope)'}")
-        if len(entries) > limit:
-            lines.append(f"  … {len(entries) - limit} more")
+            return "no work yet"
+        live = {loop.target for loop in self.live_loops()}
+        rows: list[tuple[bool, int, str, str]] = []
+        for index, ref in entries:
+            target = _target_from_description(ref.description, self._ctx.project_home)
+            running = target is not None and target in live
+            label = (
+                scope_key(target, self._ctx.project_home) if target is not None
+                else (ref.description or "(no scope)")
+            )
+            rows.append((running, index, label, ref.name))
+        rows.sort(key=lambda row: (not row[0], -row[1]))
+        lines = [f"works (owner `{self._config.owner}`):"]
+        for running, index, label, name in rows[:limit]:
+            state = "running" if running else "idle   "
+            lines.append(f"  {state}  {label}   line `{name}` #{index}")
+        if len(rows) > limit:
+            lines.append(f"  … {len(rows) - limit} more")
         return "\n".join(lines)
 
     # ── the ego's verb ───────────────────────────────────────────────────────
@@ -1103,13 +1153,13 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
     def build_ego_channel(self, channel: PrimeChannel) -> PrimeChannel:
         async def _notices() -> dict[str, str | None]:
             # One named-notice function per channel: compose the per-instance states (the base's
-            # face) with the active lines, instead of replacing either.
+            # face) with the works, instead of replacing either.
             fragments: dict[str, str | None] = dict(self.loop_states())
             try:
-                fragments["dev_lines"] = await self.describe_lines()
+                fragments["works"] = await self.describe_works()
             except Exception:
-                self._logger.exception("worker: cannot read the active development lines")
-                fragments["dev_lines"] = None
+                self._logger.exception("worker: cannot read the works")
+                fragments["works"] = None
             return fragments
 
         channel.build.named_notices(_notices)
@@ -1120,9 +1170,9 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
 
             The target is the scope: a worker writes only inside it, and two live workers may
             not own overlapping scopes (a parent and its child conflict). Calling again with the
-            same target is how a parked worker gets its next round; it keeps the same session and
-            the same history line. If the run already ended, the next call resumes the same dsh
-            session — a run ending detaches, it does not close.
+            same target is how a parked worker gets its next round, in the same session. If the
+            run already ended, the next call starts a fresh session forked at this ask — the
+            earlier rounds live on the line, not in the conversation.
 
             :param target: the directory, absolute or relative to the project home.
             :param task: what to do — written for a mind that already inherited your context.
@@ -1132,11 +1182,11 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
 
         @channel.build.command()
         async def archive(target: str) -> str:
-            """Close this scope's session — the explicit ending.
+            """Close this scope's work — the explicit ending.
 
-            `develop` starts or feeds; `archive` is the only thing that closes. It stops a live
-            run, archives the dsh session and drops the plugin record. The memento line is left
-            alone: history is archived on its own schedule, by the memento channel.
+            `develop` starts or feeds; a run ending is not a close. `archive` stops the live run
+            and archives the scope's line. Nothing forces it: an untouched work is simply history,
+            and the channel lists only what has been touched.
 
             :param target: the directory, absolute or relative to the project home.
             """
@@ -1194,11 +1244,12 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         return f"{receipt}; line `{branch}`"
 
     async def archive_scope(self, target: str) -> str:
-        """Close one scope's session — the explicit act, never a side effect of a run ending.
+        """Close this scope's work — the explicit ending, and the only one.
 
         Three verbs, three jobs: ``develop`` starts or feeds, stopping a loop ends only that run,
-        and this archives the dsh session (disposing the plugin record). The scope's line is
-        history and stays until the memento channel archives it.
+        and this closes the *work*: the live run is stopped (its conversation settles itself — an
+        idle one is archived, a spoken-in one stays), and the scope's line is archived. The line
+        is what makes the work identifiable, so archiving it is the act that ends the work.
         """
         try:
             path = normalize_target(target, self._ctx.project_home)
@@ -1208,23 +1259,21 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         live = self.live_for(path)
         if live is not None:
             try:
-                await self.stop(live.info.name, "archived by the ego")
+                await self.stop(live.info.name, "the work was archived")
             except Exception as error:
                 return f"[worker] could not stop `{live.unique_name}`: {error}"
-        scope = scope_key(path, self._ctx.project_home)
-        ref = self._sessions.pop(scope, None)
-        if ref is None:
-            return f"[worker] no session for {path}; nothing to archive"
-        session_id, token = ref
-        try:
-            await self._connection.call(
-                _ARCHIVE_ROUTE, {"sessionId": session_id, "thinkingToken": token},
-            )
-        except Exception as error:
-            self._logger.warning("worker: archiving %s failed", path, exc_info=True)
-            return f"[worker] archive failed for {path}: {error}"
         branch = branch_name_for(path, self._ctx.project_home)
-        return f"[worker] archived the session for {path}; the line `{branch}` stays"
+        try:
+            memento = self._mementos.get(self._config.owner, or_create=True)
+            async with memento:
+                known = {ref.name for _, ref in await memento.alist_branch_entries()}
+                if branch not in known:
+                    return f"[worker] no work at {path}; nothing to archive"
+                await memento.async_archive_branch(branch)
+        except Exception as error:
+            self._logger.warning("worker: archiving the line %s failed", branch, exc_info=True)
+            return f"[worker] archive failed for {path}: {error}"
+        return f"[worker] archived `{branch}`; the work at {path} is closed"
 
     # ── body channels ────────────────────────────────────────────────────────
 
@@ -1274,15 +1323,18 @@ class WorkerEmanation(EmanationMeta):
             "Every task writes two commits to a memento line named after the directory, in "
             "owner `worker`: the **ask** (op `task`, anchored at your turn that proposed it) and "
             "the **answer** (op `dev`, anchored at the worker's own span). `read` and `chat` on "
-            "the ask reach the conversation that framed the task; the notice lists every active "
-            "line, archived ones excluded. A line's identity derives from the directory's path "
-            "relative to the project home, so a copied project keeps its history keys.\n"
+            "the ask reach the conversation that framed the task. A line's identity derives from "
+            "the directory's path relative to the project home, so a copied project keeps its "
+            "history keys; that line is the work's memory across runs.\n"
             "\n"
-            "A run ending is not a close: the dsh session stays, and the next `develop` on that "
-            "directory re-enters it with the same context. `archive` is the explicit ending — "
-            "it stops the run, archives the session, and drops the plugin record; the line stays "
-            "until memento archives it. Use `archive` when the scope is done, not after every "
-            "task."
+            "The subject here is the **work** — a directory you have handed something to — not a "
+            "worker process. A run is one executor: it starts on `develop`, parks when the task "
+            "is done, and ends when nothing comes; its conversation is then archived unless "
+            "someone is talking in it. The next `develop` on the same directory forks a fresh "
+            "session at that ask and continues the same line, so the work resumes from its notes "
+            "rather than from a frozen process. `archive` closes the work itself: it stops any "
+            "live run and archives the line. Nothing forces it — an idle work is just history, "
+            "and the notice lists what has been touched."
         ),
         description="How to use this kind's channel.",
     )

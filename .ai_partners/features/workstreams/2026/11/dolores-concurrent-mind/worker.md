@@ -1,131 +1,174 @@
 ---
 name: worker
-description: The worker emanation — a parallel developer bound to one directory, with one improvement line per scope
+description: The worker emanation — the ego's work items, one line per scope, one session per run
 ---
 
 # worker
 
-> **Status:** prototype built 2026-12-03 (D03 night), **unratified**. This is the basis for the
-> morning review, not a decision record. The code is
-> `src/ghoshell_moss/ghosts/dolores/emanation/kinds/worker.py`; the workstream's `FEATURE.md`
-> remains the index.
+> **Status:** prototype built 2026-12-03 (D03), lifecycle rewritten the same evening after the
+> live run exposed the resume path as a design error. Still **unratified**: this is the record
+> the next review argues with. Code is
+> `src/ghoshell_moss/ghosts/dolores/emanation/kinds/worker.py` plus `emanation/session.py`,
+> `emanation/blueprint.py` and `dsh_plugin/index.ts`; the workstream's `FEATURE.md` remains the
+> index.
 
 ## What it is
 
-**A worker is a forked ego session bound to one directory, whose rounds are committed as one
-improvement line per directory.**
+**The subject is the work, not the worker.**
 
-The four things stay distinct (the D03 clarification):
+- **work** — a directory the ego has handed something to. Identity = the directory's path relative
+  to the project home. Durable: its memento line.
+- **run** — one executor: a loop plus one dsh session. Born on `develop`, dead when nothing comes.
+- **ask / answer** — one handoff, two commits on the line.
 
-- the **emanation** — the fork from the ego at a step edge, with the source coordinate named in
-  its reminder;
-- the **loop** — one run, which may open more than one dsh session over its life (review is the
-  planned second one);
-- the **dsh session** — one transport: created on enter, archived on exit;
-- the **memento branch** — the *improvement trajectory of the scope*, keyed by the absolute
-  path, outliving every loop that touches it.
+The worker is the current executor of a work item; it is not an entity the ego keeps track of. The
+channel's face lists **works** (`running` / `idle`), never "workers that still exist".
 
-So one loop can own several sessions, and one branch outlives every loop.
+Three clocks, deliberately separate:
 
-## What landed
+| object | born | dies | decided by |
+|---|---|---|---|
+| run / dsh session | `develop` | the park expires | mechanism (automatic) |
+| work | the first `develop` | explicit `archive(target)` | the ego (judgment) |
+| ask / answer | `develop` | closed by the answer | the worker |
 
-- `emanation/kinds/worker.py` — `WorkerEmanation` (declaration), `WorkerModule` (custody +
-  `develop`), `WorkerLoop` (multi-round, park, commit), `WorkerConfig`.
-- The loop's body is a gated main channel: `journal` / `ground` / `memento` are virtual children,
-  closed until mounted; the memento child's description carries the line, owner and commit count
-  generated at session creation.
-- `DshEmanationSession` now accepts `channels` and `epoch_context`; `_Body` registers epoch
-  providers *before* its first `new_epoch`, so the first frame already carries the motive.
-- `MementoControl.commit` accepts caller metadata and an **explicit anchor**; the control's
-  `ref` / `prev_turn` always win, but the caller may supply the span for one commit.
-- `MementoControl.ensure_branch` checks the **active** pointer only: an archived line is
-  readable by name but is not the line being ensured, so a new task revives the name.
-- The journal child is the ego's own channel, unchanged: one journal, one instruction.
-- `new_shell_main_channel` accepts `gate`.
-- Shipped aggregate: `kinds/openbox.py` now exports `worker`, so every ghost home that
-  star-imports it discovers the kind at boot with no ghost-side change.
-- Tests: 24 in `emanations/test_worker.py` (scope rules, relative branch identity and
-  cross-host stability, ego-anchored ask, line create/archive/revive, ask/answer notes, answer
-  parsing, create-or-feed routing, state notice, gated body assembly, shipped declaration), plus
-  an explicit-anchor test in memento-control. The dolores suite is 520 passed.
+Binding the work's life to the run's would make continuity depend on process uptime — the same
+error as resuming a session. Binding it to nothing means the work never ends; so the ego closes it
+when it means to, and nothing nags.
+
+## The lifecycle (rewritten D03 evening)
+
+```
+loop __aenter__   create (fork at the ask) · identity on
+loop, running     inject / steer / commit
+loop __aexit__    close: revoke the identity — the gate closes, nothing is destroyed
+loop, before it   if nobody is talking in it: archive the session
+                  if someone is: leave it — it continues as a bypass session
+next develop      a fresh create, forked at that ask; the same line
+```
+
+The two layers do two different jobs:
+
+- **plugin = mechanism.** `emanation/create` registers an identity; `close` revokes it (and is
+  idempotent); `archive` hides the session and releases its live handle; `inject` / `compact` do
+  what they say. The plugin does not know what a run is, or when a run has ended.
+- **loop = business.** Whether to archive is the loop's call. That is why `__aexit__` does not
+  archive, and why the plugin has no "run ended" concept.
+
+### Why resume was deleted
+
+`resume_session_id` (added D03 16:04) let the next run re-enter the previous dsh session. It is
+gone, for three reasons found in the live run:
+
+1. **It raced with the fork design that already existed.** `create_payload` always sends
+   `source = {session_id: ego, start_turn: 0, end_turn: ask.turn}` — every `develop` forks the
+   ego's *current* state. The plugin's resume branch returned before the seed was read, so round N
+   ran on round 1's fork. The worker and the ego drifted apart from the first day, and no note was
+   ever on that path to re-sync them.
+2. **It separated ownership from the capability.** The token is the run's claim; the disposer is a
+   capability that only the creating consumer holds (dsh's own contract). A resumed run borrowed
+   the previous run's token while the handle stayed with a run that had ended.
+3. **It kept a driverless session alive.** While the record lived, the session kept its emanation
+   identity — tools mounted, CTML bridge attached — with no loop behind it. A reply written there
+   went into a closed module.
+
+Continuity lives in the line: the last commit's note plus the branch ground. A new run is a relay
+leg, not a thaw.
+
+### Why the identity, not disposal
+
+The plugin already had the convention: a session is an ego, an emanation, or **bypass** — and
+bypass is a stamp, not an absence. No record and not the ego id means: read-only sandbox, approvals
+never, CTML tools refused, and one injected user message telling the model it is a sidecar.
+
+That stamp is a runtime message rather than a prompt section *because the identity can change while
+a session lives*. So `close` only drops the record; the next step of that session takes the bypass
+branch and is told so. Nothing is torn down — "关闸之后不是没有下一次", it just is not an emanation
+any more.
+
+### Park: "quiet", not "queue empty"
+
+The park clock asks the session, not the queue: `is_busy()` reads `running` / `hasPending` from the
+kernel every few seconds, and any turn in flight restarts the window. The inbox read stays pending
+across probes, so a task landing on a probe boundary is not lost. Expiring mid-conversation used to
+cut a human off — that was the fault behind the lost `reply` at 17:11.
+
+## What landed (D03 evening)
+
+- Plugins: `create` lost the resume branch; `close` is identity-only and idempotent; `archive`
+  stays the mechanical put-away (`archiveSession` + `dispose` + drop the record).
+- `DshEmanationSession`: `resume_session_id` / `_resumed` / the resume failure path removed;
+  `__aexit__` = close only; new verbs `archive()` and `is_busy()`; `archive` stops the tool pump
+  before tearing the agent down.
+- `EmanationSession` contract: `archive` / `is_busy` are part of it; `__aexit__`'s docstring now
+  says "revoke the identity", not "archive".
+- `WorkerModule`: `_sessions` and its three accessors deleted; `archive_scope` stops the run and
+  archives the **line** (`no work at <path>` when there is none); the notice is `describe_works` —
+  `running` / `idle`, live first, the rest by branch index.
+- `WorkerLoop`: `_park` watches session activity; `_settle` archives a quiet conversation and
+  leaves a talked-in one alone.
+- Tests: 529 passed in `tests/ghoshell_moss/ghosts/dolores` (5 new: quiet archive, talked-in
+  session left alive, task during park, quiet park expiry, busy park restarting the clock).
 
 ## Decisions made alone (我推 — attack them)
 
-1. **Owner `worker`, one branch per scope** — not one owner per directory. The branch list stays
-   the registry of directories whose history has not been archived; the owner count stays small.
-2. **Branch name** `worker-<basename>-<sha1(relative scope key)[:8]>`, where the key is the
-   directory's path **relative to the project home** (POSIX form; a worktree keeps `../foo`).
-   The branch **description** is `worker improvements: <absolute path>` for the local eye.
-   A copied project on another OS keeps the same relative layout, so the same directory keeps its
-   line; an absolute path would mint a new line per host.
-3. **Instance name** `<basename>-<hash4>` from the same relative key, address `worker/<name>`.
-   The ego normally does not need it: `develop` addresses work by target.
-4. **Target rules**: must be an existing directory; never `/`, the project root, or the ghost
-   home; two live scopes may not overlap (parent/child conflict). A target **outside**
-   `project_home` is allowed — a worktree is the normal case, and dsh bounds the session by its
-   cwd.
-5. **One round = one turn in the same dsh session.** `review` is not built; the loop shape
-   (a method that can open another session) is left open for it.
-6. **Every round writes two commits, both anchored**: the **ask** (`op task`) at the round's
-   start, anchored to **the ego turn that proposed it** (`(turn-1, turn]` in the ego session);
-   then the **answer** (`op dev`), anchored to the worker's own span. `read` / `chat` on the ask
-   therefore reach the conversation that framed the task — a long directory history still answers
-   "how was this asked". The line alternates ego refs and worker refs by design.
-7. **The motive is an epoch bucket**, not only a reminder: task, scope, round and line are
-   re-delivered after every compaction.
-8. **Parking**: after a round, if no task is queued, emit `idled` and wait up to 300 s. A
-   `develop` on the same target feeds the parked loop; a timeout ends the loop. The next
-   `develop` forks a fresh session from the ego's current edge; the branch continues.
-9. **Session defaults**: effort `high`, turn timeout `None`, compaction fallback 40 turns
-   (turn-based; the current contract has no token-budget knob).
-10. **The memento child is read-only** (`commit`/`chat`/`branch_admin` off); the loop is the only
-    writer. `read` is bound through the plugin's session-span read route.
-11. **Non-final assistant messages are relayed as progress** (`worker_step`); the final answer
-    must be one `<worker_answer><title/><body/></worker_answer>` container. Prose falls back to
-    first-line title + rest; an empty answer is named after the round.
-12. **`state_notice()` is the loop's self-description** in the worker channel's warm face:
-    `progress · round N @ coord — scope; line ...`, or `idled · parked up to Ns — ...`.
-13. **The line exists at definition**: `develop` ensures the branch before starting the loop, and
-    the worker channel's notice lists every active line (owner, name, absolute scope). Archiving
-    is manual; the next `develop` creates the name again.
-14. **The message protocol carries the memento address**: `<worker_task>` and `<worker_round>`
-    carry `owner` / `line` / `coord` (plus `ask` on the round), so the conversation itself says
-    where the ask and the answer live.
+1. **Owner `worker`, one branch per scope.** The branch list is the work registry — `#index` is
+   the work's ordinal, the description carries the relative scope key, so the list is invertible
+   back to a target without a second store.
+2. **Branch name** `worker-<basename>-<sha1(relative scope key)[:8]>`; description
+   `worker improvements: <relative scope key>`. A copied project keeps its keys; an absolute path
+   would mint a new line per host.
+3. **Instance name** `<basename>-<hash4>`, address `worker/<name>`; the ego normally needs no name.
+4. **Target rules**: existing directory; never `/`, the project root, or the ghost home; two live
+   scopes may not overlap. Outside `project_home` is allowed — a worktree is the normal case.
+5. **One run = one session.** `review` is not built; the loop shape leaves room for a second
+   session, but a second session is a second run, not a resume.
+6. **Two commits per round, both anchored**: the ask (`op task`) at the ego turn that proposed it,
+   the answer (`op dev`) at the worker's own span. `read` / `chat` on the ask reach the framing
+   conversation.
+7. **The motive is an epoch bucket**, so a compaction never drops why the run exists.
+8. **Parking** is bounded by silence, not by the queue (see above).
+9. **Session defaults**: effort `high`, turn timeout `None`, compaction fallback 40 turns.
+10. **The memento child is read-only**; the loop is the only writer.
+11. **Two explicit acts, no answer container**: `reply(title, body)` to the ego and `commit(title,
+    body)` to the line are commands, not a parsed final message — a human may be talking in the
+    same session, so the last thing said is not the answer. Missing either at the turn boundary
+    earns one nudge; the closures capture the run's output, so an act between tasks still speaks.
+12. **The marker is an event, not a scan** — there is no periodic sweep over idle works. Runs push
+    at the moment they conclude (`worker_reply` / `worker_committed` / `worker_incomplete`), and an
+    idle work is simply history. A periodic "you have N idle works" aside was considered and
+    rejected: it changes nothing in the world, and it turns `archive` from a judgment into
+    clearing a reminder.
 
 ## Open questions
 
-1. **Owner granularity** — one `worker` owner with path branches, or one owner per scope? I chose
-   the former; per-scope owners would isolate histories but make cross-owner reads heavier.
-2. **Directory history: one line, or one line per task?** I chose one stable line per directory,
-   with named forks available from a point. The archive/revive semantics are cleanest this way.
-3. **Review** — same loop, a new session forked from the *creation anchor*, context = task +
-   final answers, readonly, op `review`. On by default for feature-shaped work, off for ordinary
-   workers? Not built.
-4. **Scope outside the project home** — allowed tonight for worktrees. Does the ego's review
-   path assume the main tree?
-5. **Concurrency cap** — parked workers hold live dsh sessions. No cap exists.
-6. **Token-based compaction fallback** — the session contract exposes turns, not tokens. A real
-   token trigger needs a usage read plus a session config field.
-7. **Feature as a preset** — `feature="name"` should inject the FEATURE.md into the motive and
-   turn on auto-review; not built.
+1. **Owner granularity** — one `worker` owner with path branches, or one owner per scope?
+2. **One line per directory, or one per task?** Chosen: one stable line per directory.
+3. **Review** — a second session forked from the creation anchor, readonly, op `review`. The
+   lifecycle now supports it without a resume map; the policy is not built.
+4. **Scope outside the project home** — allowed for worktrees; does the review path assume the
+   main tree?
+5. **Live-agent accumulation** — after `close`, a session that someone talks in stays registered
+   in dsh until its provider unloads. No cap and no reaper; acceptable while runs are short and
+   sessions few.
+6. **Token-based compaction fallback** — the contract exposes turns, not tokens.
+7. **The ego's own long-lived session** — this document does not change it; the fork-at-ask rule
+   is for emanations.
 
-## Morning check
+## Verification (restart, then run this order)
 
-1. **Restart the ghost** → `ghost.emanations.worker` should appear; if not, check the discovery
-   log for `emanation kind 'worker' failed to build` (the factory resolves
-   `DshConnection` / `DoloresContext` / `DoloresJournal` / `DoloresMementoManager` /
-   `DoloresConfigStore` / `EgoState` — all published before the manager is entered).
-2. `worker.develop(target=<a worktree or scratch dir>, task=<a small real task>)` → the line is
-   created at definition (the notice should show it), the ask commits (`1-1`, `op task`) with the
-   **ego's** ref, assistant messages stream as `worker_step`, then the answer commits (`1-2`,
-   `op dev`) with the worker's ref after `<worker_answer>`.
-3. `ghost.memento.read("1-1", owner="worker")` → the ego turn that proposed the task;
-   `chat("1-1", ...)` should work too. `read("1-2")` → the worker's round.
-4. Feed a second task while it is parked → same session, a second ask/answer pair, no new fork.
-5. Let the park expire → the next `develop` forks a fresh session; the branch continues.
-6. Archive the line, then `develop` the same directory again → the same branch name returns.
+1. `develop` a small task on a scratch dir → ask commit, `reply`, `commit`, then `idled`.
+2. Let the park expire with nobody talking → the run ends; the session is **archived**, the line
+   stays; `ghost.emanations.worker` lists the work as `idle`.
+3. `develop` the same target again → a **new** session (not the old one), forked at the new ask;
+   the reminder says the earlier rounds are on the line, not in the conversation.
+4. Talk to a run in the delta session while it is parked → the park clock keeps restarting; when
+   the run ends it is closed but **not** archived, and the conversation continues as a bypass
+   session (read-only, stamped).
+5. `worker.archive(target)` → the run stops, the line is archived, the work disappears from the
+   notice; `develop` the same directory again mints the same branch name.
 
 ## Not built
 
-`review`; feature/skill/ground kinds; the deep/step loop; token-based compaction; a cap on parked
-sessions.
+`review`; feature/skill/ground kinds; the deep/step loop; token-based compaction; a cap or reaper
+for bypass-lingering sessions.

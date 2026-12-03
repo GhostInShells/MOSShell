@@ -1874,42 +1874,9 @@ function compactSurface(
             writable[0], projectHome,
           )
         }
-        // Resume: the loop ended but did not close. The record is the live session's address;
-        // returning its id and token re-enters the same conversation. An unknown id (dsh
-        // restarted, record dropped) falls through and mints a fresh session.
-        const resumeId = typeof body.resume_session_id === 'string' && body.resume_session_id !== ''
-          ? body.resume_session_id
-          : undefined
-        if (resumeId !== undefined) {
-          const existing = emanationRecords.get(resumeId)
-          const stillLive = existing !== undefined && ctx.agents.get(existing.id) !== undefined
-          if (existing !== undefined && stillLive) {
-            existing.instruction = instruction
-            // A new run starts a new frame: the previous loop's undelivered frames are stale,
-            // and its epoch counter must not reject the new loop's first epoch.
-            existing.pending = []
-            existing.activeTurn = null
-            existing.cancelTurn = null
-            existing.epochIndex = null
-            try {
-              existing.handle?.agent.session.append('sandbox/mode', { mode: permission })
-            } catch (error) {
-              ctx.logger.warn('dolores: emanation resume could not refresh sandbox mode: %s', String(error))
-            }
-            res.writeHead(200, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ sessionId: existing.id, thinkingToken: existing.token, resumed: true }))
-            return
-          }
-          if (existing !== undefined) {
-            if (!stillLive) emanationRecords.delete(existing.id)
-            ctx.logger.warn(
-              'dolores: resume %s is not live; creating a fresh session',
-              resumeId,
-            )
-          } else {
-            ctx.logger.warn('dolores: emanation resume id %s is unknown; creating a new session', resumeId)
-          }
-        }
+        // One create, one session. A run never re-enters a previous session: its identity is
+        // this run's, and a loop that ended has no identity left to hand over. Continuity lives
+        // in the line (the fork seed below), not in the dsh session's lifetime.
         const sessionId = randomUUID()
         const token = randomUUID()
         const record: EmanationRecord = {
@@ -2030,8 +1997,9 @@ function compactSurface(
     },
   })
 
-  // close: dispose the dsh session and drop the in-memory record. The record is a runtime
-  // artifact — a dsh restart empties it, and a stale session falls back to bypass (read-only).
+  // close: revoke the identity — the enter/exit bracket's exit half, and nothing more. The
+  // record is a runtime artifact; with it gone the session runs as bypass (read-only, stamped).
+  // Idempotent: an already-revoked id is not an error, because archive may have dropped it.
   ctx.webServer.register({
     kind: 'exact',
     path: DOLORES_EMANATION_CLOSE,
@@ -2043,12 +2011,11 @@ function compactSurface(
       }
       try {
         const body = await readJson(req) as unknown as EmanationInjectPayload
-        const record = requireEmanation(body)
-        try {
-          if (record.handle !== null) await record.handle.dispose()
-        } finally {
-          emanationRecords.delete(record.id)
-        }
+        const record = emanationOf(typeof body.sessionId === 'string' ? body.sessionId : null)
+        // Revoke the identity, nothing else. The session keeps running; with no record it is no
+        // longer an emanation, and its next step takes the bypass branch (read-only, stamped).
+        // Tearing it down is `archive`'s job, and whether to do that is the caller's business.
+        if (record !== undefined) emanationRecords.delete(record.id)
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ closed: true }))
       } catch (error) {
@@ -2058,9 +2025,10 @@ function compactSurface(
     },
   })
 
-  // archive: the explicit close. A run ending detaches and leaves the session live; only this
-  // route puts the session away — the workspace keeps its membership (archive is a display set)
-  // and the log stays readable by coordinate. The plugin record is dropped with the same act.
+  // archive: the mechanical put-away. Hide the session from the workspace and release its live
+  // handle — the workspace keeps its membership (archive is a display set) and the log stays
+  // readable by coordinate. The plugin record is dropped with the same act. Whether a run ends
+  // into an archive is not decided here: the caller asks, and this route only does.
   ctx.webServer.register({
     kind: 'exact',
     path: DOLORES_EMANATION_ARCHIVE,

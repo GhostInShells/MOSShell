@@ -88,10 +88,9 @@ def test_a_write_fence_may_name_several_roots_and_keeps_the_scope_separate():
     assert payload["writable"] == ["/tmp/project/work", "/tmp/scratch"]
 
 
-def test_a_resume_id_rides_the_create_payload():
-    session = _session(resume_session_id="emanation-session")
-
-    assert session.create_payload("I")["resume_session_id"] == "emanation-session"
+def test_a_create_payload_never_names_a_previous_session():
+    # Continuity is the line's, not the session's: one create, one conversation. A payload that
+    # carried an id would be the resume path growing back in.
     assert "resume_session_id" not in _session().create_payload("I")
 
 
