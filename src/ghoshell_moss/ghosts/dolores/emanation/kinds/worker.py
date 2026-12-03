@@ -24,7 +24,9 @@ The flow this kind implements:
    has two explicit acts: `reply` (the answer to the ego) and `commit` (the line's record).
    Neither is derived from the final assistant message — a human may be talking in the same
    session, and the last thing said is not necessarily the reply. If either act is missing at
-   the turn boundary, the loop nudges with a new moment.
+   the turn boundary, the loop nudges with a new moment. The acts are channel commands whose
+   closures capture the run's output, so they speak for as long as the run lives — a human
+   talking to the worker between tasks gets a reply through, not a silent receipt.
 4. After a task it parks for `idle_timeout`; a new `develop` on the same target continues in
    the same session. If nobody comes, the loop ends and the session stays unarchived for the
    next run.
@@ -311,7 +313,9 @@ class WorkerLoop(EmanationLoop):
         # in the same session, and "last thing said" is not "answer to the ego".
         self._reply: Answer | None = None
         self._committed = False
-        self._output: Callable[[EmanationOutput], None] | None = None
+        # Whether a task's turn loop is in flight. An act reports `progress` inside a task and
+        # `idled` between tasks: the run is alive in both cases, but only one is working.
+        self._in_task = False
         self._branch = branch_name_for(self._target, self._project_home)
         # Descriptions for the ego and for the body; both are refreshed from the line at run time.
         self._total = 0
@@ -403,7 +407,7 @@ class WorkerLoop(EmanationLoop):
             workspace=self._target,
             writable=self._target,
             resume_session_id=remembered[0] if remembered is not None else None,
-            main_commands=self._main_commands(control),
+            main_commands=self._main_commands(control, output),
             channels=channels,
             epoch_context={"worker_motive": self._motive_messages},
             effort=self._config.effort,
@@ -454,8 +458,42 @@ class WorkerLoop(EmanationLoop):
 
     # ── the explicit acts ────────────────────────────────────────────────────
 
-    def record_reply(self, title: str, body: str = "") -> str:
-        """Record the worker's answer to the ego, and emit it if a task is running.
+    def _act_state(self) -> EmanationLoopState:
+        """The state an act speaks under.
+
+        `progress` while a task's turn loop is in flight; `idled` between tasks, where the run
+        is alive and waiting for the next one. An act outside a task — a human asking the worker
+        to reply — still reaches the ego: the output is captured by the command closure, so it
+        lives as long as the run, not only as long as one task.
+        """
+        return EmanationLoopState.progress if self._in_task else EmanationLoopState.idled
+
+    def _act_attributes(self, *, coord: str = "") -> dict[str, str]:
+        """The address an act carries: always the scope; ask/coord only when they are current.
+
+        `ask` belongs to a task in flight. `coord` is passed by the caller because a commit's
+        own coordinate is current even when no task is running — that is how the ego finds the
+        anchor a human asked the worker to write between tasks.
+        """
+        attributes = {
+            "owner": self._config.owner,
+            "line": self._branch,
+            "scope": str(self._target),
+            "commits": str(self._line_commits()),
+        }
+        if self._in_task and self._ask_coord:
+            attributes["ask"] = self._ask_coord
+        if coord:
+            attributes["coord"] = coord
+        return attributes
+
+    def record_reply(
+            self,
+            output: Callable[[EmanationOutput], None],
+            title: str,
+            body: str = "",
+    ) -> str:
+        """Record the worker's answer to the ego, and emit it to the ego.
 
         A reply is an act, not the final message: a human may be talking in the same session,
         and the last thing said is not necessarily addressed to the ego.
@@ -464,31 +502,30 @@ class WorkerLoop(EmanationLoop):
         if not title:
             return "[worker] reply needs a one-line title"
         self._reply = Answer(title=title, body=(body or "").strip())
-        output = self._output
-        if output is not None:
-            output(self.new_output(
-                EmanationLoopState.progress,
-                Message.new(
-                    tag="worker_reply",
-                    attributes={
-                        "owner": self._config.owner,
-                        "line": self._branch,
-                        "scope": str(self._target),
-                        "ask": self._ask_coord,
-                        "coord": self._answer_coord,
-                        "commits": str(self._line_commits()),
-                    },
-                ).with_messages(
-                    Message.new(tag="title").with_content(self._reply.title),
-                    *(
-                        [Message.new(tag="body").with_content(self._reply.body)]
-                        if self._reply.body else []
-                    ),
+        output(self.new_output(
+            self._act_state(),
+            Message.new(
+                tag="worker_reply",
+                attributes=self._act_attributes(
+                    coord=self._answer_coord if self._in_task else "",
                 ),
-            ))
+            ).with_messages(
+                Message.new(tag="title").with_content(self._reply.title),
+                *(
+                    [Message.new(tag="body").with_content(self._reply.body)]
+                    if self._reply.body else []
+                ),
+            ),
+        ))
         return f"[worker] reply recorded: {self._reply.title}"
 
-    async def record_commit(self, control: MementoControl, title: str, body: str = "") -> str:
+    async def record_commit(
+            self,
+            control: MementoControl,
+            output: Callable[[EmanationOutput], None],
+            title: str,
+            body: str = "",
+    ) -> str:
         """Record the task on the scope's line — the history's own act, explicit and separate."""
         title = (title or "").strip()[:_TITLE_LIMIT]
         if not title:
@@ -506,29 +543,28 @@ class WorkerLoop(EmanationLoop):
         self._commits += 1
         index = await control.branch_index()
         self._answer_coord = f"{index}-{ref.seq}" if index is not None else f"?-{ref.seq}"
-        output = self._output
-        if output is not None:
-            output(self.new_output(
-                EmanationLoopState.progress,
-                Message.new(
-                    tag="worker_committed",
-                    attributes={
-                        "owner": self._config.owner,
-                        "line": self._branch,
-                        "scope": str(self._target),
-                        "coord": self._answer_coord,
-                        "commits": str(self._line_commits()),
-                    },
-                ).with_content(f"recorded at `{self._answer_coord}`"),
-            ))
+        output(self.new_output(
+            self._act_state(),
+            Message.new(
+                tag="worker_committed",
+                attributes=self._act_attributes(coord=self._answer_coord),
+            ).with_content(f"recorded at `{self._answer_coord}`"),
+        ))
         return f"[worker] committed at `{self._answer_coord}`"
 
-    def _main_commands(self, control: MementoControl) -> Callable[[Any], None]:
+    def _main_commands(
+            self,
+            control: MementoControl,
+            output: Callable[[EmanationOutput], None],
+    ) -> Callable[[Any], None]:
         """The worker's two explicit acts, mounted on the body's main channel.
 
         Not gated children: answering the ego and recording the task are the point of the
         body, not an organ it mounts on demand. The handlers are thin closures over the loop,
-        so the loop still owns the line and the output.
+        and they capture the run's ``output`` directly — a command is only an async function
+        registered on a channel, so the closure can speak for as long as the run lives, not
+        just between two ``steer`` calls of one task. A human talking to the worker between
+        tasks still gets a reply through.
         """
         def _install(channel: Any) -> None:
             @channel.build.command()
@@ -541,7 +577,7 @@ class WorkerLoop(EmanationLoop):
                 :param title: one line naming what you concluded.
                 :param body: what holds, what to check, what is left.
                 """
-                return self.record_reply(title, body)
+                return self.record_reply(output, title, body)
 
             @channel.build.command()
             async def commit(title: str, body: str = "") -> str:
@@ -554,7 +590,7 @@ class WorkerLoop(EmanationLoop):
                 :param title: one line naming the record.
                 :param body: the details worth reading later.
                 """
-                return await self.record_commit(control, title, body)
+                return await self.record_commit(control, output, title, body)
 
         return _install
 
@@ -629,7 +665,7 @@ class WorkerLoop(EmanationLoop):
         self._reply = None
         self._committed = False
         self._answer_coord = ""
-        self._output = output
+        self._in_task = True
         try:
             await session.inject([self._task_message()])
             for attempt in range(self._config.max_nudges + 1):
@@ -641,7 +677,7 @@ class WorkerLoop(EmanationLoop):
                     await session.inject([self._nudge_message()])
             self._emit_incomplete(output)
         finally:
-            self._output = None
+            self._in_task = False
 
     def _task_message(self) -> Message:
         return Message.new(

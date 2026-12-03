@@ -17,7 +17,7 @@ from ghoshell_moss.core.blueprint.channel_builder import new_channel
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
 from ghoshell_moss.ghosts.dolores._ego import EgoState
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
-from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationInfo
+from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationInfo, EmanationLoopState
 from ghoshell_moss.ghosts.dolores.emanation.kinds.worker import (
     WorkerConfig,
     WorkerEmanation,
@@ -244,9 +244,40 @@ def test_the_answer_note_is_title_plus_body():
 def test_a_reply_is_an_explicit_act_with_a_title(tmp_path: Path):
     module = _module(tmp_path)
     loop = _loop(module, _scope(tmp_path, "foo"))
+    outputs: list = []
 
-    assert "needs a one-line title" in loop.record_reply("", "")
-    assert "Parser landed" in loop.record_reply("Parser landed", "all tests green")
+    assert "needs a one-line title" in loop.record_reply(outputs.append, "", "")
+    assert outputs == []
+
+    assert "Parser landed" in loop.record_reply(outputs.append, "Parser landed", "all tests green")
+    assert len(outputs) == 1
+
+
+def test_a_reply_between_tasks_still_reaches_the_ego(tmp_path: Path):
+    """The regression: park is not silence. An act outside a task must still speak.
+
+    A human may talk to the worker while it is parked and ask it to reply; the closure
+    captures the run's output, so the ego gets the reply instead of a receipt with no
+    signal behind it.
+    """
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+    loop = _loop(module, target)
+    outputs: list = []
+
+    receipt = loop.record_reply(outputs.append, "Parser landed", "all tests green")
+
+    assert "recorded" in receipt
+    assert len(outputs) == 1
+    output = outputs[0]
+    assert output.state is EmanationLoopState.idled
+    reply = output.messages[0]
+    assert reply.meta.tag == "worker_reply"
+    assert reply.meta.attributes["line"] == branch_name_for(target, module.context.project_home)
+    assert reply.meta.attributes["scope"] == str(target)
+    # The scope's coordinates belong to the task that just ended; a between-tasks act has none.
+    assert "ask" not in reply.meta.attributes
+    assert "coord" not in reply.meta.attributes
 
 
 def test_state_notice_describes_the_live_round_and_scope(tmp_path: Path):
