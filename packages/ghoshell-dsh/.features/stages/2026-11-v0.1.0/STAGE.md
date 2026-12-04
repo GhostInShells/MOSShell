@@ -35,12 +35,17 @@ next — human or model — without this conversation.
 
 - [ ] It stands on its own: an installable, versioned distribution that launches dsh and
       never imports `ghoshell-moss`.
-- [ ] A running dsh is extensible by us: the plugin patch bundle ships inside the generation,
+- [x] A running dsh is extensible by us: the plugin patch bundle ships inside the generation,
       and the surface names every patch we add to dsh.
 - [ ] It is governable cold: a model with no context finds the field, the agent rules and the
       research corpus, and can continue without reading this conversation.
 - [ ] Its code face belongs to users: English, organised around what it does for a caller,
       with development intent living in features rather than in the code.
+
+A tick means verified from the tree, not intended. Goal 1 is verified for its version and its
+dependency boundary; the build artifact is not in the tree, so "installable" rests on a past
+report rather than on something a reader can re-check. Goal 3 is what the 2026-12-04 governance
+pass worked on, not what that pass closed.
 
 ## Plan
 
@@ -83,6 +88,14 @@ Not a schedule — an order that keeps each step checkable on its own.
 None yet — the seven plan items are small enough, and ordered clearly enough, to execute
 without workstream files. A workstream is created when an item grows past one sitting or
 needs a decision record of its own.
+
+## Open
+
+- **How this period ends is not decided.** The period reads 2026-11 ~ 2026-12, and the
+  calendar has reached its end while the English rewrite is still open. Whether the stage
+  closes now and carries that rewrite into the next stage as debt, or the period is extended,
+  is a question for the maintainer — recorded here as open, and not adjudicated by this
+  document.
 
 ## Retrospective
 

@@ -2,7 +2,7 @@
 description: >-
   ghoshell-dsh's L3 deliverables checklist — the package's outward face. Pointers only; no duplicated content.
 version: 1
-updated: 2026-11-06
+updated: 2026-12-04
 ---
 
 # SURFACE
@@ -33,8 +33,9 @@ running dsh without touching dsh's own source.
   is aligned to, a declaration rather than a runtime gate).
 - **What we know about dsh** → `.vendors/dsh-research/` — conclusions in, source ignored,
   one tree per `v<ver>+<sha>`; what a conclusion owes a reader is stated in its `README.md`.
-- **Proof the protocol holds** → `tests/ghoshell_dsh/` — launcher, session and trajectory
-  tests. The channel, message-mapper and runtime tests left with their modules: adapting dsh
+- **Proof the protocol holds** → `tests/unit/` — nine modules: client, install, launcher,
+  presets, session, session-roster, trajectory, transcript and workspaces; none of them starts
+  a dsh. The channel, message-mapper and runtime tests left with their modules: adapting dsh
   into MOSS is MOSS's work, and it stays there.
 - **Surface objects for a consumer** → `src/ghoshell_dsh/v0_2_0/surfaces.py` — the typed
   session/connection views a consumer drives, with no opinion about who the consumer is.
@@ -42,12 +43,15 @@ running dsh without touching dsh's own source.
   member whose only dependency is `ghoshell-processes`. Nothing in `src/` imports
   `ghoshell-moss`; the boundary is now a fact rather than an intention. Built and verified
   locally, not published until MOSShell verifies the integration.
-- **Plugin patch (v0.2.0)** → (promise) `plugin/` inside the generation: one JS bundle that
-  adds capability to a running dsh without patching it, exposing — **anchor call**: a
-  zero-side-effect LLM call on a session anchor, assembled from the live session, no turn
-  persisted, usage returned to the caller; and **session-ref read**: a session read by
-  coordinate, messages derived from events, nothing written. Both are evidenced today only
-  as probes in the MOSShell playground, with no home in this tree.
+- **Plugin patch (v0.2.0)** → `src/ghoshell_dsh/v0_2_0/plugin/` — JS bundles added to a
+  running dsh without patching it: `service` carries the routes we register server-side,
+  `bridge` is a web-platform bundle that hands a page dsh's own client API. `install.py` copies
+  a bundle into a dsh home and proves it loaded; each bundle registers through its own patch
+  layer, so the user's profile config is never edited. Two capabilities ride here — **anchor
+  call**: a zero-side-effect LLM call on a session anchor, assembled from the live session, no
+  turn persisted, usage returned to the caller; and **session-ref read**: a session read by
+  coordinate, messages derived from events, nothing written. Both were evidenced only as probes
+  in the MOSShell playground before this tree existed; they live here now.
 
 ## Regression on the Surface
 

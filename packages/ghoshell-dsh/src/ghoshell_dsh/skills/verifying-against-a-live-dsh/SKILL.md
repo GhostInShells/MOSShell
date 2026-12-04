@@ -1,5 +1,8 @@
 ---
-skill: verifying-against-a-live-dsh
+name: verifying-against-a-live-dsh
+description: The executable half of the wrapper regression — one program that launches its own throwaway dsh, runs every case, and prints one PASS/FAIL verdict per case id.
+dsh_version: 0.2.0-rc.2
+level: L1
 verified: 2026-11-06 against dsh 0.2.0-rc.2 on macOS
 ---
 
