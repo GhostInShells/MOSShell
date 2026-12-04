@@ -138,7 +138,7 @@ silently turned into a new group forever).
 Per ghost, one store per ghost name, beside the scheduler's:
 
 ```
-<workspace>/runtime/inbox/ghost-<name>/
+<workspace>/runtime/cache/inbox/ghost-<name>/
   groups/
     <group>/
       group.json      # InboxGroup
@@ -146,6 +146,8 @@ Per ghost, one store per ghost name, beside the scheduler's:
       state.json      # InboxState
 ```
 
+- Under `runtime/cache/`, which is git-ignored: a mailbox is delivery state, not a project
+  artifact, and it must not surface as untracked noise in the working tree.
 - The store is the source of truth, not memory: a restart loses nothing.
 - `messages.jsonl` is append-only. A corrupt line is skipped on read (the memento precedent),
   so one bad line never costs the group — and **reads select by `seq`, never by list

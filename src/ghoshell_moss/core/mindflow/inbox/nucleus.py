@@ -72,6 +72,8 @@ __all__ = [
 ]
 
 _RUNTIME_DIR = "runtime"
+#: The runtime cache is git-ignored by convention: a mailbox is delivery state, not an artifact.
+_CACHE_DIR = "cache"
 _INBOX_DIR = "inbox"
 _SAVE_DEBOUNCE_SECONDS = 0.2
 #: A lost hint is re-announced after a pause, doubling up to a ceiling: reminder, not spam.
@@ -80,8 +82,10 @@ _RETRY_MAX_SECONDS = 60.0
 
 
 def inbox_root(env: Environment) -> Path:
-    """``<workspace>/runtime/inbox/ghost-{name}`` — one mailbox per ghost."""
-    return env.workspace_path.joinpath(_RUNTIME_DIR, _INBOX_DIR, f"ghost-{env.ghost_name}")
+    """``<workspace>/runtime/cache/inbox/ghost-{name}`` — one mailbox per ghost."""
+    return env.workspace_path.joinpath(
+        _RUNTIME_DIR, _CACHE_DIR, _INBOX_DIR, f"ghost-{env.ghost_name}"
+    )
 
 
 @dataclass
