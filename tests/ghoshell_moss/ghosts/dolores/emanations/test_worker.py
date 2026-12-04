@@ -29,6 +29,8 @@ from ghoshell_moss.ghosts.dolores.emanation.kinds.worker import (
     instance_name_for,
     normalize_target,
     scope_conflict,
+    scope_key,
+    scope_metadata,
     task_note,
 )
 from ghoshell_moss.ghosts.dolores.emanation.session import DshEmanationSession
@@ -97,10 +99,32 @@ def test_a_relative_target_is_resolved_against_the_project_home(tmp_path: Path):
     module = _module(tmp_path)
     target = _scope(tmp_path, "foo")
 
-    resolved = normalize_target("packages/foo", module.context.project_home)
+    normalized = normalize_target("packages/foo", module.context.project_home)
 
-    assert resolved == target
-    assert resolved.is_absolute()
+    assert normalized == target
+    assert normalized.is_absolute()
+
+
+def test_a_ghost_home_scope_keeps_its_key_relative_to_the_ghost_home(tmp_path: Path):
+    """The ghost home may move or leave the project: its scopes are keyed from its own root."""
+    module = _module(tmp_path)
+    ghost_field = module.context.ghost_home / "journal"
+    project_twin = module.context.project_home / "journal"
+    for path in (ghost_field, project_twin):
+        path.mkdir()
+
+    ghost_key = scope_key(ghost_field, module.context.project_home, module.context.ghost_home)
+    project_key = scope_key(project_twin, module.context.project_home, module.context.ghost_home)
+
+    assert ghost_key == "ghost:journal"
+    assert project_key == "journal"
+    assert branch_name_for(
+        ghost_field, module.context.project_home, module.context.ghost_home,
+    ) != branch_name_for(project_twin, module.context.project_home, module.context.ghost_home)
+    metadata = scope_metadata(ghost_field, module.context.project_home, module.context.ghost_home)
+    assert metadata["workspace"] == str(ghost_field)
+    assert metadata["scope_root"] == "ghost_home"
+    assert metadata["scope_key"] == "ghost:journal"
 
 
 def test_a_branch_is_named_from_the_relative_path_and_survives_a_rebuild(tmp_path: Path):
@@ -227,6 +251,46 @@ async def test_a_line_exists_at_definition_and_returns_after_archive(tmp_path: P
     assert branch in await module.describe_works()
 
 
+@pytest.mark.asyncio
+async def test_a_line_records_its_scope_in_branch_metadata(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+
+    branch = await module.ensure_line(target)
+
+    memento = module.mementos.get("worker", or_create=True)
+    handle = await memento.aget_branch(branch)
+    assert handle is not None
+    metadata = handle.meta().metadata
+    assert metadata["workspace"] == str(target)
+    assert metadata["scope_root"] == "project"
+    assert metadata["scope_key"] == "packages/foo"
+
+
+@pytest.mark.asyncio
+async def test_describe_works_reads_the_scope_from_metadata_not_the_description(tmp_path: Path):
+    """A line created without the old description prefix still shows its scope."""
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+    memento = module.mementos.get("worker", or_create=True)
+    async with memento:
+        await memento.acreate_branch(
+            "custom-line",
+            "not a scope description",
+            metatype="worker",
+            metadata={
+                "workspace": str(target),
+                "scope_root": "project",
+                "scope_key": "packages/foo",
+            },
+        )
+
+    works = await module.describe_works()
+
+    assert "custom-line" in works
+    assert "packages/foo" in works
+
+
 # ── what a commit remembers ───────────────────────────────────────────────
 
 
@@ -258,9 +322,8 @@ def test_a_reply_is_an_explicit_act_with_a_title(tmp_path: Path):
 def test_a_reply_between_tasks_still_reaches_the_ego(tmp_path: Path):
     """The regression: park is not silence. An act outside a task must still speak.
 
-    A human may talk to the worker while it is parked and ask it to reply; the closure
-    captures the run's output, so the ego gets the reply instead of a receipt with no
-    signal behind it.
+    A reply is a pending, not a delivery. Between tasks there is no turn end to wait for, so
+    it speaks at call time; the ego gets the question instead of a receipt with no signal.
     """
     module = _module(tmp_path)
     target = _scope(tmp_path, "foo")
@@ -273,13 +336,14 @@ def test_a_reply_between_tasks_still_reaches_the_ego(tmp_path: Path):
     assert len(outputs) == 1
     output = outputs[0]
     assert output.state is EmanationLoopState.idled
-    reply = output.messages[0]
-    assert reply.meta.tag == "worker_reply"
-    assert reply.meta.attributes["line"] == branch_name_for(target, module.context.project_home)
-    assert reply.meta.attributes["scope"] == str(target)
+    pending = output.messages[0]
+    assert pending.meta.tag == "worker_pending"
+    assert pending.meta.attributes["waiting"] == "ego"
+    assert pending.meta.attributes["line"] == branch_name_for(target, module.context.project_home)
+    assert pending.meta.attributes["scope"] == str(target)
     # The scope's coordinates belong to the task that just ended; a between-tasks act has none.
-    assert "ask" not in reply.meta.attributes
-    assert "coord" not in reply.meta.attributes
+    assert "ask" not in pending.meta.attributes
+    assert "coord" not in pending.meta.attributes
 
 
 def test_state_notice_describes_the_live_round_and_scope(tmp_path: Path):

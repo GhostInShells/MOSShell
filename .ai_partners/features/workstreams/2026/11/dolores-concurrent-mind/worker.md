@@ -119,24 +119,29 @@ cut a human off — that was the fault behind the lost `reply` at 17:11.
    `worker improvements: <relative scope key>`. A copied project keeps its keys; an absolute path
    would mint a new line per host.
 3. **Instance name** `<basename>-<hash4>`, address `worker/<name>`; the ego normally needs no name.
-4. **Target rules**: existing directory; never `/`, the project root, or the ghost home; two live
-   scopes may not overlap. Outside `project_home` is allowed — a worktree is the normal case.
+4. **Target rules**: existing directory; never `/`, the project root, or the ghost-home root; two
+   live scopes may not overlap. Outside `project_home` is allowed — a worktree is the normal case,
+   and a ghost-home field (e.g. `journal/`) is a normal scope now too.
 5. **One run = one session.** `review` is not built; the loop shape leaves room for a second
    session, but a second session is a second run, not a resume.
 6. **Two commits per round, both anchored**: the ask (`op task`) at the ego turn that proposed it,
    the answer (`op dev`) at the worker's own span. `read` / `chat` on the ask reach the framing
-   conversation.
+   conversation. The line's branch metadata carries `workspace` / `scope_root` / `scope_key`,
+   keyed relative to its home — a moved ghost home or a copied project keeps the same line.
 7. **The motive is an epoch bucket**, so a compaction never drops why the run exists.
 8. **Parking** is bounded by silence, not by the queue (see above).
 9. **Session defaults**: effort `high`, turn timeout `None`, compaction fallback 40 turns.
-10. **The memento child is read-only**; the loop is the only writer.
-11. **Two explicit acts, no answer container**: `reply(title, body)` to the ego and `commit(title,
-    body)` to the line are commands, not a parsed final message — a human may be talking in the
-    same session, so the last thing said is not the answer. Missing either at the turn boundary
-    earns one nudge; the closures capture the run's output, so an act between tasks still speaks.
+10. **The memento child is read-broad, write-narrow**: it reads any owner and branch (the ego's
+    trajectory included), and offers no commit; the loop's `commit` act is the line's only writer.
+    Chat is not mounted yet — the ego's own memento channel can chat with this line.
+11. **A turn ends with exactly one explicit act, never the final message**: `commit(title, body)`
+    is the deliverable — it writes the line and its note reaches the ego at the turn's end;
+    `reply(title, body)` is a pending question — the task stays open and the loop waits. Neither
+    is parsed from the last thing said. If neither is called, the loop nudges; the closures
+    capture the run's output, so an act between tasks still speaks.
 12. **The marker is an event, not a scan** — there is no periodic sweep over idle works. Runs push
-    at the moment they conclude (`worker_reply` / `worker_committed` / `worker_incomplete`), and an
-    idle work is simply history. A periodic "you have N idle works" aside was considered and
+    at the moment they conclude (`worker_pending` / `worker_committed` / `worker_incomplete`), and
+    an idle work is simply history. A periodic "you have N idle works" aside was considered and
     rejected: it changes nothing in the world, and it turns `archive` from a judgment into
     clearing a reminder.
 
@@ -157,7 +162,8 @@ cut a human off — that was the fault behind the lost `reply` at 17:11.
 
 ## Verification (restart, then run this order)
 
-1. `develop` a small task on a scratch dir → ask commit, `reply`, `commit`, then `idled`.
+1. `develop` a small task on a scratch dir → ask commit, `commit` (the deliverable output), then
+   `idled`; a `reply` instead → `worker_pending` with `waiting="ego"` and a park.
 2. Let the park expire with nobody talking → the run ends; the session is **archived**, the line
    stays; `ghost.emanations.worker` lists the work as `idle`.
 3. `develop` the same target again → a **new** session (not the old one), forked at the new ask;

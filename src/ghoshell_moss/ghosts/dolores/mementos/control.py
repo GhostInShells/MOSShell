@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionRef
 from ghoshell_moss.memento import MAIN
-from ghoshell_moss.memento.abcd import BranchRef, CommitMessage, CommitRef, CommitView
+from ghoshell_moss.memento.abcd import BranchMeta, BranchRef, CommitMessage, CommitRef, CommitView
 from ghoshell_moss.memento.aio import AioBranch, AioMemento
 from ghoshell_moss.message import Message
 
@@ -155,19 +155,53 @@ class MementoControl:
             raise LookupError(f"memento branch '{target}' not found")
         return branch
 
-    async def ensure_branch(self, name: str | None = None, description: str = "") -> AioBranch:
+    async def ensure_branch(
+            self,
+            name: str | None = None,
+            description: str = "",
+            *,
+            metatype: str = "",
+            metadata: dict | None = None,
+    ) -> AioBranch:
         """Create the branch when absent; the write block must be held.
 
         "Absent" means no **active** pointer. An archived line is readable by name, but that is
         not the line being ensured: the name was released, and a new task on the same scope must
         create it again rather than write into the archived one.
+
+        ``metatype`` / ``metadata`` are branch-creation facts: a caller that owns a line (a
+        worker owning a scope, say) records what the line is *about* here, so a cold read of
+        ``branches.jsonl`` + ``meta.json`` never has to parse a description back into data.
         """
         target = _validate_branch_name(name or self._branch)
         branch = await self._memento.aget_branch(target, archived=False)
         if branch is None:
-            branch = await self._memento.acreate_branch(target, description)
+            branch = await self._memento.acreate_branch(
+                target,
+                description,
+                metatype=metatype,
+                metadata=metadata,
+            )
         self._branch = target
         return branch
+
+    async def branch_meta(self) -> BranchMeta:
+        """The current line's creation metadata — public-internal for the line's owner.
+
+        A worker reads its own branch metadata (scope root, workspace) without reaching into the
+        memento's private handles. Read-only; the write block is not required.
+        """
+        branch = await self._branch_handle()
+        return branch.meta()
+
+    async def branch_path(self) -> Path:
+        """The current line's directory — where its own cognitive face may live.
+
+        Public-internal for the same reason as :meth:`branch_meta`: the owner of a line may
+        keep a ``GROUND.md`` beside its commits without learning the storage layout.
+        """
+        branch = await self._branch_handle()
+        return branch.path
 
     # ── reads ────────────────────────────────────────────────────────────────
 

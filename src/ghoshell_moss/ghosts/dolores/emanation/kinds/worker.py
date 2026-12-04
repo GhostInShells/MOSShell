@@ -83,6 +83,8 @@ from ghoshell_moss.message import Message
 
 if TYPE_CHECKING:
     from ghoshell_moss.ghosts.dolores._ego import EgoState
+    from ghoshell_moss.memento.abcd import BranchRef
+    from ghoshell_moss.memento.aio import AioMemento
 
 __all__ = [
     "Answer",
@@ -133,23 +135,63 @@ def normalize_target(raw: str, project_home: Path) -> Path:
     return path.resolve()
 
 
-def scope_key(target: Path, project_home: Path) -> str:
-    """The scope's identity string — relative to the project home, POSIX form.
+def _scope_root(
+        target: Path,
+        project_home: Path,
+        ghost_home: Path | None,
+) -> tuple[str, Path]:
+    """Which home contains this scope — ``project`` or ``ghost_home`` — and that home.
+
+    The ghost home may live outside the project; a scope's line identity must be relative to
+    the home it belongs to, or moving the home would mint new lines. The ghost home wins when
+    both contain the target (the current layout nests it inside the project).
+    """
+    resolved = Path(target).resolve()
+    if ghost_home is not None:
+        home = Path(ghost_home).resolve()
+        if resolved == home or resolved.is_relative_to(home):
+            return "ghost_home", home
+    return "project", Path(project_home).resolve()
+
+
+def scope_key(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
+    """The scope's identity string — relative to its home, POSIX form.
 
     A copy of the project to another machine keeps the same relative layout, so the same
     directory keeps the same worker line; an absolute path would mint a new line per host. A
     worktree outside the home keeps its relative position (``../foo``) for the same reason.
+    Ghost-home scopes carry a ``ghost:`` prefix so the two roots cannot collide.
     """
-    home = Path(project_home).resolve()
+    kind, root = _scope_root(target, project_home, ghost_home)
     resolved = Path(target).resolve()
-    if resolved.is_relative_to(home):
-        return resolved.relative_to(home).as_posix()
-    return Path(os.path.relpath(resolved, home)).as_posix()
+    if resolved.is_relative_to(root):
+        key = resolved.relative_to(root).as_posix()
+    else:
+        key = Path(os.path.relpath(resolved, root)).as_posix()
+    return key if kind == "project" else f"ghost:{key}"
 
 
-def scope_digest(target: Path, project_home: Path) -> str:
+def scope_metadata(
+        target: Path,
+        project_home: Path,
+        ghost_home: Path | None = None,
+) -> dict[str, str]:
+    """What a line is about — the creation facts stored in ``BranchMeta.metadata``.
+
+    ``workspace`` is the absolute address the run needs; ``scope_root``/``scope_key`` are the
+    portable identity, so a moved ghost home or a copied project keeps the same line.
+    """
+    kind, _ = _scope_root(target, project_home, ghost_home)
+    return {
+        "workspace": str(target),
+        "scope_root": kind,
+        "scope_key": scope_key(target, project_home, ghost_home),
+    }
+
+
+def scope_digest(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
     """A short stable tag of the relative scope path — what keeps same-named scopes apart."""
-    return hashlib.sha1(scope_key(target, project_home).encode("utf-8")).hexdigest()[:8]
+    return hashlib.sha1(scope_key(target, project_home, ghost_home).encode("utf-8")).hexdigest()[:8]
 
 
 def _slug(name: str, limit: int) -> str:
@@ -157,33 +199,46 @@ def _slug(name: str, limit: int) -> str:
     return (cleaned or "scope")[:limit]
 
 
-def branch_name_for(target: Path, project_home: Path) -> str:
+def branch_name_for(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
     """The directory's line name — stable across runs and across host copies.
 
     Readable on purpose: the ego sees ``worker-<basename>-<hash>`` in the branch list, with the
-    absolute path in the branch description. That list is the registry of directories that have
-    unarchived development history.
+    scope in the branch metadata. That list is the registry of directories that have unarchived
+    development history.
     """
-    return f"worker-{_slug(target.name, _BRANCH_STEM_LIMIT)}-{scope_digest(target, project_home)}"
+    digest = scope_digest(target, project_home, ghost_home)
+    return f"worker-{_slug(target.name, _BRANCH_STEM_LIMIT)}-{digest}"
 
 
 _SCOPE_PREFIX = "worker improvements: "
 """The line's description prefix. The scope key follows it, so the branch list is invertible."""
 
 
-def _target_from_description(description: str, project_home: Path) -> Path | None:
-    """Read the scope back from a line's description — the branch list is the work registry."""
+def _target_from_description(
+        description: str,
+        project_home: Path,
+        ghost_home: Path | None = None,
+) -> Path | None:
+    """Read the scope back from a line's description — the branch list is the work registry.
+
+    Only old lines need this: new lines carry ``workspace`` / ``scope_root`` in their branch
+    metadata, so the description is a label, not the address.
+    """
     if not description.startswith(_SCOPE_PREFIX):
         return None
     key = description[len(_SCOPE_PREFIX):].strip()
     if not key:
         return None
+    if key.startswith("ghost:"):
+        if ghost_home is None:
+            return None
+        return (Path(ghost_home) / key[len("ghost:"):]).resolve()
     return (Path(project_home) / key).resolve()
 
 
-def instance_name_for(target: Path, project_home: Path) -> str:
+def instance_name_for(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
     """The live instance's address half — also the label the ego reads in notices."""
-    digest = scope_digest(target, project_home)
+    digest = scope_digest(target, project_home, ghost_home)
     return f"{_slug(target.name, _INSTANCE_STEM_LIMIT)}-{digest[:4]}"
 
 
@@ -303,10 +358,12 @@ class WorkerLoop(EmanationLoop):
             journal: DoloresJournal | None = None,
             ask_ref: DshSessionRef | None = None,
             multi_task: bool = True,
+            ghost_home: Path | None = None,
     ) -> None:
         self._info = info
         self._target = Path(target)
         self._project_home = Path(project_home)
+        self._ghost_home = Path(ghost_home) if ghost_home is not None else None
         self._task = (task or "").strip()
         # The ask's anchor: the ego turn that proposed this task. It comes from the module at
         # create/feed time and travels with the task, not with the loop.
@@ -327,15 +384,18 @@ class WorkerLoop(EmanationLoop):
         self._fork_anchor: DshSessionAnchor | None = None
         self._ask_coord = ""
         self._answer_coord = ""
-        # One task's explicit acts. `reply` is the answer to the ego; `commit` is the line's
-        # record. Neither is derived from the final assistant message: a human can be talking
-        # in the same session, and "last thing said" is not "answer to the ego".
+        # One task's explicit acts. `commit` is the deliverable: it records the line and its
+        # note is what the ego receives at the turn's end. `reply` is dialogue, not a delivery:
+        # it is a pending question, and the loop waits for the ego instead of closing the task.
+        # Neither is derived from the final assistant message.
         self._reply: Answer | None = None
+        self._commit_note: Answer | None = None
         self._committed = False
         # Whether a task's turn loop is in flight. An act reports `progress` inside a task and
         # `idled` between tasks: the run is alive in both cases, but only one is working.
         self._in_task = False
-        self._branch = branch_name_for(self._target, self._project_home)
+        self._branch = branch_name_for(self._target, self._project_home, self._ghost_home)
+        self._branch_dir: Path | None = None
         # Descriptions for the ego and for the body; both are refreshed from the line at run time.
         self._total = 0
         self._latest = ""
@@ -425,7 +485,10 @@ class WorkerLoop(EmanationLoop):
             writable=self._target,
             main_commands=self._main_commands(control, output),
             channels=channels,
-            epoch_context={"worker_motive": self._motive_messages},
+            epoch_context={
+                "worker_motive": self._motive_messages,
+                "branch_ground": self._branch_ground_messages,
+            },
             effort=self._config.effort,
             turn_timeout=self._config.turn_timeout,
             compact_after_turns=self._config.compact_after_turns,
@@ -521,10 +584,10 @@ class WorkerLoop(EmanationLoop):
     def _act_state(self) -> EmanationLoopState:
         """The state an act speaks under.
 
-        `progress` while a task's turn loop is in flight; `idled` between tasks, where the run
-        is alive and waiting for the next one. An act outside a task — a human asking the worker
-        to reply — still reaches the ego: the output is captured by the command closure, so it
-        lives as long as the run, not only as long as one task.
+        `progress` while a task's turn loop is in flight; `idled` while the run waits — parked
+        for the next task, or holding a pending question. An act outside a task — a human
+        asking the worker to commit or reply — still reaches the ego: the output is captured by
+        the command closure, so it lives as long as the run, not only as long as one task.
         """
         return EmanationLoopState.progress if self._in_task else EmanationLoopState.idled
 
@@ -553,31 +616,39 @@ class WorkerLoop(EmanationLoop):
             title: str,
             body: str = "",
     ) -> str:
-        """Record the worker's answer to the ego, and emit it to the ego.
+        """Record the worker's question to the ego — a pending, not a delivery.
 
-        A reply is an act, not the final message: a human may be talking in the same session,
-        and the last thing said is not necessarily addressed to the ego.
+        ``reply`` does not close the task and does not touch the line. It says something the
+        ego has to answer, and the loop then waits. The final assistant message is never read
+        as this: a human may be talking in the same session, and the last thing said is not
+        necessarily addressed to the ego.
         """
         title = (title or "").strip()[:_TITLE_LIMIT]
         if not title:
             return "[worker] reply needs a one-line title"
         self._reply = Answer(title=title, body=(body or "").strip())
-        output(self.new_output(
-            self._act_state(),
+        if not self._in_task:
+            # Between tasks this is a human conversation, not a task's turn: there is no turn
+            # end to deliver at, so the pending speaks now.
+            output(self._pending_output())
+        return f"[worker] pending recorded: {self._reply.title}"
+
+    def _pending_output(self) -> EmanationOutput:
+        reply = self._reply
+        assert reply is not None
+        return self.new_output(
+            EmanationLoopState.idled,
             Message.new(
-                tag="worker_reply",
-                attributes=self._act_attributes(
-                    coord=self._answer_coord if self._in_task else "",
-                ),
+                tag="worker_pending",
+                attributes={**self._act_attributes(), "waiting": "ego"},
             ).with_messages(
-                Message.new(tag="title").with_content(self._reply.title),
+                Message.new(tag="title").with_content(reply.title),
                 *(
-                    [Message.new(tag="body").with_content(self._reply.body)]
-                    if self._reply.body else []
+                    [Message.new(tag="body").with_content(reply.body)]
+                    if reply.body else []
                 ),
             ),
-        ))
-        return f"[worker] reply recorded: {self._reply.title}"
+        )
 
     async def record_commit(
             self,
@@ -586,7 +657,12 @@ class WorkerLoop(EmanationLoop):
             title: str,
             body: str = "",
     ) -> str:
-        """Record the task on the scope's line — the history's own act, explicit and separate."""
+        """Record the task on the scope's line — the deliverable, and the line's only writer.
+
+        The note is what the ego receives. Inside a task the output waits for the turn's end
+        (the loop emits it), so the commit's span is closed when the ego reads the coordinate;
+        between tasks, a human asked for it, and it speaks now.
+        """
         title = (title or "").strip()[:_TITLE_LIMIT]
         if not title:
             return "[worker] commit needs a title"
@@ -599,18 +675,32 @@ class WorkerLoop(EmanationLoop):
         if ref is None:
             return "[worker] commit skipped: the line refused the write"
         self._committed = True
+        self._commit_note = Answer(title=title, body=(body or "").strip())
         self._committed_turn = self._pending_ref.end_turn
         self._commits += 1
         index = await control.branch_index()
         self._answer_coord = f"{index}-{ref.seq}" if index is not None else f"?-{ref.seq}"
-        output(self.new_output(
+        if not self._in_task:
+            output(self._commit_output())
+        return f"[worker] committed at `{self._answer_coord}`"
+
+    def _commit_output(self) -> EmanationOutput:
+        note = self._commit_note
+        assert note is not None
+        return self.new_output(
             self._act_state(),
             Message.new(
                 tag="worker_committed",
                 attributes=self._act_attributes(coord=self._answer_coord),
-            ).with_content(f"recorded at `{self._answer_coord}`"),
-        ))
-        return f"[worker] committed at `{self._answer_coord}`"
+            ).with_messages(
+                Message.new(tag="title").with_content(note.title),
+                *(
+                    [Message.new(tag="body").with_content(note.body)]
+                    if note.body else []
+                ),
+                Message.new(tag="coord").with_content(self._answer_coord),
+            ),
+        )
 
     def _main_commands(
             self,
@@ -629,23 +719,22 @@ class WorkerLoop(EmanationLoop):
         def _install(channel: Any) -> None:
             @channel.build.command()
             async def reply(title: str, body: str = "") -> str:
-                """Answer the ego — one line naming the conclusion, then the body.
+                """Ask the ego — a pending question; the task stays open and the loop waits.
 
-                This is the answer. The final assistant message is not read as one: a human may
-                be talking in this session, and the last thing said is not necessarily the reply.
+                A turn ends with exactly one of `commit` or `reply`. Use `reply` only when the
+                answer must come from the ego; the final assistant message is never read as it.
 
-                :param title: one line naming what you concluded.
-                :param body: what holds, what to check, what is left.
+                :param title: one line naming what you need decided.
+                :param body: the context the ego needs to answer.
                 """
                 return self.record_reply(output, title, body)
 
             @channel.build.command()
             async def commit(title: str, body: str = "") -> str:
-                """Record this task on the scope's line — the history's own act.
+                """Record this task on the scope's line — the deliverable.
 
-                `reply` is for the ego; `commit` is for the line. They are separate on purpose:
-                a task may be recorded without a reply (a human conversation), and a reply may
-                be given without a record.
+                The note is what the ego receives, at the turn's end. A turn ends with exactly
+                one of `commit` or `reply`; `commit` closes the task.
 
                 :param title: one line naming the record.
                 :param body: the details worth reading later.
@@ -716,13 +805,14 @@ class WorkerLoop(EmanationLoop):
             control: MementoControl,
             output: Callable[[EmanationOutput], None],
     ) -> None:
-        """Deliver one task as a moment, then drive turns until reply and commit are both done.
+        """Deliver one task as a moment, then drive turns until it closes or asks.
 
-        The task is an `<inputs>` moment, not the steer text: the wake only opens the turn, and
-        the envelope carries who is speaking. A missing reply/commit is nudged with a new
-        moment — never inferred from the final assistant message.
+        A turn closes in exactly one of two ways: ``commit`` (the deliverable — the line is
+        written and its note is sent to the ego) or ``reply`` (a pending question — the task
+        stays open and the loop waits). Neither is inferred from the final assistant message.
         """
         self._reply = None
+        self._commit_note = None
         self._committed = False
         self._answer_coord = ""
         self._in_task = True
@@ -731,7 +821,13 @@ class WorkerLoop(EmanationLoop):
             for attempt in range(self._config.max_nudges + 1):
                 result: DshRunResult = await session.steer([self._wake_message()])
                 self._turn_number = result.turn
-                if self._reply is not None and self._committed:
+                # The turn is over: the acts' outcomes can be delivered now. A commit is the
+                # deliverable and closes the task; a reply is a pending and leaves it open.
+                if self._committed:
+                    output(self._commit_output())
+                    return
+                if self._reply is not None:
+                    output(self._pending_output())
                     return
                 if attempt < self._config.max_nudges:
                     await session.inject([self._nudge_message()])
@@ -767,10 +863,11 @@ class WorkerLoop(EmanationLoop):
             tag="worker_nudge",
             attributes={"missing": ",".join(missing)},
         ).with_content(
-            "This task is not closed: "
+            "This turn closed with neither a commit nor a reply: "
             + " and ".join(missing)
-            + " still missing. If the work is done, call the missing command(s); if not, "
-            "continue and call them when it is. Use wait_next only after both are done."
+            + " missing. A turn ends with exactly one of them — `commit` when the task is "
+            "delivered, `reply` when the ego must answer something. Call the missing one; "
+            "use wait_next only after it."
         )
 
     def _emit_incomplete(self, output: Callable[[EmanationOutput], None]) -> None:
@@ -843,10 +940,17 @@ class WorkerLoop(EmanationLoop):
         )
         async with control:
             await control.ensure_branch(
-                description=f"worker improvements: {scope_key(self._target, self._project_home)}",
+                description=f"worker improvements: {scope_key(self._target, self._project_home, self._ghost_home)}",
+                metatype="worker",
+                metadata=self._scope_metadata(),
             )
+        self._branch_dir = await control.branch_path()
         self._total, self._latest = await control.branch_stats()
         return control
+
+    def _scope_metadata(self) -> dict[str, str]:
+        """What the line is about — creation facts readable without parsing a description."""
+        return scope_metadata(self._target, self._project_home, self._ghost_home)
 
     @staticmethod
     def _read_commit(connection: DshConnection) -> Callable[[Any], Awaitable[str]]:
@@ -876,14 +980,17 @@ class WorkerLoop(EmanationLoop):
             channels.append(build_journal_channel(self._journal))
         channels.append(module.ground_channel(self._target))
         channels.append(control.as_channel(
+            cross_owner=True,
             commit=False,
+            # Chat stays off until a chat-at-anchor caller is bound to this control; the ego's
+            # own memento channel can already chat with this line (owner `worker`).
             chat=False,
             branch_admin=False,
             description=(
                 f"History of this scope's changes — line `{self._branch}` of owner "
                 f"`{self._config.owner}`, {self._total} commit(s)"
-                f"{f', latest {self._latest}' if self._latest else ''}. Read-only here; the "
-                "worker's `commit` act writes it. Use `view` / `history` / `read`."
+                f"{f', latest {self._latest}' if self._latest else ''}. Read any owner or branch "
+                "here; writing this line is the worker's `commit` act alone."
             ),
         ))
         return channels
@@ -913,6 +1020,29 @@ class WorkerLoop(EmanationLoop):
             },
         ).with_content(text)]
 
+    def _branch_ground_messages(self) -> list[Message]:
+        """The line's own cognitive face — present only when someone grew one.
+
+        It lives beside the commits (``branches/<id>/GROUND.md``), never inside the workspace:
+        a face about the work must not become a fact of the work. Default is absent; the worker
+        (or the ego) may write one when the scope needs a standing memory of its own method.
+        """
+        if self._branch_dir is None:
+            return []
+        path = self._branch_dir / "GROUND.md"
+        try:
+            if not path.is_file():
+                return []
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return []
+        if not text:
+            return []
+        return [Message.new(
+            tag="ground",
+            attributes={"path": str(path)},
+        ).with_content(text)]
+
     def _reminder(self, anchor: DshSessionAnchor | None) -> str:
         fork = anchor.describe() if anchor is not None else "the step edge this run was accepted at"
         latest = f", latest `{self._latest}`" if self._latest else ""
@@ -927,11 +1057,15 @@ class WorkerLoop(EmanationLoop):
             f'line="{self._branch}" owner="{self._config.owner}" {lineage}>',
             *opening,
             "",
-            f"We run in {self._target}: paths resolve against it, reads reach the whole project,",
-            "and writes stop at this scope. The boundary is already set — do not widen it.",
+            f"We run in {self._target}: paths resolve against it, reads reach the whole project",
+            "and the ghost home, and writes stop at this scope. The boundary is already set — do",
+            "not widen it.",
             f"Line: `{self._branch}` (owner `{self._config.owner}`), {self._line_commits()} commit(s).",
-            "The ego reads it through the memento channel with owner `worker`; this body also has",
-            "a read-only view of it.",
+            "The ego reads it through the memento channel with owner `worker`. This body's",
+            "`memento` child reads any owner and branch; the line is written by your `commit`",
+            "act alone.",
+            "The line's own cognitive face, when it exists, rides the epoch above",
+            "(`branches/<id>/GROUND.md`); it is standing memory about this work, not a task.",
             "Body: gated children; mount one before using it — `ground` (this scope's field),",
             f"`memento` (this scope's history{latest})"
             + (", and `journal` (the shared temporal face)." if self._journal is not None else "."),
@@ -939,12 +1073,14 @@ class WorkerLoop(EmanationLoop):
             "A task arrives as an <inputs> moment; a <worker_wake> message only opens the turn.",
             "Anything else in this conversation is a human speaking to us, not a task from the ego.",
             "",
-            "A task has two explicit acts; neither is the final assistant message:",
-            "- `reply(title, body)`: the answer to the ego — one line naming the conclusion, then",
-            "  the body: what holds, what to check, what is left.",
-            "- `commit(title, body)`: the record on this scope's line.",
-            "Call both when the task is done. If the loop nudges us, one is missing: finish it.",
-            "wait_next ends the turn; it does not substitute for reply or commit.",
+            "A task has two explicit acts; neither is the final assistant message, and a turn",
+            "ends with exactly one of them:",
+            "- `commit(title, body)`: the deliverable — it writes this scope's line, and its",
+            "  note is what the ego receives at the turn's end. It closes the task.",
+            "- `reply(title, body)`: a pending question — it does not touch the line; the task",
+            "  stays open and the loop waits for the ego's answer.",
+            "If the loop nudges us, neither was called: call the one this turn needed.",
+            "wait_next ends the turn; it does not substitute for commit or reply.",
             "",
             "We may receive further tasks while this run is parked. If none comes, the run ends",
             "and this conversation is archived; the next `develop` on this scope forks a fresh",
@@ -1030,7 +1166,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
 
         The root checks are not about permissions — dsh already bounds the session's cwd. They
         are about *meaning*: a scope must be a directory somebody meant, not the whole world,
-        not the project root, and not the cognitive surface (that belongs to a ground kind).
+        not the project root, and not the whole ghost home — the cognitive surface as a whole is
+        not one work item.
         """
         if not target.is_dir():
             raise ValueError(f"target {target} is not a directory")
@@ -1044,8 +1181,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         ghost_home = Path(self._ctx.ghost_home).resolve()
         if target == ghost_home:
             raise ValueError(
-                "the ghost home cannot be a worker scope — the cognitive surface belongs to a "
-                "ground kind"
+                "the whole ghost home cannot be one worker scope — name the field you mean "
+                "(e.g. journal/ or people/)"
             )
 
     def live_loops(self) -> list[WorkerLoop]:
@@ -1114,15 +1251,44 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         run having started yet. Archiving releases the name; the next `develop` creates it
         again under the same name.
         """
-        branch = branch_name_for(target, self._ctx.project_home)
+        ghost_home = self._ctx.ghost_home
+        branch = branch_name_for(target, self._ctx.project_home, ghost_home)
         control = self.mementos.control(
             self._config.owner, branch, or_create=True, logger=self._logger,
         )
         async with control:
             await control.ensure_branch(
-                description=f"worker improvements: {scope_key(target, self._ctx.project_home)}",
+                description=(
+                    "worker improvements: "
+                    f"{scope_key(target, self._ctx.project_home, ghost_home)}"
+                ),
+                metatype="worker",
+                metadata=scope_metadata(target, self._ctx.project_home, ghost_home),
             )
         return branch
+
+    async def _work_scope(
+            self,
+            memento: AioMemento,
+            ref: BranchRef,
+    ) -> tuple[Path | None, str]:
+        """A line's scope — from branch metadata, or the description for old lines.
+
+        New lines carry ``workspace`` / ``scope_key`` at creation; parsing the description is a
+        compatibility path for lines created before the metadata existed, not the address.
+        """
+        branch = await memento.aget_branch(ref.name)
+        data = branch.meta().metadata if branch is not None else {}
+        workspace = data.get("workspace")
+        if workspace:
+            target = Path(workspace).resolve()
+            return target, (data.get("scope_key") or ref.description or str(target))
+        target = _target_from_description(
+            ref.description, self._ctx.project_home, self._ctx.ghost_home,
+        )
+        if target is None:
+            return None, (ref.description or "(no scope)")
+        return target, scope_key(target, self._ctx.project_home, self._ctx.ghost_home)
 
     async def describe_works(self, limit: int = 12) -> str:
         """The warm face of the channel: the works the ego has touched, live or not.
@@ -1138,12 +1304,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         live = {loop.target for loop in self.live_loops()}
         rows: list[tuple[bool, int, str, str]] = []
         for index, ref in entries:
-            target = _target_from_description(ref.description, self._ctx.project_home)
+            target, label = await self._work_scope(memento, ref)
             running = target is not None and target in live
-            label = (
-                scope_key(target, self._ctx.project_home) if target is not None
-                else (ref.description or "(no scope)")
-            )
             rows.append((running, index, label, ref.name))
         rows.sort(key=lambda row: (not row[0], -row[1]))
         lines = [f"works (owner `{self._config.owner}`):"]
@@ -1180,7 +1342,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             the run already ended, the next call starts a fresh session forked at this ask — the
             earlier rounds live on the line, not in the conversation.
 
-            :param target: the directory, absolute or relative to the project home.
+            :param target: the directory — a project subtree or a ghost-home field; absolute or
+                relative to the project home.
             :param task: what to do — written for a mind that already inherited your context.
             :param name: instance name; empty derives one from the path.
             """
@@ -1194,7 +1357,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             and archives the scope's line. Nothing forces it: an untouched work is simply history,
             and the channel lists only what has been touched.
 
-            :param target: the directory, absolute or relative to the project home.
+            :param target: the directory — a project subtree or a ghost-home field; absolute or
+                relative to the project home.
             """
             return await self.archive_scope(target)
 
@@ -1215,7 +1379,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         if not text:
             return "[worker] task must not be empty"
 
-        branch = branch_name_for(path, self._ctx.project_home)
+        ghost_home = self._ctx.ghost_home
+        branch = branch_name_for(path, self._ctx.project_home, ghost_home)
         live = self.live_for(path)
         if live is not None:
             if not live.feed(text, ask_ref=self.task_ref()):
@@ -1234,13 +1399,14 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
 
         await self.ensure_line(path)
         info = self.meta.new_info(
-            name or instance_name_for(path, self._ctx.project_home),
+            name or instance_name_for(path, self._ctx.project_home, ghost_home),
             description=f"worker for {path} — line {branch}",
         )
         loop = WorkerLoop(
             info=info,
             target=path,
             project_home=self._ctx.project_home,
+            ghost_home=ghost_home,
             task=text,
             ask_ref=self.task_ref(),
             config=self._config,
@@ -1268,7 +1434,7 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
                 await self.stop(live.info.name, "the work was archived")
             except Exception as error:
                 return f"[worker] could not stop `{live.unique_name}`: {error}"
-        branch = branch_name_for(path, self._ctx.project_home)
+        branch = branch_name_for(path, self._ctx.project_home, self._ctx.ghost_home)
         try:
             memento = self._mementos.get(self._config.owner, or_create=True)
             async with memento:
@@ -1308,8 +1474,9 @@ class WorkerEmanation(EmanationMeta):
     )
     description: str = Field(
         default=(
-            "A parallel developer bound to one directory — you hand it work you already "
-            "understand, it writes there, and keeps that scope's history line."
+            "A parallel developer bound to one directory — a project subtree or a ghost-home "
+            "field. You hand it work you already understand, it writes there, and keeps that "
+            "scope's history line."
         ),
         description="Why/when the ego should use this kind.",
     )
@@ -1318,29 +1485,42 @@ class WorkerEmanation(EmanationMeta):
             "## Worker (parallel development)\n"
             "\n"
             "`develop` starts one, or hands the next task to the worker already on that target: "
-            "same target → same instance, same dsh session, same memento line. A target that "
-            "overlaps a live worker's target (parent or child) is refused — stop that worker "
-            "first, or choose a non-overlapping directory.\n"
+            "same target → same instance, same dsh session, same memento line **while it is "
+            "parked**. A target that overlaps a live worker's target (parent or child) is "
+            "refused — stop that worker first, or choose a non-overlapping directory.\n"
             "\n"
-            "Before handing work over, read the context yourself and set the boundary. The worker "
-            "reads the whole project but writes only inside its target; reviewing the result "
-            "stays yours.\n"
+            "The target is either a project subtree or a ghost-home field (e.g. `journal/`). "
+            "Before handing work over, read the context yourself and set the boundary. The "
+            "worker reads the whole project but writes only inside its target; reviewing the "
+            "result stays yours.\n"
             "\n"
             "Every task writes two commits to a memento line named after the directory, in "
             "owner `worker`: the **ask** (op `task`, anchored at your turn that proposed it) and "
             "the **answer** (op `dev`, anchored at the worker's own span). `read` and `chat` on "
-            "the ask reach the conversation that framed the task. A line's identity derives from "
-            "the directory's path relative to the project home, so a copied project keeps its "
-            "history keys; that line is the work's memory across runs.\n"
+            "the ask reach the conversation that framed the task. The line's branch metadata "
+            "carries `workspace` / `scope_root` / `scope_key`, so its identity stays relative to "
+            "the home it belongs to (a copied project or a moved ghost home keeps its keys). "
+            "That line is the work's memory across runs.\n"
+            "\n"
+            "A turn ends with exactly one explicit act, never with the final assistant message: "
+            "`commit(title, body)` is the deliverable — it writes the line, and its note reaches "
+            "you at the turn's end; `reply(title, body)` is a pending question — the task stays "
+            "open and the worker waits for your answer (feed it with `develop`). If neither is "
+            "called, the loop nudges.\n"
             "\n"
             "The subject here is the **work** — a directory you have handed something to — not a "
-            "worker process. A run is one executor: it starts on `develop`, parks when the task "
-            "is done, and ends when nothing comes; its conversation is then archived unless "
-            "someone is talking in it. The next `develop` on the same directory forks a fresh "
-            "session at that ask and continues the same line, so the work resumes from its notes "
-            "rather than from a frozen process. `archive` closes the work itself: it stops any "
-            "live run and archives the line. Nothing forces it — an idle work is just history, "
-            "and the notice lists what has been touched."
+            "worker process. A live line is an unfinished proposition; the notice lists active "
+            "lines and their live runs. A run is one executor: it starts on `develop`, parks "
+            "when the task is done, and ends when nothing comes; its conversation is then "
+            "archived unless someone is talking in it. The next `develop` on the same directory "
+            "forks a fresh session at that ask and continues the same line, so the work resumes "
+            "from its notes rather than from a frozen process. `archive` closes the work itself: "
+            "it stops any live run and archives the line. Nothing forces it — an idle work is "
+            "just history, and the notice lists what has been touched.\n"
+            "\n"
+            "A line may grow a cognitive face at `branches/<id>/GROUND.md` beside its commits; "
+            "when present, the run reads it as standing memory. It is never created by default, "
+            "and it never lives inside the workspace."
         ),
         description="How to use this kind's channel.",
     )
