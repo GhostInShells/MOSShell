@@ -45,8 +45,14 @@ updated: '2026-11-20'
 >   the delivery-nucleus bug the concurrent-chat probe exposed, and the three defects the first
 >   live run cost; **built, live-exercised**), `explorer.md` (D17: the explorer mechanism — a
 >   one-turn ego fork dispatched by name whose answer is a commit on its own memento branch;
->   **design settled, not built**).
-> - **Discussion:** `discuss/round1/`, `discuss/round2/`. Do not cite them as decisions.
+>   **design settled, not built**), `worker.md` (D03–D04: the worker emanation — the work is the
+>   subject and a run is its executor, one line per scope, commit/pending as the turn's only acts;
+>   **prototype, rewritten once after a live run**), `steward.md` (D04: the steward emanation — one
+>   delegate per ground field, authorization is liveness, create / retire / ask, branch-local
+>   automation, and what it forces on the worker's ground and reminder; **design settled, not
+>   built**).
+> - **Discussion:** `discuss/round1/`, `discuss/round2/`, `discuss/2026-12-04-steward.md`. Do not
+>   cite them as decisions.
 > - **Attribution:** `他` = thirdgerb stated it; `我推` = moss's inference, **not ratified** —
 >   attack it; `待定` = known unresolved.
 > - Every row below carries the round it came from (`r1` / `r2`).
