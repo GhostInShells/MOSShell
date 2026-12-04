@@ -1,10 +1,12 @@
 """
-SDK JSON-RPC 协议类型 (sdk/protocol/src/types.ts).
+The SDK JSON-RPC protocol types (sdk/protocol/src/types.ts).
 
-三对请求/结果 + 四个 server→client 通知载荷. 独立于 apiproxy 的 web 面,
-是 dsh SDK 进程外 stdio 协议 (serverInfo.name 恒为 deepseek-harness-sdk-runtime).
+Three request/result pairs plus four server→client notification payloads. Independent of the
+apiproxy web surface, this is dsh SDK's out-of-process stdio protocol (serverInfo.name is always
+deepseek-harness-sdk-runtime).
 
-类型名加 `Sdk` 前缀, 与 apiproxy 面 (session.prompt 的 SessionPromptParams) 消歧.
+Type names carry an `Sdk` prefix to disambiguate them from the apiproxy surface
+(session.prompt's SessionPromptParams).
 """
 
 from __future__ import annotations

@@ -1,12 +1,16 @@
-"""DshSession 状态面行为证据 — 运行态镜像事件 + on_session_event* 事件分派.
+"""Behavioural evidence for DshSession's state face — the status mirror events plus the
+on_session_event* dispatch.
 
-覆盖:
-- running 属性: 未启动/未听说时是 False; api-session/status 只更新这个缓存, 不参与判定.
-- when_idle / when_running: 一律问插件 (waitState), 不在本地拿事件当真相.
-- on_session_event_model(AssistantMessageEvent) 收每步事件, token_usage 属性累计会话量.
-- on_session_event (raw) 收原始 SessionEvent 信封, 与强类型回调并存.
-- disposer 解绑后不再收到后续事件.
-- 不同事件名各走各的 handler, 未注册事件名静默忽略.
+Covered:
+- the running property: False before start and before anything was heard; api-session/status
+  only updates that cache and takes no part in the verdict.
+- when_idle / when_running: always ask the plugin (waitState) instead of treating a local event
+  as the truth.
+- on_session_event_model(AssistantMessageEvent) takes each step's event, and the token_usage
+  property accumulates the session total.
+- on_session_event (raw) takes the raw SessionEvent envelope and coexists with typed callbacks.
+- after the disposer unbinds, no further event arrives.
+- different event names go to their own handlers, and an unregistered name is ignored silently.
 """
 
 import asyncio
@@ -31,7 +35,7 @@ from ghoshell_dsh.v0_2_0.types.session_events import (
 
 
 class _DummyClient:
-    """帧消费路径不触碰 client — 用哑元即可构造."""
+    """The frame-consumption path never touches the client, so a dummy is enough to build one."""
 
     pass
 
@@ -51,7 +55,8 @@ class _StateClient:
 
 
 class _RpcClient:
-    """pull 路径的哑元 client — call() 返回预置 value, plugin_call() 返回预置 plugin JSON."""
+    """The dummy client for the pull path — call() returns a preset value and plugin_call() a
+    preset plugin JSON."""
 
     def __init__(
         self,
@@ -134,7 +139,8 @@ def _assistant_message_event(text: str, turn: int = 1) -> SessionEvent:
 
 
 async def _drain(session: DshSession) -> None:
-    """等 session 消费 task 处理完已入队帧 (白盒: 看内部队列排空)."""
+    """Wait for the session's consume task to work through the frames already queued (a white-box
+    check: watch the internal queue drain)."""
     for _ in range(1000):
         if not session._queue:
             return
@@ -145,7 +151,7 @@ async def _drain(session: DshSession) -> None:
 @pytest.mark.asyncio
 @pytest.mark.asyncio
 async def test_running_is_false_until_something_is_known():
-    """未听说任何状态时 running 是 False —— 它只够用来显示, 不够用来判定."""
+    """With nothing heard yet, running is False — enough to display, not enough to decide."""
     session = DshSession(session_id="s1", client=_DummyClient())
     async with session:
         assert session.running is False
@@ -153,7 +159,8 @@ async def test_running_is_false_until_something_is_known():
 
 @pytest.mark.asyncio
 async def test_status_frames_update_the_cache_only():
-    """api-session/status 更新 running 缓存; 它不再决定 when_idle 等什么."""
+    """api-session/status updates the running cache; it no longer decides what when_idle waits
+    for."""
     session = DshSession(session_id="s1", client=_DummyClient())
     async with session:
         session.accept_host_event("api-session/status", ["s1", True])
@@ -167,7 +174,8 @@ async def test_status_frames_update_the_cache_only():
 
 @pytest.mark.asyncio
 async def test_when_idle_asks_the_plugin():
-    """判定在插件侧: when_idle 发的是 waitState(condition=idle), 并采用它的答复."""
+    """The verdict is the plugin's: when_idle sends waitState(condition=idle) and adopts its
+    answer."""
     client = _StateClient(
         [
             {"sessionId": "s1", "running": False, "hasPending": False, "turn": 7, "seq": 42, "attached": True},
@@ -185,7 +193,8 @@ async def test_when_idle_asks_the_plugin():
 
 @pytest.mark.asyncio
 async def test_inject_defaults_to_waiting_for_the_claim():
-    """inject 默认等"被取走": 默认参数是 claimed, 等待时长由调用方给, 走这次调用的读超时."""
+    """inject waits for "claimed" by default: the default argument is claimed, the caller supplies
+    how long to wait, and it travels this call's read timeout."""
     client = _StateClient(
         [{"messageId": "m-1", "claimed": True, "turn": 7, "woke": True}]
     )
@@ -195,7 +204,7 @@ async def test_inject_defaults_to_waiting_for_the_claim():
         method, payload = client.remote_calls[0]
         assert method == "ghoshell/inject"
         assert payload == {"sessionId": "s1", "text": "hello", "wait": "claimed", "timeoutMs": 12000}
-        assert client.timeouts[0] == pytest.approx(22.0)  # 插件等 12s, 客户端多给 10s
+        assert client.timeouts[0] == pytest.approx(22.0)  # the plugin waits 12s, the client adds 10s
         assert result.claimed is True and result.turn == 7 and result.woke is True
 
 
@@ -223,7 +232,8 @@ async def test_when_running_uses_the_running_condition():
 
 @pytest.mark.asyncio
 async def test_usage_accumulates_and_event_fires():
-    """on_session_event_model(AssistantMessageEvent) 收每步事件, token_usage 属性累计会话量."""
+    """on_session_event_model(AssistantMessageEvent) takes each step's event, and the token_usage
+    property accumulates the session total."""
     session = DshSession(session_id="s1", client=_DummyClient())
     got = asyncio.Event()
     seen: list[tuple[int, int]] = []
@@ -240,7 +250,8 @@ async def test_usage_accumulates_and_event_fires():
         session.accept_session_event(_usage_event(20, 3))
         await asyncio.wait_for(got.wait(), 1)
 
-    # 回调收每步事件 (非累计); 会话累计量经 token_usage 属性读.
+    # The callback takes each step's event (not the running total); the session total is read
+    # through the token_usage property.
     assert seen == [(10, 5), (20, 3)]
     assert session.token_usage.inputTokens == 30
     assert session.token_usage.outputTokens == 8
@@ -248,7 +259,8 @@ async def test_usage_accumulates_and_event_fires():
 
 @pytest.mark.asyncio
 async def test_raw_event_handler_receives_envelope():
-    """on_session_event (raw) 收原始 SessionEvent 信封, 与强类型回调并存."""
+    """on_session_event (raw) takes the raw SessionEvent envelope and coexists with typed
+    callbacks."""
     session = DshSession(session_id="s1", client=_DummyClient())
     raw_seen: list[str] = []
     typed_seen: list[int] = []
@@ -271,7 +283,7 @@ async def test_raw_event_handler_receives_envelope():
 
 @pytest.mark.asyncio
 async def test_event_handler_disposer_removes():
-    """disposer 解绑后不再收到同事件名的后续事件."""
+    """After the disposer unbinds, no further event of that name arrives."""
     session = DshSession(session_id="s1", client=_DummyClient())
     got = asyncio.Event()
     seen: list[int] = []
@@ -288,7 +300,7 @@ async def test_event_handler_disposer_removes():
         remove()
         got.clear()
         session.accept_session_event(_usage_event(2, 0))
-        # 解绑后不再收到 → 等待超时.
+        # Nothing arrives after unbinding, so the wait times out.
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(got.wait(), 0.05)
 
@@ -297,7 +309,7 @@ async def test_event_handler_disposer_removes():
 
 @pytest.mark.asyncio
 async def test_event_dispatch_routes_by_event_name():
-    """不同事件名各走各的 handler, 事件互不串扰."""
+    """Different event names go to their own handlers; the events do not leak into each other."""
     session = DshSession(session_id="s1", client=_DummyClient())
     assistant_seen: list[int] = []
     header_seen: list[str] = []
@@ -322,7 +334,8 @@ async def test_event_dispatch_routes_by_event_name():
 
 @pytest.mark.asyncio
 async def test_wildcard_event_handler_receives_all_events():
-    """on_session_event(WILDCARD_EVENT) 注册 catch-all — 每个 session/event 帧都派发, 不挑事件名."""
+    """on_session_event(WILDCARD_EVENT) registers a catch-all — every session/event frame is
+    dispatched, regardless of name."""
     session = DshSession(session_id="s1", client=_DummyClient())
     seen: list[str] = []
 
@@ -340,7 +353,8 @@ async def test_wildcard_event_handler_receives_all_events():
 
 @pytest.mark.asyncio
 async def test_wildcard_coexists_with_exact_handlers():
-    """catch-all 与精确名 handler 并存: 同一事件两条消费路径都收, 互不干扰."""
+    """The catch-all coexists with exact-name handlers: both consumption paths receive the same
+    event, without disturbing each other."""
     session = DshSession(session_id="s1", client=_DummyClient())
     wildcard_seen: list[str] = []
     typed_seen: list[int] = []
@@ -363,7 +377,8 @@ async def test_wildcard_coexists_with_exact_handlers():
 
 @pytest.mark.asyncio
 async def test_unknown_event_type_safely_ignored():
-    """未注册事件名的 session/event 帧静默忽略, 不炸消费循环."""
+    """A session/event frame with an unregistered name is ignored silently and does not break the
+    consume loop."""
     session = DshSession(session_id="s1", client=_DummyClient())
     got = asyncio.Event()
     seen: list[int] = []
@@ -437,7 +452,7 @@ async def test_model_selection_pulls_and_caches():
         sel = await session.model_selection()
         assert (sel.provider, sel.model, sel.reasoningEffort) == ("deepseek", "v4", "high")
         assert await session.routable() is True
-        # 缓存命中: 第二次不再发 RPC.
+        # A cache hit: the second call sends no RPC.
         await session.model_selection()
         await session.routable()
         assert client.calls.count("session/modelCatalog") == 1
@@ -487,7 +502,8 @@ async def test_cwd_force_pull_session_list():
 
 @pytest.mark.asyncio
 async def test_snapshot_sets_preset_cwd_and_cursor():
-    """follow 快照 header 喂 cwd/agentPreset, cursor 供 history() 作 throughSeq."""
+    """The follow snapshot's header feeds cwd/agentPreset, and its cursor serves history() as
+    throughSeq."""
     client = _RpcClient()
     session = DshSession(session_id="s1", client=client)
     async with session:
@@ -510,17 +526,18 @@ async def test_history_requires_cursor():
             await session.history()
 
 
-# ---- 单轮对话 (run) 与标准中断 (cancel) ---- #
+# ---- one turn (run) and the standard interruption (cancel) ---- #
 
 
 @pytest.mark.asyncio
 async def test_run_returns_single_turn_result():
-    """run() 阻塞到本轮 turn/end, 返回 final_response + finish_reason + 区间事件."""
+    """run() blocks until this turn's turn/end and returns final_response + finish_reason + the
+    span's events."""
     client = _RpcClient()
     session = DshSession(session_id="s1", client=client)
     async with session:
         task = asyncio.create_task(session.run("hi"))
-        await asyncio.sleep(0)  # 让 run() 挂上收集器并进入等待
+        await asyncio.sleep(0)  # let run() hang its collector and get into its wait
 
         session.accept_session_event(_turn_start_event(1))
         session.accept_session_event(_assistant_message_event("hello"))
@@ -531,16 +548,17 @@ async def test_run_returns_single_turn_result():
     assert result.session_id == "s1"
     assert result.final_response == "hello"
     assert result.finish_reason == "completed"
-    # 区间事件 = 本轮 turn/start..turn/end (含端点).
+    # The span's events are this turn's turn/start..turn/end (both ends included).
     assert [e.meta.type for e in result.events] == ["turn/start", "assistant/message", "turn/end"]
-    # str 入参被包成单个 text 块发给 session.prompt.
+    # A str input is wrapped into a single text block and sent to session.prompt.
     assert len(client.prompt_params) == 1
     assert client.prompt_params[0].content[0].text == "hi"
 
 
 @pytest.mark.asyncio
 async def test_run_second_turn_is_isolated():
-    """连续两轮: 第二轮结果只反映第二轮, 收集器与在飞门控在 run 结束后已释放."""
+    """Two turns in a row: the second result reflects only the second turn, and the collector and
+    the in-flight gate were released when the first run ended."""
     client = _RpcClient()
     session = DshSession(session_id="s1", client=client)
     async with session:
@@ -564,7 +582,8 @@ async def test_run_second_turn_is_isolated():
 
 @pytest.mark.asyncio
 async def test_run_settles_on_cancel():
-    """cancel() 中断在跑的 turn → pending run 以 turn/end 结算, reason 反映中断."""
+    """cancel() interrupts the running turn → the pending run settles on turn/end, and its reason
+    reflects the interruption."""
     client = _RpcClient()
     session = DshSession(session_id="s1", client=client)
     async with session:
@@ -583,7 +602,7 @@ async def test_run_settles_on_cancel():
 
 @pytest.mark.asyncio
 async def test_run_rejects_concurrent_run():
-    """同一 session 同时只允许一个 run 在飞 (对齐 ACP one in-flight request)."""
+    """A session allows one run in flight (matching ACP's one in-flight request)."""
     client = _RpcClient()
     session = DshSession(session_id="s1", client=client)
     async with session:
@@ -592,7 +611,7 @@ async def test_run_rejects_concurrent_run():
         with pytest.raises(RuntimeError):
             await session.run("again")
 
-        # 收尾第一轮, 避免悬挂.
+        # Close the first turn out, so nothing is left hanging.
         session.accept_session_event(_turn_start_event(1))
         session.accept_session_event(_turn_end_event(1, "completed"))
         await asyncio.wait_for(task, 1)

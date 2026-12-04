@@ -1,8 +1,10 @@
-"""session/list 与 session/rename — roster 的读和写.
+"""session/list and session/rename — reading and writing the roster.
 
-覆盖:
-- list_sessions 走 ``_request`` 包络, 解析 items 里的 projections.values.title.
-- rename_session 走 ``request`` 包络 (两条 typert 路由的参数键不同), 一个 by-id 的改名.
+Covered:
+- list_sessions rides the ``_request`` envelope and parses projections.values.title out of the
+  items.
+- rename_session rides the ``request`` envelope (the two typert routes use different argument
+  keys): one rename by id.
 """
 
 import asyncio

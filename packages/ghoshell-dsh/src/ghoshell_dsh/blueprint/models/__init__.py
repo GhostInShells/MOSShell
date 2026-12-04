@@ -1,13 +1,14 @@
 """
-apiproxy 接口面 + SDK 协议的强类型数据模型.
+Strongly typed data models for the apiproxy interface surface and the SDK protocol.
 
-数据面 (请求载荷 / 响应值 / 错误码枚举 / 流帧), 不含 transport/carrier 机制
-(RpcId minting / AbortSignal / 四象限 wire-form). 品牌类型为 str, 判别联合用
-str | Literal 支持扩展.
+The data plane (request payloads / response values / error-code enums / stream frames), with
+none of the transport or carrier mechanism (RpcId minting / AbortSignal / the four-quadrant
+wire-form). Branded types are str, and discriminated unions use str | Literal so they can grow.
 
-模块按依赖序拆分, 避免循环 import:
-  rpc (信封+错误) → nouns (WorkspaceView/JobView) → events (帧) → sessions → sdk;
-  presets 只依赖 pydantic, 与谁都不成环 (agentPreset 的组合声明读面).
+Modules are split in dependency order to avoid circular imports:
+  rpc (envelope + errors) → nouns (WorkspaceView/JobView) → events (frames) → sessions → sdk;
+  presets depends on pydantic alone and forms no cycle with anyone (the agentPreset composition
+  declaration read face).
 """
 
 from . import attachments, events, nouns, presets, refs, rpc, sdk, session_state, sessions

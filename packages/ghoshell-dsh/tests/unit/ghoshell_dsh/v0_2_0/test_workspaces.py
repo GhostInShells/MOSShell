@@ -1,9 +1,12 @@
-"""workspace 镜像与变更等待 — follow 帧维护列表, mutation 等自己的状态落地.
+"""The workspace mirror and waiting for a change — follow frames maintain the list, and a
+mutation waits for its own state to land.
 
-覆盖:
-- baseline 重建镜像; upsert 增量更新; remove 摘除.
-- wait_workspace: 已在镜像里立即返回; 帧后到时被唤醒; 超时返回 None.
-- create_workspace: 回执即权威 (无帧也能拿到), 帧到了则以帧为准.
+Covered:
+- the baseline rebuilds the mirror; upsert updates it incrementally; remove takes an entry out.
+- wait_workspace: returns at once when it is already in the mirror; wakes when the frame arrives
+  later; returns None on timeout.
+- create_workspace: the receipt is authoritative (the value is available with no frame), and
+  once a frame arrives the frame rules.
 """
 
 import asyncio

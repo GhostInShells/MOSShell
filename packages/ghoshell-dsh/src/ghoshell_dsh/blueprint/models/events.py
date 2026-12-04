@@ -1,16 +1,19 @@
 """
-dsh 0.1.5 远程流帧面: `/api/remote.mux` 传输帧 + `$events` 逻辑流下行帧.
+The dsh 0.1.5 remote stream frame face: `/api/remote.mux` transport frames plus
+`$events` logical-stream downlink frames.
 
-镜像 dsh-api-gateway 的 stream-protocol.ts。一条物理 WS (`/api/remote.mux`) 多路复用
-逻辑流: 客户端 `{type:'open', streamId, endpoint, payload}` 开流, 服务端回
-`{type:'item', streamId, value}` / `{type:'error', ...}` / `{type:'end', ...}`。
+Mirrors dsh-api-gateway's stream-protocol.ts. One physical WS (`/api/remote.mux`) multiplexes
+logical streams: the client opens one with `{type:'open', streamId, endpoint, payload}` and the
+server answers `{type:'item', streamId, value}` / `{type:'error', ...}` / `{type:'end', ...}`.
 
-`$events` 是应用级转发事件流 (endpoint `$events`, payload `{args:{}}`), 其 `item.value`
-是四种下行帧: `ready`(绑定 clientId) / `emit`(单向, 位置参数 args) / `waterfall`(需回话)
-/ `cancel`(取消 pending waterfall)。session 事件流 (`session/follow`) 另属后续增量。
+`$events` is the application-level forwarding stream (endpoint `$events`, payload `{args:{}}`),
+and its `item.value` is one of four downlink frames: `ready` (binds clientId) / `emit` (one-way,
+positional args) / `waterfall` (needs an answer) / `cancel` (cancels a pending waterfall). The
+session event stream (`session/follow`) arrives separately, as an increment of its own.
 
-帧用「判别符 type + 全字段 permissive」建模 (同 session_events 的 StreamChunk 手法):
-消费方按 `.type` 分派, 未知变体不崩。
+Frames are modelled as a discriminator `type` plus permissive fields (the same trick
+session_events uses for StreamChunk): a consumer dispatches on `.type`, and an unknown variant
+does not blow up.
 """
 
 from __future__ import annotations
@@ -56,7 +59,7 @@ class AskUserQuestionOption(BaseModel):
 
 
 class AskUserQuestionIntent(BaseModel):
-    """caller 声明的呈现意图: 只改呈现, 不改协议."""
+    """The presentation intent the caller declares: it changes the rendering, never the protocol."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -91,7 +94,8 @@ class AskUserQuestionAnswer(BaseModel):
 
 
 class ToolEventView(BaseModel):
-    """host 在 emit 时算出的 render intent, 永不持久化. `view` 是不透明呈现载荷."""
+    """The render intent the host computes at emit time; never persisted. `view` is an opaque
+    presentation payload."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -108,17 +112,19 @@ class QueuedInboxItem(BaseModel):
 
 
 class RemoteEventReady(BaseModel):
-    """`$events` 逻辑流首帧: 绑定 clientId (后续 `$events/result` 回话凭据) + host 事实."""
+    """The `$events` logical stream's first frame: it binds the clientId (the credential later
+    `$events/result` answers carry) plus host facts."""
 
     model_config = ConfigDict(extra="allow")
 
     type: Literal["ready"] = "ready"
     clientId: str = Field(default="")
-    host: dict[str, Any] = Field(default_factory=dict, description="{home: str}")
+    host: dict[str, Any] = Field(default_factory=dict, description="host facts, e.g. {home: str}")
 
 
 class RemoteEventEmit(BaseModel):
-    """`$events` 单向通知帧: 应用级 cordis event, args 为位置参数."""
+    """A one-way `$events` notification frame: an application-level cordis event whose args are
+    positional."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -128,7 +134,8 @@ class RemoteEventEmit(BaseModel):
 
 
 class RemoteEventWaterfall(BaseModel):
-    """`$events` 需回话帧: eventId 关联 `$events/result`, request 为 JSON-safe 载荷."""
+    """A `$events` frame that needs an answer: eventId ties it to `$events/result`, and request
+    is a JSON-safe payload."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -140,7 +147,7 @@ class RemoteEventWaterfall(BaseModel):
 
 
 class RemoteEventCancel(BaseModel):
-    """取消一个 pending waterfall (同一 eventId)."""
+    """Cancels a pending waterfall (the same eventId)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -148,22 +155,24 @@ class RemoteEventCancel(BaseModel):
     eventId: str = Field(default="")
 
 
-# `$events` 逻辑流 item.value 的判别联合.
+# The discriminated union of a `$events` logical stream's item.value.
 RemoteEventDownlink = RemoteEventReady | RemoteEventEmit | RemoteEventWaterfall | RemoteEventCancel
 
 
 class RemoteStreamItem(BaseModel):
-    """mux 下行 `item` 帧: 一条逻辑流的一个 value."""
+    """A mux downlink `item` frame: one value of one logical stream."""
 
     model_config = ConfigDict(extra="allow")
 
     type: Literal["item"] = "item"
     streamId: str = Field(default="")
-    value: Any = Field(default=None, description="$events 下行帧 (或后续 session/follow 帧).")
+    value: Any = Field(
+        default=None, description="the $events downlink frame (or a session/follow frame, later)."
+    )
 
 
 class RemoteStreamError(BaseModel):
-    """mux 下行 `error` 帧: 逻辑流失败."""
+    """A mux downlink `error` frame: the logical stream failed."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -173,7 +182,7 @@ class RemoteStreamError(BaseModel):
 
 
 class RemoteStreamEnd(BaseModel):
-    """mux 下行 `end` 帧: 逻辑流正常结束."""
+    """A mux downlink `end` frame: the logical stream ended normally."""
 
     model_config = ConfigDict(extra="allow")
 

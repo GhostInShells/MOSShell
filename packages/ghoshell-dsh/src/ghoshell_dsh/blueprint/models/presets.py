@@ -1,17 +1,20 @@
 """
-agentPreset 域 — dsh 的 agent 组合声明, 只读面.
+The agentPreset domain — dsh's agent composition declarations, read-only.
 
-镜像 ``@deepseek-ai/dsh-agent-preset-registry`` 的 ``agentPresets/list`` 与
-``agentPresets/read`` 两个动词 (Typert Remote, 0.2.0 代际).
+Mirrors the ``agentPresets/list`` and ``agentPresets/read`` verbs of
+``@deepseek-ai/dsh-agent-preset-registry`` (Typert Remote, the 0.2.0 generation).
 
-preset 是 dsh 的**组合声明**: 它决定一个 session 由哪些插件/工具/指令组成, 所以界面新建
-agent 的第一步就是选一个. 它不是模型、也不是 workspace —— 那两件分别是
-``session/selectModel`` 与 ``workspace/*`` 的事, 不要混进这里.
+A preset is dsh's **composition declaration**: it decides which plugins, tools and instructions
+make up a session, which is why the first step of creating an agent in the interface is picking
+one. It is not a model and not a workspace — those belong to ``session/selectModel`` and
+``workspace/*`` respectively, and do not belong in here.
 
-``agentPresets/select`` 给已有会话换 preset (且要求会话还没开聊), 本代际没有消费者,
-不建模; 需要时再补 ``AgentPresetSelectParams``.
+``agentPresets/select`` swaps the preset on an existing session (and requires that the session
+has not started talking yet); this generation has no consumer for it, so it is not modelled;
+add ``AgentPresetSelectParams`` when one appears.
 
-三个形状都是**读面**: 声明来自部署的 preset 文件, 客户端不改它.
+All three shapes are a **read face**: the declarations come from the deployment's preset files,
+and the client does not change them.
 """
 
 from __future__ import annotations
@@ -26,45 +29,53 @@ __all__ = [
 
 
 class AgentPresetRow(BaseModel):
-    """roster 里的一行 — 客户端看得见的声明摘要."""
+    """One row of the roster — the summary of a declaration as a client sees it."""
 
     model_config = ConfigDict(extra="allow")
 
-    id: str = Field(default="", description="稳定标识; 也是显示名的兜底.")
+    id: str = Field(default="", description="the stable identifier; also the fallback display name.")
     isDefault: bool = Field(
         default=False,
-        description="没有指名 preset 的会话是否组合这一个. 一个部署通常只有一个为真.",
+        description=(
+            "whether a session that names no preset composes this one. A deployment usually has "
+            "exactly one true."
+        ),
     )
-    name: str | None = Field(default=None, description="preset 自己发布的显示名.")
-    description: str | None = Field(default=None, description="一句话说明它适合什么.")
+    name: str | None = Field(default=None, description="the display name the preset publishes itself.")
+    description: str | None = Field(default=None, description="one sentence on what it suits.")
     broken: str | None = Field(
         default=None,
         description=(
-            "为什么它组合不出会话; 能组合时为 None. 坏声明照样留在 roster 里 —— "
-            "「消失」和「坏掉」是两回事, 客户端要能分辨."
+            "why it cannot compose a session; None when it can. A broken declaration stays in the "
+            "roster — disappeared and broken are two different things, and a client must be able "
+            "to tell them apart."
         ),
     )
 
 
 class AgentPresetRoster(BaseModel):
-    """一个部署当前提供的全部声明, **包括激活失败的**."""
+    """Every declaration this deployment currently offers, **the ones that failed to activate
+    included**."""
 
     model_config = ConfigDict(extra="allow")
 
     presets: list[AgentPresetRow] = Field(
-        default_factory=list, description="按部署声明顺序."
+        default_factory=list, description="in the deployment's declaration order."
     )
 
 
 class AgentPresetDocument(BaseModel):
-    """一个 preset 的组合内容, 已渲染成可读文本."""
+    """One preset's composition, already rendered into readable text."""
 
     model_config = ConfigDict(extra="allow")
 
-    agentPreset: str = Field(default="", description="这份组合属于哪个 preset.")
+    agentPreset: str = Field(default="", description="which preset this composition belongs to.")
     content: str = Field(
         default="",
-        description="声明的子插件清单, 以 entry-list YAML 呈现 (``!!js`` 表达式原样保留).",
+        description=(
+            "the declared list of sub-plugins, rendered as entry-list YAML "
+            "(``!!js`` expressions kept verbatim)."
+        ),
     )
-    name: str | None = Field(default=None, description="显示名.")
-    description: str | None = Field(default=None, description="一句话说明.")
+    name: str | None = Field(default=None, description="the display name.")
+    description: str | None = Field(default=None, description="one sentence of description.")

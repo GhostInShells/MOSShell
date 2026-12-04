@@ -1,13 +1,18 @@
-"""agentPresets 读面行为证据 — 信封 args + 返回值建模.
+"""Behavioural evidence for the agentPresets read face — the envelope args and the return-value
+modelling.
 
-覆盖:
-- ``agentPresets/list`` 是无参动词: 信封 args 必须是 ``{}``, 不是 ``{"request": None}``.
-- ``agentPresets/read`` 的唯一参数是 preset id: args 必须是 ``{"agentPreset": <id>}``.
-- roster 的坏声明: ``broken`` 有值时仍然留在 roster 里, 与「消失」分开.
-- dsh 会省略可选字段 (name / description / broken); 缺席不等于坏掉.
+Covered:
+- ``agentPresets/list`` takes no argument: the envelope args must be ``{}``, not
+  ``{"request": None}``.
+- ``agentPresets/read``'s only argument is the preset id: the args must be
+  ``{"agentPreset": <id>}``.
+- a broken declaration in the roster: while ``broken`` holds a value the row stays in the
+  roster, kept apart from disappeared.
+- dsh omits optional fields (name / description / broken); absent is not the same as broken.
 
-钉的是**发给 dsh 的信封形状** —— 那是与引擎的契约, 不是内部实现细节;
-``_invoke`` 只是把它截下来看的地方.
+What is pinned here is **the envelope shape sent to dsh** — that is the contract with the
+engine, not an internal implementation detail; ``_invoke`` is merely the place it is caught and
+examined at.
 """
 
 import logging
@@ -23,7 +28,8 @@ from ghoshell_dsh.v0_2_0.types.presets import (
 
 
 class _RecordingClient(DshClient):
-    """把 ``_invoke`` 换成脚本应答的 client: 不碰 http, 只验信封与模型解析."""
+    """Replace ``_invoke`` with a scripted client: no http, only the envelope and the model
+    parsing are checked."""
 
     def __init__(self, answers: dict[str, dict]) -> None:
         super().__init__("http://dsh.invalid", logging.getLogger("test.presets"))
@@ -75,7 +81,8 @@ async def test_read_sends_the_preset_id_as_the_only_arg():
 
 
 def test_a_broken_preset_stays_in_the_roster():
-    """坏声明照样在 roster 里 —— 「消失」和「坏掉」是两件不同的事."""
+    """A broken declaration stays in the roster — disappeared and broken are two different
+    things."""
     roster = AgentPresetRoster.model_validate(
         {
             "presets": [

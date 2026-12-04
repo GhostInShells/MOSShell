@@ -1,13 +1,16 @@
 """
-apiproxy RPC 信封与错误码.
+The apiproxy RPC envelope and its error codes.
 
-镜像 dsh `packages/host/apiproxy/src/api/rpc.ts` 的抽象契约. 四象限消息
-(ClientRequest/ServerResponse/ServerRequest/ClientResponse) 是物理 carrier 形状,
-不属于本数据面; 这里只建模共享的结果包装 (RpcResult) 与错误码枚举 (RpcErrorCode).
+This mirrors the abstract contract of dsh `packages/host/apiproxy/src/api/rpc.ts`. The
+four-quadrant messages (ClientRequest/ServerResponse/ServerRequest/ClientResponse) are the
+physical carrier's shape and do not belong to this data plane; only the shared result wrapper
+(RpcResult) and the error-code enum (RpcErrorCode) are modelled here.
 
-信封是热路径薄载体 (纯透传 rpcId/result, 无校验项), 用 TypedDict (零运行时成本,
-忠实于 TS 的 compile-time interface), 不做 pydantic 校验; 载荷在消费方按需用具体
-pydantic 模型 validate. 品牌类型为 str, 判别联合用 str | Literal 支持扩展.
+The envelope is a thin carrier on a hot path (it passes rpcId/result straight through and
+validates nothing), so it is a TypedDict — zero runtime cost, faithful to TS's compile-time
+interface — rather than a pydantic model; a consumer validates the payload with the concrete
+pydantic model the verb calls for. Branded types are str, and discriminated unions use
+str | Literal so they can grow.
 """
 
 from __future__ import annotations
@@ -21,7 +24,8 @@ __all__ = [
 ]
 
 
-# 错误码闭枚举 (源: RpcErrorCode = keyof RpcErrorDetailsMap, "Closed error-code union").
+# The closed error-code enum (source: RpcErrorCode = keyof RpcErrorDetailsMap, a closed
+# error-code union).
 RpcErrorCode = Literal[
     "bad-request",
     "cancelled",
@@ -43,9 +47,10 @@ RpcErrorCode = Literal[
     "agent-preset-conflict",
     "agent-preset-not-found",
     "agent-preset-invalid",
-    # 0.2.0 起新增的 Remote 域用 ``{域}/{原因}`` 写法, 与上面 apiproxy 时代的连字符码同存:
-    # 三者都来自 0.2.0 的 RemoteErrorDetailsMap, 其中 ``not-found`` 已对着 0.2.0-rc.2 实测
-    # (读一个不存在的 preset, details 带 agentPreset + available).
+    # The Remote domain added in 0.2.0 spells codes ``{domain}/{reason}``; they coexist with
+    # the hyphenated codes of the apiproxy era above. All three come from 0.2.0's
+    # RemoteErrorDetailsMap, and ``not-found`` was verified against 0.2.0-rc.2 for real (reading
+    # a preset that does not exist returns details with agentPreset + available).
     "agent-preset/not-found",
     "agent-preset/invalid",
     "agent-preset/locked",
@@ -73,7 +78,8 @@ RpcErrorCode = Literal[
 
 
 class RpcError(TypedDict):
-    """业务失败分支. `details` 是 code 对应的类型化诊断载荷 (40 种 shape), 按不透明 dict 保留."""
+    """The business-failure branch. `details` is the typed diagnostic payload for a given code
+    (forty shapes), kept as an opaque dict."""
 
     code: RpcErrorCode
     message: str
@@ -81,10 +87,11 @@ class RpcError(TypedDict):
 
 
 class RpcResult(TypedDict):
-    """业务成功/失败结果槽 (TS 是判别联合 {ok:true,value} | {ok:false,error}).
+    """The business result slot (a discriminated union in TS: {ok:true,value} | {ok:false,error}).
 
-    `value` 是成功分支载荷, 每动词的具体类型在各自域模块建模; 消费方按动词用
-    具体 pydantic 模型 validate `value`. `value`/`error` 二选一.
+    `value` is the success branch's payload, and each verb's concrete type is modelled in its
+    own domain module; a consumer validates `value` with the model the verb calls for. `value`
+    and `error` are mutually exclusive.
     """
 
     ok: bool

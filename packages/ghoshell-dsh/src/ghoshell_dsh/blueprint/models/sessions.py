@@ -1,8 +1,10 @@
 """
-session 域: dsh 0.1.5 Remote 的 session.* 动词的请求载荷/响应值类型 + session 名词.
+The session domain: the request/response value types of dsh 0.1.5 Remote's session.* verbs,
+plus the session nouns.
 
-镜像 sessions.ts. 每个动词的 params (请求载荷) 与 value (响应值, 成功分支) 各建一个
-模型; 值是裸名词时直接用名词. 品牌类型为 str.
+Mirrors sessions.ts. Every verb gets one model for its params (the request payload) and one for
+its value (the response, the success branch); when the value is a bare noun, the noun is used
+directly. Branded types are str.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ __all__ = [
     "SessionForkParams",
     "SessionForkValue",
     "SessionListMetadata",
-    # 会话动词 params/value
+    # session verb params/value
     "SessionListParams",
     "SessionListValue",
     "SessionPageParams",
@@ -86,29 +88,37 @@ class SessionPolicy(BaseModel):
 
 
 class SessionState(BaseModel):
-    """一个 session 此刻在内核里的状态 — 由插件在进程内直接读, 不是事件stream推过来的镜像.
+    """A session's state inside the kernel right now — read in-process by the plugin, not a
+    mirror pushed along the event stream.
 
-    这是「权威判定」用的类型: `running` / `hasPending` 都来自 `agent.status` 与
-    `agent.inbox.hasPending`, 同一台机器、同一个时钟、没有传输 —— 所以它回答的是
-    "现在能不能确定", 而不是"我最后一次收到的事件说了什么".
+    This is the type an authoritative verdict uses: `running` / `hasPending` come from
+    `agent.status` and `agent.inbox.hasPending` on the same machine, on the same clock, with no
+    transport in between — so it answers "what is true now", not "what the last event I received
+    said".
     """
 
     model_config = ConfigDict(extra="allow")
 
     sessionId: str = Field(default="")
-    running: bool = Field(default=False, description="agent 是否正在跑一个 turn.")
-    hasPending: bool = Field(default=False, description="队列里还有没有未开始的输入.")
-    turn: int | None = Field(default=None, description="日志里最后一个 turn/start 的 turn; 没有则 None.")
-    seq: int | None = Field(default=None, description="日志最后一条事件的 seq; 空日志为 None.")
-    attached: bool = Field(default=False, description="内核里是否有这个 session 的 agent.")
+    running: bool = Field(default=False, description="whether the agent is running a turn.")
+    hasPending: bool = Field(default=False, description="whether input is still queued and unstarted.")
+    turn: int | None = Field(
+        default=None, description="the turn of the log's last turn/start; None when there is none."
+    )
+    seq: int | None = Field(default=None, description="the seq of the log's last event; None for an empty log.")
+    attached: bool = Field(default=False, description="whether the kernel holds an agent for this session.")
     policy: SessionPolicy | None = Field(
-        default=None, description="能在哪动手 (sandbox) / 要不要人点头 (approval); None = 没问."
+        default=None,
+        description=(
+            "where it may act (sandbox) and whether a human must approve (approval); "
+            "None = not asked."
+        ),
     )
 
 
 class SessionSummary(BaseModel):
-    """一个 session 列表项 (session/list 的 value.item). agentPreset 不在顶层 —
-    它随 follow 快照 header.agentPreset 或 projections.values.agentPreset 到达."""
+    """One session list item (a value.item of session/list). agentPreset is not top-level — it
+    arrives with the follow snapshot's header.agentPreset or projections.values.agentPreset."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -123,7 +133,7 @@ class SessionSummary(BaseModel):
 
 
 class SessionProjectionsBlock(BaseModel):
-    """历史尾页携带的 projection 基线."""
+    """The projection baseline the history's last page carries."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -132,14 +142,15 @@ class SessionProjectionsBlock(BaseModel):
 
 
 class PromptContentPart(BaseModel):
-    """浏览器提交的 prompt 内容 (image 为 base64, host 再提升为 attachment ref)."""
+    """Prompt content as the browser submits it (an image is base64 here; the host later promotes
+    it to an attachment ref)."""
 
     model_config = ConfigDict(extra="allow")
 
     type: str | Literal["text", "image"] = Field(default="text")
     text: str = Field(default="")
     mediaType: str | None = Field(default=None)
-    data: str = Field(default="", description="image 的 base64 字节.")
+    data: str = Field(default="", description="the image's bytes, base64-encoded.")
     name: str | None = Field(default=None)
 
 
@@ -192,10 +203,11 @@ class ModelCatalogFailure(BaseModel):
 
 
 class ModelCatalog(BaseModel):
-    """session/modelCatalog 的浏览器模型目录 — default + routableProviders + groups + failures.
+    """The browser model catalog of session/modelCatalog — default + routableProviders + groups
+    + failures.
 
-    ``routableProviders`` 是「可路由的 provider id 列表」, 取代旧 session.models 的
-    ``routable`` 布尔 (后者意为「当前路由可服务」).
+    ``routableProviders`` is the list of routable provider ids; it replaces the old
+    session.models ``routable`` boolean (which meant "the current route can serve it").
     """
 
     model_config = ConfigDict(extra="allow")
@@ -213,7 +225,7 @@ class QueueAction(BaseModel):
     content: list[ContentBlock] | None = Field(default=None)
 
 
-# ---- session.* 12 动词 params / value ---- #
+# ---- the 12 session.* verb params / values ---- #
 
 
 class SessionListParams(BaseModel):
@@ -241,7 +253,7 @@ class SessionCreateValue(BaseModel):
 
 
 class SessionAddress(BaseModel):
-    """session/page 的 durable 地址 (kind=session)."""
+    """session/page's durable address (kind=session)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -250,10 +262,10 @@ class SessionAddress(BaseModel):
 
 
 class SessionPageParams(BaseModel):
-    """session/page 的向后历史分页请求.
+    """A request for one page of session/page history, read backwards.
 
-    ``throughSeq`` 是「inclusive log cut」— 来自 follow 开流快照的 cursor; 分页从它
-    向后 (更早) 读.
+    ``throughSeq`` is the inclusive log cut — the cursor from the follow stream's opening
+    snapshot; paging reads backwards (earlier) from it.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -265,7 +277,8 @@ class SessionPageParams(BaseModel):
 
 
 class SessionPageRecord(BaseModel):
-    """session/page 的一条记录: 包裹一个 flat wire 事件 (经 SessionEvent.from_dict 解析)."""
+    """One record of session/page: it wraps a flat wire event (parsed via
+    SessionEvent.from_dict)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -274,7 +287,7 @@ class SessionPageRecord(BaseModel):
 
 
 class SessionPageValue(BaseModel):
-    """session/page 的一页: records + hasMore."""
+    """One page of session/page: records + hasMore."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -333,7 +346,7 @@ class SessionPromptParams(BaseModel):
 class SessionPromptValue(BaseModel):
     model_config = ConfigDict(extra="allow")
     accepted: bool = Field(default=True)
-    command: dict[str, Any] | None = Field(default=None, description="slash command 结果槽.")
+    command: dict[str, Any] | None = Field(default=None, description="the slash-command result slot.")
 
 
 class SessionAttachmentParams(BaseModel):
@@ -344,7 +357,7 @@ class SessionAttachmentParams(BaseModel):
 
 class SessionAttachmentValue(BaseModel):
     model_config = ConfigDict(extra="allow")
-    attachment: dict[str, Any] = Field(default_factory=dict, description="ImageAttachmentRef, 不透明.")
+    attachment: dict[str, Any] = Field(default_factory=dict, description="ImageAttachmentRef, opaque.")
     data: str = Field(default="")
 
 

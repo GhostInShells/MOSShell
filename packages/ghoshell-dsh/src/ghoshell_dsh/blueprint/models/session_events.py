@@ -1,29 +1,36 @@
 """
-dsh session events — DeepSeek Harness 会话事件信封容器与强类型封装.
+dsh session events — the envelope container and the strongly typed wrappers for DeepSeek
+Harness session events.
 
-两层结构, 镜像 `core/concepts/topic.py` 的 Topic / TopicMeta / TopicModel:
+Two layers, mirroring Topic / TopicMeta / TopicModel in `core/concepts/topic.py`:
 
-- `SessionEvent`(对应 Topic): 信封容器, `meta` + `data`(裸 dict), 不会因未知事件炸.
-- `SessionEventMeta`(对应 TopicMeta): 信封上可复用的元信息, 不逐事件复制.
-- `SessionEventModel`(对应 TopicModel): 具体事件的强类型基类. 子类声明
-  `event_type()` 判别符; `from_session_event(event)` 先按事件名判断, 名字不符直接
-  返回 None 不碰 data, 名字匹配才 `model_validate(data)` 解析成强类型字段.
+- `SessionEvent` (Topic): the envelope container, `meta` plus `data` (a bare dict), which does
+  not blow up on an unknown event.
+- `SessionEventMeta` (TopicMeta): metadata reusable across envelopes, not copied per event.
+- `SessionEventModel` (TopicModel): the strongly typed base class for a concrete event. A
+  subclass declares its discriminator through `event_type()`; `from_session_event(event)`
+  checks the event name first and returns None without touching data when it does not match,
+  validating `data` into typed fields only when it does.
 
-所有 merge-extensible 判别(type/kind/role/status)均用 `str | Literal`, 支持 plugin
-扩展: 遇到未知变体不会 ValidationError, 交给消费方按需处理.
+Every merge-extensible discriminator (type/kind/role/status) is `str | Literal` so plugins can
+extend it: an unknown variant produces no ValidationError and is left to the consumer to handle
+as it sees fit.
 
-事件来源于 dsh `packages/core/session/src/types.ts` 的 `SessionEventMap`(13 种),
-载荷类型取自 `packages/llm/llm/src/message.ts` 与 `types.ts`.
+The events come from dsh `packages/core/session/src/types.ts`'s `SessionEventMap` (thirteen
+kinds), and the payload types from `packages/llm/llm/src/message.ts` and `types.ts`.
 
-对齐 dsh `0.1.5-rc.2` 的维护结论 (2026-09-19): 两边同为 13 种, 差异是 2 出 2 入 —
+The maintenance conclusion against dsh `0.1.5-rc.2` (2026-09-19): both sides have thirteen,
+and the difference is two out, two in —
 
-- 本模型多 `assistant/chunk`: dsh 0.1.5 已把它改名成 `assistant/attempt`
-  (`{turn, step, stream: AssistantStreamRecord[]}`, durable 的 per-attempt 一整段)。
-  逐 token 的实时流不在 session log 里, 是 process-local 的 `assistant-stream` 帧,
-  由 launcher 合成 `assistant/chunk` 喂进来 —— 这是合成产物, 不是落后一版的旧名。
-- 本模型多 `todo/write`: dsh 0.1.5 已移出核心, 不再发出 (旧日志仍可能带)。
-- 本模型缺 `assistant/attempt` / `system/message`(0.1.5 新增的 surface 节点事件):
-  ghost 都不消费, 等需要时再建模。
+- This model has an extra `assistant/chunk`: dsh 0.1.5 renamed it to `assistant/attempt`
+  (`{turn, step, stream: AssistantStreamRecord[]}`, one durable record per attempt). The
+  per-token live stream is not in the session log at all — it is the process-local
+  `assistant-stream` frame, which the launcher synthesises into `assistant/chunk` and feeds in.
+  This is a synthesised artifact, not a stale name one version behind.
+- This model has an extra `todo/write`: dsh 0.1.5 moved it out of the core and no longer emits
+  it (old logs may still carry it).
+- This model lacks `assistant/attempt` and `system/message` (surface node events added in
+  0.1.5): the ghost consumes neither, so they will be modelled when something needs them.
 """
 
 from __future__ import annotations
@@ -57,7 +64,7 @@ __all__ = [
     "StepStart",
     "StreamChunk",
     "SurfaceOp",
-    # 判别联合与支撑类型
+    # discriminated unions and supporting types
     "SurfaceReplace",
     "TodoItem",
     "TodoWrite",
@@ -68,14 +75,14 @@ __all__ = [
     "ToolSchema",
     "TurnEnd",
     "TurnEndReason",
-    # 13 个具体事件
+    # the thirteen concrete events
     "TurnStart",
     "UserMessageEvent",
 ]
 
 
 class SurfaceReplace(BaseModel):
-    """surfaceOp 的 replace 形态: 用此节点替换 [start, end] 区间内的 surface 节点."""
+    """The replace form of surfaceOp: this node replaces the surface nodes in the [start, end] range."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -84,43 +91,48 @@ class SurfaceReplace(BaseModel):
     end: int = Field(default=0)
 
 
-# 'append' 或 replace 结构; 容忍未知字符串以便向前兼容.
+# A plain 'append', or the replace structure; unknown strings are tolerated for forward compatibility.
 SurfaceOp = Union[str, SurfaceReplace]
 
 
 class SessionEventMeta(BaseModel):
-    """信封上可复用的元信息(对应 TopicMeta). 具体事件持有引用, 不逐事件复制."""
+    """Metadata reusable across envelopes (TopicMeta). A concrete event holds a reference to it
+    rather than copying it per event."""
 
     model_config = ConfigDict(extra="allow")
 
-    type: str = Field(default="", description="事件类型, 即判别符.")
-    seq: int = Field(default=0, description="会话内单调递增序号.")
-    time: int = Field(default=0, description="Unix epoch 毫秒.")
+    type: str = Field(default="", description="the event type, that is, the discriminator.")
+    seq: int = Field(default=0, description="a monotonically increasing number within the session.")
+    time: int = Field(default=0, description="Unix epoch, milliseconds.")
     ignorable: bool | None = Field(
         default=None,
-        description="为 true 时, 遇到未知 type 的 reader 可安全跳过该事件.",
+        description="when true, a reader meeting an unknown type may safely skip this event.",
     )
     surfaceOp: SurfaceOp | None = Field(
         default=None,
-        description="仅 surface 事件(user/message, assistant/message, tool/result)携带.",
+        description="carried only by surface events (user/message, assistant/message, tool/result).",
     )
     sourceEventSeqs: list[int] | None = Field(
         default=None,
-        description="surface 事件引用的源事件 seq 列表.",
+        description="the seqs of the source events a surface event refers to.",
     )
 
 
 class SessionEvent(BaseModel):
-    """信封容器(对应 Topic). 承载完整事件, `data` 保持裸 dict 不解析."""
+    """The envelope container (Topic). It carries the whole event and keeps `data` as a bare
+    dict, unparsed."""
 
     model_config = ConfigDict(extra="allow")
 
     meta: SessionEventMeta = Field(default_factory=SessionEventMeta)
-    data: dict = Field(default_factory=dict, description="类型化载荷, 原样保留: 蓝图不解释它.")
+    data: dict = Field(
+        default_factory=dict, description="the typed payload, kept as-is: the blueprint does not interpret it."
+    )
 
 
 class SessionEventModel(BaseModel, ABC):
-    """具体事件的强类型基类(对应 TopicModel). 子类声明 `event_type()` 判别符."""
+    """The strongly typed base class for a concrete event (TopicModel). A subclass declares its
+    discriminator through `event_type()`."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -129,21 +141,21 @@ class SessionEventModel(BaseModel, ABC):
     @classmethod
     @abstractmethod
     def event_type(cls) -> str:
-        """定义事件的判别符."""
+        """Define the event's discriminator."""
         pass
 
 
-# ---- 判别联合与支撑类型 ---- #
+# ---- discriminated unions and supporting types ---- #
 
 
 class ContentBlock(BaseModel):
-    """merge-extensible 内容块. `type` 用 `str | Literal` 支持 plugin 扩展."""
+    """A merge-extensible content block. `type` is `str | Literal` so plugins can extend it."""
 
     model_config = ConfigDict(extra="allow")
 
     type: str | Literal["text", "reasoning", "image", "tool-call", "tool-result"] = Field(
         default="text",
-        description="内容块类型判别符.",
+        description="the content block type, that is, the discriminator.",
     )
     text: str | None = None
     # image
@@ -159,7 +171,7 @@ class ContentBlock(BaseModel):
 
 
 class ContextSnapshotSection(BaseModel):
-    """snapshot-form 上下文里命名分节的一项."""
+    """One named section inside a snapshot-form context."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -168,7 +180,7 @@ class ContextSnapshotSection(BaseModel):
 
 
 class TokenUsage(BaseModel):
-    """一次模型调用的 token 记账. 计数 DISJOINT: input 为未缓存输入."""
+    """The token accounting of one model call. The counts are disjoint: input means uncached input."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -180,7 +192,7 @@ class TokenUsage(BaseModel):
 
 
 class LlmFailure(BaseModel):
-    """可序列化的 provider/transport 失败事实."""
+    """A serialisable fact about a provider or transport failure."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -192,7 +204,7 @@ class LlmFailure(BaseModel):
 
 
 class FinishReason(BaseModel):
-    """模型响应为何停止. merge-extensible."""
+    """Why the model response stopped. Merge-extensible."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -203,7 +215,7 @@ class FinishReason(BaseModel):
 
 
 class MessageSource(BaseModel):
-    """消息(或被注入内容)从哪来. merge-extensible kind."""
+    """Where a message (or injected content) came from. Merge-extensible kind."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -222,7 +234,7 @@ class MessageSource(BaseModel):
 
 
 class StreamChunk(BaseModel):
-    """adapter 发出的原始流块. merge-extensible type."""
+    """A raw stream chunk as the adapter emits it. Merge-extensible type."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -248,7 +260,7 @@ class StreamChunk(BaseModel):
 
 
 class Message(BaseModel):
-    """统一消息表示, 用于 user/assistant/tool-result 三种载荷."""
+    """The unified message representation, used for all three payloads: user/assistant/tool-result."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -259,7 +271,7 @@ class Message(BaseModel):
 
 
 class TodoItem(BaseModel):
-    """agent todo 列表的一项, 整表 last-write-wins."""
+    """One item of the agent todo list; the whole list is last-write-wins."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -268,7 +280,7 @@ class TodoItem(BaseModel):
 
 
 class AgentCancelCause(BaseModel):
-    """为何取消一个活跃 agent driver."""
+    """Why an active agent driver was cancelled."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -277,7 +289,7 @@ class AgentCancelCause(BaseModel):
 
 
 class TurnEndReason(BaseModel):
-    """一个 turn 为何结束. merge-extensible kind."""
+    """Why a turn ended. Merge-extensible kind."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -289,7 +301,7 @@ class TurnEndReason(BaseModel):
 
 
 class LlmCallConfig(BaseModel):
-    """一次请求的调用配置."""
+    """The call configuration of one request."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -302,7 +314,7 @@ class LlmCallConfig(BaseModel):
 
 
 class LlmCallConfigAdapterDefaults(BaseModel):
-    """exact-model adapter 解析供应的有效配置字段."""
+    """The effective configuration fields an exact-model adapter resolves and supplies."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -311,7 +323,7 @@ class LlmCallConfigAdapterDefaults(BaseModel):
 
 
 class ToolSchema(BaseModel):
-    """发给模型的工具 JSON-schema 描述."""
+    """A tool JSON-schema description sent to the model."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -321,7 +333,7 @@ class ToolSchema(BaseModel):
 
 
 class EpochHeader(BaseModel):
-    """request/header 的快照: 调用配置, system prompt, tools."""
+    """A snapshot of request/header: the call configuration, the system prompt, the tools."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -332,7 +344,7 @@ class EpochHeader(BaseModel):
 
 
 class RequestContext(BaseModel):
-    """一条已解析模型路由的注册绑定元信息."""
+    """The registration binding metadata of one resolved model route."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -342,7 +354,7 @@ class RequestContext(BaseModel):
 
 
 class ToolResultError(BaseModel):
-    """tool/result 载荷里的可选内部失败标识."""
+    """An optional internal failure marker inside a tool/result payload."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -350,7 +362,7 @@ class ToolResultError(BaseModel):
     code: str = Field(default="")
 
 
-# ---- 13 个具体事件 ---- #
+# ---- the thirteen concrete events ---- #
 
 
 class TurnStart(SessionEventModel):
@@ -389,7 +401,7 @@ class StepEnd(SessionEventModel):
 
 
 class UserMessageEvent(SessionEventModel):
-    """user/message — data 即一个 UserMessage."""
+    """user/message — its data is a UserMessage."""
 
     id: str = Field(default="")
     role: str | Literal["user"] = Field(default="user")
@@ -402,7 +414,7 @@ class UserMessageEvent(SessionEventModel):
 
 
 class AssistantChunk(SessionEventModel):
-    """assistant/chunk — 原始流块."""
+    """assistant/chunk — a raw stream chunk."""
 
     turn: int = Field(default=0)
     step: int = Field(default=0)
@@ -414,7 +426,7 @@ class AssistantChunk(SessionEventModel):
 
 
 class AssistantMessageEvent(SessionEventModel):
-    """assistant/message — 组装完成的 assistant 消息 + 可选 usage."""
+    """assistant/message — the assembled assistant message, plus optional usage."""
 
     turn: int = Field(default=0)
     step: int = Field(default=0)
@@ -427,7 +439,7 @@ class AssistantMessageEvent(SessionEventModel):
 
 
 class ToolCallEvent(SessionEventModel):
-    """tool/call — 模型请求一次工具调用."""
+    """tool/call — the model requests one tool call."""
 
     turn: int = Field(default=0)
     step: int = Field(default=0)
@@ -441,10 +453,11 @@ class ToolCallEvent(SessionEventModel):
 
 
 class ToolResultEvent(SessionEventModel):
-    """tool/result — 一次工具调用的完成结果.
+    """tool/result — the completion of one tool call.
 
-    dsh 载荷的 `data.meta`(工具私有表现载荷)与信封 `meta` 同名, 故改名为
-    `tool_meta` 并在此 override 搬运, 不污染基类的信封 meta.
+    The dsh payload's `data.meta` (the tool's private presentation payload) shares its name with
+    the envelope's `meta`, so it is renamed `tool_meta` and carried over by an override here,
+    leaving the base class's envelope meta clean.
     """
 
     turn: int = Field(default=0)
@@ -453,7 +466,7 @@ class ToolResultEvent(SessionEventModel):
     error: ToolResultError | None = None
     tool_meta: Any | None = Field(
         default=None,
-        description="工具私有表现载荷(data.meta), 对 core 不透明.",
+        description="the tool's private presentation payload (data.meta), opaque to the core.",
     )
 
     @classmethod
@@ -462,7 +475,7 @@ class ToolResultEvent(SessionEventModel):
 
 
 class TodoWrite(SessionEventModel):
-    """todo/write — 整表快照, log-only."""
+    """todo/write — a whole-list snapshot, log-only."""
 
     todos: list[TodoItem] = Field(default_factory=list)
 
@@ -472,7 +485,7 @@ class TodoWrite(SessionEventModel):
 
 
 class RequestHeader(SessionEventModel):
-    """request/header — 下一次请求的完整 header, log-only."""
+    """request/header — the complete header of the next request, log-only."""
 
     header: EpochHeader = Field(default_factory=EpochHeader)
     reason: str | Literal["initial", "resume", "change"] = Field(default="initial")
@@ -483,7 +496,7 @@ class RequestHeader(SessionEventModel):
 
 
 class RequestContextEvent(SessionEventModel):
-    """request/context — 路由元信息, 路由或容量变化时记录, log-only."""
+    """request/context — routing metadata, recorded when the route or the capacity changes, log-only."""
 
     provider: str = Field(default="")
     model: str = Field(default="")
@@ -495,7 +508,7 @@ class RequestContextEvent(SessionEventModel):
 
 
 class SessionEndSeed(SessionEventModel):
-    """session/end-seed — 标记 constructor seed 结束, 载荷为空."""
+    """session/end-seed — marks the end of the constructor seed; the payload is empty."""
 
     @classmethod
     def event_type(cls) -> str:

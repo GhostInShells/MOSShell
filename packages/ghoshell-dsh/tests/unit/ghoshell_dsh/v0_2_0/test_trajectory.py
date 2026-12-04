@@ -1,11 +1,15 @@
-"""trajectory 行为证据 — seed 尾部截断重建 + transcript 折叠.
+"""Behavioural evidence for trajectory — rebuilding a seed by truncating its tail, and folding a
+transcript.
 
-覆盖:
-- seed_from_log: turn 主坐标反查 seq (无 end_seq 也能定位 end_turn 的 turn/end);
-  end_seq 直接指定; 切在 turn/end; 吞 trailing standalone 到下一个 turn/start.
-- seed_from_log 失败面: end turn 未闭合 / end_seq 越界 / 边界非 turn/end.
-- render_transcript: > ~ @ 三符号; 非 injection 过滤; tool/result 与空 assistant 跳过;
-  多行正文续行补空格对齐标记; limit_turns 保留最近 N turn.
+Covered:
+- seed_from_log: the turn as primary coordinate, resolving the seq by lookup (a turn/end for
+  end_turn is findable without an end_seq); end_seq given directly; cutting at turn/end;
+  swallowing trailing standalone events up to the next turn/start.
+- seed_from_log's failure face: an unclosed end turn / an out-of-range end_seq / a boundary that
+  is not turn/end.
+- render_transcript: the three markers > ~ @; non-injection filtering; tool/result and an empty
+  assistant are skipped; a multi-line body's continuation lines get padding to align the marker;
+  limit_turns keeps the most recent N turns.
 """
 
 import pytest
@@ -29,7 +33,7 @@ TT = "session/title"
 
 
 def _log(*specs):
-    """(type, data) → seq 连续的 SessionEvent 列表 (seq == index)."""
+    """(type, data) → a list of SessionEvents with contiguous seqs (seq == index)."""
     return [
         wire.event_from_dict({"type": t, "seq": i, "data": d})
         for i, (t, d) in enumerate(specs)
@@ -60,7 +64,7 @@ def test_seed_resolves_end_turn_without_seq():
     )
     ref = DshSessionRef(session_id="s", start_turn=0, end_turn=1)
     seed = seed_from_log(events, ref)
-    # 切到 turn 1 的 turn/end, 前缀完整
+    # Cut at turn 1's turn/end; the prefix is complete
     assert [e.meta.seq for e in seed] == [0, 1, 2, 3, 4, 5, 6, 7]
     assert seed[-1].meta.type == TE
     assert seed[-1].data["turn"] == 1
@@ -91,7 +95,8 @@ def test_seed_swallows_trailing_standalone_until_next_turn_start():
     )
     ref = DshSessionRef(session_id="s", start_turn=0, end_turn=0)
     seed = seed_from_log(events, ref)
-    # 边界 turn/end 之后的 session/title 是 standalone, 被吞进 seed; 停在下一个 turn/start 前
+    # The session/title after the boundary turn/end is standalone and is swallowed into the seed;
+    # it stops before the next turn/start
     assert [e.meta.type for e in seed] == [TS, UM, TE, TT]
     assert [e.meta.seq for e in seed] == [0, 1, 2, 3]
 
@@ -134,7 +139,7 @@ def test_transcript_symbols_and_filters():
         (AM, _assistant("hi")),
         (TC, {"name": "search", "arguments": "{}"}),
         (TR, {"message": {"content": [{"type": "text", "text": "result"}]}}),
-        (AM, {"message": {"content": []}}),  # 空 content 的 usage 帧
+        (AM, {"message": {"content": []}}),  # a usage frame with empty content
         (TE, {"turn": 0}),
     )
     out = render_transcript(events)
@@ -187,7 +192,8 @@ def test_transcript_empty():
     assert render_transcript([]) == ""
 
 def test_ref_folds_into_an_anchor_at_either_end():
-    """ref → anchor: 端点可选, 自解释字段跟着走, 缺 seq 就拒绝 (不拿 None 冒充"会话起点")."""
+    """ref → anchor: the end is selectable, the self-describing fields come along, and a missing
+    seq is refused (None is not allowed to pose as the session's start)."""
     import pytest
 
     from ghoshell_dsh.blueprint.models.refs import DshSessionRef

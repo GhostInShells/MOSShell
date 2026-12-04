@@ -1,8 +1,8 @@
 """
-跨域共享的 host 级名词: WorkspaceView / JobView.
+Host-level nouns shared across domains: WorkspaceView / JobView.
 
-WorkspaceView 源自 workspace.ts, JobView 源自 jobs.ts. 两者被 sessions/domains/launcher
-引用, 故先于此声明, 避免循环 import.
+WorkspaceView comes from workspace.ts and JobView from jobs.ts. Both are referenced by
+sessions, domains and the launcher, so they are declared here first to avoid circular imports.
 """
 
 from __future__ import annotations
@@ -23,27 +23,32 @@ JobId = str
 
 
 class WorkspaceView(BaseModel):
-    """一个 workspace 行: 每个 workspace.* value 携带的记录投影."""
+    """One workspace row: the record projection every workspace.* value carries."""
 
     model_config = ConfigDict(extra="allow")
 
     workspaceId: WorkspaceId = Field(default="")
-    path: str = Field(default="", description="host-side realpath 规范化目录路径.")
-    title: str = Field(default="", description="显示标题 (create 时默认取 basename).")
-    sessionIds: list[str] = Field(default_factory=list, description="归属会话, 手工排序.")
-    createdAt: str = Field(default="", description="ISO-8601 创建时刻.")
-    updatedAt: str = Field(default="", description="ISO-8601 最后变更时刻.")
+    path: str = Field(default="", description="host-side directory path, normalised via realpath.")
+    title: str = Field(default="", description="the display title (defaults to the basename on create).")
+    sessionIds: list[str] = Field(
+        default_factory=list, description="the sessions that belong here, ordered by hand."
+    )
+    createdAt: str = Field(default="", description="creation time, ISO-8601.")
+    updatedAt: str = Field(default="", description="time of the last change, ISO-8601.")
 
 
 class JobView(BaseModel):
-    """后台 job 的客户端可见视图. 注册表 live record 不上线, 每次 push 现铸视图."""
+    """The client-visible view of a background job. The registry's live record never goes on the
+    wire; a view is minted fresh for each push."""
 
     model_config = ConfigDict(extra="allow")
 
-    id: JobId = Field(default="", description="<kind>-N 形式, 任务全程稳定.")
-    kind: str = Field(default="", description="producer 类型 (bash/pwsh/pty-send/subagent…), 开放字符串.")
-    label: str = Field(default="", description="单行标签: 命令或委托描述.")
+    id: JobId = Field(default="", description="of the form <kind>-N, stable for the job's whole life.")
+    kind: str = Field(
+        default="", description="the producer kind (bash/pwsh/pty-send/subagent...), an open string."
+    )
+    label: str = Field(default="", description="a one-line label: the command or a delegate description.")
     status: str | Literal["running", "stopping", "completed", "killed", "failed"] = Field(default="running")
-    detail: str | None = Field(default=None, description="kind 特定状态详情 (如 exit code).")
-    startedAt: int = Field(default=0, description="注册时刻 epoch ms.")
-    finishedAt: int | None = Field(default=None, description="settled 时刻 epoch ms, 存活期间缺省.")
+    detail: str | None = Field(default=None, description="kind-specific status detail (an exit code, say).")
+    startedAt: int = Field(default=0, description="registration time, epoch ms.")
+    finishedAt: int | None = Field(default=None, description="settled time, epoch ms; absent while it lives.")
