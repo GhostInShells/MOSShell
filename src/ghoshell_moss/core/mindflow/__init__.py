@@ -57,4 +57,8 @@ from ghoshell_moss.core.mindflow.scheduler import (
     SchedulerNucleus, SchedulerNucleusMeta, SchedulerRecaller,
     TimerTask, TaskClass, TimerStore, FilesystemTimerStore,
 )
+from ghoshell_moss.core.mindflow.inbox import (
+    InboxGroup, InboxMessage, InboxNucleus, InboxNucleusMeta, InboxSignalMeta,
+    InboxState, InboxStore, new_inbox_signal,
+)
 from ghoshell_moss.core.mindflow._channel import build_mindflow_channel

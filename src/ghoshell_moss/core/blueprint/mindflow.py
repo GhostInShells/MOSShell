@@ -759,7 +759,13 @@ class Nucleus(ABC):
         如果 Nucleus 有能力返回反身性的控制 channel,
         则 mindflow 应该将它作为动态或者静态节点接入.
         """
-        pass
+        return None
+
+    def as_sustain_channel(self) -> Channel | None:
+        """
+        always on mindflow channel
+        """
+        return None
 
     @abstractmethod
     def is_running(self) -> bool:

@@ -811,9 +811,23 @@ class AbsMindflow(Mindflow, ABC):
 
     @abstractmethod
     def as_channel(self) -> Channel | None:
-        """强调子类要重新实现 channel 逻辑. """
+        """强调子类要重新实现 channel 逻辑.
+
+        常驻(``as_sustain_channel``) 的子通道在这里一并接入: 它们的 notice 就是 ghost 的
+        状态面, 不能藏在 gate 后面等 mount. 必须在 channel 启动前 import —— 启动之后再
+        import 的会变成 virtual child, 又被 gate 折叠.
+        """
         if self._mindflow_channel is None:
-            self._mindflow_channel = build_mindflow_channel(self, gate=self._gate)
+            channel = build_mindflow_channel(self, gate=self._gate)
+            sustain: list[tuple[Channel, str]] = []
+            for key, nucleus in self._nuclei.items():
+                if not nucleus.is_running():
+                    continue
+                if child := nucleus.as_sustain_channel():
+                    sustain.append((child, key))
+            if sustain:
+                channel.import_channels(*sustain)
+            self._mindflow_channel = channel
         return self._mindflow_channel
 
     def _set_attention(self, attention: Attention) -> None:

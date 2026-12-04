@@ -1,34 +1,36 @@
 # Openbox nucleus manifest — canonical default mindflow perception nuclei.
 #
-# Shipped baseline: 9 NucleusMeta instances covering the full perception surface.
+# Shipped baseline: 10 NucleusMeta instances covering the full perception surface.
 # Matrix scans via isinstance(obj, NucleusMeta) and registers each factory
 # into the Mindflow runtime.
 #
 # Project extends by:  from ghoshell_moss.matrix.openbox.nuclei import *
 
 from ghoshell_moss.core.mindflow import (
-    InterruptNucleusMeta,
-    NotifyNucleusMeta,
-    CommandNucleusMeta,
-    KnockNucleusMeta,
     AsideNucleusMeta,
-    InputNucleusMeta,
     CellEventNucleusMeta,
+    CommandNucleusMeta,
+    InputNucleusMeta,
+    InterruptNucleusMeta,
+    KnockNucleusMeta,
     ListenerNucleusMeta,
     MindDeliveryNucleusMeta,
+    NotifyNucleusMeta,
 )
+from ghoshell_moss.core.mindflow.inbox import InboxNucleusMeta
 from ghoshell_moss.core.mindflow.scheduler import SchedulerNucleusMeta
 
 __all__ = [
-    'input_nucleus',
-    'notify_nucleus',
-    'interrupt_nucleus',
-    'command_nucleus',
-    'knock_nucleus',
     'aside_nucleus',
     'cell_event_nucleus',
+    'command_nucleus',
+    'inbox_nucleus',
+    'input_nucleus',
+    'interrupt_nucleus',
+    'knock_nucleus',
     'listener_nucleus',
     'mind_delivery_nucleus',
+    'notify_nucleus',
     'scheduler_nucleus',
 ]
 
@@ -60,3 +62,6 @@ mind_delivery_nucleus = MindDeliveryNucleusMeta()
 
 # scheduler — the ghost's own time plan; a due instant becomes an aside/knock/notify/interrupt signal
 scheduler_nucleus = SchedulerNucleusMeta()
+
+# inbox — the ghost's mailbox; a delivery is stored, then governed by its group's tier
+inbox_nucleus = InboxNucleusMeta()

@@ -46,6 +46,7 @@ class InboxState(BaseModel):
     cursor: int = 0           # last read seq; 0 = nothing read
     last_seq: int = 0         # unread = last_seq - cursor (derived, not stored)
     last_title: str = ''
+    last_priority: str        # the last headline's priority, so the state face is a cheap read
     last_at: datetime | None = None
     updated: datetime
 ```
@@ -109,9 +110,16 @@ stored message never depends on the impulse succeeding.
 - Content: `group` + `title`. **No body.** The pull logic is unchanged.
 - Priority: the signal's priority, filtered by `min_priority` (below → no impulse) and capped
   by `max_priority`. Both default `None` = pass through untouched.
-- Mode: enqueue — losing the arbitration lands in the mindflow buffer instead of being
-  dropped. **open:** which existing `ChallengeMode` expresses that (nearest precedent:
-  `NotifyNucleus`); read it off the blueprint, do not guess.
+- Mode: `ChallengeMode.notify` — losing the arbitration lands in the mindflow buffer instead
+  of being dropped.
+- The impulse cache follows the nucleus protocol, not the delivery:
+  - `peek` returns it (and never after `attended`/`ignored`);
+  - `suppress` keeps it **peekable** — mindflow re-ranks it later — and pauses re-announcing
+    with a bounded backoff (5s doubling to 60s); dropping it on suppress would silently
+    retire an unread message;
+  - `attended` and `ignored` clear it;
+  - reading a group retires a hint that names that group, because a hint about an
+    already-read message is a lie.
 
 ## 7. Lazy create
 
@@ -139,16 +147,26 @@ Per ghost, one store per ghost name, beside the scheduler's:
 ```
 
 - The store is the source of truth, not memory: a restart loses nothing.
-- `messages.jsonl` is append-only. A corrupt line keeps its position and is skipped on read
-  (the memento precedent), so one bad line never costs the group.
-- `state.json` is written atomically (`tmp` → `fsync` → `os.replace`).
+- `messages.jsonl` is append-only. A corrupt line is skipped on read (the memento precedent),
+  so one bad line never costs the group — and **reads select by `seq`, never by list
+  position**, or a skipped line leaves a phantom unread message behind it.
+- `state.json` is written with `Storage.put`: same-directory temp + `os.replace`, so a reader
+  sees old or new, never half. There is no `fsync` — the cursor is at-least-once and heals
+  from the message lines, so durability beyond process crash is not promised.
 - Cursor saves after `read` are **debounced in the background**; a stop/clear flushes first.
-- `contracts.workspace.Storage` is the mockable bottom layer; tests point it at a tmp dir.
+- The store is a contract (`InboxStore`), not a class: a ghost may inject its own through IoC.
+  `LocalInboxStorage` is the default — one tree under `contracts.workspace.Storage`, which is
+  also what makes tests point it at a tmp dir.
+- **No store call runs on the loop.** `add_signal` only enqueues; one consumer task validates,
+  offloads `append` / `save_state` / `create_group` to a worker thread, and fires the impulse
+  only after the write returns.
 
 ## 9. Channel (the nucleus's own surface)
 
-Mounted as a visible child of `mindflow` — not a gate-closed one: the pull surface is routine,
-and the state face has to exist without the ghost mounting anything first.
+A **sustain channel**: `Nucleus.as_sustain_channel()` makes `mindflow.as_channel()` import it as
+a fixed child at build time, so its notice (the state face) exists without a mount. It must be
+imported before the channel starts; an import after start becomes a virtual child and is folded
+by the gate. The gated `as_channel()` path stays unused for this nucleus.
 
 ```python
 async def groups(flag: str = 'all') -> str

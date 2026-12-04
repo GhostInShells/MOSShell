@@ -1,18 +1,18 @@
 ---
-title: Mindflow Inbox — a ghost-extensible pull nucleus
-status: draft
-status_note: >-
-  Contract settled with thirdgerb (D04). Written up as design/inbox-contract.md; no code
-  yet. Next: review the contract, then hand the first cut to a worker.
-priority: P1
 created: 2026-12-04
-updated: 2026-12-04
 depends: []
-milestone:
-description: >-
-  One generic inbox nucleus — senders post a signal into a named group, the nucleus stores
-  it on arrival, governs its visibility per group, and the ghost pulls by group through the
-  nucleus's own channel. Groups are data: a new one needs no new nucleus and no restart.
+description: 'One generic inbox nucleus — senders post a signal into a named group,
+  the nucleus stores it on arrival, governs its visibility per group, and the ghost
+  pulls by group through the nucleus''s own channel. Groups are data: a new one needs
+  no new nucleus and no restart.'
+milestone: null
+priority: P1
+status: in-progress
+status_note: First cut implemented in the worktree by a worker; blueprint-level sustain
+  channel, store contract, async consumer; ego acceptance suite 35 green. Not committed,
+  not live yet.
+title: Mindflow Inbox — a ghost-extensible pull nucleus
+updated: '2026-12-04'
 ---
 
 # Mindflow Inbox
@@ -62,6 +62,10 @@ workstream's ancestor:
 | D9 | A delivery to an unknown group **creates it lazily** with defaults (`tier=2`, `weight=0`, no bars). | 他 | "unknown group ⇒ error" as the first path |
 | D10 | The nucleus owns its control channel via `as_channel()`, so **groups are runtime data** — adding one never needs a restart. | 他 | one nucleus per business feature |
 | D11 | v1 scope: `groups` list, `read` / `peek`, `mark_read` (group + all), group `create` / `update` / `remove` (empty only). Recall, history, clear-to-archive deferred. | 我推 | building recall before the pull loop has been used |
+| D12 | The store is a **contract** (`InboxStore`), injected through IoC; `LocalInboxStorage` is only the default. | 他 (D04 review) | the nucleus depending on a concrete class |
+| D13 | The control surface is a **sustain channel** via `Nucleus.as_sustain_channel()`; imported at channel build, never folded by the gate. | 他 (added the blueprint method) | a nucleus-side `STANDING_CHANNEL` flag, or a build-time snapshot in `_channel.py` |
+| D14 | **No store call runs on the loop**: `add_signal` enqueues, one consumer offloads writes to a thread, and the hint fires only after the write returns. | 他 (D04 review) | per-signal tasks doing disk I/O |
+| D15 | The impulse cache follows the nucleus protocol: suppressed stays peekable with a bounded retry backoff, attended/ignored clear, reading a group retires its hint. | 他 + 我推 | dropping a hint on a lost arbitration |
 
 The through-line of D1–D7, in his words:
 
@@ -79,19 +83,12 @@ And the reason the aggregate is a group count:
 
 ## Open questions
 
-These do not block the contract but change code, so they are recorded rather than assumed:
-
-1. **Where the aggregate line renders** — the inbox channel's own notice, or a named fragment
-   on the channel. The contract fixes *what* must be visible (`m unread of n groups`, T1 groups
-   pinned); the placement is a rendering decision to confirm against the channel surface.
-2. **T1's per-group rendering** — one named fragment per group vs one `inbox` fragment with one
-   line per pinned group. Same constraint as above: the face must not be re-derived from message
-   counts (D5).
-3. **Impulse challenge mode** — "enqueue" is decided in spirit; which existing mode maps to
-   "lose the arbitration, land in the buffer" must be read off the mindflow blueprint rather
-   than guessed (`NotifyNucleus` is the nearest precedent).
-4. **Removal semantics** — v1 deletes only empty groups; whether a non-empty group can be
+1. **Removal semantics** — v1 deletes only empty groups; whether a non-empty group can be
    archived or cleared is deferred with `clear()`.
+2. **The aggregate line's exact placement** — settled for now as the inbox channel's unnamed
+   notice, with T1 groups as named fragments (`inbox_<group>`). The channel is a sustain child,
+   so both are visible without a mount; revisit if the ghost notice turns out to be the better
+   home for the aggregate.
 
 ## Acceptance
 
