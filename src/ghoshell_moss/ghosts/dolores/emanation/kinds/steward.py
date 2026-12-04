@@ -1256,8 +1256,9 @@ class StewardEmanation(EmanationMeta):
     autostart: bool = Field(
         default=True,
         description=(
-            "A sustain child: the field list must be visible, and a field's automation must run "
-            "whether or not the ego has mounted the channel in this session."
+            "A sustain child started by the manager: the field list must be visible, and a "
+            "field's automation must run whether or not the ego has mounted the channel in this "
+            "session — so the module's lifetime cannot hang off a channel the ego may never open."
         ),
     )
     description: str = Field(

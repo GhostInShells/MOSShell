@@ -216,8 +216,10 @@ class EmanationMeta(BaseModel, ABC):
     autostart: bool = Field(
         default=False,
         description=(
-            "Whether this module's channel is a sustain child of the emanation root "
-            "(always visible) or a virtual child the ego opens on demand."
+            "Whether this module starts with the ghost, owned by the manager. Its channel is a "
+            "sustain child (always visible). A kind without autostart starts only when its "
+            "channel is first opened, and is owned by that channel; a kind that is neither "
+            "autostarted nor has a channel never starts — a declaration, not a defect."
         ),
     )
     description: str = Field(
@@ -368,9 +370,14 @@ LOOP = TypeVar("LOOP", bound=EmanationLoop)
 class EmanationModule(Generic[LOOP], ABC):
     """The live half of one kind: the runs it holds, and the face the ego reads.
 
-    One module per kind per process, owned by the manager that built it; the kind's channel only
-    borrows it. Entering the module is what makes it able to accept runs, and that happens with
-    the channel, so a kind the ghost never opens costs nothing.
+    One module per kind per process, built by the manager. **The starter is the owner**: an
+    autostarted kind is opened by the manager at boot and closed by it at shutdown, and its
+    channel only views it; a kind without ``autostart`` is opened by its channel on first mount
+    and closed by it. That keeps one lifetime per module — a ``clear`` on a manager-owned kind's
+    channel must never tear down its runs.
+
+    Entering a module is what makes it able to accept runs. ``_open`` is the shared, cheap part;
+    anything expensive belongs to a run, which is where a session and a transport live.
 
     Two kinds of run live here and nowhere else: **queued** ones have been accepted but have no
     coordinate yet, **running** ones have a task. Only the module knows which, which is why the
@@ -450,8 +457,13 @@ class EmanationModule(Generic[LOOP], ABC):
         """
 
     @abstractmethod
-    def as_ego_channel(self) -> PrimeChannel:
-        """Build the ego-facing channel for this kind."""
+    def as_ego_channel(self) -> PrimeChannel | None:
+        """Build the ego-facing channel for this kind — or ``None`` for a headless kind.
+
+        A headless module has runtime logic but no verbs: its runs are created by something else
+        (a signal, a schedule, another module). It still appears in ``instances`` and can be
+        stopped from there — an organ the ego cannot address is not an organ that is invisible.
+        """
 
     @abstractmethod
     def new_emanation_session(
@@ -575,8 +587,17 @@ class EmanationsManager(ABC):
         """Every module this manager built, keyed by kind.
 
         Built once, from ``meta.factory(container)``, when the kind registry is resolved —
-        nothing else constructs a module. Instantiated is not running: entering the module is
-        what starts it, and that happens with its channel.
+        nothing else constructs a module. Instantiated is not running: an ``autostart`` kind is
+        entered by the manager, every other kind by its channel, and the starter owns the close.
+        """
+
+    @abstractmethod
+    def kind_states(self) -> dict[str, tuple[str, str]]:
+        """Each loaded kind's lifecycle state, and the reason when it is not running.
+
+        ``running`` | ``not started`` | ``failed``. Read by the root notice and by
+        ``instances``: a kind that is silent because it never started has to say so, otherwise
+        the ego reads a dead organ as a healthy empty one.
         """
 
     @property
@@ -684,12 +705,17 @@ class EmanationsManager(ABC):
         channel.build.available(self._organ_available)
 
         # Autostarted kinds are mounted with the root, once — the surface the ego wakes up with.
+        # A headless kind has no channel to mount; it is still listed by `instances`.
         sustained: set[str] = {
             kind for kind, module in self.modules().items() if module.meta.autostart
         }
         if sustained:
             channel.import_channels(
-                *(self.modules()[kind].as_ego_channel() for kind in sorted(sustained))
+                *(
+                    child
+                    for kind in sorted(sustained)
+                    if (child := self.modules()[kind].as_ego_channel()) is not None
+                )
             )
 
         def _virtual_children() -> dict[str, Channel]:
@@ -703,22 +729,34 @@ class EmanationsManager(ABC):
             for kind, module in self.modules().items():
                 if kind in sustained or not self.selected(module.meta):
                     continue
-                children[kind] = module.as_ego_channel()
+                child = module.as_ego_channel()
+                if child is None:
+                    # Headless: nothing to open. Listed by `instances`, stoppable from there.
+                    continue
+                children[kind] = child
             return children
 
         channel.build.virtual_children(_virtual_children)
 
         @channel.build.command()
         async def instances() -> str:
-            """List every emanation instance — queued and running — with its state."""
+            """List every emanation instance — queued and running — and every kind that is not.
+
+            A kind that never started, or failed to, is printed with its reason: silence has
+            two meanings, and the ego must be able to tell "nothing is running" from "this kind
+            never came up".
+            """
             lines = []
+            states = self.kind_states()
             for kind, module in self.modules().items():
-                if not module.is_running:
+                if module.is_running:
+                    for name, state in module.loop_states().items():
+                        lines.append(f"{kind}/{name}: {state}")
                     continue
-                for name, state in module.loop_states().items():
-                    lines.append(f"{kind}/{name}: {state}")
+                state, reason = states.get(kind, ("not started", ""))
+                lines.append(f"{kind}: {state}" + (f" — {reason}" if reason else ""))
             if not lines:
-                return "no emanation instance is queued or running"
+                return "no emanation kind is loaded"
             return "\n".join(lines)
 
         @channel.build.command()
@@ -741,10 +779,16 @@ class EmanationsManager(ABC):
 
         def _kind_fragments() -> dict[str, str]:
             # One fragment per kind that has something alive; a kind with nothing running is
-            # omitted, which the channel renders once as a removal and then for free.
+            # omitted, which the channel renders once as a removal and then for free. The one
+            # exception is a kind that failed to start: that is not silence, it is an alarm, so
+            # it stays in the notice until someone looks.
             fragments: dict[str, str] = {}
+            states = self.kind_states()
             for kind, module in self.modules().items():
                 if not module.is_running:
+                    state, reason = states.get(kind, ("not started", ""))
+                    if state == "failed":
+                        fragments[kind] = f"failed — {reason}" if reason else "failed"
                     continue
                 running = len(module.running_loops())
                 queued = len(module.pending_loops())
@@ -1426,7 +1470,14 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
     async def _close(self) -> None:
         """Optional: release what ``_open`` acquired. Runs after every loop has stopped."""
 
-    def as_ego_channel(self) -> PrimeChannel:
+    def as_ego_channel(self) -> PrimeChannel | None:
+        """The kind's channel, or ``None`` — a headless kind overrides this to return ``None``.
+
+        Lifecycle: **the starter owns the module.** A kind that is already running was started
+        by the manager (``autostart``), so the channel only views it and never closes it — a
+        ``clear`` on this surface must not kill the runs behind it. A kind that is not running
+        is started here, and this channel closes it again when it goes away.
+        """
         if self._ego_channel is not None:
             return self._ego_channel
         channel = new_prime_channel(
@@ -1438,10 +1489,22 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         )
         channel.build.instruction(self.meta.ego_instruction)
 
+        owned = False
+
         async def _start() -> None:
+            nonlocal owned
+            if self.is_running:
+                # The manager owns this one; the channel is a view.
+                owned = False
+                return
             await self.__aenter__()
+            owned = True
 
         async def _stop() -> None:
+            nonlocal owned
+            if not owned:
+                return
+            owned = False
             await self.__aexit__(None, None, None)
 
         channel.build.startup(_start)

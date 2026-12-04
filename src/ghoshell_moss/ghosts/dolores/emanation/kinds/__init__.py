@@ -24,8 +24,9 @@ holds only the kinds that *ship*; a ghost's own kinds live in its home and need 
 tree.
 
 There is no per-kind config store: code is the config. ``EmanationsConfig`` decides whether the
-organ mounts at all and which kinds pass its filters; ``autostart`` decides whether a kind's
-channel rides the root surface or waits in the catalog to be mounted on demand.
+organ mounts at all and which kinds pass its filters; ``autostart`` decides whether the manager
+starts the module with the ghost (its channel then rides the root surface) or the module waits
+for its channel to be mounted — the starter owns the lifetime either way.
 
 Declaration sketch (a module here, or a file under the ghost home)::
 

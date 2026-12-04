@@ -60,6 +60,8 @@ class LocalEmanationsManager(EmanationsManager):
         self._discards: list[Callable[[], None]] = []
         self._output_hook: Callable[[EmanationOutput], None] | None = None
         self._running = False
+        # kind -> why it is not running, for the ones the manager tried and failed to open.
+        self._failures: dict[str, str] = {}
 
     # ── what the composition root reads ──────────────────────────────────────
 
@@ -84,6 +86,17 @@ class LocalEmanationsManager(EmanationsManager):
 
     def modules(self) -> dict[str, EmanationModule]:
         return dict(self._modules)
+
+    def kind_states(self) -> dict[str, tuple[str, str]]:
+        states: dict[str, tuple[str, str]] = {}
+        for kind, module in self._modules.items():
+            if module.is_running:
+                states[kind] = ("running", "")
+            elif kind in self._failures:
+                states[kind] = ("failed", self._failures[kind])
+            else:
+                states[kind] = ("not started", "")
+        return states
 
     # ── the output path: one hook, fed by every module ───────────────────────
 
@@ -150,6 +163,7 @@ class LocalEmanationsManager(EmanationsManager):
         """Close what was built, then build the selected kinds — each exactly once."""
         await self._close_modules()
         self._modules.clear()
+        self._failures.clear()
 
         for kind, meta in self._metas.items():
             if not self.selected(meta):
@@ -161,6 +175,10 @@ class LocalEmanationsManager(EmanationsManager):
                 continue
             self._modules[kind] = module
             self._discards.append(module.on_output(self._forward_output))
+        # A rebuild while the ghost is up must leave the new modules in the state the old ones
+        # held: autostarted kinds are the manager's, and nothing else would open them.
+        if self._running:
+            await self._start_autostarted()
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
@@ -170,7 +188,25 @@ class LocalEmanationsManager(EmanationsManager):
         if not self._metas:
             await self.set_metas(*self._discover().values())
         self._running = True
+        await self._start_autostarted()
         return self
+
+    async def _start_autostarted(self) -> None:
+        """Open the kinds whose declaration says they live with the ghost.
+
+        A module that fails to start costs its own kind and nothing else: the ghost boots, the
+        reason lands in :meth:`kind_states`, and the root notice carries it until someone looks.
+        """
+        for kind, module in self._modules.items():
+            if not module.meta.autostart:
+                continue
+            try:
+                await module.__aenter__()
+            except Exception as exc:
+                self._failures[kind] = f"{type(exc).__name__}: {exc}"[:200]
+                self._logger.exception("emanation kind %r failed to start", kind)
+            else:
+                self._failures.pop(kind, None)
 
     async def _close_modules(self) -> None:
         """Close every built module, then drop their subscriptions.

@@ -168,3 +168,33 @@ async def emanations_rig(
         await nucleus.__aexit__(None, None, None)
         await module.__aexit__(None, None, None)
         await manager.__aexit__(None, None, None)
+
+
+class HeadlessModule(ProbeModule):
+    """A module with runtime logic and no verbs — its runs come from somewhere else."""
+
+    def as_ego_channel(self):
+        return None
+
+
+class HeadlessMeta(bp.EmanationMeta):
+    description: str = Field(default="a kind with no ego surface")
+    ego_instruction: str = Field(default="")
+
+    def factory(self, container) -> bp.EmanationModule:
+        return HeadlessModule(meta=self, connection=None, context=None)  # type: ignore[arg-type]
+
+
+class ExplodingModule(ProbeModule):
+    """A module that refuses to start — the neighbour must still come up."""
+
+    async def __aenter__(self):
+        raise RuntimeError("cannot start on purpose")
+
+
+class ExplodingMeta(bp.EmanationMeta):
+    description: str = Field(default="a kind that cannot start")
+    ego_instruction: str = Field(default="never mounted")
+
+    def factory(self, container) -> bp.EmanationModule:
+        return ExplodingModule(meta=self, connection=None, context=None)  # type: ignore[arg-type]

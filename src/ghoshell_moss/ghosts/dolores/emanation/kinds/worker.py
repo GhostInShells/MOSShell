@@ -1503,7 +1503,10 @@ class WorkerEmanation(EmanationMeta):
 
     autostart: bool = Field(
         default=True,
-        description="The primary organ of the emanation root: visible without an extra mount.",
+        description=(
+            "The primary organ of the emanation root: started with the ghost and visible "
+            "without an extra mount."
+        ),
     )
     description: str = Field(
         default=(

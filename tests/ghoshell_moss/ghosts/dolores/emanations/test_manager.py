@@ -10,7 +10,9 @@ import pytest
 from _emanations_support import (
     BrokenMeta,
     BrokenTickMeta,
+    ExplodingMeta,
     GatedLoop,
+    HeadlessMeta,
     OtherMeta,
     ProbeMeta,
     ProbeModule,
@@ -283,4 +285,100 @@ async def test_the_lifecycle_step_edge_starts_a_queued_run():
     assert set(module.running_loops()) == {"alpha"}
 
     await module.__aexit__(None, None, None)
+    await manager.__aexit__(None, None, None)
+
+
+# ── who starts a module, and who may close it ────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_an_autostarted_module_belongs_to_the_manager_not_its_channel():
+    """The starter owns the lifetime: opening the view and closing it must leave the module up."""
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta(autostart=True))
+    await manager.__aenter__()
+
+    module = manager.modules()["probe"]
+    assert module.is_running  # the manager opened it, before any channel existed
+
+    channel = module.as_ego_channel()
+    async with channel.bootstrap():
+        assert module.is_running
+
+    assert module.is_running  # closing the view is not closing the module
+    await manager.__aexit__(None, None, None)
+    assert not module.is_running
+
+
+@pytest.mark.asyncio
+async def test_a_kind_without_autostart_is_started_and_closed_by_its_channel():
+    """Nothing is paid for a kind the ghost never opens — and the channel owns what it opened."""
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta())
+    await manager.__aenter__()
+
+    module = manager.modules()["probe"]
+    assert not module.is_running
+
+    channel = module.as_ego_channel()
+    async with channel.bootstrap():
+        assert module.is_running
+
+    assert not module.is_running
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_headless_kind_is_readable_even_though_it_has_no_channel():
+    """No verbs is not invisibility: `instances` has to name it and say it never started."""
+    manager = new_manager()
+    await manager.set_metas(HeadlessMeta())
+    await manager.__aenter__()
+
+    root = manager.as_ego_channel()
+    assert root.virtual_children() == {}  # nothing to mount, and no crash
+
+    async with root.bootstrap() as runtime:
+        text = await runtime.execute_command("instances")
+
+    assert "headless: not started" in text
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_module_that_fails_to_start_costs_only_its_own_kind():
+    """The ghost still boots; the reason is data the ego can read, not a swallowed exception."""
+    manager = new_manager()
+    await manager.set_metas(ExplodingMeta(autostart=True), ProbeMeta(autostart=True))
+    await manager.__aenter__()
+
+    states = manager.kind_states()
+    assert states["exploding"][0] == "failed"
+    assert "cannot start on purpose" in states["exploding"][1]
+    assert states["probe"][0] == "running"
+
+    root = manager.as_ego_channel()
+    async with root.bootstrap() as runtime:
+        text = await runtime.execute_command("instances")
+
+    assert "exploding: failed" in text
+    assert "cannot start on purpose" in text
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_while_running_leaves_the_new_autostart_module_open():
+    """Nothing else would have opened it: the manager rebuilds, so the manager must start."""
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta(autostart=True))
+    await manager.__aenter__()
+
+    first = manager.modules()["probe"]
+    assert first.is_running
+
+    await manager.set_metas(ProbeMeta(autostart=True))
+
+    rebuilt = manager.modules()["probe"]
+    assert rebuilt is not first
+    assert rebuilt.is_running
     await manager.__aexit__(None, None, None)
