@@ -66,6 +66,63 @@ _ARCHIVE_ROUTE = f"{_EMANATION_API}/archive"
 _TOOL_RESULT_ROUTE = "/moss-api/ghost/dolores/tool-result"
 
 
+def render_emanation_reminder(
+        *,
+        kind: str,
+        name: str,
+        workspace: Path,
+        writable: Sequence[Path],
+        fork: str,
+        excluded: Sequence[str],
+        paragraphs: Sequence[str] = (),
+) -> str:
+    """The one frame every emanation session opens with — assembled here, never by a kind.
+
+    The container and its attributes are the transport's: they are facts the session already
+    holds (its address, its cognitive scope, its write fence, its fork point, the tools it
+    refuses). A kind contributes **paragraphs only** — what its own body is, what its acts are —
+    so two kinds cannot drift into two shapes and a kind cannot redraw the frame around itself.
+
+    Escaping is deliberately not done: the paragraphs are prose the model reads, and turning
+    ``<inputs>`` into ``&lt;inputs&gt;`` would cost more than the structure buys. The container is
+    read by the model, not parsed.
+    """
+    attrs = [f'kind="{kind}"', f'name="{name}"', f'workspace="{workspace}"']
+    if writable:
+        attrs.append(f'writable="{", ".join(str(path) for path in writable)}"')
+    if fork:
+        attrs.append(f'fork="{fork}"')
+    lines = [f"<emanation-reminder {' '.join(attrs)}>"]
+    if fork:
+        lines += [
+            "THIS SESSION is one of us: forked from the ego session above at that step edge.",
+            "The record above is ours — we are reading our own prefix, nothing was misdelivered.",
+        ]
+    else:
+        lines.append(
+            "THIS SESSION is an emanation: it starts from an empty conversation, not from the "
+            "ego's record."
+        )
+    scope = (
+        f"We run in {workspace}: paths resolve against it, reads reach the whole project, and "
+        f"writes stop at {', '.join(str(path) for path in writable)}. The boundary is already "
+        "set — do not widen it."
+        if writable
+        else f"We run in {workspace}: paths resolve against it and reads reach the whole "
+             "project. This session cannot write."
+    )
+    lines += ["", scope]
+    if excluded:
+        names = ", ".join(f"`{tool}`" for tool in excluded)
+        lines += ["", f"Disabled tools: {names} — they stay on the menu; a call returns a refusal."]
+    for paragraph in paragraphs:
+        text = paragraph.strip()
+        if text:
+            lines += ["", text]
+    lines.append("</emanation-reminder>")
+    return "\n".join(lines)
+
+
 def _writable_roots(writable: Path | Sequence[Path] | None) -> tuple[Path, ...]:
     """Normalize one root / several roots / none into the transport's immutable tuple.
 
@@ -485,9 +542,10 @@ class DshEmanationSession(EmanationSession):
             # The ghost's own context. The instruction is read when the session is created and the
             # memory at every epoch boundary, so the run always sees the current face.
             ctx: DoloresContext,
-            # One-time switch self-explanation. Topologically it is the message right before the
-            # epoch refresh: memory → reminder → epoch. Empty means this kind has no reminder.
-            reminder: str,
+            # The body's own paragraphs. The session renders the frame around them — address,
+            # scope, write fence, fork point, refused tools — so a kind never writes the
+            # ``<emanation-reminder>`` container itself. See ``render_emanation_reminder``.
+            reminder: Sequence[str] | None = None,
             # The cognitive scope: cwd, relative paths, project docs. The module passes
             # ``ctx.project_home`` unless it overrides.
             workspace: Path,
@@ -520,7 +578,7 @@ class DshEmanationSession(EmanationSession):
         :param connection: the connection this emanation lives on.
         :param info: the identity of this session — its address and its description.
         :param ctx: the ghost's context; instruction and memory are read from it at their boundaries.
-        :param reminder: the one-time switch message, delivered between memory and the epoch.
+        :param reminder: the kind's own paragraphs; the session renders the frame around them.
         :param workspace: the cognitive scope — cwd, relative paths, project docs.
         :param writable: the strict write fence; None means read-only.
         :param main_commands: a builder for the body's primary verbs, applied to the main channel.
@@ -541,8 +599,19 @@ class DshEmanationSession(EmanationSession):
         self._anchor = anchor
         self._effort = effort
         self._turn_timeout = turn_timeout
-        self._reminder = reminder.strip()
         self._excluded = frozenset(exclude_tools or ())
+        # Rendered once, from data this object already holds: the frame is the transport's, the
+        # paragraphs are the kind's. Topologically it is the message right before the epoch
+        # refresh: memory → reminder → epoch.
+        self._reminder = render_emanation_reminder(
+            kind=info.kind,
+            name=info.name,
+            workspace=self._workspace,
+            writable=self._writable,
+            fork=anchor.describe() if anchor is not None else "",
+            excluded=sorted(self._excluded),
+            paragraphs=list(reminder or ()),
+        )
         self._compact_after_turns = compact_after_turns
         self._compact_notice = compact_notice
         self._last_compact_turn = 0

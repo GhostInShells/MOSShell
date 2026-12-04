@@ -40,7 +40,7 @@ def _session(**overrides) -> DshEmanationSession:
     kwargs = {
         "info": EmanationInfo(kind="probe", name="alpha"),
         "ctx": _ctx(),
-        "reminder": "you are not the ego",
+        "reminder": ["you are not the ego"],
         "workspace": Path("/tmp/project"),
         **overrides,
     }
@@ -58,9 +58,39 @@ def test_the_session_speaks_as_the_emanation_it_was_given():
     assert session.title == f"{NIRMANAKAYA_SESSION_PREFIX} probe/alpha"
     assert session.info.unique_name == "probe/alpha"
     assert session.ctx is ctx
-    assert session.emanation_reminder == "you are not the ego"
+    assert "<emanation-reminder" in session.emanation_reminder
+    assert "you are not the ego" in session.emanation_reminder
     assert session.anchor is not None
     assert session.anchor.seq == 3
+
+
+def test_the_reminder_frame_is_the_transports_and_the_body_is_the_kinds():
+    """Every fact the session already holds is rendered by the session itself.
+
+    A kind supplies paragraphs; it cannot restate the address, the scope, the write fence or
+    the fork point, because those are assembled here once for every kind.
+    """
+    session = _session(
+        anchor=DshSessionAnchor(session_id="ego-session", seq=42),
+        writable=Path("/tmp/project/work"),
+        exclude_tools=["shell"],
+    )
+    reminder = session.emanation_reminder
+
+    assert reminder.startswith('<emanation-reminder kind="probe" name="alpha"')
+    assert 'workspace="/tmp/project"' in reminder
+    assert 'writable="/tmp/project/work"' in reminder
+    assert 'fork="ego-session@42"' in reminder
+    assert "`shell`" in reminder
+    assert "you are not the ego" in reminder
+    assert reminder.endswith("</emanation-reminder>")
+
+
+def test_a_read_only_session_says_so_and_an_unforked_one_says_that():
+    read_only = _session()
+    assert "cannot write" in read_only.emanation_reminder
+    assert "starts from an empty conversation" in read_only.emanation_reminder
+    assert "fork=" not in read_only.emanation_reminder
 
 
 # ── what it asks dsh for ──────────────────────────────────────────────────

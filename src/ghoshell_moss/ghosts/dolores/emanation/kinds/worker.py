@@ -41,9 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import logging
-import os
 import re
 import time
 import uuid
@@ -76,6 +74,14 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationModule,
     EmanationOutput,
     EmanationSession,
+)
+from ghoshell_moss.ghosts.dolores.emanation.scope import (
+    branch_name,
+    instance_name,
+    normalize_scope,
+    scope_conflict,
+    scope_key,
+    scope_metadata,
 )
 from ghoshell_moss.ghosts.dolores.journal.contract import DoloresJournal
 from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager, MementoControl
@@ -121,97 +127,8 @@ _TITLE_LIMIT = 120
 
 
 def normalize_target(raw: str, project_home: Path) -> Path:
-    """Resolve one scope path: relative to the project home, ``~`` expanded, absolute.
-
-    Existence and boundary checks are separate (``validate_target``) so this stays a pure
-    path operation and can be tested without a filesystem.
-    """
-    text = (raw or "").strip()
-    if not text:
-        raise ValueError("target must not be empty")
-    path = Path(text).expanduser()
-    if not path.is_absolute():
-        path = Path(project_home) / path
-    return path.resolve()
-
-
-def _scope_root(
-        target: Path,
-        project_home: Path,
-        ghost_home: Path | None,
-) -> tuple[str, Path]:
-    """Which home contains this scope — ``project`` or ``ghost_home`` — and that home.
-
-    The ghost home may live outside the project; a scope's line identity must be relative to
-    the home it belongs to, or moving the home would mint new lines. The ghost home wins when
-    both contain the target (the current layout nests it inside the project).
-    """
-    resolved = Path(target).resolve()
-    if ghost_home is not None:
-        home = Path(ghost_home).resolve()
-        if resolved == home or resolved.is_relative_to(home):
-            return "ghost_home", home
-    return "project", Path(project_home).resolve()
-
-
-def scope_key(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
-    """The scope's identity string — relative to its home, POSIX form.
-
-    A copy of the project to another machine keeps the same relative layout, so the same
-    directory keeps the same worker line; an absolute path would mint a new line per host. A
-    worktree outside the home keeps its relative position (``../foo``) for the same reason.
-    Ghost-home scopes carry a ``ghost:`` prefix so the two roots cannot collide.
-    """
-    kind, root = _scope_root(target, project_home, ghost_home)
-    resolved = Path(target).resolve()
-    if resolved.is_relative_to(root):
-        key = resolved.relative_to(root).as_posix()
-    else:
-        key = Path(os.path.relpath(resolved, root)).as_posix()
-    return key if kind == "project" else f"ghost:{key}"
-
-
-def scope_metadata(
-        target: Path,
-        project_home: Path,
-        ghost_home: Path | None = None,
-) -> dict[str, str]:
-    """What a line is about — the creation facts stored in ``BranchMeta.metadata``.
-
-    ``workspace`` is the absolute address the run needs; ``scope_root``/``scope_key`` are the
-    portable identity, so a moved ghost home or a copied project keeps the same line.
-    """
-    kind, _ = _scope_root(target, project_home, ghost_home)
-    return {
-        "workspace": str(target),
-        "scope_root": kind,
-        "scope_key": scope_key(target, project_home, ghost_home),
-    }
-
-
-def scope_digest(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
-    """A short stable tag of the relative scope path — what keeps same-named scopes apart."""
-    return hashlib.sha1(scope_key(target, project_home, ghost_home).encode("utf-8")).hexdigest()[:8]
-
-
-def _slug(name: str, limit: int) -> str:
-    cleaned = _UNSAFE.sub("-", name or "").strip("-._")
-    return (cleaned or "scope")[:limit]
-
-
-def branch_name_for(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
-    """The directory's line name — stable across runs and across host copies.
-
-    Readable on purpose: the ego sees ``worker-<basename>-<hash>`` in the branch list, with the
-    scope in the branch metadata. That list is the registry of directories that have unarchived
-    development history.
-    """
-    digest = scope_digest(target, project_home, ghost_home)
-    return f"worker-{_slug(target.name, _BRANCH_STEM_LIMIT)}-{digest}"
-
-
-_SCOPE_PREFIX = "worker improvements: "
-"""The line's description prefix. The scope key follows it, so the branch list is invertible."""
+    """Resolve one scope path — the shared scope arithmetic, under this kind's old name."""
+    return normalize_scope(raw, project_home)
 
 
 def _target_from_description(
@@ -236,18 +153,20 @@ def _target_from_description(
     return (Path(project_home) / key).resolve()
 
 
+def branch_name_for(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
+    """The directory's line name — the shared addressing, under this kind's prefix."""
+    return branch_name("worker", target, project_home, ghost_home)
+
+
 def instance_name_for(target: Path, project_home: Path, ghost_home: Path | None = None) -> str:
-    """The live instance's address half — also the label the ego reads in notices."""
-    digest = scope_digest(target, project_home, ghost_home)
-    return f"{_slug(target.name, _INSTANCE_STEM_LIMIT)}-{digest[:4]}"
+    return instance_name(target, project_home, ghost_home)
 
 
-def scope_conflict(a: Path, b: Path) -> bool:
-    """Two scopes conflict when one contains the other — writing both would step on toes."""
-    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+_SCOPE_PREFIX = "worker improvements: "
+"""The line's description prefix. The scope key follows it, so the branch list is invertible."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class Answer:
     """An explicit reply to the ego — title and body, as the worker stated them."""
 
@@ -408,7 +327,6 @@ class WorkerLoop(EmanationLoop):
         # `idled` between tasks: the run is alive in both cases, but only one is working.
         self._in_task = False
         self._branch = branch_name_for(self._target, self._project_home, self._ghost_home)
-        self._branch_dir: Path | None = None
         # Descriptions for the ego and for the body; both are refreshed from the line at run time.
         self._total = 0
         self._latest = ""
@@ -489,7 +407,7 @@ class WorkerLoop(EmanationLoop):
         session = await module.new_emanation_session(
             name=self._info.name,
             description=f"worker for {self._target} — line {self._branch}, {self._total} commit(s)",
-            reminder=self._reminder(anchor),
+            reminder=self._reminder_paragraphs(),
             anchor=anchor,
             # dsh 0.2.0 has one root per session: the cognitive scope and the write fence are
             # the same directory. The read range is already wider than the box (reads are
@@ -498,10 +416,7 @@ class WorkerLoop(EmanationLoop):
             writable=self._target,
             main_commands=self._main_commands(control, output),
             channels=channels,
-            epoch_context={
-                "worker_motive": self._motive_messages,
-                "branch_ground": self._branch_ground_messages,
-            },
+            epoch_context={"worker_motive": self._motive_messages},
             effort=self._config.effort,
             turn_timeout=self._config.turn_timeout,
             compact_after_turns=self._config.compact_after_turns,
@@ -1020,7 +935,6 @@ class WorkerLoop(EmanationLoop):
                 metatype="worker",
                 metadata=self._scope_metadata(),
             )
-        self._branch_dir = await control.branch_path()
         self._total, self._latest = await control.branch_stats()
         return control
 
@@ -1096,74 +1010,50 @@ class WorkerLoop(EmanationLoop):
             },
         ).with_content(text)]
 
-    def _branch_ground_messages(self) -> list[Message]:
-        """The line's own cognitive face — present only when someone grew one.
+    def _reminder_paragraphs(self) -> list[str]:
+        """The worker's own reminder text — the session renders the frame around it.
 
-        It lives beside the commits (``branches/<id>/GROUND.md``), never inside the workspace:
-        a face about the work must not become a fact of the work. Default is absent; the worker
-        (or the ego) may write one when the scope needs a standing memory of its own method.
+        Nothing here restates the address, the scope, the write fence or the fork point: those
+        are the transport's facts and the session writes them once, for every kind. What is left
+        is what only a worker can say — what its line is, what its body offers, and the two acts
+        a turn may end with.
         """
-        if self._branch_dir is None:
-            return []
-        path = self._branch_dir / "GROUND.md"
-        try:
-            if not path.is_file():
-                return []
-            text = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            return []
-        if not text:
-            return []
-        return [Message.new(
-            tag="ground",
-            attributes={"path": str(path)},
-        ).with_content(text)]
-
-    def _reminder(self, anchor: DshSessionAnchor | None) -> str:
-        fork = anchor.describe() if anchor is not None else "the step edge this run was accepted at"
         latest = f", latest `{self._latest}`" if self._latest else ""
-        lineage = f'fork="{fork}"'
-        opening = [
-            "THIS SESSION is one of us: forked from the ego session above at that step edge.",
-            "The record above is ours — we are reading our own prefix, nothing was misdelivered.",
-            "Earlier rounds on this scope are not in this conversation: they are on the line below.",
+        journal = ", and `journal` (the shared temporal face)" if self._journal is not None else ""
+        return [
+            (
+                f"Line: `{self._branch}` (owner `{self._config.owner}`), "
+                f"{self._line_commits()} commit(s). The ego reads it through the memento channel "
+                f"with owner `{self._config.owner}`. This body's `memento` child reads any owner "
+                "and branch; the line is written by your `commit` act alone. Earlier rounds on "
+                "this scope are not in this conversation — they are on that line."
+            ),
+            (
+                "Body: gated children; mount one before using it — `ground` (this scope's "
+                f"field), `memento` (this scope's history{latest}){journal}."
+            ),
+            (
+                "A task arrives as an <inputs> moment; a <worker_wake> message only opens the "
+                "turn. Anything else in this conversation is a human speaking to us, not a task "
+                "from the ego."
+            ),
+            (
+                "A task has two explicit acts; neither is the final assistant message, and a turn "
+                "ends with exactly one of them:\n"
+                "- `commit(title, body)`: the deliverable — it writes this scope's line, and its "
+                "note is what the ego receives at the turn's end. It closes the task.\n"
+                "- `reply(title, body)`: a pending question — it does not touch the line; the task "
+                "stays open and the loop waits for the ego's answer.\n"
+                "If the loop nudges us, neither was called: call the one this turn needed. "
+                "wait_next ends the turn; it does not substitute for commit or reply."
+            ),
+            (
+                "We may receive further tasks while this run is parked. If none comes, the run "
+                "ends and this conversation is archived; the next `develop` on this scope forks a "
+                "fresh session at its ask. The line, not this conversation, is the memory across "
+                "rounds."
+            ),
         ]
-        body = [
-            f'<emanation-reminder task="worker" scope="{self._target}" '
-            f'line="{self._branch}" owner="{self._config.owner}" {lineage}>',
-            *opening,
-            "",
-            f"We run in {self._target}: paths resolve against it, reads reach the whole project",
-            "and the ghost home, and writes stop at this scope. The boundary is already set — do",
-            "not widen it.",
-            f"Line: `{self._branch}` (owner `{self._config.owner}`), {self._line_commits()} commit(s).",
-            "The ego reads it through the memento channel with owner `worker`. This body's",
-            "`memento` child reads any owner and branch; the line is written by your `commit`",
-            "act alone.",
-            "The line's own cognitive face, when it exists, rides the epoch above",
-            "(`branches/<id>/GROUND.md`); it is standing memory about this work, not a task.",
-            "Body: gated children; mount one before using it — `ground` (this scope's field),",
-            f"`memento` (this scope's history{latest})"
-            + (", and `journal` (the shared temporal face)." if self._journal is not None else "."),
-            "",
-            "A task arrives as an <inputs> moment; a <worker_wake> message only opens the turn.",
-            "Anything else in this conversation is a human speaking to us, not a task from the ego.",
-            "",
-            "A task has two explicit acts; neither is the final assistant message, and a turn",
-            "ends with exactly one of them:",
-            "- `commit(title, body)`: the deliverable — it writes this scope's line, and its",
-            "  note is what the ego receives at the turn's end. It closes the task.",
-            "- `reply(title, body)`: a pending question — it does not touch the line; the task",
-            "  stays open and the loop waits for the ego's answer.",
-            "If the loop nudges us, neither was called: call the one this turn needed.",
-            "wait_next ends the turn; it does not substitute for commit or reply.",
-            "",
-            "We may receive further tasks while this run is parked. If none comes, the run ends",
-            "and this conversation is archived; the next `develop` on this scope forks a fresh",
-            "session at its ask. The line, not this conversation, is the memory across rounds.",
-            "</emanation-reminder>",
-        ]
-        return "\n".join(body)
 
     def _park_text(self) -> str:
         marks = []
@@ -1203,6 +1093,7 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             journal: DoloresJournal | None = None,
             config: WorkerConfig | None = None,
             ego_state: EgoState | None = None,
+            container: Any = None,
             logger: logging.Logger | None = None,
     ) -> None:
         super().__init__(meta=meta, connection=connection, context=context, logger=logger)
@@ -1210,6 +1101,7 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         self._journal = journal
         self._config = config or WorkerConfig()
         self._ego_state = ego_state
+        self._container = container
 
     @property
     def connection(self) -> DshConnection:
@@ -1278,6 +1170,31 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             if loop.target == target:
                 return loop
         return None
+
+    async def governed_by(self, target: Path) -> str:
+        """The field key when a steward holds this directory, else "".
+
+        A governed field is a directory that is curating its own knowledge; a worker writing
+        there would put two lines on one truth. The manager is the only path between kinds, and
+        a kind that is not built simply answers nothing.
+        """
+        container = self._container
+        if container is None:
+            return ""
+        try:
+            from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationsManager
+
+            manager = container.force_fetch(EmanationsManager)
+        except Exception:
+            return ""
+        steward = manager.modules().get("steward")
+        check = getattr(steward, "governs", None)
+        if check is None:
+            return ""
+        with contextlib.suppress(Exception):
+            await steward.ensure_loaded()
+        record = check(target)
+        return record.key if record is not None else ""
 
     def validate_scope(self, target: Path) -> None:
         self.validate_target(target)
@@ -1474,6 +1391,12 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         text = (task or "").strip()
         if not text:
             return "[worker] task must not be empty"
+        governed = await self.governed_by(path)
+        if governed:
+            return (
+                f"[worker] {path} is the field `{governed}`, which has a steward; "
+                "retire that steward before handing it work, or pick another directory"
+            )
 
         ghost_home = self._ctx.ghost_home
         branch = branch_name_for(path, self._ctx.project_home, ghost_home)
@@ -1631,9 +1554,10 @@ class WorkerEmanation(EmanationMeta):
             "it stops any live run and archives the line. Nothing forces it — an idle work is "
             "just history, and the notice lists what has been touched.\n"
             "\n"
-            "A line may grow a cognitive face at `branches/<id>/GROUND.md` beside its commits; "
-            "when present, the run reads it as standing memory. It is never created by default, "
-            "and it never lives inside the workspace."
+            "A line is its commits; it carries no ground of its own. Facts about a directory "
+            "live in that directory's `GROUND.md`, which the run reads through its `ground` "
+            "channel and which the ego renders from the workspace — there is no second copy "
+            "beside the trajectory."
         ),
         description="How to use this kind's channel.",
     )
@@ -1652,6 +1576,7 @@ class WorkerEmanation(EmanationMeta):
             journal=container.force_fetch(DoloresJournal),
             config=store.get_or_create(WorkerConfig()),
             ego_state=container.force_fetch(EgoState),
+            container=container,
             logger=get_moss_logger(),
         )
 

@@ -458,7 +458,7 @@ class EmanationModule(Generic[LOOP], ABC):
             *,
             name: str,
             description: str,
-            reminder: str,
+            reminder: Sequence[str] | None = None,
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | Sequence[Path] | None = None,
@@ -479,7 +479,8 @@ class EmanationModule(Generic[LOOP], ABC):
 
         :param name: unique within its kind.
         :param description: the human-facing line that rides the run's info.
-        :param reminder: what tells the model it is not the ego.
+        :param reminder: the kind's own paragraphs. The session renders the
+            ``<emanation-reminder>`` frame around them; a kind never writes it.
         :param workspace: the cognitive scope — the session's cwd, relative paths, project docs.
         :param writable: the strict write fence: one root or several. None means read-only.
             It may narrow ``workspace`` (the plugin enforces it); it never widens it silently.
@@ -1329,7 +1330,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             *,
             name: str,
             description: str,
-            reminder: str,
+            reminder: Sequence[str] | None = None,
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | Sequence[Path] | None = None,
