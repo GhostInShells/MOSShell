@@ -382,3 +382,18 @@ async def test_a_rebuild_while_running_leaves_the_new_autostart_module_open():
     assert rebuilt is not first
     assert rebuilt.is_running
     await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_kind_channel_points_at_its_own_source():
+    """Verbs ride the interface; the mechanism lives in the class. The path is generated, so a
+    kind never has to maintain it — and a moved class cannot leave a stale line behind."""
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta())
+    module = manager.modules()["probe"]
+
+    instruction = module.channel_instruction
+
+    assert "create an instance" in instruction  # the kind's own words come first
+    assert "ProbeModule" in instruction
+    assert "read that source" in instruction

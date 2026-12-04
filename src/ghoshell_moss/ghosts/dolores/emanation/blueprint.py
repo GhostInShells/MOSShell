@@ -68,6 +68,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Generic, Self, TypeVar
 
+from ghoshell_common.helpers import generate_import_path
 from ghoshell_container import IoCContainer
 from pydantic import BaseModel, Field
 
@@ -1470,6 +1471,24 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
     async def _close(self) -> None:
         """Optional: release what ``_open`` acquired. Runs after every loop has stopped."""
 
+    def source_hint(self) -> str:
+        """Where this kind's mechanism lives — generated, never written by a kind.
+
+        The interface already reflects the verbs; what it cannot say is the implementation.
+        A hand-written path rots the moment the class moves, so the line is derived from the
+        module's own class instead of being maintained in ``ego_instruction``.
+        """
+        return (
+            "## Source\n"
+            f"This kind is implemented by `{generate_import_path(type(self))}`. When the "
+            "mechanism itself has to be understood — not just the verbs — read that source."
+        )
+
+    @property
+    def channel_instruction(self) -> str:
+        """The ego-facing instruction: the kind's own words, then where its source is."""
+        return f"{self.meta.ego_instruction}\n\n{self.source_hint()}".strip()
+
     def as_ego_channel(self) -> PrimeChannel | None:
         """The kind's channel, or ``None`` — a headless kind overrides this to return ``None``.
 
@@ -1487,7 +1506,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             # the runtime the same channel id, so nothing downstream reads it as a new organ.
             uid=f"emanation:{self.meta.kind()}",
         )
-        channel.build.instruction(self.meta.ego_instruction)
+        channel.build.instruction(self.channel_instruction)
 
         owned = False
 
