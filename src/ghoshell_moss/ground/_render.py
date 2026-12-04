@@ -633,13 +633,9 @@ def _walk_ls_entries(
 # 的 ``inline`` 点名递归渲染, 同名不自动铺开. 输出是转义过的 XML 容器, 每一层
 # 形状相同 —— 这是自解释的唯一来源.
 
-DEFAULT_RENDER_CHARS = 12000
+DEFAULT_RENDER_CHARS = 4000
 DEFAULT_RENDER_SECONDS = 5.0
 _TEMPLATE_DIR = ".grounds"
-
-# 给"收尾"留的余量: `</imports>`、`</ground>` 以及可能的截断标记。子场拿到的额度
-# 永远是父剩余减去这一块, 所以父层永远装得下自己的容器标签 (SPEC §7.2)。
-_CLOSING_RESERVE = 256
 
 
 @dataclass(frozen=True)
@@ -650,7 +646,25 @@ class RenderLimits:
     seconds: float = DEFAULT_RENDER_SECONDS
 
 
+@dataclass
+class _Content:
+    """一次渲染 (含 inline 进来的子面) 实际交付的内容字符数.
+
+    容器 —— 标签、属性、缩进 —— 不计入预算 (SPEC §7.2): 预算是场对自己说的话,
+    它该量的是读者读到的内容, 不是承载它的结构.
+    """
+
+    chars: int = 0
+
+
 class _Budget:
+    """内容预算 —— 只记内容字符.
+
+    早先的账本按渲染后的整块文本扣 (含缩进与标签), 于是一个头 (绝对路径 + name +
+    description) 就能吃掉小预算的大半, 正文装不下就被整段丢弃: 一张脸读出来是
+    ``<truncated chars="…"/>``, 一个字也没有. 现在结构免费, 内容才计费.
+    """
+
     def __init__(self, limits: RenderLimits) -> None:
         self.total = limits.chars
         self.used = 0
@@ -660,11 +674,15 @@ class _Budget:
     def remaining_seconds(self) -> float:
         return self.deadline - time.monotonic()
 
-    def fits(self, size: int) -> bool:
-        return self.used + size <= self.total
+    @property
+    def remaining(self) -> int:
+        return max(self.total - self.used, 0)
 
-    def charge(self, text: str) -> None:
-        self.used += len(text)
+    def fits(self, content: int) -> bool:
+        return content <= self.remaining
+
+    def charge(self, content: int) -> None:
+        self.used += max(content, 0)
 
 
 def _esc(text: str) -> str:
@@ -774,14 +792,18 @@ async def render_position(
     template: str | None = None,
     _stack: tuple[Path, ...] = (),
     pad: int = 0,
+    _content: _Content | None = None,
 ) -> str:
     """渲染一个位置 → 自解释 XML 容器 (SPEC §6).
 
     失败是结果, 不是异常: 位置无场 → status="empty"; 表不可用 / 解析失败 →
     status="error". 两种情况调用方都拿到一段可读文本.
 
-    ``pad`` 是这一层在父容器里的绝对缩进: 先缩进再记账, 嵌进去的每一层都由
-    自己的预算承担自己的缩进, 父只按子交回的字节扣一次。
+    ``pad`` 是这一层在父容器里的绝对缩进. 预算只记内容字符, 容器 (标签、属性、
+    缩进) 不计 (SPEC §7.2), 所以缩进不影响额度, 父层按子面交付的内容字符扣一次.
+
+    ``_content`` 是父层递下来的账本: 子面把自己交付的内容字符数累加进去, 父层
+    据此扣一次, 不必解析子面渲染出来的文本.
 
     字符预算由场自己声明 (frontmatter ``budget``): 不声明才落到渲染器的默认值;
     显式传入的 ``limits`` 是调用方的硬上限, 与声明取小 (SPEC §7.2)。
@@ -833,20 +855,25 @@ async def render_position(
     elif declared is not None:
         limits = RenderLimits(chars=min(limits.chars, declared), seconds=limits.seconds)
     budget = _Budget(limits)
+    content = _content if _content is not None else _Content()
 
     pad_s = " " * pad
     child_pad = " " * (pad + 2)
-    # 收尾标签也是交付文本: 先把它从预算里留出来, 这一面才不会用自己的 `</ground>` 撑破上限.
-    budget.total = max(budget.total - len(pad_s + "</ground>"), 0)
 
-    def emit(text: str) -> bool:
-        """记一个子节点 — 缩进先加、预算按最终字节扣. 不装下就不发."""
-        block = "\n".join(child_pad + ln for ln in text.splitlines())
-        if not budget.fits(len(block) + 1):
-            return False
-        budget.charge(block + "\n")
-        parts.append(block)
-        return True
+    def block(text: str) -> str:
+        return "\n".join(child_pad + ln for ln in text.splitlines())
+
+    def emit(text: str, chars: int = 0) -> None:
+        """发一个结构节点 — 容器不计字符; ``chars`` 只在它自带内容时给."""
+        budget.charge(chars)
+        content.chars += chars
+        parts.append(block(text))
+
+    def produce(text: str, chars: int) -> None:
+        """发一个内容节点 — 调用方已经确认它装得下."""
+        budget.charge(chars)
+        content.chars += chars
+        parts.append(block(text))
 
     convention = target.convention
     line = [f'<ground path="{_attr(str(ground_dir))}"']
@@ -860,12 +887,7 @@ async def render_position(
         line.append(f' table="{_attr(str(table_path))}"')
     line.append(">")
     head = pad_s + "".join(line)
-    if not budget.fits(len(head) + 1):
-        # 头是这一面的身份, 必发; 但它单独就把预算撑破了 —— 明说, 别装作还有内容.
-        return "\n".join(
-            [head, child_pad + '<truncated reason="budget"/>', pad_s + "</ground>"]
-        )
-    budget.charge(head + "\n")
+    # 头是容器: 这一面的身份, 必发, 但一个字符也不占内容预算.
     parts = [head]
 
     if walk:
@@ -874,28 +896,37 @@ async def render_position(
     anchor = Anchor(ground=ground_dir, cwd=cwd)
     ignore = _ignore_spec_from(convention, ground_dir)
 
-    # body — 只在场根面出现 (walk 不重发正文)
+    # body — 只在场根面出现 (walk 不重发正文).
+    # 装不下就**截断而不是丢弃**: 一张脸读出零个字符, 比读出「前 N 字 + 砍了多少」坏得多.
+    # 按原始文本裁 (不裁转义后的文本), 否则会把 `&amp;` 劈成 `&am`, 交付一段坏 XML.
     if not walk and source.body.strip():
         body_text, at_children = await asyncio.to_thread(
             _build_body_with_at, source.body, ground_dir
         )
-        body_text = "\n".join([body_text] + [b.content for b in at_children])
-        node = f"<body>{_esc(body_text.strip())}</body>"
-        if not emit(node):
-            # 说出被丢掉的交付字符数, 而不只是 "budget" —— 读者要能判断损失多大.
-            # 这一行无条件落: 停止点必须说明原因, 标记本身不该再被预算吞掉.
-            omitted = len("\n".join(child_pad + ln for ln in node.splitlines())) + 1
-            parts.append(child_pad + f'<truncated reason="budget" chars="{omitted}"/>')
+        body_text = "\n".join([body_text] + [b.content for b in at_children]).strip()
+        room = budget.remaining
+        if len(body_text) <= room:
+            produce(f"<body>{_esc(body_text)}</body>", len(body_text))
+        else:
+            kept = body_text[:room]
+            if kept:
+                produce(f"<body>{_esc(kept)}</body>", len(kept))
+            # 停止点必须说明原因与损失: 标记本身是容器, 不会再被预算吞掉.
+            parts.append(
+                child_pad
+                + f'<truncated reason="budget" chars="{len(body_text)}"'
+                + f' omitted="{len(body_text) - len(kept)}"/>'
+            )
 
     pins = list(source.pins)
     expanded = [p for p in pins if not walk or _is_positional(p) or p.always_show]
     folded = [p for p in pins if p not in expanded]
 
     for pin in expanded:
-        node = await _render_pin_node(pin, anchor, ignore, budget, pad + 2)
-        if budget.fits(len(node) + 1):
-            budget.charge(node + "\n")
-            parts.append(node)
+        node, chars = await _render_pin_node(pin, anchor, ignore, budget, pad + 2)
+        budget.charge(chars)
+        content.chars += chars
+        parts.append(node)
 
     if folded:
         rows = ["<folded>"]
@@ -912,18 +943,14 @@ async def render_position(
     # 只按声明走: 不发现, 不猜测; 声明里没有的目录不会出现. 子目录不必是场.
     # 只在场根面渲染: imports 是 GROUND.md 所在目录的机制, walk 面重画它既是
     # 重复 (整棵导入树在父场内部再出现一遍), 也必然成环 (父场 import 的子目录
-    # 走的就是父场自己). 预算: 父往下过滤 — 子拿到的额度 = 父剩余 - 收尾保留,
-    # 子渲染时按最终缩进记账, 父只按子交回的字节数扣一次.
+    # 走的就是父场自己). 预算: 子面拿到的额度 = 父剩余内容额度; 子面把交付的
+    # 内容字符累加进同一个账本, 父层按这份增量扣一次.
     imports_rows: list[str] = []
     inner_pad = " " * (pad + 2)
 
-    def push(row: str) -> bool:
-        """记一行 imports 内容 — 装得下才发, 所以标记也不会把预算撞破."""
-        if not budget.fits(len(row) + 1):
-            return False
-        budget.charge(row + "\n")
+    def push(row: str) -> None:
+        """记一行 imports 结构 — 容器不计字符, 所以永远装得下."""
         imports_rows.append(row)
-        return True
 
     def marker(reason: str, path: Path, chars: int | None = None) -> str:
         count = f' chars="{chars}"' if chars is not None else ""
@@ -932,18 +959,17 @@ async def render_position(
     if not walk:
         for entry in (source.convention.imports or []):
             child_dir = (ground_dir / str(entry)).resolve()
-            allowance = budget.total - budget.used - _CLOSING_RESERVE
+            allowance = budget.remaining
             if allowance <= 0:
                 push(marker("budget", child_dir))
                 break
             if child_dir in _stack or child_dir == ground_dir:
-                if not push(marker("cycle", child_dir)):
-                    break
+                push(marker("cycle", child_dir))
                 continue
             if not child_dir.is_relative_to(edge):
-                if not push(marker("outside", child_dir)):
-                    break
+                push(marker("outside", child_dir))
                 continue
+            before = content.chars
             inner = await render_position(
                 child_dir,
                 boundary=edge,
@@ -953,21 +979,20 @@ async def render_position(
                 ),
                 _stack=_stack + (ground_dir,),
                 pad=pad + 2,
+                _content=content,
             )
-            if not push(inner):
-                push(marker("budget", child_dir, chars=len(inner) + 1))
+            spent = content.chars - before
+            if not budget.fits(spent):
+                # 子面被额度约束着, 正常不会超出; 真超了就明说, 不静默吞掉.
+                push(marker("budget", child_dir, chars=spent))
                 break
+            budget.charge(spent)
+            push(inner)
 
     if imports_rows:
-        # 子场已经按自己的额度记过账, 这里只记容器自己那两行.
-        open_tag = inner_pad + "<imports>"
-        close_tag = inner_pad + "</imports>"
-        if budget.fits(len(open_tag) + len(close_tag) + 2):
-            budget.charge(open_tag + "\n")
-            parts.append(open_tag)
-            parts.extend(imports_rows)
-            budget.charge(close_tag + "\n")
-            parts.append(close_tag)
+        parts.append(inner_pad + "<imports>")
+        parts.extend(imports_rows)
+        parts.append(inner_pad + "</imports>")
 
     templates = await asyncio.to_thread(_discover_templates, ground_dir)
     if templates:
@@ -985,14 +1010,42 @@ async def render_position(
     return "\n".join(parts)
 
 
+async def render_and_measure(
+    position: str | Path,
+    *,
+    boundary: str | Path,
+    limits: RenderLimits | None = None,
+    template: str | None = None,
+) -> tuple[str, int]:
+    """渲染一个位置, 同时报出它交付了多少**内容**字符 — 容器不计 (SPEC §7.2).
+
+    写脸的人要的是这个数: 预算是内容预算, 拿渲染出来的字节数去比对只会得出
+    「还差一点」的假象. ``moss ground validate --budget`` 与写 ground 的 curve
+    都走这条.
+    """
+    content = _Content()
+    text = await render_position(
+        position,
+        boundary=boundary,
+        limits=limits,
+        template=template,
+        _content=content,
+    )
+    return text, content.chars
+
+
 async def _render_pin_node(
     pin: Pin,
     anchor: Anchor,
     ignore: PathSpec | None,
     budget: _Budget,
     pad: int = 0,
-) -> str:
-    """一枚 pin → `<pin>` 节点. 墙钟耗尽 → status="timeout" (SPEC §7.2)."""
+) -> tuple[str, int]:
+    """一枚 pin → (`<pin>` 节点, 交付的内容字符数). 墙钟耗尽 → status="timeout" (SPEC §7.2).
+
+    内容装不下时裁内容而不是丢掉整枚 pin: 半枚 pin 仍能用, 一个空标签什么也说明不了;
+    裁的地方写在内容里 (`[truncated at N chars, M omitted]`), 读者能判断损失多大.
+    """
     indent = " " * pad
     attrs = f'verb="{_attr(pin.verb)}" label="{_attr(pin.label)}"'
     if pin.description:
@@ -1000,14 +1053,14 @@ async def _render_pin_node(
 
     remaining = budget.remaining_seconds
     if remaining <= 0:
-        return f'{indent}<pin {attrs} status="timeout"/>'
+        return f'{indent}<pin {attrs} status="timeout"/>', 0
 
     try:
         obs = await asyncio.wait_for(
             observe(pin, anchor, ignore=ignore), timeout=remaining
         )
     except asyncio.TimeoutError:
-        return f'{indent}<pin {attrs} status="timeout"/>'
+        return f'{indent}<pin {attrs} status="timeout"/>', 0
 
     content, at_children = await asyncio.to_thread(
         _pin_block_content, pin, anchor, obs, ignore=ignore
@@ -1016,19 +1069,13 @@ async def _render_pin_node(
     if at_children:
         text = "\n".join([text] + [b.content for b in at_children]).strip()
 
-    body = f"{indent}<pin {attrs}>{_esc(text)}</pin>"
-    if not budget.fits(len(body) + 1):
-        # 装不下就裁内容而不是丢掉整枚 pin: 半枚 pin 仍能用, 一个空标签什么也说明不了.
-        room = (
-            budget.total
-            - budget.used
-            - _CLOSING_RESERVE
-            - len(f"{indent}<pin {attrs}>...</pin>")
-        )
-        if room <= 0:
-            return f'{indent}<pin {attrs} status="truncated"/>'
-        return f"{indent}<pin {attrs}>{_esc(text)[:room]}</pin>"
-    return body
+    room = budget.remaining
+    if len(text) <= room:
+        # 按原始文本裁, 不按转义后的文本裁 —— 否则会把 `&amp;` 劈成 `&am`.
+        return f"{indent}<pin {attrs}>{_esc(text)}</pin>", len(text)
+    kept = text[:room]
+    marker = f"\n[truncated at {room} chars, {len(text) - room} omitted]"
+    return f"{indent}<pin {attrs}>{_esc(kept + marker)}</pin>", room
 
 
 def _ignore_spec_from(convention, ground_dir: Path) -> PathSpec | None:

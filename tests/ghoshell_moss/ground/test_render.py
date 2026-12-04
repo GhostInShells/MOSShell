@@ -446,8 +446,15 @@ def test_importing_a_plain_directory_terminates(tmp_path: Path):
     assert f'<cwd path="{(tmp_path / "plain").resolve()}"/>' in out
 
 
-def test_budget_measures_the_delivered_text(tmp_path: Path):
-    """预算记的是最终交付的字节, 含缩进; 所以输出不会超 (SPEC §7.2)."""
+def _body_of(out: str) -> str:
+    return out.split("<body>", 1)[1].split("</body>", 1)[0]
+
+
+def test_the_budget_counts_content_not_the_container(tmp_path: Path):
+    """预算是内容字符: 标签、属性、缩进都不占额度 (SPEC §7.2).
+
+    同样的额度下, 容器再长也挤不掉内容 —— 这一面交付的字节会超过额度, 超出的全是容器。
+    """
     from ghoshell_moss.ground._render import RenderLimits, render_position
 
     for name in ("a", "b", "c"):
@@ -466,12 +473,12 @@ def test_budget_measures_the_delivered_text(tmp_path: Path):
         )
     )
 
-    assert len(out) <= limit
-    assert 'reason="budget"' in out
+    assert 'reason="budget"' not in out  # 内容 9 + 3×400 = 1209, 装得下
+    assert len(out) > limit  # 交付的字节确实超了 —— 超出的都是容器
 
 
-def test_ground_declares_its_own_character_budget(tmp_path: Path):
-    """预算写在 GROUND.md 自己身上 — 声明多少就渲多少, 渲染器默认只是兜底 (SPEC §7.2)."""
+def test_ground_declares_its_own_content_budget(tmp_path: Path):
+    """预算写在 GROUND.md 自己身上 — 声明多少内容就交付多少, 渲染器默认只是兜底 (SPEC §7.2)."""
     from ghoshell_moss.ground._render import render_position
 
     _write_ground(
@@ -481,12 +488,13 @@ def test_ground_declares_its_own_character_budget(tmp_path: Path):
 
     out = asyncio.run(render_position(tmp_path, boundary=tmp_path))
 
-    assert len(out) <= 300
-    assert 'reason="budget"' in out
+    assert len(_body_of(out)) == 300
+    assert 'chars="999"' in out  # "word " * 200 去掉行尾空白
+    assert 'omitted="699"' in out
 
 
-def test_a_container_truncation_reports_how_much_it_dropped(tmp_path: Path):
-    """A truncated node says how many delivered characters it would have written."""
+def test_truncation_keeps_the_head_of_the_content_and_says_what_it_dropped(tmp_path: Path):
+    """截断不是丢弃: 留前缀, 并说出原本要交付多少、砍了多少 (SPEC §7.2)."""
     from ghoshell_moss.ground._render import render_position
 
     body = "x" * 600
@@ -494,10 +502,29 @@ def test_a_container_truncation_reports_how_much_it_dropped(tmp_path: Path):
 
     out = asyncio.run(render_position(tmp_path, boundary=tmp_path))
 
-    assert 'reason="budget"' in out
-    tail = out.split('<truncated reason="budget"', 1)[1]
-    dropped = int(tail.split('chars="', 1)[1].split('"', 1)[0])
-    assert dropped >= len(body)
+    assert _body_of(out) == "x" * 300
+    assert 'chars="600"' in out
+    assert 'omitted="300"' in out
+
+
+def test_a_deep_path_does_not_eat_the_body(tmp_path: Path):
+    """深路径的头曾经吃光小预算, 让整张脸渲染成一个字符都没有 (SPEC §7.2).
+
+    这是真机形状: branch ground 的路径很深, 声明 1200, 正文 1000 —— 头再长也不该挤掉正文。
+    """
+    from ghoshell_moss.ground._render import render_position
+
+    deep = tmp_path / ("d" * 60) / "branches" / ("b" * 34)
+    deep.mkdir(parents=True)
+    _write_ground(
+        deep,
+        "---\nname: branch ground\nbudget: 1200\n---\n\n" + "face " * 200 + "\n",
+    )
+
+    out = asyncio.run(render_position(deep, boundary=tmp_path))
+
+    assert 'reason="budget"' not in out
+    assert "face face" in out
 
 
 def test_explicit_limits_never_exceed_the_declared_budget(tmp_path: Path):
@@ -514,14 +541,27 @@ def test_explicit_limits_never_exceed_the_declared_budget(tmp_path: Path):
             tmp_path, boundary=tmp_path, limits=RenderLimits(chars=9000)
         )
     )
-    assert len(wider) <= 300
+    assert len(_body_of(wider)) == 300
 
     tighter = asyncio.run(
         render_position(
             tmp_path, boundary=tmp_path, limits=RenderLimits(chars=400)
         )
     )
-    assert len(tighter) <= 400
+    assert len(_body_of(tighter)) == 300
+
+
+def test_render_and_measure_speaks_the_budget_s_own_unit(tmp_path: Path):
+    """调用方拿到的数字是内容字符 — 与声明的预算同一把尺子, 不是交付字节."""
+    from ghoshell_moss.ground._render import render_and_measure
+
+    body = "hello ground"
+    _write_ground(tmp_path, f"---\nname: measured\n---\n\n{body}\n")
+
+    text, content = asyncio.run(render_and_measure(tmp_path, boundary=tmp_path))
+
+    assert content == len(body)
+    assert len(text) > content  # 容器不计入这个数
 
 
 def test_a_ground_without_a_declaration_falls_back_to_the_default(tmp_path: Path):

@@ -84,8 +84,9 @@ class GroundConvention(BaseModel):
     budget: int | None = Field(
         default=None,
         ge=1,
-        description="这一面的字符预算 — 场自己声明: 一次渲染最多交付多少字符. "
-        "不声明 = 用渲染器的默认值. 超出的地方留给 <truncated reason=\"budget\"/>, "
+        description="这一面的内容预算 — 场自己声明: 一次渲染最多交付多少内容字符; "
+        "标签、属性、缩进等容器不计. 不声明 = 用渲染器的默认值. "
+        "超出的地方留给 <truncated reason=\"budget\" chars omitted/>, "
         "作者拿它当写作反馈.",
     )
 

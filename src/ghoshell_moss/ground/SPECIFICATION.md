@@ -101,14 +101,15 @@ A directory without `GROUND.md` is not a ground.
 | `imports` | list of strings | The subdirectories **this ground imports into its own face** (§6.6). Paths are relative to the ground root; an entry need **not** be a ground. The name is Python's: writing an entry is the act of confirming that directory is part of this ground. Optional; absent = nothing imported. |
 | `ignore` | list of strings | Ground-level ignore patterns — `.gitignore` semantics, relative to ground root. All discovery pins (glob, frontmatter pattern, ls) automatically respect these rules. Optional. |
 | `ignore_file` | string | Path to a file (relative to ground root) containing additional ignore patterns, one per line. Merged with `ignore` inline list. `.gitignore` or `.groundignore` are expected names. Optional. |
-| `budget` | int | This face's character budget (§7.2) — how many characters one render of this ground may deliver. It is the ground's own declaration: the author writes the number, measures it, and changes it. Absent = the renderer's default. |
+| `budget` | int | This face's **content** budget (§7.2) — how many characters of content one render of this ground may deliver; container markup does not count. It is the ground's own declaration: the author writes the number, measures it, and changes it. Absent = the renderer's default. |
 
 Implementations MUST NOT reject unknown frontmatter keys.
 
 `budget` is the one field that is neither identity nor content but **policy the
 author sets about their own face**. It is written in characters, not bytes, to
-match the per-pin `budget` fields (§4.1). A renderer MUST honour it; a caller
-MAY pass a smaller explicit ceiling, and the smaller of the two applies.
+match the per-pin `budget` fields (§4.1); it counts content only, never the
+container that carries it. A renderer MUST honour it; a caller MAY pass a
+smaller explicit ceiling, and the smaller of the two applies.
 
 ### 3.1 `imports` is a self-declaration, not a render directive
 
@@ -484,7 +485,8 @@ Rules that make it self-explaining:
   A truncation is `<truncated/>`. Nothing is "a block" that could be any of
   them. A truncation carries `reason` and, where the cut has one, `path`; when
   the implementation can know how much was dropped it also carries `chars`, the
-  number of delivered characters that did not make it into the face.
+  content characters that did not make it into the face, and `omitted`, how
+  many of them were cut when a prefix was kept.
 - **Every stopping point says why.** A node that did not render says so, and
   the reason is data (`reason="budget"`, `reason="timeout"`, `reason="cycle"`),
   not prose.
@@ -536,19 +538,16 @@ For each entry, in declaration order:
    is not the only terminator.
 
 Recursion is bounded by the **budget**, not by a depth constant: a render
-carries a byte budget (§7.2), and when it runs out the last node is a
+carries a content budget (§7.2), and when it runs out the last node is a
 `<truncated reason="budget" path="…"/>`. Entries after the cut are not
 rendered — the marker names where the face stopped, so the reader knows exactly
 what to render next.
 
-**The budget filters downward.** A child is not given the parent's remaining
-budget; it is given that remaining minus a closing reserve (`</imports>`,
-`</ground>`, and any truncation marker the parent may still have to write). The
-child's output — indentation included, because a child's lines carry every
-ancestor's padding — is charged to the parent exactly once, at the bytes it
-actually returns. Indentation added after the fact is budget that was never
-counted: the guarantee is about the text delivered, so it must be counted on
-the delivered form.
+**The budget filters downward.** A child is given the parent's remaining
+content budget, and the parent is charged what the child actually delivered,
+exactly once. Container markup — nesting tags, attributes, indentation — is
+free at every level, so a child's padding never consumes the parent's budget
+and a deep path never starves the face it names.
 
 ### 6.7 Render tables — a template, or a target `.md`
 
@@ -617,13 +616,16 @@ place and "truncating" in another. An explicit `limits` argument is a caller's
 own ceiling — a small context wanting less — and the effective budget is the
 smaller of the declaration and that ceiling.
 
-- **byte budget** — total rendered characters of the delivered text, indentation
-  included. When exhausted, the current node is replaced by
-  `<truncated reason="budget" path="…" chars="N"/>` and rendering stops; `chars`
-  is how many delivered characters would have been written, when the cut knows
-  it. A nested face is
-  allocated the parent's remaining minus a closing reserve (§6.6), so the
-  container tags of every open level always fit.
+- **content budget** — characters of **content**, not of the container: tags,
+  attributes and indentation are free. The budget is what a face claims about
+  itself, so it measures what a reader reads, not the markup that carries it;
+  a deep path in the head must never crowd out the body. When content would
+  exceed the budget it is **truncated, not dropped**: the head of the content
+  is delivered, and `<truncated reason="budget" chars="N" omitted="M"/>`
+  follows — `chars` is the content the face wanted to deliver, `omitted` how
+  much of it was cut. A nested face is allocated the parent's remaining
+  content budget, and the parent charges what the child actually delivered;
+  the structural tags of every open level are always delivered.
 - **wall-clock budget** — total render time. When it expires, pins that have
   not started are not started, and pins still running are **cancelled**; both
   render as `<pin … status="timeout"/>`. A per-pin `timeout` (§5.5) is a

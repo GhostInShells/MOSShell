@@ -35,7 +35,7 @@ from ghoshell_moss.ground.contract import (
 )
 from ghoshell_moss.ground._grounds import DefaultGroundSet
 from ghoshell_moss.ground._l0 import DEFAULT_L0_FILENAME
-from ghoshell_moss.ground._render import RenderLimits, render_position
+from ghoshell_moss.ground._render import RenderLimits, render_and_measure, render_position
 
 __all__ = [
     # contract
@@ -63,4 +63,5 @@ __all__ = [
     "DefaultGroundSet",
     "RenderLimits",
     "render_position",
+    "render_and_measure",
 ]

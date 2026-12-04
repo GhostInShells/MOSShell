@@ -322,16 +322,19 @@ def _report_face_budget(root: Path) -> None:
     from ghoshell_moss.ground._l0 import load_l0
     from ghoshell_moss.ground._render import (
         DEFAULT_RENDER_CHARS,
-        render_position,
+        render_and_measure,
     )
 
     declared = (asyncio.run(asyncio.to_thread(load_l0, root))).convention.budget
-    out = asyncio.run(render_position(root, boundary=_default_boundary()))
+    # 预算是内容预算: 报渲染出来的字节数只会得出「还差一点」的假象 (SPEC §7.2).
+    out, content = asyncio.run(
+        render_and_measure(root, boundary=_default_boundary())
+    )
     hits = _TRUNCATED_RE.findall(out)
     if not hits:
         source = "declared" if declared is not None else "renderer default"
         print_info(
-            f"budget: {len(out)} / {declared or DEFAULT_RENDER_CHARS} chars "
+            f"budget: {content} / {declared or DEFAULT_RENDER_CHARS} content chars "
             f"({source}), no truncation"
         )
         return
@@ -583,6 +586,10 @@ def cmd_validate(
                 print_info(f"[WARN] {w}")
         else:
             print_info("no pins in frontmatter — valid")
+        # 没有 pins 不等于没有脸: 纯散文的场 (branch ground 就是) 照样会被预算截断,
+        # 所以 --budget 在这里也必须回答.
+        if budget:
+            _report_face_budget(root)
         return
 
     if not isinstance(pins_data, list):
@@ -592,6 +599,8 @@ def cmd_validate(
         raise typer.Exit(code=2)
 
     if len(pins_data) == 0:
+        if budget:
+            _report_face_budget(root)
         return
 
     label_pattern = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_-]*$")
