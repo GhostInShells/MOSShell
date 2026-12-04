@@ -11,3 +11,5 @@ summary: 十二月：应身从“控制器写死”收回契约，再集成进 g
 12-02 一整天把契约落定并实现：删 `prepare`、anchor 随 run 走、补 `done`、pending 每条都有 ending；`add`/`tick` 改成 async，理由是**会创建 task 的接口必须在 loop 上被 await**；loop 不再持有 module（运行时注入），依赖只剩一条线。manager 从零写（扫描 `DOLORES.emanations`、过滤在建之前、virtual children 是活视图、子 channel 稳定 uid），nucleus 重写（buffer / fire-but-keep / suppress 冷却 / attended 合并），session 简化（`ctx`、`DshRunResult`、archive 进 `__aexit__`）。集成后 ghost 在没有任何 kind 的情况下能正常启动，dolores 单测 487 通过。
 
 同一天修掉一个线程契约缺陷：lifecycle bus 把 sync 监听器丢进线程，导致 tick 无法创建 task。规则写进了抽象：监听器都跑在 loop 上，需要线程的话自己显式要。
+
+12-03 到 12-05 是接缝周：steward 从设计走到可重启验收，automation 变成可编程的时间表，commit 从未绑锚改成绑锚；ghoshell-dsh 的代码面全部转英文，session 结束即 archive。12-05 凌晨验完 stage3 那条线（fork、骨架到达面、换线），然后连修两处「修了数据没修机制」：ground 的预算变成内容账本——容器不计、超了截断留前缀、默认 12000 → 4000；emanation 的生命周期收成「**谁启动谁关闭**」——autostart 归 manager，channel 只是视图，headless 的 kind 也要在 `instances()` 里看得见。每个 kind channel 的 instruction 自动带模块类的源码地址。明日九条另记。
