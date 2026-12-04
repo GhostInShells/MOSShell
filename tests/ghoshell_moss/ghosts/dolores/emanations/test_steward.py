@@ -6,6 +6,7 @@ verbs, and what a turn's acts produce. A run's own turn loop is exercised live, 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import pytest
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationInfo
 from ghoshell_moss.ghosts.dolores.emanation.kinds.steward import (
+    STEWARD_OWNER,
     StewardConfig,
     StewardEmanation,
     StewardLoop,
@@ -305,3 +307,109 @@ async def test_a_governed_field_refuses_a_worker(tmp_path: Path):
 
     assert "has a steward" in refused
     assert "queued" in other
+
+
+# ── automation ───────────────────────────────────────────────────────────
+
+
+async def _write_automation(module: StewardModule, field: Path, body: str) -> Path:
+    branch = field_branch(field, module.context.project_home, module.context.ghost_home)
+    control = module.mementos.control(STEWARD_OWNER, branch, or_create=True)
+    directory = await control.branch_path()
+    source = Path(directory) / "automation.py"
+    source.write_text(body, encoding="utf-8")
+    return source
+
+
+@pytest.mark.asyncio
+async def test_an_automation_opens_with_the_module_and_asks(tmp_path: Path):
+    """The module owns the automation's task: opening the module is what starts it."""
+    module = _module(tmp_path)
+    field = _field(tmp_path, "journal", home="ghost")
+    await module.establish("journal")
+    await _write_automation(module, field, (
+        "async def main(ctx):\n"
+        "    await ctx.ask('check the news')\n"
+    ))
+
+    async with module:
+        await asyncio.sleep(0.05)
+        queued = module.pending_loops()
+        face = await module.describe_fields()
+
+    assert len(queued) == 1
+    assert "automation on" in face
+
+
+@pytest.mark.asyncio
+async def test_a_broken_automation_costs_only_its_field(tmp_path: Path):
+    module = _module(tmp_path)
+    field = _field(tmp_path, "journal", home="ghost")
+    await module.establish("journal")
+    await _write_automation(module, field, "raise ValueError('no main here')\n")
+
+    async with module:
+        face = await module.describe_fields()
+        # The module is open and the field is usable; only the automation is broken.
+        assert "automation error" in face
+        still_ok = await module.ask("journal", "hello")
+
+    assert "queued" in still_ok
+
+
+@pytest.mark.asyncio
+async def test_a_rewritten_automation_is_picked_up_without_a_restart(tmp_path: Path):
+    module = _module(tmp_path)
+    field = _field(tmp_path, "journal", home="ghost")
+    await module.establish("journal")
+    await _write_automation(module, field, (
+        "import asyncio\n"
+        "async def main(ctx):\n"
+        "    await asyncio.sleep(3600)\n"
+    ))
+
+    async with module:
+        await asyncio.sleep(0.05)
+        assert module.pending_loops() == {}
+
+        await _write_automation(module, field, (
+            "async def main(ctx):\n"
+            "    await ctx.ask('second version')\n"
+        ))
+        await module.refresh_automation("ghost:journal")
+        await asyncio.sleep(0.05)
+        queued = module.pending_loops()
+
+    assert len(queued) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_automation_may_not_spend_faster_than_the_interval(tmp_path: Path):
+    module = _module(tmp_path)
+    _field(tmp_path, "journal", home="ghost")
+    await module.establish("journal")
+
+    async with module:
+        first = await module.automation_ask("ghost:journal", "one")
+        second = await module.automation_ask("ghost:journal", "two")
+
+    assert "queued" in first
+    assert "refused" in second
+
+
+@pytest.mark.asyncio
+async def test_retiring_a_field_stops_its_automation(tmp_path: Path):
+    module = _module(tmp_path)
+    field = _field(tmp_path, "journal", home="ghost")
+    await module.establish("journal")
+    await _write_automation(module, field, (
+        "async def main(ctx):\n"
+        "    await ctx.ask('tick')\n"
+    ))
+
+    async with module:
+        await asyncio.sleep(0.05)
+        await module.retire("journal")
+        face = await module.describe_fields()
+
+    assert face == "no field yet"

@@ -7,9 +7,9 @@ description: The steward emanation — one ego delegate per ground field, opened
 
 > **Status:** shape settled 2026-12-04 (D04) and **first slice built the same night**:
 > `emanation/kinds/steward.py` (kind + module + loop), the shared scope arithmetic moved to
-> `emanation/scope.py`, the reminder frame moved into the session, and the worker's branch ground
-> removed. Not built: `automation.py`, the field registry's automation registration, and the
-> notice's automation columns. This document is the record the implementation argues with; the
+> `emanation/scope.py`, the reminder frame moved into the session, the worker's branch ground
+> removed, and `automation.py` (module-owned tasks, mtime reload, rate limit, notice columns).
+> Not built: cross-process addressing of emanations. This document is the record the implementation argues with; the
 > workstream's `FEATURE.md` stays the index. Raw conversation: `discuss/2026-12-04-steward.md`.
 
 ## What it is
@@ -172,30 +172,60 @@ steward's `automation.py` will live in that directory.
 消息的容器不能和 ego 发的 ask 一样."
 
 A steward may be driven by a piece of code the ego wrote, living beside the line:
+`branches/<id>/automation.py`. Built on D04 night.
 
-- **Location and name.** `branches/<id>/automation.py`, fixed name. Not a node: `他`: "它不是
-  node. 因为 node 是跨进程的, 必须做一整套跨进程通讯." It must live and die with the ghost process.
-- **Registration.** The branch scan compiles it when it finds it, and registers the lifecycle object
-  it returns. `retire`, or deleting the file, unregisters it.
-- **Power.** Only the steward protocol: `ask` / `create` / `retire`, a logger, read-only paths, and
-  a clock. **No** `matrix`, **no** `ghost`, **no** shell, **no** file writes. It may cause work; it
-  may not do it. (A second writer in the field would recreate exactly the problem this design
-  removed.)
-- **Isolation.** An import error is logged and skipped — a model-authored file must never be able to
-  stop the ghost from booting.
-- **Visibility.** The named notice shows that a steward has automation, when it last fired, and its
-  last error. Autonomous behavior that cannot be seen from the state face violates the project's
-  own rule — signals get lost, state does not.
-- **A distinct container.** What automation sends into the session rides its own tag
-  (`<steward-automation name="…" at="…">`), never the ego's ask container. The steward must be able
-  to tell a scheduled nudge from its owner speaking, without reading prose.
+**The file is one function.** No lifecycle object, no `aenter`/`aexit`:
 
-The interface is deliberately "sends commands only", so that a future move into a node process is a
-swap of the `ctx` implementation, not a rewrite of the automation.
+```python
+async def main(ctx: AutomationContext) -> None:
+    ...
+```
 
-Not built, and deliberately so: routing an external node's signal into an emanation. That path is
-an *authority* question (who may address a steward on the ego's behalf) before it is a transport
-question — see "Open questions".
+An automation is a long-running task that ends by cancellation; cleanup goes in a `finally`.
+Compiling happens in a worker thread (disk read + exec), and a file that cannot load is recorded
+and skipped — it can never stop the ghost from booting or another field from running.
+
+**The module owns them in a named dict**, keyed by field key, created when the module opens and
+cleared when it closes:
+
+```
+StewardModule._automations[field_key] = AutomationSlot(source, mtime, task, error, last_fire)
+```
+
+- `_open` reads the field registry and starts every automation that exists;
+- `__aexit__` cancels them all and clears the dict;
+- `retire(field)` drops that one;
+- **reload is a signature check, not a clock**: after each turn that field's run publishes, the
+  module compares the file's mtime and swaps the task if it changed, or drops it if the file is
+  gone. A steward that rewrites its own automation sees the change at the end of that turn.
+
+**The channel is a sustain child** (`autostart=True`): an automation must run whether or not the
+ego has mounted the channel in this session, and the field list is something the ego should see
+without asking for it.
+
+**The context is the whole surface, and it is an API, not a sandbox**:
+
+| surface | meaning |
+|---|---|
+| `ctx.ask(text)` | the same verb the ego uses — cold starts a session if needed |
+| `ctx.key` / `ctx.field` | the field's portable key and its directory (reading is the point) |
+| `ctx.logger` | the log the notice's error line quotes |
+| `ctx.now()` | the clock |
+
+It may **cause** work and may not **do** it: no file writes, no matrix, no establish/retire. The
+constraint is the absence of verbs, not a security boundary — passing a narrow object does not stop
+Python from opening a file, and the contract says so.
+
+**Rate limit.** `automation_min_interval` (default 60s) is enforced in the module, not in the
+automation: a `while True: await ctx.ask(...)` that forgets to sleep cannot spend the day's budget
+in a minute.
+
+**Visibility.** Each field's row on the named notice carries `automation on / off / error: …` and
+the module records the last fire. Autonomous behavior that cannot be seen from the state face has
+no place here.
+
+**Not built**: routing an external node's signal into an emanation. That path is an *authority*
+question (who may address a steward on the ego's behalf) before it is a transport question.
 
 ## Interaction with the worker
 

@@ -26,12 +26,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
 import logging
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import Field
 
@@ -157,6 +159,13 @@ class StewardConfig(ConfigType):
     max_nudges: int = Field(
         default=1,
         description="How many times a turn may be nudged for its missing act before giving up.",
+    )
+    automation_min_interval: float = Field(
+        default=60.0,
+        description=(
+            "Seconds between two asks an automation may drive on one field. A runaway loop "
+            "must not be able to spend the day's budget in a minute."
+        ),
     )
 
     @classmethod
@@ -595,6 +604,73 @@ class StewardLoop(EmanationLoop):
 # ── the module ───────────────────────────────────────────────────────────────
 
 
+AUTOMATION_FILENAME = "automation.py"
+"""The one file a field may carry beside its line — the ego's own timetable for it."""
+
+
+class AutomationContext:
+    """The whole surface an automation gets — and the reason it cannot do harm.
+
+    This is an API surface, not a sandbox: passing a narrow object does not stop Python from
+    opening a file. What it does is leave every verb but one out, so the honest reading of an
+    automation is "something that can cause work", never "something that can do it".
+    """
+
+    def __init__(
+            self,
+            module: StewardModule,
+            key: str,
+            field: Path,
+            logger: logging.Logger,
+    ) -> None:
+        self._module = module
+        self._key = key
+        self._field = field
+        self._logger = logger
+
+    @property
+    def key(self) -> str:
+        """The field's portable identity — what `ask` takes."""
+        return self._key
+
+    @property
+    def field(self) -> Path:
+        """The field's directory. Reading is the whole point; writing would make a second writer."""
+        return self._field
+
+    @property
+    def logger(self) -> logging.Logger:
+        return self._logger
+
+    def now(self) -> float:
+        return time.time()
+
+    async def ask(self, text: str) -> str:
+        """Send one message to this field's steward — the same verb the ego uses."""
+        return await self._module.automation_ask(self._key, text)
+
+
+@dataclass
+class AutomationSlot:
+    """One field's automation: the file's signature, its task, and how it last failed."""
+
+    key: str
+    field: Path
+    source: Path | None = None
+    mtime: float = 0.0
+    task: asyncio.Task | None = None
+    error: str = ""
+    last_fire: float = 0.0
+
+    @property
+    def state(self) -> str:
+        if self.source is None:
+            return "off"
+        if self.error:
+            return "error"
+        return "on"
+
+
 @dataclass
 class FieldRecord:
     """One governed field — what the branch list says, kept as the module's registry."""
@@ -626,6 +702,14 @@ class StewardModule(AbsEmanationModule[StewardLoop]):
         self._config = config or StewardConfig()
         self._fields: dict[str, FieldRecord] = {}
         self._loaded = False
+        # Every field's automation, keyed by field key: created when the module opens, cleared
+        # when it closes. One slot per field, so a broken one costs only its own field.
+        self._automations: dict[str, AutomationSlot] = {}
+        self._last_automation_ask: dict[str, float] = {}
+        self._discard_output_hook: Callable[[], None] | None = None
+        # ``_open`` runs before the base marks the module running, so automation reloads cannot
+        # ask ``is_running``: they ask this, which is true exactly while the hooks are installed.
+        self._automations_ready = False
 
     # ── what other hands read ────────────────────────────────────────────────
 
@@ -718,6 +802,172 @@ class StewardModule(AbsEmanationModule[StewardLoop]):
                 "one governor per subtree — retire that one first"
             )
 
+    # ── lifecycle ────────────────────────────────────────────────────────────
+
+    async def _open(self) -> None:
+        """Load the field registry, then every automation that belongs to it.
+
+        The module is entered with its channel, and the steward channel is a sustain child, so
+        this is the ghost's boot for automations. A broken file costs its own field.
+        """
+        await self.ensure_loaded()
+        self._discard_output_hook = self.on_output(self._on_own_output)
+        self._automations_ready = True
+
+    async def __aenter__(self) -> Self:
+        """Load automations *after* the base marks the module running.
+
+        Their first act is usually an `ask`, and an ask has to be able to admit a run — starting
+        them inside ``_open`` would race the flag that says this module may accept one.
+        """
+        module = await super().__aenter__()
+        try:
+            await self._load_automations()
+        except Exception:
+            self._logger.exception("steward: loading automations failed")
+        return module
+
+    async def _close(self) -> None:
+        self._automations_ready = False
+        discard, self._discard_output_hook = self._discard_output_hook, None
+        if discard is not None:
+            discard()
+        await self._unload_automations()
+
+    # ── automation ───────────────────────────────────────────────────────────
+
+    async def _load_automations(self) -> None:
+        for record in list(self._fields.values()):
+            self._automations.setdefault(
+                record.key, AutomationSlot(key=record.key, field=record.path),
+            )
+            await self.refresh_automation(record.key)
+
+    async def _unload_automations(self) -> None:
+        for slot in list(self._automations.values()):
+            await self._unload_one(slot)
+        self._automations.clear()
+        self._last_automation_ask.clear()
+
+    async def _automation_path(self, record: FieldRecord) -> Path | None:
+        """Where a field's automation would live — the directory its line owns."""
+        try:
+            control = self._mementos.control(
+                self._config.owner, record.branch, or_create=False, logger=self._logger,
+            )
+            return (await control.branch_path()) / AUTOMATION_FILENAME
+        except Exception:
+            self._logger.warning(
+                "steward: cannot resolve the line directory of %s", record.key, exc_info=True,
+            )
+            return None
+
+    async def refresh_automation(self, key: str) -> None:
+        """Reconcile one field's automation with what is on disk — by signature, not by clock.
+
+        Public-internal: the module calls it when it opens, after a run's turn, and on retire;
+        the tests call it directly to prove a rewritten file is picked up.
+
+        Called when the module opens, when a field is retired, and after every turn that field's
+        run publishes. So a steward that edits its own `automation.py` sees the change take
+        effect at the end of that turn, with no polling and no restart.
+        """
+        slot = self._automations.get(key)
+        record = self._fields.get(key)
+        if slot is None or record is None or not self._automations_ready:
+            return
+        source = await self._automation_path(record)
+        if source is None or not source.is_file():
+            await self._unload_one(slot)
+            slot.source, slot.mtime, slot.last_fire = None, 0.0, 0.0
+            return
+        try:
+            mtime = source.stat().st_mtime
+        except OSError:
+            return
+        if slot.source == source and abs(mtime - slot.mtime) < 1e-6:
+            return
+        await self._unload_one(slot)
+        await self._start_automation(slot, source, mtime)
+
+    async def _start_automation(self, slot: AutomationSlot, source: Path, mtime: float) -> None:
+        slot.source, slot.mtime = source, mtime
+        try:
+            # Compiling is a disk read and an exec: never on the loop.
+            main = await asyncio.to_thread(_load_automation_main, source)
+        except Exception as error:
+            slot.error = f"{type(error).__name__}: {error}"
+            self._logger.exception("steward: automation for %s did not compile", slot.key)
+            return
+        ctx = AutomationContext(
+            self, slot.key, slot.field, logging.getLogger(f"moss.steward.automation.{slot.key}"),
+        )
+        try:
+            task = asyncio.create_task(main(ctx), name=f"steward-automation[{slot.key}]")
+        except Exception as error:
+            slot.error = f"{type(error).__name__}: {error}"
+            self._logger.exception("steward: automation for %s did not start", slot.key)
+            return
+        slot.error = ""
+        slot.task = task
+        task.add_done_callback(lambda done, s=slot: self._automation_done(s, done))
+        self._logger.info("steward: automation for %s started (%s)", slot.key, source)
+
+    def _automation_done(self, slot: AutomationSlot, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if slot.task is not task:
+            # A replaced or unloaded automation: the outcome is still retrieved here, so it can
+            # never surface later as "exception was never retrieved".
+            return
+        slot.task = None
+        if error is not None:
+            slot.error = f"{type(error).__name__}: {error}"
+            self._logger.error("steward: automation for %s ended with %r", slot.key, error)
+
+    async def _unload_one(self, slot: AutomationSlot) -> None:
+        task, slot.task = slot.task, None
+        if task is None or task.done():
+            return
+        task.cancel()
+        with contextlib.suppress(BaseException):
+            await asyncio.wait({task}, timeout=1.0)
+
+    async def automation_ask(self, key: str, text: str) -> str:
+        """An automation's one verb: the same `ask` the ego makes, rate-limited per field."""
+        now = time.monotonic()
+        last = self._last_automation_ask.get(key, 0.0)
+        interval = self._config.automation_min_interval
+        if interval > 0 and now - last < interval:
+            return (
+                f"[steward] ask refused: this field's automation may ask again in "
+                f"{interval - (now - last):.0f}s"
+            )
+        record = self._fields.get(key)
+        if record is None:
+            return f"[steward] no steward on {key}"
+        self._last_automation_ask[key] = now
+        slot = self._automations.get(key)
+        if slot is not None:
+            slot.last_fire = time.time()
+        return await self.ask(str(record.path), text)
+
+    def _on_own_output(self, output: EmanationOutput) -> None:
+        """A run's turn just ended: its field's automation may have been rewritten in it."""
+        if not output.messages or not self._automations_ready:
+            return
+        attributes = getattr(output.messages[0].meta, "attributes", None) or {}
+        field = attributes.get("field")
+        if not field:
+            return
+        for key, record in self._fields.items():
+            if str(record.path) == field:
+                asyncio.create_task(
+                    self.refresh_automation(key), name=f"steward-automation-refresh[{key}]",
+                )
+                return
+
     # ── the verbs ────────────────────────────────────────────────────────────
 
     async def establish(self, field: str, ttl: float | None = None) -> str:
@@ -779,6 +1029,10 @@ class StewardModule(AbsEmanationModule[StewardLoop]):
         record = self._fields.get(key)
         if record is None:
             return f"[steward] no steward on {key}; nothing to retire"
+        slot = self._automations.get(key)
+        if slot is not None:
+            await self._unload_one(slot)
+            self._automations.pop(key, None)
         live = self._live_for(record.path)
         if live is not None:
             try:
@@ -852,8 +1106,14 @@ class StewardModule(AbsEmanationModule[StewardLoop]):
         for record in rows[:limit]:
             state = "running" if record.path in live else "idle   "
             owed = "" if (record.path / "GROUND.md").is_file() else "  · no ground yet"
+            slot = self._automations.get(record.key)
+            automation = ""
+            if slot is not None:
+                automation = f"  · automation {slot.state}"
+                if slot.state == "error":
+                    automation += f": {slot.error[:60]}"
             lines.append(
-                f"  {state}  {record.key}  · ttl {record.ttl:g}s  #{record.index}{owed}"
+                f"  {state}  {record.key}  · ttl {record.ttl:g}s  #{record.index}{owed}{automation}"
             )
         if len(rows) > limit:
             lines.append(f"  … {len(rows) - limit} more")
@@ -925,6 +1185,25 @@ class StewardModule(AbsEmanationModule[StewardLoop]):
         )
 
 
+def _load_automation_main(source: Path) -> Callable[[AutomationContext], Any]:
+    """Compile one `automation.py` and hand back its entry point — in a worker thread.
+
+    The contract is one function: ``async def main(ctx)``. No lifecycle object, no aenter/aexit —
+    an automation that needs cleanup does it in a ``finally``, because cancellation is how it
+    ends. A file that cannot be loaded raises; the module records the error and moves on.
+    """
+    name = f"moss_steward_automation_{source.parent.name.replace('-', '_')}"
+    spec = importlib.util.spec_from_file_location(name, source)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {source}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    main = getattr(module, "main", None)
+    if not callable(main):
+        raise TypeError(f"{source} must define `async def main(ctx)`")
+    return main
+
+
 def _field_from_description(description: str) -> str:
     if not description.startswith(_FIELD_PREFIX):
         return ""
@@ -946,8 +1225,11 @@ class StewardEmanation(EmanationMeta):
     """The steward kind's declaration — one delegate per ground field."""
 
     autostart: bool = Field(
-        default=False,
-        description="The channel waits in the catalog; the ego mounts it when it means to delegate.",
+        default=True,
+        description=(
+            "A sustain child: the field list must be visible, and a field's automation must run "
+            "whether or not the ego has mounted the channel in this session."
+        ),
     )
     description: str = Field(
         default=(
