@@ -182,6 +182,7 @@ async def test_as_channel_exposes_the_read_surface_only_by_default(tmp_path: Pat
         assert runtime.get_command("chat") is None
         assert runtime.get_command("fork") is None
         assert runtime.get_command("archive") is None
+        assert runtime.get_command("document") is None
 
 
 @pytest.mark.asyncio
@@ -203,13 +204,43 @@ async def test_cross_owner_channel_lists_and_reads_another_owner(tmp_path: Path)
 
 
 @pytest.mark.asyncio
-async def test_branch_admin_flag_mounts_fork_and_archive(tmp_path: Path):
+async def test_branch_admin_flag_mounts_the_lifecycle_writes(tmp_path: Path):
+    """fork / archive 改的是"有哪些线", 不需要锚点钩子; document 改的是"一条线怎么声称自己",
+    改完必须落得下那笔记录 —— 这个 control 没有钩子, 所以它不挂."""
     mementos = _manager(tmp_path)
     control = mementos.control("emanation", "main", or_create=True)
     chan = control.as_channel(branch_admin=True)
     async with chan.bootstrap() as runtime:
         assert runtime.get_command("fork") is not None
         assert runtime.get_command("archive") is not None
+        assert runtime.get_command("document") is None
+
+
+@pytest.mark.asyncio
+async def test_document_on_the_channel_lands_the_label_and_its_record(tmp_path: Path):
+    """改标签的命令必须同时可见两件事: catalog 那行变了, 线上多了一笔 describe. 少一个就是谎."""
+    mementos = _manager(tmp_path)
+    control = mementos.control(
+        "emanation", "main", or_create=True, commit_anchor=_anchor(),
+    )
+    async with control:
+        await control.ensure_branch("main")
+        await control.commit("first")
+
+    chan = control.as_channel(branch_admin=True)
+    async with chan.bootstrap() as runtime:
+        receipt = await runtime.execute_command(
+            "document", kwargs={"status": "parked", "description": "waiting on the owner"},
+        )
+        notice = await runtime.execute_command("branches")
+
+    assert "parked" in receipt
+    assert "recorded" in receipt
+    assert "[parked]" in notice
+    assert "waiting on the owner" in notice
+    async with control:
+        commits = await control.list_commits()
+    assert any("describe" in commit.title for commit in commits)
 
 
 # ── the mutable half of a line's meta ─────────────────────────────────────

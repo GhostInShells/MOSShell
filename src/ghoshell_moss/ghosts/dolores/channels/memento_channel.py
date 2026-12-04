@@ -88,11 +88,12 @@ async def _branches_text(control: MementoControl) -> str:
     lines = ["[memento] branches:"]
     for index, ref in entries:
         about = f" — {ref.description}" if ref.description else ""
+        declared = f" [{ref.status}]" if ref.status else ""
         if ref.name == current:
             stats = f"  commits={total} latest={latest or '(empty)'}"
-            lines.append(f"  {ref.name} #{index}{about}{stats} <- you are here")
+            lines.append(f"  {ref.name} #{index}{declared}{about}{stats} <- you are here")
         else:
-            lines.append(f"  {ref.name} #{index}{about}")
+            lines.append(f"  {ref.name} #{index}{declared}{about}")
     return "\n".join(lines)
 
 
@@ -132,9 +133,10 @@ async def _branches(
     lines = [f"[memento] branches {offset + 1}-{offset + len(page)} of {total}:"]
     for index, ref, active in page:
         about = f" — {ref.description}" if ref.description else ""
+        declared = f" [{ref.status}]" if ref.status else ""
         status = "" if active else " (archived)"
         here = " <- you are here" if ref.name == current else ""
-        lines.append(f"  {ref.name} #{index}{about}{status}{here}")
+        lines.append(f"  {ref.name} #{index}{declared}{about}{status}{here}")
     return "\n".join(lines)
 
 
@@ -256,7 +258,8 @@ def build_memento_control_channel(
     """Build the control's CTML surface.
 
     ``cross_owner`` widens reads (never writes); ``commit``/``chat`` mount only when the
-    control has the matching hook; ``branch_admin`` mounts the branch lifecycle writes.
+    control has the matching hook; ``branch_admin`` mounts the branch lifecycle writes — fork,
+    archive, and `document`, which changes a line's own claim about itself.
     """
     if description is None:
         description = (
@@ -446,7 +449,8 @@ def build_memento_control_channel(
             summarizer. An ``op`` prefixes the first line (e.g. ``replan``); an op needs a note.
             """
             try:
-                ref = await control.commit(text__, op)
+                async with control:
+                    ref = await control.commit(text__, op)
             except (ValueError, RuntimeError) as exc:
                 return f"[memento] {exc}"
             if ref is None:
@@ -468,7 +472,8 @@ def build_memento_control_channel(
             :param coord: fork from this commit (`{index}-{seq}`) instead of the tip.
             """
             try:
-                branch = await control.fork(name, description, coord)
+                async with control:
+                    branch = await control.fork(name, description, coord)
             except (ValueError, LookupError) as error:
                 return f"[memento] {error}"
             anchor = coord or "the tip"
@@ -484,12 +489,38 @@ def build_memento_control_channel(
             :param name: the branch to close.
             """
             try:
-                closed = await control.archive(name)
+                async with control:
+                    closed = await control.archive(name)
             except (ValueError, NameError, FileNotFoundError) as error:
                 return f"[memento] {error}"
             if not closed:
                 return f"[memento] `{name}` was already closed; nothing to archive"
             names = ", ".join(f"{addr.branch_name} #{addr.branch_index}" for addr in closed)
             return f"[memento] archived {len(closed)} line(s), deepest first: {names}"
+
+        if control.can_commit:
+
+            @chan.build.command(name="document")
+            async def document(branch: str = "", description: str = "", status: str = "") -> str:
+                """Change a line's label or its declared status — and record the change on that line.
+
+                A label that changes silently makes the line claim a purpose it never recorded,
+                so the write lands twice: the meta now, an `op=describe` anchor on that line at
+                once. Mounted only when this control can write an anchor — a face that could
+                change the label but not record it would be telling half the story.
+
+                :param branch: the line; empty = the one you are on.
+                :param description: the new one-line label; empty = leave it.
+                :param status: `active`, `parked` or `done`; empty = leave it.
+                """
+                try:
+                    async with control:
+                        return await control.document(
+                            branch or None,
+                            description=description or None,
+                            status=status or None,
+                        )
+                except (ValueError, LookupError) as error:
+                    return f"[memento] {error}"
 
     return chan

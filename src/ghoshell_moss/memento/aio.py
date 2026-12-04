@@ -174,10 +174,11 @@ class AioBranch(AioBranchReader, ABC):
             description: str | None = None,
             status: str | None = None,
     ) -> BranchMeta:
-        """Rewrite the line's label and its declared status — the only mutable meta fields.
+        """Async write under the owner write block — see ``abcd.Branch.document``.
 
-        Everything else in ``meta.json`` is a creation fact; letting those drift would make the
-        coordinate system lie.
+        The twin is *awaited*, not blocked on: a caller on the loop submits the write to the
+        owner's one writer and awaits its future, exactly as ``acommit`` does. Nothing here may
+        start a second thread to wait for the first — the write is already the writer's work.
         """
 
 

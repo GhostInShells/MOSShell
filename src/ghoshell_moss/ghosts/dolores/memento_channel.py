@@ -212,6 +212,11 @@ def build_memento_channel(
         换线是 ego 的转场 (turn/end 落两笔锚 + 发 signal), channel 只做校验与排队.
     :param name: CTML 标签名.
     :param description: 覆盖默认描述.
+
+    What this channel deliberately does **not** mount is `document` (label / status). Every
+    write here is a turn-boundary act: the ego only closes a span at turn/end, so a describe
+    anchor has nowhere to land mid-turn. The control channel (`channels/memento_channel.py`)
+    mounts it instead, under `branch_admin` — its writes are external-triggered, not boundary.
     """
     if description is None:
         description = (
@@ -497,24 +502,5 @@ def build_memento_channel(
         except KeyError:
             return f"[memento] no commit at `{coord}`"
         return path
-
-    @chan.build.command(name="document")
-    async def document(branch: str = "", description: str = "", status: str = "") -> str:
-        """Change a line's label or its declared status — and record the change on that line.
-
-        `description` is the one-line label shown in the branch list; a line's *motivation*
-        belongs in its ground, not here. `status` is the author's claim about attention —
-        `active`, `parked` or `done` — while whether the line actually moved is read off its
-        commits and never stored.
-
-        :param branch: the line; empty = the one you are on.
-        :param description: the new one-line label; empty = leave it.
-        :param status: `active`, `parked` or `done`; empty = leave it.
-        """
-        return await control.document(
-            branch or None,
-            description=description or None,
-            status=status or None,
-        )
 
     return chan

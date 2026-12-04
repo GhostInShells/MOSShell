@@ -209,3 +209,36 @@ async def test_ensure_memento_async(aio: FsMemento):
 
         view = await b.aget_commit(1)
         assert view.memento == path
+
+
+@pytest.mark.asyncio
+async def test_document_rewrites_the_label_and_the_catalog_row_together(aio: FsMemento):
+    """一条线的 label 住两个文件: ``meta.json`` 是自己的记录, ``{name}.ref.json`` 是 catalog 读的.
+
+    只写一个, 这条线就会挂着自己不再声称的名字 —— 一次调用写两处是这里承诺的事; 创建事实
+    (id / 名字 / 创建时间) 一律不动, 否则坐标系会说谎.
+    """
+    async with aio:
+        branch = await aio.acreate_branch("main", "first label")
+        before = branch.meta()
+
+        meta = await branch.adocument(description="second label", status="parked")
+        entries = await aio.alist_branch_entries()
+
+    assert (meta.description, meta.status) == ("second label", "parked")
+    assert (meta.branch_id, meta.name, meta.created) == (
+        before.branch_id, before.name, before.created,
+    )
+
+    ref = next(ref for _, ref in entries if ref.name == "main")
+    assert (ref.description, ref.status) == ("second label", "parked")
+
+
+@pytest.mark.asyncio
+async def test_document_outside_the_write_block_is_refused(aio: FsMemento):
+    """和 commit 同一条闸: 拿不到写块就没有 writer, 改 meta 也不行."""
+    async with aio:
+        branch = await aio.acreate_branch("main", "label")
+
+    with pytest.raises(MementoReadonlyError):
+        await branch.adocument(status="parked")

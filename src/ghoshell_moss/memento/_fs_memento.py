@@ -764,8 +764,15 @@ class FsBranch(AioBranch, Branch):
             description: str | None = None,
             status: str | None = None,
     ) -> BranchMeta:
-        """Async twin of :meth:`document` — submitted to the owner's writer, in order."""
-        return await asyncio.to_thread(self.document, description=description, status=status)
+        """Async twin of :meth:`document` — submitted to the owner's writer, in order.
+
+        The same queue ``acommit`` uses, awaited the same way: the loop hands the write over and
+        awaits its future. Routing through the sync twin in a worker thread would spend a second
+        thread waiting for the first, and the write would still be the writer's.
+        """
+        return await self._memento._await(self._memento._submit(
+            "document", lambda: self._do_document(description, status),
+        ))
 
     def document(
             self,
@@ -1546,20 +1553,27 @@ class FsMemento(AioMemento, Memento):
 
         ``active`` is a storage fact (the name still points at this identity), so one ref glob
         answers it for a whole page. Corrupt rows keep their slot and are skipped here.
+
+        A row is what the line *was* when it was created; its label and declared status are the
+        mutable half, and they live in the ref pointer. So an active line is read through its
+        ref — a roster that showed the creation-time label would keep reporting a name the line
+        no longer claims. An archived line has no pointer left, and the row is all there is.
         """
-        active = {ref.branch_id for ref in self.list_branches()}
+        live = {ref.branch_id: ref for ref in self.list_branches()}
         rows = self._branch_rows()
         start = max(0, offset)
         end = len(rows) if limit is None or limit <= 0 else start + limit
         page: list[tuple[int, BranchRef, bool]] = []
         for position, row in enumerate(rows[start:end], start=start + 1):
-            try:
-                ref = BranchRef(**row)
-            except Exception:  # noqa: BLE001 — a corrupt slot has no branch behind it
-                continue
+            ref = live.get(row.get("branch_id") or "")
+            if ref is None:
+                try:
+                    ref = BranchRef(**row)
+                except Exception:  # noqa: BLE001 — a corrupt slot has no branch behind it
+                    continue
             if not ref.name:
                 continue
-            page.append((position, ref, ref.branch_id in active))
+            page.append((position, ref, ref.branch_id in live))
         return len(rows), page
 
     def get_branch_by_index(self, index: int) -> "FsBranch | None":

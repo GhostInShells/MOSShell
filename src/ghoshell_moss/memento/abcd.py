@@ -890,6 +890,22 @@ class Branch(BranchReader, ABC):
         seeds only the template — everything after that is the writer's.
         """
 
+    @abstractmethod
+    def document(
+            self,
+            *,
+            description: str | None = None,
+            status: str | None = None,
+    ) -> BranchMeta:
+        """Rewrite the mutable half of this line's meta: its label and its declared status.
+
+        Every other field in ``meta.json`` is a creation fact, and letting one drift would make
+        the coordinate system lie. Two files carry a description and they are not the same file:
+        ``meta.json`` is the branch's own record, ``{name}.ref.json`` is what the catalog reads —
+        writing one and not the other is how a line ends up listed under a name it no longer
+        claims, so one call writes both. Requires the owner's write block.
+        """
+
 
 class Memento(ABC):
     """The owner-level entry point. One owner = one directory.
