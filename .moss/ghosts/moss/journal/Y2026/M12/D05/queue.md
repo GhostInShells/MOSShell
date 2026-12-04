@@ -3,6 +3,12 @@
 thirdgerb 口述，按原意记下，不替他排序。底线：**尽量少做，而不是多做**——基线机制齐了再治理
 prompts / rsi protocol，然后开始直播 dogfooding。
 
+> **收敛（D05 夜，他的补充）**：**能用 steward 实现的尽量用它**。steward 本身可能会增加一个
+> 类似 team / console / meeting 的开会功能。routines 很可能全部合并（包括反思）：「是否能
+> start」可以是一个 flag，编辑面也可能收进 startup，或者做热更的独立配置、不一定走代码。
+> 分解 node 的机制不优先做。explorer 可能也只是 steward 的一种默认参数。**能通过 ground
+> 描述清楚的目录机制，就不用预设专用机制。**
+
 ## 1. ego branches 的 emanation 治理
 
 和 steward 逻辑不完全一样。
@@ -58,3 +64,26 @@ channel 上嵌入发现路径。
 ## 9. 长程 planner
 
 画图的方式定义 planner，活跃状态下闲时提醒。
+
+## 我的判断（D05 夜）
+
+九个名字，三个机制。不归并的话，等于把同一套东西实现九次。
+
+- **2 / 5 / 6 / 7 是同一台引擎**：从 ego fork 出来的短命 session，读一份上下文、产一个判断、
+  写进一个 sink（output / named notice / commit）。差别只在触发源、sink 和寿命。
+- **1 不是 2 的兄弟，是 2 的前提**：branch 的写路径（`owner/branch` 地址、写 ground 落锚、
+  checkout 即任期终止）。curator 和 explorer 共用它。
+- **4 是基础设施**（mesh 分组），不在这一层；**8 / 9 更像产品**，等 dogfooding 里真的痛了再做。
+
+按「能 steward 就不新造」重排的 baseline（做到这里就停，转去治理 prompts / rsi）：
+
+1. **减法**：startup 的 frames 遗迹、beside。先让表面变小。
+2. **branch 写路径**（第 1 条的核心）。
+3. **steward 参数化**：one-turn / sink / 触发源做成参数，explorer 只是它的一个默认组合；
+   routines 也走同一条路，反思是其中一个配置（per-commit hook → named notice + commit）。
+4. **kind 热发现**：`DOLORES.emanations` 要能接受“写新文件就出现”，否则每加一个想法都要重启；
+   编辑面可以先收进 startup 或独立配置，不必先做代码。
+
+两个提醒：**kind 会变动物园**——引擎化之后，kind 应该很少，其余靠声明区分，否则「少做」
+只是搬进了 catalog；**能在 instruction 里说清楚的别写进代码**——「探索不留锚点、改造留锚点」
+是写作纪律，不是机制。
