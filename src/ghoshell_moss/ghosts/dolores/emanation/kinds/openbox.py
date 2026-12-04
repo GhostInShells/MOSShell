@@ -4,10 +4,11 @@ Declare a module-level ``EmanationMeta`` here — or import one from a module un
 and every ghost home that star-imports this aggregate picks it up at boot, with no change on the
 ghost side.
 
-``worker`` is the first shipped kind: a parallel developer bound to one directory. The rest are
-still declarations in the ghost's own home, or not built yet.
+``worker`` is a parallel developer bound to one directory; ``steward`` is a long-term keeper
+of one ground field. The rest are still declarations in the ghost's own home, or not built yet.
 """
 
+from .steward import steward
 from .worker import worker
 
-__all__ = ["worker"]
+__all__ = ["steward", "worker"]

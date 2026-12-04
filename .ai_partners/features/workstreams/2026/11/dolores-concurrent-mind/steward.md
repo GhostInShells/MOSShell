@@ -5,10 +5,12 @@ description: The steward emanation — one ego delegate per ground field, opened
 
 # steward
 
-> **Status:** shape settled 2026-12-04 (D04), **nothing built**. Code will live at
-> `src/ghoshell_moss/ghosts/dolores/emanation/kinds/steward.py` beside `worker.py`; this document
-> is the record the implementation argues with. The workstream's `FEATURE.md` stays the index.
-> The raw conversation is `discuss/2026-12-04-steward.md`.
+> **Status:** shape settled 2026-12-04 (D04) and **first slice built the same night**:
+> `emanation/kinds/steward.py` (kind + module + loop), the shared scope arithmetic moved to
+> `emanation/scope.py`, the reminder frame moved into the session, and the worker's branch ground
+> removed. Not built: `automation.py`, the field registry's automation registration, and the
+> notice's automation columns. This document is the record the implementation argues with; the
+> workstream's `FEATURE.md` stays the index. Raw conversation: `discuss/2026-12-04-steward.md`.
 
 ## What it is
 
@@ -47,13 +49,19 @@ document was written to avoid.
 
 | command | does | refuses |
 |---|---|---|
-| `create(field, ttl=…)` | mints the line, writes `ttl` into branch metadata, registers the field | the field already has a steward |
+| `establish(field, ttl=…)` | mints the line, writes `ttl` into branch metadata, registers the field | the field already has a steward; a whole home |
 | `retire(field)` | stops the live session, archives the line, unregisters the field and its automation | `field` has no steward |
 | `ask(field, text)` | routes one message to the field's session | `field` has no steward |
 
-`create` is a declaration: it opens **no** dsh session. The first session appears on the first
+`establish` is a declaration: it opens **no** dsh session. The first session appears on the first
 `ask`. This is what keeps "the notice lists stewards" from meaning "the process holds N warm
 sessions".
+
+**A missing `GROUND.md` is a debt, not a refusal.** A new field's face is often still owed, and
+the first `ask` is where it gets written; the receipt and the notice both say `no ground yet`.
+There is deliberately **no construct mode**: building the field is ordinary work, said in natural
+language, and the run needs no brief to know why — `他`: "走 fork 的话, 当你 establish 的一瞬间,
+emanation 的上下文和你一模一样. 实际上那个 '你' 的第一句话永远是 now i'm the emanation."
 
 `ask` does not implicitly create. Delegation is the ego's explicit act; a question must not
 perform it by accident. The same rule makes `create` refuse a duplicate instead of merging
@@ -152,9 +160,11 @@ Decided:
   memory gets it from (a) its own directory's ground, (b) its commits, and only then (c) a
   cross-line confluence — never a shadow copy beside the trajectory.
 
-This removes, from `worker.py`: `_branch_ground_messages`, the `branch_ground` epoch bucket, and
-`branch_path()` if nothing else uses it. The branch metadata (`workspace` / `scope_root` /
-`scope_key`) stays: that is where the line is, not what it knows.
+Done in the same slice: `_branch_ground_messages` and the `branch_ground` epoch bucket are gone
+from `worker.py`, and the worker's instruction no longer promises a face beside the line. The
+branch metadata (`workspace` / `scope_root` / `scope_key`) stays: that is where the line is, not
+what it knows. `MementoControl.branch_path()` stays too — not for a ground, but because a
+steward's `automation.py` will live in that directory.
 
 ## Automation
 
