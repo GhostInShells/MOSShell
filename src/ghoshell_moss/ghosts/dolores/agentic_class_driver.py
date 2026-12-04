@@ -12,6 +12,13 @@ session id (never by workspace). `AgentCtx` itself has no lifecycle.
 The generated `__run__(self, ...)`/`__debug__(self, ...)` are compiled into a facsimile of
 the defining module (attrs copied, imports preserved); the first argument is the live
 instance. No proxy: the generated function is a module-level local function.
+
+Writes are a session property, not a workspace one. dsh fixes the writable boundary when the
+session is made (its cwd), and a session may only switch between `read-only` and
+`workspace-write`; that is why the class declares `workspace` and `readonly` and nothing
+narrower. The old three-knob reading still maps onto it: no writable root means read-only, a
+writable root means workspace plus the sandbox, and a workspace and a writable root that
+disagree can only be told to the agent as a hint — never enforced.
 """
 
 from __future__ import annotations
@@ -169,7 +176,6 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
         config = ctx.config
         env = self._agent_runtime.environment()
         workspace = _resolve_workspace(env.project_path, config.workspace)
-        writable = _resolve_writable(workspace, config.writable)
         cwd = str(workspace)
         title = ctx.title
         if config.session_id and config.session_id in self._sessions:
@@ -188,11 +194,25 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                 raw = connection.attach_session(str(value.sessionId), follow=True)
                 await raw.__aenter__()
             await raw.wait_follow_snapshot(timeout=10.0)
-            with contextlib.suppress(Exception):
-                await raw.set_policy(
-                    sandbox="read-only" if config.readonly else "workspace-write",
-                    approval="never",
+            # A policy that fails to apply is not a preference. A read-only session that quietly
+            # came up writable is the worst thing this class can produce, so it is fatal there;
+            # a writable session left on the default is logged and goes on.
+            want = "read-only" if config.readonly else "workspace-write"
+            try:
+                policy = await raw.set_policy(sandbox=want, approval="never")
+            except Exception:
+                logger.exception(
+                    "agentic class: could not apply policy %s to session %s", want, raw.session_id
                 )
+                if config.readonly:
+                    raise
+            else:
+                actual = getattr(policy, "sandbox", None)
+                if actual is not None and actual != want:
+                    raise AgentMethodUnavailableError(
+                        f"agentic class: session {raw.session_id} reports sandbox {actual!r}, "
+                        f"asked for {want!r}"
+                    )
             with contextlib.suppress(Exception):
                 await raw.rename(title=title)
             session = DshAgentSession(
@@ -209,12 +229,11 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
             ctx._session_id = raw.session_id
             self._sessions[raw.session_id] = (session, config.archive_after_close)
             logger.info(
-                "agentic class: opened session %s for %s (%s) workspace=%s writable=%s",
+                "agentic class: opened session %s for %s (%s) workspace=%s",
                 raw.session_id,
                 ctx.modulename,
                 title,
                 workspace,
-                writable,
             )
         except asyncio.CancelledError:
             if raw is not None:
@@ -489,18 +508,6 @@ def _resolve_workspace(project_home: object, value: str | None) -> Path:
     if not path.is_relative_to(home):
         raise AgentMethodUnavailableError(
             f"agentic class: workspace {path} is outside project home {home}"
-        )
-    return path
-
-
-def _resolve_writable(workspace: Path, value: str | None) -> Path:
-    path = Path(value).expanduser() if value else workspace
-    if not path.is_absolute():
-        path = workspace / path
-    path = path.resolve()
-    if not path.is_relative_to(workspace):
-        raise AgentMethodUnavailableError(
-            f"agentic class: writable {path} is outside workspace {workspace}"
         )
     return path
 

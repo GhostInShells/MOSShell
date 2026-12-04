@@ -31,8 +31,9 @@ Contract:
   session is not resumed.
 - Same-instance reentry is rejected; inline the logic in the same ``__run__``.
   Different-instance composition is allowed.
-- ``workspace`` / ``writable`` / ``readonly`` are class-level defaults; override
-  them per instance with ``AgentCtx.configure(...)`` before the first call.
+- ``workspace`` / ``readonly`` are class-level defaults; override them per instance
+  with ``AgentCtx.configure(...)`` before the first call. There is no writable root:
+  dsh fixes the writable boundary when the session is made.
 - Protocol/execution errors retry up to ``max_attempts``. If a failure is a known
   irreversible side effect, raise ``AgentMethodAbortError`` to stop retries.
 
@@ -91,7 +92,7 @@ __all__ = [
 
 
 class AgentConfig(BaseModel):
-    """Class-level declaration. workspace/writable/readonly are overridable per instance before the first call."""
+    """Class-level declaration. workspace/readonly are overridable per instance before the first call."""
 
     preset: str = Field(
         default="",
@@ -109,10 +110,8 @@ class AgentConfig(BaseModel):
         default=None,
         description="Entry directory; None = Path.cwd(); must be inside the project home.",
     )
-    writable: str | None = Field(
-        default=None,
-        description="Writable root; None = workspace; must be inside the workspace.",
-    )
+    # There is deliberately no `writable`: dsh fixes the writable boundary at session creation
+    # (the cwd), so a narrower root could only ever be a prompt hint dressed as a policy.
     readonly: bool = Field(
         default=False,
         description="Declare no writes; enforcement is driver-defined.",
@@ -252,17 +251,14 @@ class AgentCtx(Generic[SessionT]):
         self,
         *,
         workspace: str | None = None,
-        writable: str | None = None,
         readonly: bool | None = None,
     ) -> None:
-        """Override workspace/writable/readonly before the first call."""
+        """Override workspace/readonly before the first call."""
         if self.session is not None or self.calls:
             raise AgentMethodError("agentic class: configure() must run before the first call")
         update: dict[str, Any] = {}
         if workspace is not None:
             update["workspace"] = workspace
-        if writable is not None:
-            update["writable"] = writable
         if readonly is not None:
             update["readonly"] = readonly
         if update:
@@ -383,7 +379,7 @@ def agent_class(
 
     Returns a real subclass: `isinstance(instance, Original)` holds, class attributes and
     methods stay reachable. The class-level config is copied per instance; override
-    workspace/writable/readonly with AgentCtx.configure before the first call.
+    workspace/readonly with AgentCtx.configure before the first call.
 
     `reflect_source` / `reflect_interface` are explicit hints for **imported** dependencies
     only — the class's own module source is always printed. Use `reflect_source` for
