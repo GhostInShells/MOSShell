@@ -1,22 +1,27 @@
 """
-DshClient — dsh web 面 (0.1.5-rc.2) 的 unary Remote 动词 facade.
+DshClient — a facade over the unary Remote verbs of the dsh web surface (0.1.5-rc.2).
 
-对齐 dsh 0.1.5 从 apiproxy 迁到 Typert Remote 之后的线协议 (弃旧点号 + 平铺 payload):
-- URL: ``POST /api/{namespace}/{method}`` (斜杠)
-- 信封: ``{type:'client-request', rpcId, method:'{ns}/{method}', payload:{args:{...}}}``
-- 响应: ``{type:'server-response', rpcId, result:{ok:true,value} | {ok:false,error}}``
+Aligned to dsh 0.1.5's wire protocol after its move from apiproxy to Typert Remote (dotted
+names and flat payloads are gone):
+- URL: ``POST /api/{namespace}/{method}`` (a slash, not a dot)
+- envelope: ``{type:'client-request', rpcId, method:'{ns}/{method}', payload:{args:{...}}}``
+- response: ``{type:'server-response', rpcId, result:{ok:true,value} | {ok:false,error}}``
 
-args 键 = Remote 方法的参数名: 多数方法叫 ``request``, ``session/list`` 叫 ``_request``,
-无参方法 (``session/modelCatalog``) 为 ``{}``. 每个动词一个命名方法, method 字符串只出现一次.
+The args key is the Remote method's parameter name: most methods call it ``request``,
+``session/list`` calls it ``_request``, and a method taking nothing
+(``session/modelCatalog``) gets ``{}``. One named method per verb, so the method string is
+written exactly once.
 
-依赖最小: 只组合 base_url + logger + timeout, 自建 http client. 不持有 launcher,
-不感知 ws / subprocess / 进程生命周期.
+Minimal dependencies: it composes base_url + logger + timeout and builds its own http client.
+It holds no launcher and knows nothing about ws, subprocesses or the process lifecycle.
 
-只挂会话动词 (session.*) 与 agentPreset 的两个**只读**动词 (``list`` / ``read``): 前者是
-0.1.5 迁移后唯一有消费者的会话面, 后者是「新建 agent 先选一个组合」的前提 —— 界面会问,
-驱动方也要问. 其余 (host / settings / credentials / llm / skill / goal / workspace 管理面)
-依旧无消费者, 不在此暴露 (workspace 列表走 launcher 的 ``workspace/follow`` 流,
-见 launcher.py).
+Only the session verbs (session.*) and agentPreset's two **read-only** verbs (``list`` /
+``read``) are mounted: the first is the only session surface with a consumer after the 0.1.5
+migration, the second is the precondition for "pick a composition before creating an agent" —
+the interface asks for it, and so does the driver. Everything else (the host / settings /
+credentials / llm / skill / goal / workspace management faces) still has no consumer and is
+not exposed here (the workspace list comes from the launcher's ``workspace/follow`` stream,
+see launcher.py).
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ _ValueT = TypeVar("_ValueT", bound=BaseModel)
 
 
 class DshRpcException(Exception):
-    """dsh rpc 业务失败分支: 携带 RpcError(code/message/details)."""
+    """A business-level failure of a dsh rpc: carries RpcError(code/message/details)."""
 
     def __init__(self, method: str, error: RpcError) -> None:
         self.method = method
@@ -69,7 +74,8 @@ class DshTransportException(Exception):
 
 
 class DshClient:
-    """强类型 unary Remote 动词 facade: 每个方法 = 一个 dsh Remote 动词, 不背业务逻辑."""
+    """A typed facade over the unary Remote verbs: one method per dsh Remote verb, no business
+    logic of its own."""
 
     def __init__(
             self,
@@ -116,7 +122,7 @@ class DshClient:
         return resp.json()
 
     async def _invoke(self, method: str, args: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
-        """信封 + POST + ok/失败分支 —— call / remote 共用的那一半.
+        """Envelope + POST + the ok/failure branches — the half call / remote share.
 
         Every call leaves a perceivable outcome: a value on success, a typed exception on
         failure. A transport failure is never returned as an empty "maybe" — it becomes
@@ -172,22 +178,24 @@ class DshClient:
         *,
         args_key: str | None = "request",
     ) -> _ValueT:
-        """引擎: params 序列化 → args 包络 → 信封 POST → ok 则 value_cls.model_validate, 否则 raise.
+        """The engine: serialise params → wrap them as args → POST the envelope → on ok,
+        ``value_cls.model_validate``; otherwise raise.
 
-        ``method`` 是 Remote 端点 (namespace/method, 斜杠). ``args_key`` 是参数名;
-        None 表示无参动词 (args={}).
+        ``method`` is the Remote endpoint (namespace/method, slash-separated). ``args_key`` is
+        the parameter's name, and None means a verb that takes no argument (args={}).
         """
         payload = params.model_dump(exclude_none=True, by_alias=True) if params is not None else {}
         args: dict[str, Any] = {} if args_key is None else {args_key: payload}
         return value_cls.model_validate(await self._invoke(method, args))
 
     async def rpc(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """裸 RPC: POST client-request 信封, 返回 result dict (不校验 value).
+        """A bare RPC: POST a client-request envelope and return the result dict, unvalidated.
 
-        供无 value 的动词用 (如 ``$events/result``). ``payload`` 原样作信封 payload.
-        与 ``_invoke`` 同一条结果契约: ``ok:false`` 抛 :class:`DshRpcException`, 传输
-        失败抛 :class:`DshTransportException`, 成功才返回 result —— 错误信封不会被
-        原样交回给一个可能不检查它的调用方.
+        For verbs with no value (e.g. ``$events/result``). ``payload`` becomes the envelope's
+        payload verbatim. The result contract is the same as ``_invoke``'s: ``ok:false`` raises
+        :class:`DshRpcException`, a transport failure raises :class:`DshTransportException`, and
+        only success returns the result — an error envelope is never handed back as-is to a
+        caller that might not check it.
         """
         self._rpc_counter += 1
         rpc_id = f"rpc-{self._rpc_counter}"
@@ -229,10 +237,12 @@ class DshClient:
         return result
 
     async def plugin_call(self, path: str, payload: dict | None = None) -> dict:
-        """plugin webServer 面 (非 Remote): 裸 POST ``{base}{path}``, 返回响应 JSON dict.
+        """The plugin webServer face (not Remote): a bare POST to ``{base}{path}``, returning the
+        response as a JSON dict.
 
-        与 call() 分工: call() 走 Remote 的 client-request 信封 (POST /api/{ns}/{method});
-        plugin 注册的 HTTP 路由走这里 — raw JSON body, 无信封, 响应为 plugin 自定义 JSON.
+        How it divides work with call(): call() goes through the Remote client-request envelope
+        (POST /api/{ns}/{method}); the HTTP routes a plugin registers go here — a raw JSON body,
+        no envelope, and a response that is a plugin-defined JSON object.
         """
         resp = await self._http_client.post(f"{self._base_url}{path}", json=payload or {})
         resp.raise_for_status()
@@ -245,13 +255,16 @@ class DshClient:
         *,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Unary Remote 动词的裸口子: 入参是一个原样的 request 对象, 返回值不校验.
+        """The bare door to a unary Remote verb: the input is a verbatim request object and the
+        result is not validated.
 
-        给"还没有自己模型的动词"留的门 —— 插件新增的动词 (如 ``ghoshell/anchor``) 先通到这,
-        等形状稳定了再决定要不要为它建 pydantic 模型. 校验前移给调用方: 它知道自己要什么形状.
+        It exists for verbs that have no model of their own yet — a plugin's new verb (such as
+        ``ghoshell/anchor``) reaches here first, and once its shape settles we decide whether it
+        deserves a pydantic model. Validation moves to the caller, which knows the shape it wants.
 
-        ``timeout`` 是**这次调用**的读超时: 阻塞式动词 (waitState / inject 等被消费) 的等待时长
-        由调用方给, 不能用连接超时代替 —— 否则等待还没到, 客户端先生气了.
+        ``timeout`` is **this call's** read timeout: for a blocking verb (waitState, a consumed
+        inject) the caller supplies how long to wait, and a connection timeout may not stand in
+        for it — otherwise the client gives up long before the wait is over.
         """
         # A verb that takes no parameter has an empty args object, not a null request.
         args: dict[str, Any] = {} if request is None else {"request": request}
@@ -274,30 +287,31 @@ class DshClient:
         return await self._invoke(method, {args_key: request or {}}, timeout)
 
     def set_cookies(self, cookies: dict[str, str]) -> None:
-        """注入 dsh web 鉴权 cookie 到后续 /api 调用 (requestRejection 要求)."""
+        """Inject the dsh web auth cookies into later /api calls (a requestRejection requirement)."""
         self._http_client.cookies.update(cookies)
 
     async def close(self) -> None:
         await self._http_client.aclose()
 
-    # ---- session 动词 ---- #
+    # ---- session verbs ---- #
 
     async def session_create(self, params: sessions.SessionCreateParams) -> sessions.SessionCreateValue:
         return await self.call("session/create", params, sessions.SessionCreateValue)
 
-    # ---- agentPreset 动词 (只读) ---- #
+    # ---- agentPreset verbs (read-only) ---- #
 
     async def agent_presets(self) -> presets.AgentPresetRoster:
-        """``agentPresets/list`` — 本部署提供的全部 preset 声明 (无参动词)."""
+        """``agentPresets/list`` — every preset declaration this deployment supplies (no args)."""
         return await self.call(
             "agentPresets/list", None, presets.AgentPresetRoster, args_key=None
         )
 
     async def agent_preset(self, name: str) -> presets.AgentPresetDocument:
-        """``agentPresets/read`` — 一个 preset 的组合内容.
+        """``agentPresets/read`` — one preset's composition.
 
-        这个动词**唯一的参数就是 preset id 本身**, 所以走不了 ``call()`` (它把一个 params
-        模型包在同一个键下). 这里直接发原样的 args: ``{"agentPreset": name}``.
+        This verb's **only argument is the preset id itself**, so it cannot go through
+        ``call()`` (which nests a params model under one key). It sends the args verbatim:
+        ``{"agentPreset": name}``.
         """
         return presets.AgentPresetDocument.model_validate(
             await self._invoke("agentPresets/read", {"agentPreset": name})

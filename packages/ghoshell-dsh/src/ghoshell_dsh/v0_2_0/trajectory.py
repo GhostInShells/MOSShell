@@ -1,20 +1,22 @@
-"""trajectory — ref 的物化: seed 重建 + transcript 折叠.
+"""trajectory — materialising a ref: rebuild a seed, fold a transcript.
 
-两个纯函数, 不碰 transport / client, 输入都是「源 session 的 log 事件序列」:
+Two pure functions that touch neither transport nor client; both take the source session's
+log events as input:
 
-- ``seed_from_log`` — ref → 冷 seed (verbatim 前缀, tail 截断). 供 plugin 侧
-  ``ctx.agents.create({seed})`` 做一次性运行; 不经过官方 ``session.fork`` (后者
-  强制 workspace attach).
-- ``render_transcript`` — 事件流 → 模型可读纯文本 (``>`` 用户 / ``~`` 模型 /
-  ``@`` 工具调用). 供 read / export.
+- ``seed_from_log`` — ref → a cold seed (a verbatim prefix, the tail cut away). The plugin
+  side feeds it to ``ctx.agents.create({seed})`` for a one-shot run, bypassing the official
+  ``session.fork`` (which forces a workspace attach).
+- ``render_transcript`` — event stream → plain text a model can read (``>`` user / ``~`` model
+  / ``@`` tool call). Used by read and export.
 
-seed 的契约 (dsh 源码锚点, 见 dsh-fusion research):
-- ``CreateAgentOptions.seed`` 必须 ``contiguous from seq 0``、lossless-JSON、
-  balanced (无 open turn / dangling tool call) — ``core/agent/src/index.ts``.
-- 切点必须是 ``turn/end``; 边界后吞 trailing standalone 事件到下一个
-  ``turn/start`` (镜像 apiproxy fork 的 cut 规则, ``api-proxy.ts:2303``).
-- ref 的区间是半开的 ``(start_turn, end_turn]``: ``end_turn`` **含端**进 seed, 它之后的
-  原文归下一个区间 —— 尾巴从 turn ``end_turn + 1`` 的 ``turn/start`` 起.
+The seed contract (dsh source anchors, see the dsh-fusion research):
+- ``CreateAgentOptions.seed`` must be ``contiguous from seq 0``, lossless-JSON and balanced
+  (no open turn, no dangling tool call) — ``core/agent/src/index.ts``.
+- The cut must land on a ``turn/end``; from there, trailing standalone events are swallowed up
+  to the next ``turn/start`` (mirroring the apiproxy fork's cut rule, ``api-proxy.ts:2303``).
+- A ref's span is half-open, ``(start_turn, end_turn]``: ``end_turn`` is **included** in the
+  seed and everything after it belongs to the next span — the tail starts at the
+  ``turn/start`` of turn ``end_turn + 1``.
 """
 
 from __future__ import annotations
@@ -30,11 +32,11 @@ _TURN_END = "turn/end"
 
 
 class SeedUnavailable(Exception):
-    """ref 指向的 end turn 未闭合或边界非法, 无法构 seed."""
+    """The ref's end turn is unclosed or its boundary is illegal, so no seed can be built."""
 
 
 def _content_text(content: object) -> str:
-    """拼接 content block 里的 text 块 (排除 reasoning/image/tool-*)."""
+    """Concatenate the text blocks of a content list (reasoning/image/tool-* excluded)."""
     blocks = content if isinstance(content, list) else []
     parts: list[str] = []
     for block in blocks:
@@ -44,7 +46,7 @@ def _content_text(content: object) -> str:
 
 
 def _resolve_end_index(events: list[SessionEvent], ref: DshSessionRef) -> int:
-    """反查 seed 切点: ref.end_seq 优先, 否则从 events 找 end_turn 的 turn/end."""
+    """Resolve the seed's cut point: ref.end_seq first, else the turn/end of end_turn in events."""
     if ref.end_seq is not None:
         if 0 <= ref.end_seq < len(events):
             return ref.end_seq
@@ -56,17 +58,19 @@ def _resolve_end_index(events: list[SessionEvent], ref: DshSessionRef) -> int:
 
 
 def seed_from_log(events: list[SessionEvent], ref: DshSessionRef) -> list[SessionEvent]:
-    """把 ref 物化成冷 seed: 源 log 的 verbatim 前缀, 切在 end_turn 的 turn/end.
+    """Materialise a ref into a cold seed: a verbatim prefix of the source log, cut at the
+    turn/end of end_turn.
 
-    前置条件: ``events`` 是源 session 的完整 log, seq 连续从 0 起 (即
-    ``events[i].seq == i``, dsh 的 ``seq = log.length`` 契约). 返回值满足
-    ``CreateAgentOptions.seed`` 的全部要求 (连续 / balanced), 可直接喂
-    ``ctx.agents.create``.
+    Precondition: ``events`` is the source session's full log with seq continuous from 0
+    (that is, ``events[i].seq == i``, dsh's ``seq = log.length`` contract). The result meets
+    every requirement ``CreateAgentOptions.seed`` makes (contiguous, balanced) and can be fed
+    straight to ``ctx.agents.create``.
 
-    切点规则镜像 apiproxy fork: 边界落在 ``end_turn`` 的 ``turn/end`` 上, 再
-    向后吞 trailing standalone 事件 (session/title / injection) 到下一个
-    ``turn/start`` — 这些事件 standalone, seed 仍 balanced.
-    区间半开 ``(start_turn, end_turn]``: ``end_turn`` 含端进 seed (与 memento 锚点同语义).
+    The cut mirrors the apiproxy fork: the boundary lands on the ``turn/end`` of ``end_turn``,
+    then trailing standalone events (session/title, injection) are swallowed up to the next
+    ``turn/start`` — being standalone, they leave the seed balanced.
+    The span is half-open, ``(start_turn, end_turn]``: ``end_turn`` is included in the seed
+    (the same semantics a memento anchor has).
     """
     boundary = _resolve_end_index(events, ref)
     if events[boundary].meta.type != _TURN_END:
@@ -80,7 +84,7 @@ def seed_from_log(events: list[SessionEvent], ref: DshSessionRef) -> list[Sessio
 
 
 def _line_for(event: SessionEvent) -> tuple[str, str] | None:
-    """单事件 → (标记, 正文); 不参与渲染的事件返回 None."""
+    """One event → (marker, body); events that do not render return None."""
     data = event.data or {}
     kind = event.meta.type
     if kind == "user/message":
@@ -106,9 +110,11 @@ def render_transcript(
     limit_turns: int | None = None,
     indent: str = "  ",
 ) -> str:
-    """事件流 → 模型可读纯文本 (规则在 ``blueprint.transcript``, 这里只做投影).
+    """Event stream → plain text a model can read (the rules live in ``blueprint.transcript``;
+    this only projects).
 
-    留着这个签名是因为它是 0.2.0 的公开面; 规则本身**不再在这里** —— 两代各写一份渲染,
-    模型读到的"历史"就会漂.
+    The signature stays because it is the 0.2.0 public surface; the rules themselves are
+    **no longer here** — if two generations each drew their own rendering, the "history" a
+    model reads would drift.
     """
     return TranscriptView(limit_turns=limit_turns, indent=indent).render(events).text

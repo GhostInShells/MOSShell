@@ -1,74 +1,99 @@
 """
-dsh 连接的协议层与进程层, 分两个类:
+The protocol layer and the process layer of a dsh connection, in two classes:
 
-DshConnection — 基类, 连接层. 持有 dsh web 表面的传输与协议原语:
-WS 下行 (`/api/remote.mux` 重连循环 + `$events` 逻辑流分派) + HTTP 上行 (call /
-协议 facade DshClient) + 帧处理器注册 (on_remote_emit / on_remote_waterfall) +
-session 接线 (attach_session). 不携带进程生命周期 — 不 spawn, 不 kill.
+DshConnection — the base class, the connection layer. It holds the transport and protocol
+primitives of the dsh web surface: the WS downstream (a `/api/remote.mux` reconnect loop plus
+`$events` logical-stream dispatch) + the HTTP upstream (call / the protocol facade DshClient) +
+handler registration (on_remote_emit / on_remote_waterfall) + session wiring (attach_session).
+It carries no process lifecycle — it does not spawn and does not kill.
 
-DshLauncher(DshConnection) — 子类, 进程层. 在连接层之上增加 dsh web-profile
-子进程的持有与治理 (经 MOSS Subprocesses 契约构造注入, 控制反转): spawn /
-exit / stdout+stderr 消费 / stop, 以及就绪等待 (push 式: ws 连上 → started).
+DshLauncher(DshConnection) — the subclass, the process layer. On top of the connection it adds
+ownership and governance of the dsh web-profile subprocess (constructed by injecting the MOSS
+Subprocesses contract, so control stays inverted): spawn / exit / consuming stdout+stderr /
+stop, and the readiness wait (push-style: the ws connects → started).
 
-传输选型: dsh web profile + `/api/remote.mux` WS 下行 (单条物理 WS 多路复用
-逻辑流) + plugin 注册的 HTTP 路由上行 (零依赖伪双工). 不用 stdio JSON-RPC,
-不用官方 SDK. 0.1.5 起 WS upgrade 与 /api 都需 token→cookie 鉴权 (见 `_authorize`).
-下行帧按逻辑流分派: `$events` 的 emit/waterfall/cancel/ready (见 on_remote_emit /
-on_remote_waterfall); session 事件流 `session/follow` 收 durable 事件 + live assistant-stream
-(经 attach_session 接线, 合成 assistant/chunk 喂 DshSession.accept_session_event).
-MOSS 特定行为靠子类长出来 (如 DoloresDshLauncher).
+Transport choice: the dsh web profile + `/api/remote.mux` WS downstream (one physical WS
+multiplexing several logical streams) + HTTP routes registered by plugins upstream (a
+dependency-free pseudo-duplex). No stdio JSON-RPC, no official SDK. From 0.1.5 on, both the WS
+upgrade and /api require token→cookie auth (see `_authorize`).
+Inbound frames are dispatched per logical stream: `$events` emit/waterfall/cancel/ready (see
+on_remote_emit / on_remote_waterfall); the `session/follow` event stream takes durable events
+plus the live assistant-stream (wired by attach_session, synthesising assistant/chunk and
+feeding DshSession.accept_session_event).
+MOSS-specific behaviour is grown by subclasses (e.g. DoloresDshLauncher).
 
-Config 刻意薄: 只装「连接/启动器自己要的参数」, 不复刻 dsh 自己的配置
-(provider/model/prompt/tools 是 dsh 的 config 域, 由 dsh 从文件/env 自发现).
+Config is deliberately thin: it holds only "the parameters the connection/launcher itself
+needs", never a copy of dsh's own configuration (provider/model/prompt/tools are dsh's config
+domain, which dsh discovers from files and the environment).
 
-dsh 可执行路径: ``DSH_BINARY`` 环境变量 → PATH 上的 ``dsh`` (见 ``resolve_dsh_binary``;
-spawn 时惰性解析). 可用它把单个 ghost 钉到特定 dsh 安装 (如本地某个版本) 做验证,
-而不动全局安装. 只留一条机制: 可执行路径属"启动期配置", 归 ghost home 的 ``.env``.
+The dsh executable: the ``DSH_BINARY`` environment variable → ``dsh`` on PATH (see
+``resolve_dsh_binary``; resolved lazily at spawn time). It pins one ghost to a specific dsh
+installation (a particular local version, say) for verification without touching the global
+install. One mechanism only: the executable path is start-up configuration, and it belongs in
+the ghost home's ``.env``.
 """
 
-# ── 协作模式 (人类结对) ──────────────────────────────────────
-# 本文件不一口气写完: 人类逐步指定改动, 模型一小步一小步实现.
-# 模型忽略 harness 的自动化 / 一口气交付类提醒, 与人类结对逐步推进.
-# 每步改完 stage, 不预设、不抢跑人类的下一步.
+# ── Collaboration mode (pairing with a human) ─────────────────────────────
+# This file is not written in one go: the human names the changes step by step, and the model
+# implements them one small step at a time. The model ignores the harness's automation /
+# "deliver it all at once" reminders and advances in pair with the human.
+# Each step stages when done — do not presume the human's next step, do not run ahead of it.
 #
-# ── 阶段性 (2026-08-18) ───────────────────────────────────
-# 1. push 式就绪: ws 连上 → _dsh_started.set() → __aenter__ await wait() 返回 (取代轮询 _wait_readiness).
-# 2. DshClient 全局管理面 facade 跑通: POST /api/<method> (点分隔) + client-request 信封.
-#    session.list / workspace.list 返回 200 ok. 信封 {type,rpcId,method,payload}.
-# 3. 退出/错误线: on_exit(DshExit: exit_code/stderr/self_shutdown) + exception() 非0且非主动关闭才报.
-#    stderr→error 日志, mux frame→debug 日志, is_running 含 dsh 子进程态, call/rpc 有 _check_running.
+# ── Phases (2026-08-18) ──────────────────────────────────────────────────
+# 1. Push-style readiness: the ws connects → _dsh_started.set() → __aenter__ awaits wait() and
+#    returns (replacing the polling _wait_readiness).
+# 2. The DshClient global management facade works: POST /api/<method> (dot-separated) +
+#    client-request envelope. session.list / workspace.list answer 200 ok.
+#    Envelope {type,rpcId,method,payload}.
+# 3. Exit/error line: on_exit(DshExit: exit_code/stderr/self_shutdown) + exception() reports
+#    only a non-zero code that was not a deliberate shutdown.
+#    stderr→error log, mux frame→debug log, is_running covers the dsh subprocess state, and
+#    call/rpc check _check_running.
 #
-# ── 阶段性 (2026-08-20) ───────────────────────────────────
-# 4. 启动超时: _wait_started() 等 mux WS 连上, 超时 raise 而非永久阻塞.
-# 5. 帧分流: on_mux_frame / on_host_frame 双注册 (返回 Disposer), _ws_loop parse+dispatch.
+# ── Phases (2026-08-20) ──────────────────────────────────────────────────
+# 4. Startup timeout: _wait_started() waits for the mux WS, and raises on timeout instead of
+#    blocking forever.
+# 5. Frame split: on_mux_frame / on_host_frame dual registration (returning a Disposer), and
+#    _ws_loop parses + dispatches.
 
-# ── 阶段性 (2026-09-13, dsh 0.1.5 传输重接) ────────────────
-# 6. token 落线: config.token → DSH_WEB_TOKEN 兜底 → launcher stdout 发现 (拿不到即故障).
-# 7. cookie 鉴权 + remote.mux + $events 逻辑流: _authorize (token→cookie) → ws 带 Cookie
-#    → _open_events_stream → emit/waterfall/cancel/ready 分派 (on_remote_emit/on_remote_waterfall).
-# 8. session/follow (per-session 事件流): attach_session 接线, 开流 + durable event 喂
-#    accept_session_event + live assistant-stream 合成 assistant/chunk — 见
-#    dsh-0.1.5-remote-stream-transport.md.
+# ── Phases (2026-09-13, dsh 0.1.5 transport re-wire) ────────────────────
+# 6. Token on the line: config.token → DSH_WEB_TOKEN as fallback → discovered from the
+#    launcher's stdout (failing to get one is a fault).
+# 7. Cookie auth + remote.mux + the $events logical stream: _authorize (token→cookie) → the ws
+#    carries the Cookie → _open_events_stream → emit/waterfall/cancel/ready dispatch
+#    (on_remote_emit / on_remote_waterfall).
+# 8. session/follow (a per-session event stream): attach_session wires it, opening the stream +
+#    feeding durable events to accept_session_event + synthesising the live assistant-stream as
+#    assistant/chunk — see dsh-0.1.5-remote-stream-transport.md.
 
-# ── 阶段性 (2026-09-20, dsh 0.1.5 unary Remote 线对齐) ─────
-# 9. DshClient.call 从旧 apiproxy (点号路径 + 平铺 payload) 迁到 Remote
-#    (斜杠路径 + {args:{<参数名>:...}}); session/models→modelCatalog, history→page.
-# 10. workspace 列表改走 workspace/follow 流 baseline (0.1.5 已无 workspace.list 动词);
-#     follow 快照喂 cursor + header (cwd/agentPreset) 给 session (page 的 throughSeq 来源).
+# ── Phases (2026-09-20, dsh 0.1.5 unary Remote wire alignment) ──────────
+# 9. DshClient.call moved from the old apiproxy (dotted paths + flat payload) to Remote
+#    (slash paths + {args:{<parameter name>:...}}); session/models→modelCatalog,
+#    history→page.
+# 10. The workspace list moved to the workspace/follow stream baseline (0.1.5 no longer has a
+#     workspace.list verb); the follow snapshot feeds cursor + header (cwd/agentPreset) to the
+#     session (the source of page's throughSeq).
 
-# ── 阶段性 (2026-09-30, dsh 可执行路径可指定) ───────────────
-# 11. DSH_BINARY 环境变量 → PATH 上的 `dsh` (resolve_dsh_binary), spawn 时惰性解析 + info 日志.
-#     用于把单个 ghost 钉到特定 dsh 安装 (如本地 0.2.0) 做版本验证, 不动全局安装
-#     (0.2.0 会把 session 从 v3 迁到 v4, 上游不承诺可降级).
-#     注: 曾有 config.dsh.binary 字段 + env 两条机制, 已砍掉配置字段 —— 路径只从 .env 来.
+# ── Phases (2026-09-30, the dsh executable can be specified) ─────────────
+# 11. DSH_BINARY environment variable → `dsh` on PATH (resolve_dsh_binary), resolved lazily at
+#     spawn time + an info log.
+#     It pins one ghost to a specific dsh installation (local 0.2.0, say) for version
+#     verification without touching the global install (0.2.0 migrates sessions from v3 to v4,
+#     and upstream promises no downgrade).
+#     Note: there used to be both a config.dsh.binary field and the env variable; the config
+#     field was cut — the path comes from .env alone.
 
-# ── 修复 (2026-10-15, mux 入站上限) ────────────────────────
-# 12. mux 入站不限: 库默认 1 MiB 打不过长会话重连的整份下发物 (越线即 1009 断链).
-#     宿主侧工具 (CTML) 只走这条 mux —— 链路静默死 = CTML 静默死, 而 bash 照常.
+# ── Fix (2026-10-15, the mux inbound limit) ──────────────────────────────
+# 12. No mux inbound limit: the library's default 1 MiB cannot carry the whole downstream dump
+#     of a long session's reconnect (crossing it is a 1009 link drop).
+#     Host-side tools (CTML) travel only on this mux — a silent link death is a silent CTML
+#     death, while bash carries on.
 
-# ── 已知问题 (随改随记, 最后一起删) ─────────────────────────
-# 1. `_owns_sp` 手动 __aexit__ 与 exit stack 重复回收 subprocess manager (第二次 no-op, 待合).
-# 2. __aenter__ except 块的清理被注释, 中途失败会漏孤儿进程 (启动超时使该路径可达, 需补).
+# ── Known issues (recorded as we go; delete them together at the end) ────
+# 1. `_owns_sp`'s manual __aexit__ and the exit stack both reclaim the subprocess manager (the
+#    second is a no-op; to be merged).
+# 2. The cleanup in __aenter__'s except block is commented out, so a mid-way failure leaks an
+#    orphan process (the startup timeout makes that path reachable; to be filled in).
 
 from __future__ import annotations
 
@@ -114,27 +139,30 @@ __all__ = [
     "resolve_dsh_binary",
 ]
 
-# dsh web 鉴权 token 的环境变量兜底来源: 让无子进程的 DshConnection 也能独立起
-# (launcher 拥有进程时从 stdout 发现, 见 DshLauncher._maybe_capture_token).
+# The environment variable that backs the dsh web auth token, so a DshConnection with no
+# subprocess can still come up on its own (a launcher that owns the process discovers it from
+# stdout — see DshLauncher._maybe_capture_token).
 DSH_WEB_TOKEN_ENV = "DSH_WEB_TOKEN"
 
-# dsh web 是否自动打开浏览器 (真值 → --no-open). 由 ghost home 的 .env 决定, 默认开.
+# Whether dsh web opens a browser by itself (true → --no-open). Decided by the ghost home's
+# .env, and on by default.
 DSH_WEB_NO_OPEN_ENV = "DSH_WEB_NO_OPEN"
 
-# dsh 可执行的环境变量来源: 未设置时落到 PATH 上的 `dsh` (见 resolve_dsh_binary).
-# 可用它把单个 ghost 钉到特定 dsh 安装 (如本地 0.2.0), 而不动全局安装.
+# The environment variable that names the dsh executable: unset means `dsh` on PATH (see
+# resolve_dsh_binary). It pins one ghost to a specific dsh installation (local 0.2.0, say)
+# without touching the global install.
 DSH_BINARY_ENV = "DSH_BINARY"
 
-# $events 下行帧处理器: emit 单向通知 (event_name, args 位置参数).
+# Downstream `$events` frame handler: a one-way emit notification (event_name, positional args).
 RemoteEmitHandler = Callable[[str, list[Any]], Awaitable[None] | None]
-# waterfall 处理器: 收 (event_name, request), 返回 outcome dict
+# Waterfall handler: receives (event_name, request) and returns an outcome dict
 #   {"kind":"next"} | {"kind":"result","value":...} | {"kind":"rejected","error":{...}};
-#   返回 None 等价 {"kind":"next"}.
+#   returning None is equivalent to {"kind":"next"}.
 RemoteWaterfallHandler = Callable[
     [str, dict[str, Any]],
     Awaitable[dict[str, Any] | None] | dict[str, Any] | None,
 ]
-# 解绑函数: on_remote_emit / on_remote_waterfall 返回, 调用即注销对应 handler.
+# Disposer: returned by on_remote_emit / on_remote_waterfall; calling it unregisters the handler.
 Disposer = Callable[[], None]
 
 
@@ -147,16 +175,18 @@ async def _wait_event(event: asyncio.Event, timeout: float | None) -> None:
 
 
 def _env_flag(name: str) -> bool:
-    """读取布尔型环境变量 (1/true/yes/on, 大小写不敏感), 未设置或空串为 False."""
+    """Read a boolean environment variable (1/true/yes/on, case-insensitive); unset or empty is False."""
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def resolve_dsh_binary() -> str:
-    """把 dsh 可执行解析成绝对路径: ``DSH_BINARY`` 环境变量 → PATH 上的 ``dsh``.
+    """Resolve the dsh executable to an absolute path: the ``DSH_BINARY`` env var → ``dsh`` on PATH.
 
-    只有一条来源链 (没有 config 字段): 可执行路径属启动期配置, 归 ghost home 的 ``.env``.
-    纯函数, 不 spawn — 找不到时抛错并指明请求值及其来源, 让拼写错误当场暴露, 而不是等到
-    spawn 得到一句无上下文的 ``FileNotFoundError``.
+    One source chain only (there is no config field): the executable path is start-up
+    configuration, and it belongs in the ghost home's ``.env``.
+    A pure function — it does not spawn. When nothing is found it raises, naming both the
+    requested value and where it came from, so a typo surfaces on the spot instead of as a
+    context-free ``FileNotFoundError`` at spawn time.
     """
     requested = os.environ.get(DSH_BINARY_ENV, "").strip()
     source = f"{DSH_BINARY_ENV} env"
@@ -173,7 +203,7 @@ def resolve_dsh_binary() -> str:
 
 @dataclass(frozen=True, slots=True)
 class DshExit:
-    """dsh 子进程退出信息 (冻结, 便于按需扩展)."""
+    """How the dsh subprocess ended (frozen, so it can grow additively)."""
 
     exit_code: int | None
     stderr: str
@@ -184,11 +214,13 @@ class DshConnectionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     host: str = Field(default='127.0.0.1')
-    port: int = Field(default=3083, description="web 端口; base_url/mux_url 由此派生.")
-    connect_timeout: float = Field(default=10.0, description="连 WS / 单个 HTTP 请求的超时 (秒).")
+    port: int = Field(default=3083, description="the web port; base_url/mux_url are derived from it.")
+    connect_timeout: float = Field(
+        default=10.0, description="timeout for opening the WS / for one HTTP request (seconds)."
+    )
     token: str | None = Field(
         default=None,
-        description="dsh web 鉴权 token; None → 从 DSH_WEB_TOKEN 环境变量读一次.",
+        description="the dsh web auth token; None → read once from the DSH_WEB_TOKEN env var.",
     )
 
     @property
@@ -201,48 +233,64 @@ class DshConnectionConfig(BaseModel):
 
 
 class DshLauncherConfig(DshConnectionConfig):
-    """拉起 dsh web profile 的参数面.
+    """The parameter surface for bringing a dsh web profile up.
 
-    Deliberately thin: 只装这个启动器 spawn 进程、连上 web 表面需要的参数.
-    dsh 自己的配置 (provider/model/prompt/tools) 在 dsh 的文件/env 里由 dsh
-    自发现, 这里不复刻. 可扩展靠"嵌套子配置 + 子类化", forbid 让拼写错当场失败.
+    Deliberately thin: it holds only what this launcher needs to spawn the process and connect
+    to the web surface. dsh's own configuration (provider/model/prompt/tools) lives in dsh's
+    files and env, discovered by dsh itself, and is not copied here. It grows by "nested
+    sub-config + subclassing", and `forbid` makes a typo fail on the spot.
     """
 
-    home: Path | None = Field(default=None, description="DSH_HOME; None → 在 cwd 启动, 让 dsh 自发现 profile/config.")
-    profile: str = Field(default="web", description="进程层 profile 选择, 不是 dsh 配置.")
-    args: list[str] = Field(default_factory=list, description="启动器 flag 之后的 verbatim 参数.")
+    home: Path | None = Field(
+        default=None,
+        description="DSH_HOME; None → start in the cwd and let dsh discover its profile/config.",
+    )
+    profile: str = Field(default="web", description="the process-layer profile choice, not a dsh config.")
+    args: list[str] = Field(
+        default_factory=list, description="verbatim arguments placed after the launcher's own flags."
+    )
     plugin_patch: Path | None = Field(
         default=None,
-        description="本代际插件的 patch 文件; 由 install() 放到 dsh home 后传入, 启动时以 --patch 叠加.",
+        description=(
+            "this generation's plugin patch file; install() puts it in the dsh home and it is "
+            "passed here, applied at startup as --patch."
+        ),
     )
     plugin_patches: list[Path] = Field(
         default_factory=list,
         description=(
-            "额外的 --patch 层, 按顺序叠加. 与 ``plugin_patch`` 并存而不是取代它: "
-            "老配置只写前者照常启动, 新配置把多个 bundle 都放进这里, 启动时合并去重."
+            "extra --patch layers, applied in order. They sit beside ``plugin_patch`` instead of "
+            "replacing it: an old config that writes only the former still starts, and a new one "
+            "puts several bundles here, merged and de-duplicated at startup."
         ),
     )
-    readiness_timeout: float = Field(default=30.0, description="等待就绪的时限 (秒).")
-    shutdown_timeout: float = Field(default=5.0, description="拆除进程的时限 (秒).")
+    readiness_timeout: float = Field(default=30.0, description="how long to wait for readiness (seconds).")
+    shutdown_timeout: float = Field(default=5.0, description="how long to tear the process down (seconds).")
 
 
 class DshConnection:
-    """连接层: 持 dsh web 表面的传输与协议原语, 不带进程生命周期.
+    """The connection layer: it holds the transport and protocol primitives of the dsh web
+    surface and carries no process lifecycle.
 
-    职责 (协议原语形状, 不背业务逻辑):
-    - outbound call: `call()` POST JSON 到 `{base}{path}` (MOSS→dsh).
-    - 鉴权: `_authorize()` token→cookie, 注入 http client 与 DshClient; WS upgrade 带 Cookie.
-    - inbound notify: `on_remote_emit` / `on_remote_waterfall` 双注册 (返回 Disposer),
-      `_ws_loop` 下行重连 + `_dispatch_raw_frame` 按 `$events` 帧 type 分派.
-    - session 接线: `attach_session()` 把 DshSession 的 accept_host_event 挂到 emit 流
-      (follow=True), 并在当前 mux 上开一条 `session/follow` 逻辑流; 退出时 on_exit 解绑.
-      follow=False 只造一个一次性把手 (会话级 RPC 用), 不开流、不登记.
-    - host 级 workspace: `workspaces()` / `workspace_for_path()` 走 workspace/follow 流 baseline
-      (0.1.5 起 workspace.list 动词已移除).
+    Duties (the shape of protocol primitives, no business logic):
+    - outbound call: `call()` POSTs JSON to `{base}{path}` (MOSS→dsh).
+    - auth: `_authorize()` exchanges token→cookie and injects it into the http client and
+      DshClient; the WS upgrade carries the Cookie.
+    - inbound notify: `on_remote_emit` / `on_remote_waterfall` register handlers (returning a
+      Disposer), while `_ws_loop` reconnects downstream and `_dispatch_raw_frame` dispatches by
+      `$events` frame type.
+    - session wiring: `attach_session()` hangs DshSession's accept_host_event on the emit stream
+      (follow=True) and opens a `session/follow` logical stream on the current mux; on_exit
+      unbinds it. follow=False builds only a one-shot handle (for session-level RPC) that opens
+      no stream and registers nothing.
+    - host-level workspaces: `workspaces()` / `workspace_for_path()` read the workspace/follow
+      stream baseline (since 0.1.5 the workspace.list verb is gone).
 
-    生命周期只覆盖连接自身 (WS 循环 + HTTP client); 子进程的 spawn/治理/拆除
-    属 DshLauncher. 连接层的 `_wait_started` / `_on_start_failed` 是空实现,
-    由子类覆盖 — 基类单独可用时不依赖子进程, 也就没有"就绪等待/失败清理"。
+    The lifecycle covers only the connection itself (the WS loop + the HTTP client); spawning,
+    governing and tearing down the subprocess belong to DshLauncher. The connection layer's
+    `_wait_started` / `_on_start_failed` are empty implementations for a subclass to override —
+    a base-class connection stands alone without a subprocess, so it has no "readiness wait" and
+    no "failure cleanup".
     """
 
     def __init__(
@@ -262,38 +310,48 @@ class DshConnection:
         # prompting an archived session still loads it, but the pre-step gate then rejects every
         # turn. Guessing from absence would make the first failure arrive as a rejected turn.
         self._archived_sessions: set[str] = set()
-        # $events 逻辑流状态: clientId (waterfall 回话凭据) + 鉴权 cookie.
+        # $events logical-stream state: the clientId (the credential a waterfall answer carries)
+        # plus the auth cookie.
         self._remote_client_id: str | None = None
         self._cookies: dict[str, str] = {}
         self._cookie_header: str | None = None
         self._events_stream_id = "moss-events"
-        # workspace/follow 流: baseline 载 workspace 列表 (0.1.5 起无 workspace.list 动词).
+        # The workspace/follow stream: its baseline carries the workspace list (since 0.1.5
+        # there is no workspace.list verb).
         self._workspace_stream_id = "moss-workspaces"
         self._workspace_baseline_event = asyncio.Event()
-        # 每次变更的 pending 等票: 变更的 HTTP 回执只说明"被接受", 状态是 follow 帧落地的.
-        # 调用方若紧接着要用这份状态 (创建后立刻 open), 就必须等帧, 而不是睡一会儿再赌.
+        # Pending tickets for each change: an HTTP receipt only says "accepted" — the state is
+        # whatever the follow frames land. A caller that needs that state right away (create,
+        # then open immediately) must wait for the frame instead of sleeping and hoping.
         self._workspace_waiters: list[tuple[Callable[[str], bool], asyncio.Future[None]]] = []
-        # session/follow 流状态: 每个 session 一条逻辑流, 收 durable 事件 + live assistant-stream.
-        self._ws: Any | None = None  # 当前 mux WS (重连循环持有); 新 session 直接在已连 WS 上开流.
+        # session/follow stream state: one logical stream per session, carrying durable events
+        # plus the live assistant-stream.
+        self._ws: Any | None = None  # the current mux WS (held by the reconnect loop); a new
+        # session opens its stream straight on the connected WS.
         self._follow_sessions: dict[str, DshSession] = {}
-        self._stream_to_session: dict[str, str] = {}  # streamId → sessionId (dispatch 用).
-        self._follow_turn_step: dict[str, tuple[int, int]] = {}  # sessionId → (turn, step), 供 chunk 帧补帧.
-        # 已经在**当前连接**上开过的流: streamId → 那条 ws. 换连接后老记录自然失效 (宿主随旧
-        # socket 一起停掉了全部流), 所以按 ws 身份判定, 断开时整体清空.
-        # 宿主对同一连接上重复的 streamId 不是拒绝这一帧, 而是关掉整条 mux (1008) ——
-        # 「一个 streamId 只发一次 open」必须在这里保证, 不能指望调用方记得.
+        self._stream_to_session: dict[str, str] = {}  # streamId → sessionId (for dispatch).
+        self._follow_turn_step: dict[str, tuple[int, int]] = {}  # sessionId → (turn, step), so a
+        # chunk frame can be completed.
+        # Streams already opened on **this connection**: streamId → that ws. Records go stale by
+        # themselves after a reconnect (the host stopped every stream along with the old socket),
+        # so the ws identity is what decides, and a disconnect clears the lot.
+        # For a duplicate streamId on one connection the host does not reject the frame — it
+        # closes the whole mux (1008). "Open a streamId exactly once" must therefore be
+        # guaranteed here; the caller cannot be trusted to remember.
         self._open_streams: dict[str, Any] = {}
-        # session 关了再开时换一个 streamId: 老 id 在宿主侧可能还没被回收, 复用就是又一次
-        # duplicate open. 生成号只增不减, 单个 session 的重开次数是它的大小.
+        # Closing and reopening a session takes a new streamId: the host may not have reclaimed
+        # the old one yet, and reusing it is another duplicate open. The generation only grows,
+        # and a single session's reopen count is its size.
         self._follow_generation: dict[str, int] = {}
-        # fire-and-forget 协程的引用集: 不持有的话任务可能在跑完前被 GC 掉.
+        # References to fire-and-forget coroutines: without holding them a task may be garbage
+        # collected before it finishes.
         self._background_tasks: set[asyncio.Task] = set()
         self._logger: logging.Logger = logger or logging.getLogger(__name__)
         self.client = DshClient(self.config.base_url, self._logger, timeout=self.config.connect_timeout)
         self._aexit_stack = AsyncExitStack()
         self._dsh_started = asyncio.Event()
         self._connect_attempts = 0
-        # 标记 dsh 是否已经运行.
+        # Whether dsh is up and running.
 
         self._started = False
         self._stopped = False
@@ -304,13 +362,14 @@ class DshConnection:
         return self._config
 
     def token(self) -> str | None:
-        """当前 dsh web 鉴权 token (config → DSH_WEB_TOKEN 兜底).
+        """The current dsh web auth token (config → DSH_WEB_TOKEN as fallback).
 
-        子类 (DshLauncher) 可覆盖为运行时从 dsh stdout 发现的值。
+        A subclass (DshLauncher) may override it with a value discovered from dsh's stdout at
+        runtime.
         """
         return self._token
 
-    # ---- 运行状态 ---- #
+    # ---- running state ---- #
 
     def is_running(self) -> bool:
         return self._started and not self._stopped
@@ -321,7 +380,7 @@ class DshConnection:
             # mux may never have come up. Naming the launcher only would be a lie here.
             raise RuntimeError(f"dsh connection not running ({self.config.base_url})")
 
-    # ---- 生命周期 ---- #
+    # ---- lifecycle ---- #
 
     @contextlib.asynccontextmanager
     async def _ws_loop_ctx(self):
@@ -334,7 +393,8 @@ class DshConnection:
                 await task
 
     async def _ws_loop(self) -> None:
-        """mux WS 下行重连循环: 连上后 parse+dispatch 帧, 断开则重连."""
+        """The mux WS downstream reconnect loop: on connect, parse+dispatch frames; on disconnect,
+        reconnect."""
         while self.is_running():
             try:
                 await self._authorize()
@@ -342,7 +402,8 @@ class DshConnection:
                 async with websockets.connect(
                         self.config.mux_url,
                         additional_headers=headers,
-                        # 入站不限: 库默认 1 MiB 会被长会话的整份重下发打穿 (1009). 见 #11.
+                        # No inbound limit: the library's 1 MiB default is broken by a long
+                        # session's whole re-send (1009). See #11.
                         max_size=None,
                 ) as ws:
                     self._ws = ws
@@ -351,7 +412,8 @@ class DshConnection:
                     self._logger.info("%smux connected", self._log_prefix)
                     await self._open_events_stream(ws)
                     await self._open_workspace_stream(ws)
-                    # 重连后重开所有 session/follow 逻辑流 (snapshot 会重新下发, live 事件续上).
+                    # After a reconnect, reopen every session/follow logical stream (the
+                    # snapshot is re-sent and live events resume).
                     for session_id in list(self._follow_sessions):
                         await self._open_follow_stream(ws, session_id)
                     try:
@@ -359,7 +421,8 @@ class DshConnection:
                             await self._dispatch_raw_frame(raw)
                     finally:
                         self._ws = None
-                        # 断开时宿主已停掉这条连接上的全部流; 新连接上每个 streamId 都要重开.
+                        # On disconnect the host has stopped every stream on this connection;
+                        # each streamId must be reopened on the new one.
                         self._open_streams.clear()
             except asyncio.CancelledError:
                 raise
@@ -388,10 +451,12 @@ class DshConnection:
             self._logger.debug("%s — retrying: %s", what, detail)
 
     async def _authorize(self) -> None:
-        """token → cookie 交换, 注入 http client 与 DshClient (后续 /api 调用需鉴权).
+        """Exchange token → cookie and inject it into the http client and DshClient (later /api
+        calls need auth).
 
-        幂等: 已持有 cookie 即返回. token 尚未就绪 (launcher 正在等 stdout) 时跳过,
-        由 WS 重连循环下一轮重试。
+        Idempotent: holding a cookie already means return. When the token is not ready yet (the
+        launcher is still waiting on stdout) it skips, and the next round of the WS reconnect
+        loop retries.
         """
         if self._cookies:
             return
@@ -416,11 +481,12 @@ class DshConnection:
         self._logger.info("%sweb auth cookie acquired", self._log_prefix)
 
     async def _open_stream(self, ws: Any, stream_id: str, endpoint: str, args: dict[str, Any]) -> None:
-        """在一条连接上开一条逻辑流 —— 同一连接上同一个 streamId 只发一次.
+        """Open one logical stream on a connection — a streamId is sent at most once per connection.
 
-        去重不是优化而是正确性: 宿主的 ``openStream`` 见到重复 id 会抛错, 而那个错误是在
-        整条 socket 的接收循环里抛的 —— 它关掉的是**整个 mux**, 不是这一条流. 于是一个局部
-        功能的重复开流, 会把宿主的全局传输一起带走 (2026-11-12 的 1008).
+        The de-duplication is correctness, not an optimisation: the host's ``openStream`` throws
+        on a duplicate id, and that throw happens inside the whole socket's receive loop — what
+        it closes is **the entire mux**, not the one stream. So a locally duplicated open would
+        take the host's global transport down with it (the 1008 of 2026-11-12).
         """
         if self._open_streams.get(stream_id) is ws:
             return
@@ -433,12 +499,14 @@ class DshConnection:
                 "payload": {"args": args},
             }))
         except Exception:
-            # 发送失败 = 这条连接已经不能用了; 清掉标记, 让重连后的新 ws 能重新开.
+            # A failed send means this connection is unusable; clear the mark so the new ws
+            # after a reconnect can open it again.
             self._open_streams.pop(stream_id, None)
             raise
 
     async def _cancel_stream(self, ws: Any, stream_id: str) -> None:
-        """让宿主回收一条逻辑流 (宿主对未知 streamId 的帧静默丢弃, 所以可以放心发)."""
+        """Ask the host to reclaim a logical stream (it silently drops frames for an unknown
+        streamId, so sending is safe)."""
         try:
             await ws.send(json.dumps({"type": "cancel", "streamId": stream_id}))
         except Exception as exc:
@@ -448,11 +516,13 @@ class DshConnection:
                 self._open_streams.pop(stream_id, None)
 
     async def _open_events_stream(self, ws: Any) -> None:
-        """在已连上的 mux 上开 `$events` 逻辑流 (应用级转发事件)."""
+        """Open the `$events` logical stream on the connected mux (application-level forwarded
+        events)."""
         await self._open_stream(ws, self._events_stream_id, "$events", {})
 
     async def _open_workspace_stream(self, ws: Any) -> None:
-        """在已连 mux 上开 `workspace/follow` 逻辑流 (baseline 载 workspace 列表)."""
+        """Open the `workspace/follow` logical stream on the connected mux (its baseline carries
+        the workspace list)."""
         await self._open_stream(ws, self._workspace_stream_id, "workspace/follow", {})
 
     def _follow_stream_id(self, session_id: str) -> str:
@@ -462,11 +532,13 @@ class DshConnection:
         return f"moss-follow-{session_id}-{generation}"
 
     async def _open_follow_stream(self, ws: Any, session_id: str) -> None:
-        """在已连 mux 上开 `session/follow` 逻辑流 (durable 事件 + live assistant-stream).
+        """Open the `session/follow` logical stream on the connected mux (durable events plus the
+        live assistant-stream).
 
-        0.1.5 follow 是 stream 型 Remote, 方法签名 ``follow(request, signal)`` — 命名 args 只有
-        一个 ``request`` 字段 (整份 SessionFollowRequest), 而非把 address/assistantStream 摊平.
-        assistantStream 必须为 true 才有逐 token 实时流.
+        In 0.1.5 follow is a stream-shaped Remote with the signature ``follow(request, signal)``
+        — the named args hold a single ``request`` field (the whole SessionFollowRequest) rather
+        than flattening address/assistantStream. assistantStream must be true for a per-token
+        live stream.
         """
         stream_id = self._follow_stream_id(session_id)
         self._stream_to_session[stream_id] = session_id
@@ -475,10 +547,12 @@ class DshConnection:
         })
 
     async def _dispatch_raw_frame(self, raw: str) -> None:
-        """解析 mux 下行帧 (`item`/`error`/`end`), 按 streamId 分派 `item.value`.
+        """Parse a mux downstream frame (`item`/`error`/`end`) and dispatch `item.value` by
+        streamId.
 
-        `$events` 流 → `_dispatch_remote_event`; `session/follow` 流 → `_dispatch_follow_frame`.
-        单帧解析失败只记日志、不断流 — 任何畸形帧都不该静默杀死整条 mux 链路。
+        The `$events` stream → `_dispatch_remote_event`; the `session/follow` stream →
+        `_dispatch_follow_frame`. A single unparsable frame is logged and does not end the
+        stream — no malformed frame should silently kill the whole mux link.
         """
         try:
             msg = json.loads(raw)
@@ -496,15 +570,16 @@ class DshConnection:
                 self._dispatch_workspace_frame(value)
             elif stream_id in self._stream_to_session:
                 await self._dispatch_follow_frame(self._stream_to_session[stream_id], value)
-            # 未知 streamId 静默忽略.
+            # An unknown streamId is ignored silently.
         elif t == "error":
             self._logger.warning("%smux stream error: %s", self._log_prefix, msg.get("error"))
         elif t == "end":
             self._logger.debug("%smux stream ended: %s", self._log_prefix, msg.get("streamId"))
-        # 其余帧类型静默忽略.
+        # Every other frame type is ignored silently.
 
     async def _dispatch_remote_event(self, value: Any) -> None:
-        """按 $events 下行帧 type 分派: ready(存 clientId) / emit / waterfall(回话) / cancel."""
+        """Dispatch by the `$events` frame's type: ready (stores clientId) / emit / waterfall
+        (answers) / cancel."""
         if not isinstance(value, dict):
             return
         t = value.get("type")
@@ -527,12 +602,14 @@ class DshConnection:
             await self._dispatch_waterfall(value)
             return
         if t == "cancel":
-            # 取消 pending waterfall — 当前不跟踪 pending 号, 仅日志.
+            # A cancelled pending waterfall — pending numbers are not tracked yet, so it is only
+            # logged.
             self._logger.debug("%s$events cancel: %s", self._log_prefix, value.get("eventId"))
             return
 
     async def _dispatch_waterfall(self, value: dict[str, Any]) -> None:
-        """把一个 waterfall 交给注册 handler, 把 outcome 经 $events/result 回话."""
+        """Hand one waterfall to the registered handlers and answer the outcome through
+        $events/result."""
         event = value.get("event", "")
         event_id = value.get("eventId", "")
         request = dict(value.get("request") or {})
@@ -549,7 +626,8 @@ class DshConnection:
         await self._send_event_result(event_id, outcome)
 
     async def _send_event_result(self, event_id: str, outcome: dict[str, Any]) -> None:
-        """经 `$events/result` RPC 回一个 waterfall 结果 (client-request 信封)."""
+        """Return one waterfall result through the `$events/result` RPC (a client-request
+        envelope)."""
         client_id = self._remote_client_id
         if client_id is None:
             self._logger.warning("%scannot answer waterfall %s: no clientId yet", self._log_prefix, event_id)
@@ -561,13 +639,16 @@ class DshConnection:
             self._logger.exception("$events/result failed: %s", event_id)
 
     def _dispatch_workspace_frame(self, value: Any) -> None:
-        """分派 `workspace/follow` 帧: baseline 重建镜像, upsert / remove / archived 增量维护.
+        """Dispatch a `workspace/follow` frame: the baseline rebuilds the mirror, and
+        upsert / remove / archived maintain it incrementally.
 
-        增量帧以前被丢掉, 于是这份镜像永远停在开机那一刻 —— 一次 `workspace/create` 之后,
-        调用方看见的还是旧列表, 而且是静默的. 现在镜像跟着流走, 每个变更都唤醒等它的调用.
+        The incremental frames used to be dropped, so the mirror froze at the moment the process
+        started — after a `workspace/create` a caller still saw the old list, silently. The
+        mirror now follows the stream, and every change wakes the callers waiting on it.
 
-        archived 帧是同一份状态的另一半: 哪些 session 已经被人从活跃集合里收走. 它不是
-        排序信息 —— 一个 case 判断"载体还能不能回来"要靠它, 所以必须真正持有.
+        The archived frame is the other half of the same state: which sessions somebody has
+        taken out of the active set. It is not ordering information — a case needs it to tell
+        whether "the carrier can come back", so it has to be held for real.
         """
         if not isinstance(value, dict):
             return
@@ -606,10 +687,10 @@ class DshConnection:
             if isinstance(ids, list):
                 self._archived_sessions = {str(item) for item in ids}
             return
-        # `order` / `pinned` 是排序信息; 这份镜像目前不持有它们.
+        # `order` / `pinned` are ordering information; this mirror does not hold them yet.
 
     def _resolve_workspace_waiters(self, workspace_id: str | None) -> None:
-        """唤醒等这张等票的调用; ``None`` 表示整份镜像变了."""
+        """Wake the callers waiting on this ticket; ``None`` means the whole mirror changed."""
         if not self._workspace_waiters:
             return
         remaining: list[tuple[Callable[[str], bool], asyncio.Future[None]]] = []
@@ -623,15 +704,16 @@ class DshConnection:
         self._workspace_waiters = remaining
 
     async def _dispatch_follow_frame(self, session_id: str, value: Any) -> None:
-        """分派 `session/follow` 下行帧: snapshot / event / assistant-stream."""
+        """Dispatch a `session/follow` downstream frame: snapshot / event / assistant-stream."""
         session = self._follow_sessions.get(session_id)
         if session is None or not isinstance(value, dict):
             return
         t = value.get("type")
         if t == "snapshot":
-            # snapshot 是历史 message-aligned 页 + header. 历史 records 不逐条喂 (live 流程只关心
-            # cursor 之后的事件), 但 cursor (page 的 throughSeq) 与 header.cwd/agentPreset 是会话
-            # 常量, 喂给 session 冷镜.
+            # A snapshot is a message-aligned page of history plus a header. Its historical
+            # records are not fed one by one (the live flow only cares about events after the
+            # cursor), but the cursor (page's throughSeq) and header.cwd/agentPreset are session
+            # constants, and they feed the session's cold mirror.
             session.accept_follow_snapshot(value.get("header"), int(value.get("cursor") or 0))
             return
         if t == "event":
@@ -643,15 +725,19 @@ class DshConnection:
             return
 
     def _feed_assistant_stream(self, session_id: str, session: DshSession, frame: Any) -> None:
-        """把 live assistant-stream 帧合成 durable 形状的 assistant/chunk 事件喂给 session.
+        """Synthesise a durable-shaped assistant/chunk event from a live assistant-stream frame
+        and feed it to the session.
 
-        start 帧记 turn/step; chunk 帧用 chunk 载荷 (raw StreamChunk, 如 {type:'text-delta',text})
-        合成 assistant/chunk 事件 — Dolores 的 _get_text_chunk 读 assistant/chunk, 逐 token 实时流
-        由此接上. end 是终止标记, 不喂.
+        A start frame records turn/step; a chunk frame's payload (a raw StreamChunk such as
+        {type:'text-delta',text}) becomes an assistant/chunk event — Dolores's _get_text_chunk
+        reads assistant/chunk, and that is where the per-token live stream connects. An end
+        frame is a terminator and is not fed.
 
-        未实装 (调研结论 2026-09-19, 对齐 dsh 0.1.5-rc.2): live 帧带单调递增 `revision`,
-        dsh 官方客户端以 snapshot 的 `assistantStream.revision` 为基线要求逐帧 +1, 跳号即判
-        carrier 故障并重连。我们不校验 —— 丢帧时不会察觉, 只会少喂几个 token。
+        Not implemented (research conclusion 2026-09-19, aligned to dsh 0.1.5-rc.2): live frames
+        carry a monotonically increasing `revision`, and dsh's own client takes the snapshot's
+        `assistantStream.revision` as a baseline and demands +1 per frame, treating a gap as a
+        carrier fault and reconnecting. We do not check it — a dropped frame goes unnoticed, and
+        only a few tokens go missing.
         """
         if not isinstance(frame, dict):
             return
@@ -667,7 +753,7 @@ class DshConnection:
             )
             session.accept_session_event(event)
             return
-        # "end" 终止标记: 无内容可喂.
+        # "end" is the terminator: nothing to feed.
 
     async def _enter_async_context(self, stack: AsyncExitStack) -> None:
         await stack.enter_async_context(self._ws_loop_ctx())
@@ -709,11 +795,12 @@ class DshConnection:
             binary: str | Path | None = None,
             init: bool = False,
     ) -> Path:
-        """把本代际的插件装进某个 dsh home, 返回它的 patch 路径.
+        """Install this generation's plugin into a dsh home and return its patch path.
 
-        `init=False`(默认) 只放插件, 不动这台 home 的其它东西; `init=True` 先让 dsh 把
-        home 和 profile 建出来(`--dump-config` 即可, 不启动), 再放插件. `binary` 给了就顺带
-        用 `--dump-config` 证明 dsh 认这条补丁层.
+        `init=False` (the default) only places the plugin and touches nothing else in that home;
+        `init=True` first has dsh create the home and profile (`--dump-config` is enough and
+        starts nothing), then places the plugin. If `binary` is given it also uses
+        `--dump-config` to prove dsh accepts this patch layer.
         """
         from .install import install_plugin
 
@@ -729,10 +816,12 @@ class DshConnection:
             install: bool = True,
             **config_kwargs: Any,
     ) -> Self:
-        """给一个目录, 交出配好的 launcher: home / profile / 插件 patch 一次定好.
+        """Give it a directory, get a configured launcher: home / profile / plugin patch settled
+        in one go.
 
-        这是"从指定目录启动"的入口 —— 调用方只需要知道目录, 不需要知道插件放哪、patch 叫什么.
-        `install=False` 时只认已有的安装.
+        This is the "start from a named directory" entry point — the caller needs to know the
+        directory, not where the plugin lives or what the patch is called. With
+        `install=False` only an existing install is accepted.
         """
         from .install import installed_patch
 
@@ -754,17 +843,20 @@ class DshConnection:
             return self
         try:
             self._started = True
-            # 启动 aexit stack.
+            # Open the aexit stack.
             await self._aexit_stack.__aenter__()
             await self._enter_async_context(self._aexit_stack)
             await self._wait_started()
-            # 连接自己也得能独立用: 基类的 `_wait_started` 是空实现, 没人替它做鉴权,
-            # 于是裸连接上的每个 /api 调用都会被拒. `_authorize` 自身幂等, 且 token 未就绪
-            # (launcher 还在等 stdout) 时直接返回、由 WS 重连循环补 —— 所以在这里调用是安全的.
+            # A connection must also work on its own: the base class's `_wait_started` does no
+            # auth, so every /api call on a bare connection would be rejected. `_authorize` is
+            # idempotent and returns straight away when the token is not ready (the launcher is
+            # still waiting on stdout), leaving it to the WS reconnect loop — so calling it here
+            # is safe.
             await self._authorize()
         except BaseException:
-            # 启动失败: 手动关掉已 spawn 的 subprocess (句柄在 _wait_started 之前已拿到),
-            # 并把这个对象标记为已停止 —— 否则下一次 is_running() 会说它活着.
+            # Startup failed: stop the subprocess that was already spawned (the handle was
+            # taken before _wait_started) and mark this object stopped — otherwise the next
+            # is_running() would report it alive.
             await self._on_start_failed()
             self._stopped = True
             raise
@@ -774,7 +866,7 @@ class DshConnection:
         if self._stopped:
             return
         self._stopped = True
-        # 退出所有的栈.
+        # Exit every stack.
         await self._aexit_stack.__aexit__(exc_type, exc_val, exc_tb)
 
         if self._http_client is not None:
@@ -782,7 +874,7 @@ class DshConnection:
             self._http_client = None
         await self.client.close()
 
-    # ---- 协议原语 ---- #
+    # ---- protocol primitives ---- #
 
     async def call(
             self,
@@ -791,7 +883,8 @@ class DshConnection:
             *,
             timeout: float | None = None,
     ) -> dict[str, Any]:
-        """outbound 请求 (MOSS→dsh): POST JSON 到 `{base}{path}`, 返回解析后的响应 dict."""
+        """An outbound request (MOSS→dsh): POST JSON to `{base}{path}` and return the parsed
+        response dict."""
         self._check_running()
         if self._http_client is None:
             raise RuntimeError("DshLauncher not started")
@@ -809,7 +902,8 @@ class DshConnection:
         return resp.json()
 
     def on_remote_emit(self, handler: RemoteEmitHandler) -> Disposer:
-        """注册 $events emit 下行处理器 (单向应用事件), 返回解绑函数."""
+        """Register an `$events` emit downstream handler (one-way application events); returns
+        the disposer."""
         self._emit_handlers.append(handler)
 
         def _remove() -> None:
@@ -818,7 +912,8 @@ class DshConnection:
         return _remove
 
     def on_remote_waterfall(self, handler: RemoteWaterfallHandler) -> Disposer:
-        """注册 $events waterfall 下行处理器 (需回话事件), 返回解绑函数."""
+        """Register an `$events` waterfall downstream handler (events that need an answer);
+        returns the disposer."""
         self._waterfall_handlers.append(handler)
 
         def _remove() -> None:
@@ -827,26 +922,30 @@ class DshConnection:
         return _remove
 
     async def llm_providers(self) -> list[LlmProvider]:
-        """模型资源面: 这个 dsh 现在到底能跟谁说话 (live) 以及知道谁存在 (declared)."""
+        """The model resource face: whom this dsh can actually talk to now (live) and whom it
+        knows exists (declared)."""
         value = await self.client.remote("ghoshell/llmProviders", None)
         return [LlmProvider.model_validate(item) for item in value.get("providers") or []]
 
     async def workspaces(self) -> list[WorkspaceView]:
-        """host 级 workspace 列表 — workspace/follow 流维护的实时镜像.
+        """The host-level workspace list — a live mirror maintained by the workspace/follow stream.
 
-        baseline 随 WS 连接后下发; 首次调用若尚未到达则等待 (不主动重开流). 此后 upsert /
-        remove 帧持续更新这份镜像, 所以它不会因为一次变更就停在开机时的样子.
+        The baseline arrives after the WS connects; a first call that finds it missing waits
+        (it does not reopen the stream). From then on upsert / remove frames keep updating the
+        mirror, so one change does not freeze it at the moment the process started.
         """
         if not self._workspace_baseline_event.is_set():
             await asyncio.wait_for(self._workspace_baseline_event.wait(), self.config.connect_timeout)
         return list(self._workspaces.values())
 
     async def archived_session_ids(self) -> set[str]:
-        """registry 的归档集合 — 与 workspace 列表同一条流, 同一份等待语义.
+        """The registry's archive set — the same stream as the workspace list, waited on the same
+        way.
 
-        归档不是"日志没了": 日志仍在, ``chat_off_record`` 照样读得到. 它说的是"这个 session
-        已经从活跃集合里被收走, 不能再跑 turn". 所以调用方要在**启动载体之前**读它, 不要等
-        第一轮被 pre-step gate 拒绝.
+        Archive does not mean "the log is gone": the log stays, and ``chat_off_record`` still
+        reads it. It means "this session has been taken out of the active set and can no longer
+        run a turn". So a caller reads it **before starting a carrier** rather than waiting for
+        the first turn to be rejected by the pre-step gate.
         """
         if not self._workspace_baseline_event.is_set():
             await asyncio.wait_for(self._workspace_baseline_event.wait(), self.config.connect_timeout)
@@ -902,12 +1001,16 @@ class DshConnection:
         timeout: float = 5.0,
         predicate: Callable[[WorkspaceView], bool] | None = None,
     ) -> WorkspaceView | None:
-        """等 follow 流把这个 workspace 送到 — 变更的"另一半", per-call 的 pending 回调.
+        """Wait for the follow stream to deliver this workspace — the "other half" of a change, a
+        per-call pending callback.
 
-        一次变更的 HTTP 回执只说明**被接受**, 状态是 follow 帧落地的. 调用方若紧接着要用这份
-        状态 (创建后立刻 open), 就必须等帧, 而不是睡一会儿再赌. 这里登记一张等票, 帧到了唤醒.
+        A change's HTTP receipt only says **accepted**; the state is whatever the follow frames
+        land. A caller that needs that state right away (create, then open immediately) must
+        wait for the frame instead of sleeping and hoping. This registers a ticket, and the
+        frame wakes it.
 
-        超时返回 ``None`` —— 帧没来不等于变更失败, 由调用方决定用回执兜底还是报错.
+        A timeout returns ``None`` — no frame does not mean the change failed; the caller decides
+        whether to fall back to the receipt or raise.
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
@@ -932,10 +1035,12 @@ class DshConnection:
     async def create_workspace(
         self, path: str, *, wait: float = 5.0
     ) -> tuple[WorkspaceView, bool]:
-        """注册一个 workspace 目录; 回 (视图, 是否新建).
+        """Register a workspace directory; returns (the view, whether it was created).
 
-        回执带着完整的 ``WorkspaceView`` —— 它是"建了什么"的权威答案, 不需要回头查一次可能
-        还没更新的列表. 之后仍等一帧让镜像对齐; 帧没来就用回执兜底, 因为事实已经成立.
+        The receipt carries a complete ``WorkspaceView`` — the authoritative answer to "what was
+        created", so there is no need to look back at a list that may not have caught up. It
+        still waits one frame to let the mirror line up; if none comes the receipt stands in,
+        because the fact already holds.
         """
         value = await self.client.remote("workspace/create", {"path": path})
         payload = value if isinstance(value, dict) else {}
@@ -948,7 +1053,7 @@ class DshConnection:
     async def rename_workspace(
         self, workspace_id: str, title: str, *, wait: float = 5.0
     ) -> WorkspaceView:
-        """给 workspace 换标题; 回新的视图 (同样以流为准, 回执兜底)."""
+        """Retitle a workspace and return the new view (the stream decides; the receipt stands in)."""
         value = await self.client.remote(
             "workspace/rename", {"workspaceId": workspace_id, "title": title}
         )
@@ -991,7 +1096,7 @@ class DshConnection:
         return bool(isinstance(outcome, dict) and outcome.get("attached"))
 
     async def workspace_for_path(self, path: str) -> WorkspaceView | None:
-        """按 canonical path 解析 workspace (与 session.cwd 匹配)."""
+        """Resolve a workspace by its canonical path (the same string session.cwd reports)."""
         for workspace in await self.workspaces():
             if workspace.path == path:
                 return workspace
@@ -1004,16 +1109,19 @@ class DshConnection:
             *,
             follow: bool = True,
     ) -> DshSession:
-        """创建并接线一个 session facade.
+        """Create and wire one session facade.
 
-        ``follow=True`` (默认) 是**长期持有**的会话: 挂 $events (host 运行态), 并在当前 mux 上开
-        `session/follow` 流 (durable session 事件 + live assistant-stream), 关掉时解绑断链;
-        重连时由 `_ws_loop` 重开. 一个 session 同时只允许一个 follow owner —— 第二条 follow
-        会重复同一个 streamId, 宿主判违规并关掉整条 mux (1008), 所以这里直接报错, 不做第二次接线.
+        ``follow=True`` (the default) is a **long-held** session: it subscribes to $events (the
+        host's running state) and opens a `session/follow` stream on the current mux (durable
+        session events plus the live assistant-stream); closing it unbinds and drops the stream,
+        and `_ws_loop` reopens it after a reconnect. A session allows exactly one follow owner —
+        a second follow would reuse the same streamId, which the host treats as a violation and
+        answers by closing the whole mux (1008), so this raises instead of wiring twice.
 
-        ``follow=False`` 是**一次性把手**: 不订阅 $events、不开流、不在连接上登记任何东西.
-        它只提供 session 级 RPC (``chat_off_record`` / ``read`` / ``anchor`` …). 旁路 note 与
-        memento chat 就是这种用法 —— 它们借的是会话的上下文, 不是会话的运行态.
+        ``follow=False`` is a **one-shot handle**: it subscribes to nothing, opens no stream and
+        registers nothing on the connection. It offers only session-level RPC
+        (``chat_off_record`` / ``read`` / ``anchor`` …). The bypass note and memento chat work
+        that way — they borrow the session's context, not its running state.
         """
         session = DshSession(session_id=session_id, client=self.client, logger=logger)
         if not follow:
@@ -1029,21 +1137,25 @@ class DshConnection:
         stream_id = self._follow_stream_id(session_id)
         self._follow_sessions[session_id] = session
         self._stream_to_session[stream_id] = session_id
-        # 已连 WS 就直接在当前连接开流 (捕获连接竞态, 断链由 _ws_loop 重连补开).
+        # With a connected WS, open the stream on the current connection right away (catching the
+        # connection race; after a drop, _ws_loop reopens it on reconnect).
         ws = self._ws
 
         def _cleanup() -> None:
-            # 身份判定: 只有当前 owner 才拆得动这组登记 —— 关一个已经被替换掉的旧 facade,
-            # 不该把新 owner 的流与补帧状态一起剪掉.
+            # Identity is the test: only the current owner may dismantle this registration —
+            # closing a facade that has already been replaced must not clip the new owner's
+            # stream and turn/step state along with it.
             if self._follow_sessions.get(session_id) is session:
                 self._follow_sessions.pop(session_id, None)
                 self._follow_turn_step.pop(session_id, None)
-                # 下次 follow 换一个 streamId: 老 id 在宿主侧可能还没回收, 复用就是 duplicate.
+                # The next follow takes a new streamId: the host may not have reclaimed the old
+                # one, and reusing it is a duplicate.
                 self._follow_generation[session_id] = self._follow_generation.get(session_id, 0) + 1
             if self._stream_to_session.get(stream_id) == session_id:
                 self._stream_to_session.pop(stream_id, None)
             if ws is not None:
-                # 让宿主把这条流收回去 (不然 streamId 一直占着); 发不出去也只是留着, 不用救.
+                # Ask the host to reclaim the stream (otherwise the streamId stays held); failing
+                # to send only leaves it there, and there is nothing to rescue.
                 try:
                     self._spawn(self._cancel_stream(ws, stream_id))
                 except RuntimeError:
@@ -1064,32 +1176,37 @@ class DshConnection:
         return session
 
     def _spawn(self, coro: Any) -> None:
-        """跑一个 fire-and-forget 协程, 并在它结束前持有引用 (不持有会被 GC 掉)."""
+        """Run a fire-and-forget coroutine and hold a reference until it ends (otherwise the task
+        is garbage collected)."""
         task = asyncio.get_running_loop().create_task(coro)
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
 
 
 def _workspace_from(item: Any) -> WorkspaceView:
-    """引擎的 workspace 行 → 模型; 形状不对就大声失败, 不合成一个看起来像成功的对象."""
+    """The engine's workspace row → the model; a wrong shape fails loudly rather than
+    synthesising an object that looks like a success."""
     if not isinstance(item, dict):
         raise ValueError(f"workspace verb returned no workspace row: {item!r}")
     return WorkspaceView.model_validate(item)
 
 
 class DshLauncher(DshConnection):
-    """进程层: 在连接层之上持有并治理一段 dsh web-profile 子进程.
+    """The process layer: it owns and governs one dsh web-profile subprocess on top of the
+    connection layer.
 
-    回答一个问题: "怎么把 dsh 进程拉起来, 并连上它的 web 表面".
-    连接层没有的子进程生命周期都在此: spawn / exit / stdout+stderr 消费 /
-    stop, 以及 push 式就绪等待 (ws 连上 → _dsh_started → __aenter__ 返回).
+    It answers one question: "how do I bring a dsh process up and connect to its web surface?"
+    Everything the connection layer lacks about a subprocess's lifecycle is here: spawn / exit /
+    consuming stdout+stderr / stop, plus the push-style readiness wait (the ws connects →
+    _dsh_started → __aenter__ returns).
 
-    subprocesses 走构造注入 (控制反转). 传入 ghost/owner 的 Subprocesses,
-    dsh 骑 owner 的治理链; 不传则自建一个 SubprocessesImpl, 自包含可用.
+    subprocesses comes in by construction (inversion of control). Hand it the ghost's or an
+    owner's Subprocesses and dsh rides that owner's governance chain; pass nothing and it builds
+    its own SubprocessesImpl and is self-contained.
 
-    生命周期串接: 本类压栈子进程层 (subprocess_manager → dsh_process →
-    consume), 再 `super()` 压入连接层的 WS 循环 — 退出时 LIFO 先拆 WS,
-    再拆 consume, 再停子进程。
+    Lifecycle nesting: this class pushes the process layer (subprocess_manager → dsh_process →
+    consume) and then `super()` pushes the connection layer's WS loop — so on exit the LIFO
+    order takes the WS down first, then consume, then stops the subprocess.
     """
 
     def __init__(
@@ -1103,7 +1220,8 @@ class DshLauncher(DshConnection):
         self._subprocess_manager: Subprocesses = subprocesses or SubprocessesImpl()
         self._owns_sp = not self._external_sp
         self._dsh_process: ManagedProcess | None = None
-        # 标记 dsh 子进程运行态: spawn 后 True, on_exit 回调翻 False.
+        # The dsh subprocess's running state: true after spawn, flipped false by the on_exit
+        # callback.
         self._dsh_subprocess_is_running = False
         self._consume_dsh_process_out_task: asyncio.Task | None = None
         self._consume_dsh_process_err_task: asyncio.Task | None = None
@@ -1115,7 +1233,8 @@ class DshLauncher(DshConnection):
         self._web_url: str | None = None
         self._token_ready = asyncio.Event()
         self._log_prefix: str = "[DSHLauncher] "
-        # dsh 可执行的解析结果 — 惰性 (spawn 时才解), 构造不该依赖 PATH 上有 dsh.
+        # The resolved dsh executable — lazy (resolved at spawn), because building an object must
+        # not depend on dsh being on PATH.
         self._resolved_binary: str | None = None
 
     @property
@@ -1123,11 +1242,12 @@ class DshLauncher(DshConnection):
         return self._config
 
     def token(self) -> str | None:
-        """运行时从 dsh stdout 发现的 token 优先, 否则回落到 config/env 兜底."""
+        """The token discovered from dsh's stdout at runtime wins; otherwise fall back to
+        config/env."""
         return self._discovered_token or super().token()
 
     def web_url(self) -> str | None:
-        """从 dsh stdout 捕获的完整 web URL (含 token); 未发现时为 None."""
+        """The full web URL captured from dsh's stdout (token included); None until discovered."""
         return self._web_url
 
     def is_running(self) -> bool:
@@ -1138,7 +1258,8 @@ class DshLauncher(DshConnection):
         return "\n".join(self._stderr_lines[-limit:]).strip()
 
     async def _wait_started(self) -> None:
-        """等待 dsh web token + mux WS 连上 (push 式就绪), 超时则失败而非永久阻塞."""
+        """Wait for the dsh web token and the mux WS (push-style readiness); on timeout, fail
+        instead of blocking forever."""
         await self._wait_token()
         try:
             await _wait_event(self._dsh_started, self.config.readiness_timeout)
@@ -1146,14 +1267,16 @@ class DshLauncher(DshConnection):
             tail = self._stderr_tail()
             detail = f"\n--- dsh stderr tail ---\n{tail}" if tail else ""
             raise TimeoutError(
-                f"dsh 未在 {self.config.readiness_timeout}s 内就绪 "
-                f"(mux WS 未连接 @ {self.config.base_url}){detail}"
+                f"dsh was not ready within {self.config.readiness_timeout}s "
+                f"(mux WS not connected @ {self.config.base_url}){detail}"
             ) from None
 
     async def _wait_token(self) -> None:
-        """launcher 拥有进程, 鉴权 token 必须可得 — 拿不到即故障.
+        """The launcher owns the process, so the auth token must be obtainable — not getting one
+        is a fault.
 
-        若 config.token 或 DSH_WEB_TOKEN 已提供则立即返回, 不依赖 stdout 发现。
+        If config.token or DSH_WEB_TOKEN is already supplied it returns at once, without relying
+        on stdout discovery.
         """
         if self.token() is not None:
             return
@@ -1163,7 +1286,8 @@ class DshLauncher(DshConnection):
             tail = self._stderr_tail()
             detail = f"\n--- dsh stderr tail ---\n{tail}" if tail else ""
             raise TimeoutError(
-                f"dsh 未在 {self.config.readiness_timeout}s 内输出 web token (无法鉴权){detail}"
+                f"dsh did not print a web token within {self.config.readiness_timeout}s "
+                f"(cannot authenticate){detail}"
             ) from None
 
     async def _on_start_failed(self) -> None:
@@ -1176,20 +1300,22 @@ class DshLauncher(DshConnection):
             await stack.enter_async_context(self._subprocess_manager)
         # spawn dsh
         await self._aexit_stack.enter_async_context(self._dsh_process_ctx())
-        # 压栈子进程 rpc 协议消费逻辑.
+        # Push the subprocess's stdout/stderr consumption.
         await self._aexit_stack.enter_async_context(self._consume_dsh_process_ctx())
-        # 压栈 mux WS 下行重连循环 — 由基类负责, 在子进程层之后压入, 退出时先于进程拆除.
+        # Push the mux WS downstream reconnect loop — the base class owns it, and it is pushed
+        # after the process layer so that on exit it is torn down before the process.
         await super()._enter_async_context(stack)
 
     @contextlib.asynccontextmanager
     async def _consume_dsh_process_ctx(self):
         try:
-            # 创建子任务, 消费 dsh 的 stdout (json rpc 协议) + stderr (错误日志).
+            # Create the subtasks that consume dsh's stdout (the json rpc protocol) and stderr
+            # (the error log).
             self._consume_dsh_process_out_task = asyncio.create_task(self._consume_dsh_process_stdout())
             self._consume_dsh_process_err_task = asyncio.create_task(self._consume_dsh_process_stderr())
             yield
         finally:
-            # 关闭消费循环.
+            # Close the consumption loops.
             self._consume_dsh_process_out_task.cancel()
             self._consume_dsh_process_err_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -1206,11 +1332,12 @@ class DshLauncher(DshConnection):
             await self._stop_proc()
 
     def on_exit(self, callback: Callable[[DshExit], None]) -> None:
-        """注册子进程退出回调, 退出时按注册顺序层层调用."""
+        """Register a subprocess exit callback; on exit they are called in registration order."""
         self._on_exit_callbacks.append(callback)
 
     def exception(self) -> Exception | None:
-        """子进程非 0 退出后返回结合 stderr 的异常; 运行中 / 正常退出 / 主动关闭返回 None."""
+        """After a non-zero exit, return an exception carrying stderr; while running, after a
+        clean exit, or after a deliberate shutdown, return None."""
         if self._dsh_subprocess_is_running:
             return None
         exit_info = self._exit
@@ -1218,10 +1345,11 @@ class DshLauncher(DshConnection):
             return None
         return RuntimeError(f"dsh exited with code {exit_info.exit_code}: {exit_info.stderr}")
 
-    # ---- 内部 ---- #
+    # ---- internals ---- #
 
     def _resolve_binary(self) -> str:
-        """惰性解析并缓存 dsh 可执行路径 — 不在 ``__init__`` 解析, 让不 spawn 的构造 (如测试) 不依赖 PATH."""
+        """Resolve and cache the dsh executable lazily — not in ``__init__``, so that building an
+        object that never spawns (a test, say) does not depend on PATH."""
         if self._resolved_binary is None:
             self._resolved_binary = resolve_dsh_binary()
             self._logger.info("%sdsh binary: %s", self._log_prefix, self._resolved_binary)
@@ -1254,14 +1382,17 @@ class DshLauncher(DshConnection):
             self._resolve_binary(),
             "--profile", self.config.profile,
         ]
-        # `--patch` 是 launcher 级 flag: 必须在 profile 之后、任何 app 参数(`--port` / `--no-open`)之前.
-        # 单数 ``plugin_patch`` 是旧字段, 复数 ``plugin_patches`` 是新增的; 两者合并, 重复路径只叠一次
-        # (同一个 patch 叠两遍会让同一组 entry 被组合两次).
+        # `--patch` is a launcher-level flag: it must come after the profile and before any app
+        # argument (`--port` / `--no-open`).
+        # The singular ``plugin_patch`` is the old field, the plural ``plugin_patches`` the new
+        # one; they are merged, and a repeated path is applied once (the same patch twice would
+        # compose the same entries twice).
         for patch in self._patch_layers():
             args.extend(["--patch", str(patch)])
         args.extend(["--port", str(self.config.port)])
-        # 是否自动开浏览器由 ghost home 的 .env 决定 (DSH_WEB_NO_OPEN 真值 → --no-open), 默认开.
-        # 带 token 的 URL 由 dsh 自己拼, 这里只决定要不要加 flag.
+        # Whether a browser opens by itself is decided by the ghost home's .env (a truthy
+        # DSH_WEB_NO_OPEN → --no-open); on by default. dsh builds the tokenised URL itself; the
+        # only choice here is whether to add the flag.
         if _env_flag(DSH_WEB_NO_OPEN_ENV):
             args.append("--no-open")
         args.extend(self.config.args)
@@ -1308,9 +1439,10 @@ class DshLauncher(DshConnection):
         finally:
             self._logger.debug("%sstdout consume closed", self._log_prefix)
 
-    # dsh web 打印的 token 形如 `dsh web: http://…/?token=<base64url>`.
+    # The token dsh web prints looks like `dsh web: http://…/?token=<base64url>`.
     _TOKEN_RE = re.compile(r"token=([A-Za-z0-9_-]+)")
-    # 同一行 stdout 里的完整 web URL (含 token), 供观测面直接贴.
+    # The full web URL (token included) on the same stdout line, so an observation surface can
+    # hand it over as-is.
     _WEB_URL_RE = re.compile(r"https?://\S+")
 
     def _maybe_capture_token(self, text: str) -> None:
@@ -1391,7 +1523,7 @@ class DshLauncher(DshConnection):
         self._dsh_process = None
 
     def _dump_stderr(self) -> None:
-        """启动失败时, 把 dsh 的 stderr tail 打出来帮助诊断."""
+        """On a failed start, dump dsh's stderr tail to help diagnose it."""
         proc = self._dsh_process
         if proc is None or proc.output is None:
             return

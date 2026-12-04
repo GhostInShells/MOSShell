@@ -1,14 +1,16 @@
-"""dsh 驱动表面 — 注入 sandbox 的两个窄投影 (connection 级管理 + session 级驱动).
+"""Driving surfaces for dsh — two narrow projections injected into a sandbox.
 
-方案二 (code reflection): 方法返回 codified 的 pydantic value 模型 (不 dict-ify).
-这些 BaseModel 随本模块一起被 Reflector / ``moss codex get-interface`` 反射进
-prompt (``<attr>`` 块), 模型无需 import 即可读到字段结构 — 这正是「协议代码化」
-的目的: schema 由反射自动给出, 不手搓 dict 协议 (那是方案一).
+Approach two (code reflection): methods return codified pydantic value models, never
+dict-ified. These BaseModels are reflected into the prompt as an ``<attr>`` block, together
+with this module, by the Reflector / ``moss codex get-interface`` — so a model reads the
+field structure without importing anything. That is the point of codifying the protocol:
+the schema comes from reflection instead of a hand-built dict protocol (approach one).
 
-窄投影的边界是「暴露哪些方法」: 隐藏 raw client / http / token / config 等
-plumbing, 而非 dict 化返回值. 两个表面分别绑定一个现场对象:
-- ``DshConnectionSurface`` → 注入 ``async def run(connection)`` (管理面)
-- ``DshSessionSurface``     → 注入 ``async def run(session)``     (驱动面)
+The narrow projection's boundary is *which methods are exposed*, not the shape of what they
+return: raw client / http / token / config plumbing stays hidden. Each surface binds one
+live object:
+- ``DshConnectionSurface`` → injected into ``async def run(connection)`` (the management face)
+- ``DshSessionSurface``    → injected into ``async def run(session)``    (the driving face)
 """
 
 from __future__ import annotations
@@ -50,16 +52,17 @@ __all__ = ["DshConnectionSurface", "DshSessionSurface"]
 
 
 def _content(content: str | list[PromptContentPart]) -> list[PromptContentPart]:
-    """str → ``[{type:text, text}]``; list 原样透传 (镜像 DshSession._normalize_content)."""
+    """str → ``[{type:text, text}]``; a list passes through (mirrors DshSession._normalize_content)."""
     if isinstance(content, str):
         return [PromptContentPart(type="text", text=content)]
     return list(content)
 
 
 class DshConnectionSurface:
-    """connection 级管理面 — 列 workspace/session、建 session、读 model catalog 与 preset 声明.
+    """The connection-level management face — list workspaces/sessions, create a session, read
+    the model catalog and the preset declarations.
 
-    只暴露管理动词, 不透传 raw client / http / token / config.
+    Only management verbs are exposed; raw client / http / token / config is never passed through.
     """
 
     def __init__(self, connection: DshConnection) -> None:
@@ -106,10 +109,11 @@ class DshConnectionSurface:
 
 
 class DshSessionSurface:
-    """session 级驱动面 — 单轮 run/cancel、读历史、fork/rename/选模型.
+    """The session-level driving face — one turn's run/cancel, history, fork/rename/select-model.
 
-    绑定单个 session; 方法收 plain args (sessionId 由底层 facade 自动填充),
-    返回 codified value 模型. run() 是 loop 一个 session 的基本原语.
+    Bound to a single session; methods take plain arguments (the facade fills sessionId
+    underneath) and return codified value models. run() is the basic primitive for looping
+    over a session.
     """
 
     def __init__(self, session: DshSession) -> None:
@@ -117,7 +121,7 @@ class DshSessionSurface:
 
     @property
     def session_id(self) -> str:
-        """本 surface 绑定的 dsh session id."""
+        """The dsh session id this surface is bound to."""
         return self._session.session_id
 
     async def run(

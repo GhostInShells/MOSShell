@@ -1,7 +1,8 @@
-"""deepseek_harness — dsh 连接的协议层与进程层.
+"""deepseek_harness — the protocol layer and the process layer of a dsh connection.
 
-供 dsh 融合的两条落点路径 (gui 管理的 agent / dolores ghost) 消费.
-对外导出的最小面在此, 具体类型从子模块再导出见各模块 __all__.
+Consumed by the two integration paths that fuse with dsh (the gui-managed agent and the
+dolores ghost). This is the minimal surface exported upward; the concrete types each
+submodule re-exports are listed in that module's own __all__.
 """
 
 from ghoshell_dsh.v0_2_0.launcher import (
@@ -12,10 +13,13 @@ from ghoshell_dsh.v0_2_0.launcher import (
     DshLauncherConfig,
 )
 
-# 本自研协议客户端对齐的 dsh 版本. dsh 是开发者预览, serverInfo.version 恒 0.0.1
-# (不承诺接口稳定); 追版本时改此常量 + 核对核心检查面 (清单见 dsh-fusion workstream
-# FEATURE.md 的「dsh 版本声明」节). 只作文档声明, 不作运行时门控 —— 兼容性靠能力探测,
-# 因此 0.2.1 若能直接启动也不在代码里区分两版 (判定框架见 dsh-version-tracking).
+# The dsh version this hand-written protocol client is aligned to. dsh is a developer
+# preview whose serverInfo.version is always 0.0.1 (no interface stability promised), so
+# this constant moves by hand: bump it, then re-check the core inspection surface (the list
+# lives in the dsh-fusion workstream FEATURE.md, section "dsh version declaration"). It is a
+# documentation claim, not a runtime gate — compatibility comes from capability probing, so a
+# 0.2.1 that starts cleanly is not distinguished from 0.2.0 anywhere in this code (the
+# decision framework is in dsh-version-tracking).
 DSH_VERSION = "0.2.0-rc.2"
 
 __all__ = [
