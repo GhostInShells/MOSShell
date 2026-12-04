@@ -51,6 +51,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationModule,
     EmanationOutput,
     EmanationSession,
+    settle_session,
 )
 from ghoshell_moss.ghosts.dolores.emanation.scope import (
     branch_name,
@@ -306,11 +307,16 @@ class StewardLoop(EmanationLoop):
         self._connection = module.connection
         try:
             async with session:
-                while True:
-                    text = await self._next_ask()
-                    if text is None:
-                        return
-                    await self._one_ask(text, output)
+                try:
+                    while True:
+                        text = await self._next_ask()
+                        if text is None:
+                            return
+                        await self._one_ask(text, output)
+                finally:
+                    # The ttl expiring is the run ending, and a run that ends puts its
+                    # conversation away: the next ask builds a new session either way.
+                    await self._settle(session)
         finally:
             self._closed = True
             self._session = None
@@ -576,6 +582,10 @@ class StewardLoop(EmanationLoop):
     async def _commit_anchor(self) -> DshSessionRef | None:
         """The control's anchor hook — pure: the anchor is cut before the write block."""
         return self._pending_ref
+
+    async def _settle(self, session: EmanationSession) -> None:
+        """The run's last act: put its conversation away — ``settle_session``, one doctrine."""
+        await settle_session(session, label=f"steward of {self._field}")
 
     async def _cut_ref(self) -> DshSessionRef | None:
         session = self._session

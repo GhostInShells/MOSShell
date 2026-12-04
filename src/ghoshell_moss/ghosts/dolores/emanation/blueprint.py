@@ -102,6 +102,7 @@ __all__ = [
     "EmanationSession",
     "EmanationsConfig",
     "EmanationsManager",
+    "settle_session",
 ]
 
 DOLORES_EMANATION_PACKAGE = "DOLORES.emanations"
@@ -806,13 +807,16 @@ class EmanationSession(ABC):
     ## Lifetime
 
     The module builds the object, but nothing is *opened* until ``async with``: the dsh session,
-    the shell and the epoch appear there and disappear on exit. Exiting **detaches**, it does not
-    archive: the dsh session survives the run, so the next run on the same scope can enter it
-    again and keep the conversation. Closing a session is a separate, explicit act — a kind's own
-    archive command — never a side effect of a loop ending. A loop enters it inside ``run`` — so
-    the fork cut and the prefix come from one instant — and leaves it when the run ends.
-    Continuity across runs is therefore two-layered: memento keeps the scope's history, and the
-    dsh session keeps the scope's conversation.
+    the shell and the epoch appear there and disappear on exit. Exiting **detaches** — it revokes
+    the identity and nothing else, because a transport does not decide what a conversation is
+    worth. A loop enters the session inside ``run``, so the fork cut and the prefix come from one
+    instant, and its last act is ``settle_session``: a quiet conversation is archived, one someone
+    is still talking in is left alive under the revoked identity.
+
+    A run never re-enters a session. The next run on the same scope builds a new one — forked at
+    the ego's turn, forked at an anchor, or from nothing — so archiving at the end costs no
+    continuity: continuity is the line's, never the conversation's. That is what lets a mind
+    outlive any context window; a session that is reused is a context that only grows.
     """
 
     @property
@@ -994,6 +998,35 @@ class EmanationSession(ABC):
         away under the person who may be talking in it.
         """
         ...
+
+
+async def settle_session(
+        session: EmanationSession,
+        *,
+        logger: logging.Logger | None = None,
+        label: str = "",
+) -> None:
+    """Put a run's conversation away — the loop's last act, never the transport's.
+
+    Every kind ends the same way, so every kind shares this: a quiet conversation is archived, and
+    one someone is still talking in is left alive under the revoked identity (archiving it would
+    cut a person mid-sentence; the identity is already gone, so it continues as a bypass session).
+
+    The next run builds a new session regardless — from the ego's fork, from an anchor, or from
+    nothing — which is why archiving costs no continuity. Continuity is the line's.
+
+    A failure here is logged and swallowed: the run is already ending, and a conversation left
+    behind is a smaller harm than an exception raised out of a `finally`.
+    """
+    try:
+        if await session.is_busy():
+            return
+        await session.archive()
+    except Exception:
+        # A loop holds no logger of its own — the module does — so the fallback is by name.
+        (logger or logging.getLogger("moss.emanation")).warning(
+            "%s: could not settle its session", label or "emanation", exc_info=True,
+        )
 
 
 _EmanationName = str

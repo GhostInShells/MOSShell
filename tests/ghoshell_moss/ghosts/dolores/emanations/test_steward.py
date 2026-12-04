@@ -288,6 +288,49 @@ def test_a_commit_can_record_the_line_it_governs(tmp_path: Path):
     assert ref is not None
 
 
+# ── the run's ending: the conversation goes away ────────────────────────
+
+
+class _Talking:
+    """Stand-in for a session: only what `_settle` asks for."""
+
+    def __init__(self, *, busy: bool = False) -> None:
+        self.busy = busy
+        self.archived = False
+
+    async def is_busy(self) -> bool:
+        return self.busy
+
+    async def archive(self) -> None:
+        self.archived = True
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_steward_puts_its_conversation_away(tmp_path: Path):
+    """The ttl expiring ends the run, and a run that ends leaves no live agent behind: the
+    next ask builds a new session regardless, so archiving costs no continuity."""
+    module = _module(tmp_path)
+    loop = _loop(module, _field(tmp_path, "journal", home="ghost"))
+    session = _Talking()
+
+    await loop._settle(session)
+
+    assert session.archived is True
+
+
+@pytest.mark.asyncio
+async def test_a_steward_leaves_a_session_someone_is_talking_in(tmp_path: Path):
+    module = _module(tmp_path)
+    loop = _loop(module, _field(tmp_path, "journal", home="ghost"))
+    session = _Talking(busy=True)
+
+    await loop._settle(session)
+
+    # Archiving here would cut a person mid-question; the identity is revoked by __aexit__,
+    # so the conversation continues as a bypass one.
+    assert session.archived is False
+
+
 # ── the boundary with the worker ─────────────────────────────────────────
 
 

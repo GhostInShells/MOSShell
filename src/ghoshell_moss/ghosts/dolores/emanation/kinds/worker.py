@@ -74,6 +74,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationModule,
     EmanationOutput,
     EmanationSession,
+    settle_session,
 )
 from ghoshell_moss.ghosts.dolores.emanation.scope import (
     branch_name,
@@ -544,21 +545,8 @@ class WorkerLoop(EmanationLoop):
                     await getter
 
     async def _settle(self, session) -> None:
-        """Put the run's conversation away — unless someone is holding it.
-
-        The run ending is not a close. A conversation someone is talking in stays alive (the
-        identity is revoked by ``__aexit__``; it continues as a bypass session), and a quiet one
-        is archived so no live agent outlives its driver. The choice is the loop's: the transport
-        only offers ``archive``.
-        """
-        try:
-            if await session.is_busy():
-                return
-            await session.archive()
-        except Exception:
-            self._logger.warning(
-                "worker: could not settle the session for %s", self._target, exc_info=True,
-            )
+        """The run's last act: put its conversation away — ``settle_session``, one doctrine."""
+        await settle_session(session, label=f"worker for {self._target}")
 
     def _line_commits(self) -> int:
         """The line's size — stable across loops and compaction, unlike a loop counter."""
