@@ -36,7 +36,9 @@ Contract:
 - Protocol/execution errors retry up to ``max_attempts``. If a failure is a known
   irreversible side effect, raise ``AgentMethodAbortError`` to stop retries.
 
-Use it from a bash sandbox (``python -c``), not a CTML channel.
+Use it from a bash sandbox (``python -c``), not a CTML channel. A call is blocking and
+may take minutes: drive it from a background job, never a foreground shell a timeout will
+cut, and keep the job id — the answer arrives when the agent's turn ends.
 
 Debug without a session::
 

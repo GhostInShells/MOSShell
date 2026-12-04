@@ -113,3 +113,25 @@ def test_unbound_method_is_refused() -> None:
 
     with pytest.raises(AgentMethodUnavailableError, match="not bound"):
         asyncio.run(Other().tell_secret())
+
+
+# ── the `raw:` fast path — prose costs no compilation ─────────────────────
+
+
+def test_raw_prefix_is_taken_verbatim() -> None:
+    from ghoshell_moss.ghosts.dolores.agentic_class_driver import _parse_answer
+
+    parsed = _parse_answer("raw:\n这是一段话, 不是代码。")
+
+    assert parsed.raw == "这是一段话, 不是代码。"
+    assert parsed.run is None
+    assert parsed.debug is None
+
+
+def test_a_run_block_still_answers_when_there_is_no_raw_prefix() -> None:
+    from ghoshell_moss.ghosts.dolores.agentic_class_driver import _parse_answer
+
+    parsed = _parse_answer("<run>\nasync def __run__(self):\n    return 1\n</run>")
+
+    assert parsed.raw is None
+    assert parsed.run is not None

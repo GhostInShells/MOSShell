@@ -3,9 +3,37 @@
 Any runtime that reads and writes `GROUND.md` according to this SPEC can
 participate in the ground protocol.
 
-**Draft 0.3.0** — this revision removes the "law" vocabulary, makes position a
-first-class input to rendering, and moves child-ground expansion into the
-ground itself.
+**Draft 0.3.1** — adds an explicit Motive, and with it the three levels of use the format
+serves. 0.3.0 removed the "law" vocabulary, made position a first-class input to rendering,
+and moved child-ground expansion into the ground itself.
+
+## 0. Motive
+
+A ground exists **for a model**. It governs a directory tree cognitively: it combines the
+intelligence the model already carries with a *bounded* amount of information, so that
+everything inside the directory becomes **reachable** — spending space to buy time.
+
+Three levels of use, which nest rather than exclude:
+
+- **L0 — a document.** The shape of `README.md` or `AGENTS.md`. Enough for most directories.
+- **L1 — a document with a pulse.** Pins replace the parts of static prose that rot, declared
+  as a gaze instead of copied as text.
+- **L2 — a field with children.** Imports and sub-grounds make it the entry page of a dynamic
+  markdown wiki, discovered recursively from one starting point.
+
+What a ground is worth can be seen, for example, in the topology it designs, in the
+exploration it saves — where to start, and what may be skipped — and in the connections it
+draws to the content that answers a whole subtree. These are examples, not a checklist; a
+ground that merely restates the directory has none of them.
+
+**The judge is a zero-context agent.** Read a ground cold and try to use it: did you find
+what you needed, without a full-text search, at a cost you would not otherwise have paid?
+That is the best validation this mechanism has — and because it is, how to optimize a ground
+is the model's own business.
+
+A ground is a **cognitive face**; `AGENTS.md`, `CLAUDE.md` and their kin are **governance
+faces** — policy written for a consumer that hardcodes it. The two stay separate by default:
+a ground is not coupled to a harness, and the model governs it itself.
 
 ## 1. Concept
 

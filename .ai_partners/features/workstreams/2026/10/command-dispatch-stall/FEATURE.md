@@ -5,7 +5,7 @@ description: Two live failures on D21 evening — a blocking command that never 
 milestone: null
 priority: P0
 status: in-progress
-status_note: D21 — strong speech clear + moss_shell_clear escape hatch landed. D24 — root cause found and fixed (a proxied child scope's exit never closed the initiating runtime's scope copy, so the <all> held __main__ forever). One resolution attempt, not yet a closure: stays in-progress until real sessions stop showing the stall; if the phenomenon is gone, close it.
+status_note: "D21 — strong speech clear + moss_shell_clear escape hatch landed. D24 — root cause found and fixed (a proxied child scope's exit never closed the initiating runtime's scope copy, so the <all> held __main__ forever). One resolution attempt, not yet a closure: stays in-progress until real sessions stop showing the stall; if the phenomenon is gone, close it."
 title: Command Dispatch Stall — 命令卡在 pending 永不执行, 声音跟着一起死
 updated: '2026-11-24'
 ---

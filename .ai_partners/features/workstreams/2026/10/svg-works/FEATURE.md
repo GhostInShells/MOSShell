@@ -5,6 +5,7 @@ description: 把矢量图形从"一次生成的结果"变成"可以一直改、�
 milestone: null
 priority: P1
 status: in-progress
+---
 
 status_note: v0 已在 nodes/webview_apps/svg_works 落地：作品=thread、op 追加、checkout 重放；4 条真机验证过。D22 修了读点截断（D9），加了 play（D10）title: SVG Works — 可修改、可回放的矢量作品
 

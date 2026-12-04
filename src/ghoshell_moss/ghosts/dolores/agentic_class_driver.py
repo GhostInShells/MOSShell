@@ -347,6 +347,8 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
         debug_rounds = 0
         while True:
             parsed = _parse_answer(answer)
+            if parsed.raw is not None and _returns_text(method):
+                return parsed.raw
             if parsed.run is not None:
                 try:
                     implementation = _compile(
@@ -609,6 +611,7 @@ def _dsh_config(url: str) -> DshConnectionConfig:
 class ParsedAnswer:
     run: str | None = None
     debug: str | None = None
+    raw: str | None = None
 
 
 _RUN_RE = re.compile(r"<\|?run\|?>\s*(.*?)\s*<\|?/run\|?>", re.DOTALL | re.IGNORECASE)
@@ -617,9 +620,18 @@ _RUN_FENCE_RE = re.compile(r"```[^\n]*\brun\b[^\n]*\n(.*?)```", re.DOTALL | re.I
 _DEBUG_FENCE_RE = re.compile(r"```[^\n]*\bdebug\b[^\n]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
 
+_RAW_PREFIX = "raw:"
+
+
 def _parse_answer(text: str | None) -> ParsedAnswer:
     if not text:
         return ParsedAnswer()
+    # The fast path for prose: `raw:` on the first line means "the rest is the answer, verbatim".
+    # Nothing is compiled, so a text answer costs no rounds of thinking about the protocol.
+    stripped = text.lstrip()
+    if stripped.startswith(_RAW_PREFIX):
+        body = stripped[len(_RAW_PREFIX):]
+        return ParsedAnswer(raw=body.lstrip("\r\n"))
     run = _RUN_RE.search(text)
     debug = _DEBUG_RE.search(text)
     if run is None and debug is None:
@@ -629,6 +641,12 @@ def _parse_answer(text: str | None) -> ParsedAnswer:
         run=_strip_fence(run.group(1)) if run is not None else None,
         debug=_strip_fence(debug.group(1)) if debug is not None else None,
     )
+
+
+def _returns_text(method: AgentMethod) -> bool:
+    """Whether the op's value is plain text — the only shape `raw:` can honestly answer."""
+    annotation = inspect.signature(method).return_annotation
+    return annotation is str or annotation == "str"
 
 
 def _strip_fence(code: str) -> str:
@@ -717,6 +735,12 @@ async def _build_instruction(
         source = f"# source unavailable for {module.__name__}"
     signature = inspect.signature(method)
     doc = inspect.getdoc(method) or ""
+    raw_hint = (
+        "\n- If the answer is just prose, put `raw:` on the first line and the text after it.\n"
+        "  Nothing is compiled and the text is returned as-is — no <run> block, no code."
+        if _returns_text(method)
+        else ""
+    )
     context = await ctx.context_call(target)
     context_block = (
         f"\n<instance-context>\n{context.strip()}\n</instance-context>\n" if context.strip() else ""
@@ -753,9 +777,9 @@ with the string it returned.
 This class is an op table: the module source below contains every `@agent_method`; the
 current request envelope names the one to answer. Do not re-implement the others.
 
-Answer protocol:
-- The answer must contain exactly one <run> or <debug> block; otherwise the call fails
-  with AgentMethodProtocolError.
+Answer protocol:{raw_hint}
+- Otherwise the answer must contain exactly one <run> or <debug> block; a turn without
+  one fails with AgentMethodProtocolError.
 - The signature must match exactly; parameter names, kinds and defaults are checked.
 - The return value is passed through unchanged; wrap the op in a plain method if you
   need extra validation.
@@ -779,9 +803,11 @@ def _call_message(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
 ) -> str:
+    # Only what changes between two calls, plus the one line the answer must satisfy. The
+    # docstring is the op's brief and already travelled with the instruction (the module source
+    # carries it); repeating it every call is the prompt leaking into the envelope.
     return f"""<call module="{ctx.modulename}" class="{type(target).__name__}" method="{method.__name__}">
 signature: {inspect.signature(method)}
-docstring: {inspect.getdoc(method) or ""}
 args: {_safe_repr(args)}
 kwargs: {_safe_repr(kwargs)}
 </call>"""
