@@ -18,7 +18,7 @@ So one loop can own several sessions, and one branch outlives every loop that to
 
 The flow this kind implements:
 
-1. `develop(target, task)` creates the loop (or feeds the one already bound to that target).
+1. `develop(target, text__)` creates the loop (or feeds the one already bound to that target).
 2. The loop ensures the scope's line, mounts journal / ground / memento as **gated** children
    of the body, and creates a dsh session forked at the ask.
 3. One task is delivered as an `<inputs>` moment; a `<worker_wake>` opens the turn. The worker
@@ -703,28 +703,35 @@ class WorkerLoop(EmanationLoop):
         """
         def _install(channel: Any) -> None:
             @channel.build.command()
-            async def reply(title: str, body: str = "") -> str:
+            async def reply(title: str, text__: str = "") -> str:
                 """Ask the ego — a pending question; the task stays open and the loop waits.
 
                 A turn ends with exactly one of `commit` or `reply`. Use `reply` only when the
                 answer must come from the ego; the final assistant message is never read as it.
 
+                The body is the tag's own text (`<reply title="...">context</reply>`), not an
+                attribute: prose carries quotes and angle brackets, and escaping it by hand is
+                a trap.
+
                 :param title: one line naming what you need decided.
-                :param body: the context the ego needs to answer.
+                :param text__: the context the ego needs to answer.
                 """
-                return self.record_reply(output, title, body)
+                return self.record_reply(output, title, text__)
 
             @channel.build.command()
-            async def commit(title: str, body: str = "") -> str:
+            async def commit(title: str, text__: str = "") -> str:
                 """Record this task on the scope's line — the deliverable.
 
                 The note is what the ego receives, at the turn's end. A turn ends with exactly
                 one of `commit` or `reply`; `commit` closes the task.
 
+                The body is the tag's own text (`<commit title="...">details</commit>`), not an
+                attribute, for the same reason as `reply`.
+
                 :param title: one line naming the record.
-                :param body: the details worth reading later.
+                :param text__: the details worth reading later.
                 """
-                return await self.record_commit(control, output, title, body)
+                return await self.record_commit(control, output, title, text__)
 
         return _install
 
@@ -1040,9 +1047,9 @@ class WorkerLoop(EmanationLoop):
             (
                 "A task has two explicit acts; neither is the final assistant message, and a turn "
                 "ends with exactly one of them:\n"
-                "- `commit(title, body)`: the deliverable — it writes this scope's line, and its "
+                "- `commit(title, text__)`: the deliverable — it writes this scope's line, and its "
                 "note is what the ego receives at the turn's end. It closes the task.\n"
-                "- `reply(title, body)`: a pending question — it does not touch the line; the task "
+                "- `reply(title, text__)`: a pending question — it does not touch the line; the task "
                 "stays open and the loop waits for the ego's answer.\n"
                 "If the loop nudges us, neither was called: call the one this turn needed. "
                 "wait_next ends the turn; it does not substitute for commit or reply."
@@ -1333,7 +1340,7 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         channel.build.named_notices(_notices)
 
         @channel.build.command()
-        async def develop(target: str, task: str, name: str = "") -> str:
+        async def develop(target: str, text__: str, name: str = "") -> str:
             """Give one directory's worker a task — start it, or feed the one already there.
 
             The target is the scope: a worker writes only inside it, and two live workers may
@@ -1342,12 +1349,16 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             the run already ended, the next call starts a fresh session forked at this ask — the
             earlier rounds live on the line, not in the conversation.
 
+            The task is the tag's own text (`<develop target="...">what to do</develop>`), not
+            an attribute: a brief carries quotes, angle brackets and code, and it should not
+            have to be escaped by hand.
+
             :param target: the directory — a project subtree or a ghost-home field; absolute or
                 relative to the project home.
-            :param task: what to do — written for a mind that already inherited your context.
+            :param text__: what to do — written for a mind that already inherited your context.
             :param name: instance name; empty derives one from the path.
             """
-            return await self.develop(target, task, name)
+            return await self.develop(target, text__, name)
 
         @channel.build.command()
         async def read(target: str) -> str:
@@ -1539,8 +1550,8 @@ class WorkerEmanation(EmanationMeta):
             "That line is the work's memory across runs.\n"
             "\n"
             "A turn ends with exactly one explicit act, never with the final assistant message: "
-            "`commit(title, body)` is the deliverable — it writes the line, and its note reaches "
-            "you at the turn's end; `reply(title, body)` is a pending question — the task stays "
+            "`commit(title, text__)` is the deliverable — it writes the line, and its note reaches "
+            "you at the turn's end; `reply(title, text__)` is a pending question — the task stays "
             "open and the worker waits for your answer (feed it with `develop`). If neither is "
             "called, the loop nudges.\n"
             "\n"

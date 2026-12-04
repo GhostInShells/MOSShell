@@ -439,28 +439,35 @@ class StewardLoop(EmanationLoop):
 
         def _install(channel: Any) -> None:
             @channel.build.command()
-            async def answer(title: str, body: str = "") -> str:
+            async def answer(title: str, text__: str = "") -> str:
                 """Say something to the ego — a read answer. It leaves no anchor on the line.
 
                 A turn ends with exactly one of `answer` or `commit`. Use `answer` when you read
                 the field and it did not change; the final assistant message is never read as one.
 
+                The body is the tag's own text (`<answer title="...">body</answer>`), not an
+                attribute: prose carries quotes and angle brackets often enough that escaping it
+                by hand is a trap.
+
                 :param title: one line naming what you found or decided.
-                :param body: the details worth reading now.
+                :param text__: the details worth reading now.
                 """
-                return self.answer(output, title, body)
+                return self.answer(output, title, text__)
 
             @channel.build.command()
-            async def commit(title: str, body: str = "") -> str:
+            async def commit(title: str, text__: str = "") -> str:
                 """Record a change you made to the field — the line is the field's history.
 
                 Call this only when you edited files inside the field. The note is what the ego
                 receives, at the turn's end. A turn ends with exactly one of `answer` or `commit`.
 
+                The body is the tag's own text (`<commit title="...">body</commit>`), not an
+                attribute, for the same reason as `answer`.
+
                 :param title: one line naming the change.
-                :param body: what changed and what it means.
+                :param text__: what changed and what it means.
                 """
-                return await self.commit(control, output, title, body)
+                return await self.commit(control, output, title, text__)
 
         return _install
 
@@ -516,8 +523,8 @@ class StewardLoop(EmanationLoop):
             (
                 "A turn ends with exactly one explicit act; neither is the final assistant "
                 "message:\n"
-                "- `answer(title, body)`: what you found or decided — no anchor, nothing changed.\n"
-                "- `commit(title, body)`: you edited files in this field — it writes the line and "
+                "- `answer(title, text__)`: what you found or decided — no anchor, nothing changed.\n"
+                "- `commit(title, text__)`: you edited files in this field — it writes the line and "
                 "its note is what the ego receives. Use it only for real edits."
             ),
             (
@@ -544,7 +551,11 @@ class StewardLoop(EmanationLoop):
 
     async def _open_line(self, module: StewardModule) -> MementoControl:
         control = module.mementos.control(
-            self._config.owner, self._branch, or_create=True, logger=module.logger,
+            self._config.owner,
+            self._branch,
+            or_create=True,
+            commit_anchor=self._commit_anchor,
+            logger=module.logger,
         )
         async with control:
             await control.ensure_branch(
@@ -561,6 +572,10 @@ class StewardLoop(EmanationLoop):
         if ttl is not None:
             data["ttl"] = f"{ttl:g}"
         return data
+
+    async def _commit_anchor(self) -> DshSessionRef | None:
+        """The control's anchor hook — pure: the anchor is cut before the write block."""
+        return self._pending_ref
 
     async def _cut_ref(self) -> DshSessionRef | None:
         session = self._session
@@ -1157,16 +1172,20 @@ class StewardModule(AbsEmanationModule[StewardLoop]):
             return await self.retire(field)
 
         @channel.build.command()
-        async def ask(field: str, text: str) -> str:
+        async def ask(field: str, text__: str) -> str:
             """Say one thing to a field's steward — it answers on the field's line.
 
             The reply arrives as an output (`steward_answer` or `steward_committed`), never as
             this command's return value. The session stays open until its ttl expires.
 
+            The message is the tag's own text (`<ask field="...">what you want</ask>`), not an
+            attribute: it is prose, and prose belongs in a CDATA body rather than in an escaped
+            attribute.
+
             :param field: the directory, the same address `create` takes.
-            :param text: what you want — written for a mind that already sees the field's ground.
+            :param text__: what you want — written for a mind that already sees the field's ground.
             """
-            return await self.ask(field, text)
+            return await self.ask(field, text__)
 
         return channel
 
@@ -1252,7 +1271,7 @@ class StewardEmanation(EmanationMeta):
             "not edit it by hand either. If you mean to keep touching a directory yourself, do "
             "not create a steward for it.\n"
             "\n"
-            "`ask(field, text)` is the only way in. The steward answers in one of two acts: "
+            "`ask(field, text__)` is the only way in. The steward answers in one of two acts: "
             "`answer` (a read — nothing changed, nothing is written to the line) or `commit` "
             "(it edited the field; the line records it and its note reaches you). What it says "
             "arrives as an output, never as the command's receipt.\n"

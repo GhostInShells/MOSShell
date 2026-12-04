@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionRef
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationInfo
 from ghoshell_moss.ghosts.dolores.emanation.kinds.steward import (
@@ -238,8 +239,8 @@ def test_the_reminder_paragraphs_state_the_two_acts_and_the_ttl(tmp_path: Path):
 
     text = "\n".join(loop.reminder_paragraphs())
 
-    assert "`answer(title, body)`" in text
-    assert "`commit(title, body)`" in text
+    assert "`answer(title, text__)`" in text
+    assert "`commit(title, text__)`" in text
     assert "GROUND.md" in text
     # The frame is the session's: a kind never writes the container itself.
     assert "<emanation-reminder" not in text
@@ -262,6 +263,29 @@ def test_an_answer_is_explicit_and_leaves_no_anchor(tmp_path: Path):
     assert message.meta.tag == "steward_answer"
     assert message.meta.attributes["from"] == "steward"
     assert "read only" in message.to_content_string()
+
+
+def test_a_commit_can_record_the_line_it_governs(tmp_path: Path):
+    """The control must have a commit anchor bound.
+
+    Without one, `commit` raises `no memento commit anchor is bound` *after* the steward has
+    already edited the field: the work lands and the record does not, which is the worse half
+    of a half-write. The `commit` act itself needs a live session to cut a span, so this pins
+    the line's side of the contract — a control that can write at all.
+    """
+    module = _module(tmp_path)
+    loop = _loop(module, _field(tmp_path, "journal", home="ghost"))
+
+    async def _record():
+        control = await loop._open_line(module)
+        assert control.can_commit
+        loop._pending_ref = DshSessionRef(session_id="s-1", start_turn=0, end_turn=1)
+        async with control:
+            return await control.commit("governed", op="maintain", metadata={"scope": "journal"})
+
+    ref = asyncio.run(_record())
+
+    assert ref is not None
 
 
 # ── the boundary with the worker ─────────────────────────────────────────
