@@ -167,6 +167,19 @@ class AioBranch(AioBranchReader, ABC):
     async def aensure_memento(self, seq: int) -> Path:
         """Async write under the owner write block — see ``abcd.Branch.ensure_memento``."""
 
+    @abstractmethod
+    async def adocument(
+            self,
+            *,
+            description: str | None = None,
+            status: str | None = None,
+    ) -> BranchMeta:
+        """Rewrite the line's label and its declared status — the only mutable meta fields.
+
+        Everything else in ``meta.json`` is a creation fact; letting those drift would make the
+        coordinate system lie.
+        """
+
 
 class AioMemento(ABC):
     """Async twin of :class:`ghoshell_moss.memento.abcd.Memento`.

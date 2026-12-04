@@ -305,6 +305,24 @@ def _unreadable_reason(exc: Exception) -> str:
     return text
 
 
+_DEFAULT_BRANCH_GROUND = """\
+# this line has no cognitive face yet
+
+Write one only when it earns its place. Until then this is a skeleton, not content — do not
+mistake it for someone's thinking.
+
+- **Why this line exists** — the direction, in a paragraph; not a task list.
+- **Where it stands** — what is done, decided, open.
+- **What it waits on** — time, a reply, a meeting; naming the wait keeps an idle line from
+  reading as a stalled one.
+- **Next** — one concrete move, if there is one.
+
+Keep it short: it is read every time the line opens, and its value is density, not coverage.
+When something stops mattering it belongs in a commit — the drawer — not in this file; a
+surface that only grows is worse than none.
+"""
+
+
 class EgoMementoManager:
     """ghost 级的 memento 旁路服务. 见模块 docstring."""
 
@@ -419,6 +437,18 @@ class EgoMementoManager:
     def bypass(self) -> dict[str, BypassCommit]:
         """旁路治理状态的只读面 (观测/测试); note 本身的真值在 memento, 不在这里."""
         return self._bypass
+
+    def active_branch_count(self) -> int:
+        """How many lines are live — the switch that decides whether line verbs are worth showing.
+
+        With one line there is nowhere to move, nothing to list and nothing to archive, so the
+        memento channel keeps those verbs out of the ego's face until a fork earns them. A count
+        that cannot be read answers 1: a failed read must never hide a verb that works.
+        """
+        try:
+            return len(self._memento.list_branches())
+        except Exception:
+            return 1
 
     # ── 锚点 (写 memento) ────────────────────────────────────────
 
@@ -1184,7 +1214,9 @@ class EgoMementoManager:
                 face = await self._branch_grounds().render(branch_dir)
                 return Message.new(tag="").with_content(face)
             attributes = {"path": str(path), "default": "true"}
-            face = self._seed_text() or "(no ground yet — write one at the path above)"
+            # A ghost home may override the default with its own seed; the built-in one means a
+            # line always opens with something to read, even in a home nobody seeded.
+            face = self._seed_text() or _DEFAULT_BRANCH_GROUND
             return Message.new(tag="ground", attributes=attributes).with_content(face)
         except Exception as exc:  # memory must survive a broken field
             self._logger.exception("branch ground render failed for #%s", view.index)

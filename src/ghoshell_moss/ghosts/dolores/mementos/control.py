@@ -225,6 +225,42 @@ class MementoControl:
             return 0, ""
         return len(commits), f"{branch.index}-{commits[-1].seq}"
 
+    async def document(
+            self,
+            name: str | None = None,
+            *,
+            description: str | None = None,
+            status: str | None = None,
+            owner: str | None = None,
+    ) -> str:
+        """Change a line's label and its declared status — and record the change on that line.
+
+        A label that changes silently makes the trajectory claim a purpose it never recorded, so
+        the write lands twice: meta (and its ref mirror) now, an ``op=describe`` anchor at the
+        current position if this control can write one.
+        """
+        if description is None and status is None:
+            return "[memento] nothing to change"
+        branch = await self._branch_handle(name, owner=owner)
+        meta = await branch.adocument(description=description, status=status)
+        changed: list[str] = []
+        if description is not None:
+            changed.append(f"description {meta.description!r}")
+        if status is not None:
+            changed.append(f"status {meta.status!r}")
+        line = branch.ref.name
+        receipt = f"[memento] {line} — " + ", ".join(changed)
+        if not self.can_commit:
+            return receipt + " (not recorded: this control cannot write an anchor)"
+        ref = await self.commit(
+            f"describe {line}: " + ", ".join(changed),
+            op="describe",
+            branch=line,
+        )
+        if ref is None:
+            return receipt + " (no anchor: nothing new to record)"
+        return receipt + " · recorded"
+
     async def branch_catalog(
             self,
             offset: int = 0,

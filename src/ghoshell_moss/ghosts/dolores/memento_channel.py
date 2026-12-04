@@ -273,9 +273,15 @@ def build_memento_channel(
             return f"[memento] no branch `{branch}`"
         return message.to_content_string()
 
+    def _several_lines() -> bool:
+        """A line verb is worth the ego's attention only once there is more than one line."""
+        return manager.active_branch_count() > 1
+
     if checkout_hook is not None:
 
-        @chan.build.command(name="checkout", always_observe=True, doc=_checkout_doc)
+        @chan.build.command(
+            name="checkout", always_observe=True, doc=_checkout_doc, available=_several_lines,
+        )
         async def checkout(name: str, title: str = "", text__: str = "") -> str:
             # Validation and queueing only: the transition itself runs at turn/end, so a
             # command result can never carry content from the line the ego has not moved to.
@@ -300,7 +306,7 @@ def build_memento_channel(
         anchor = coord or "the tip"
         return f"[memento] forked `{branch.ref.name}` #{branch.index} from {anchor}"
 
-    @chan.build.command(name="archive")
+    @chan.build.command(name="archive", available=_several_lines)
     async def archive(name: str) -> str:
         """Close a line and every line forked from it.
 
@@ -318,7 +324,7 @@ def build_memento_channel(
         names = ", ".join(f"{addr.branch_name} #{addr.branch_index}" for addr in closed)
         return f"[memento] archived {len(closed)} line(s), deepest first: {names}"
 
-    @chan.build.command(name="branches", always_observe=True)
+    @chan.build.command(name="branches", always_observe=True, available=_several_lines)
     async def branches(offset: int = 0, limit: int = 20, owner: str | None = None) -> str:
         """List every branch — closed lines included — one page at a time.
 
@@ -333,9 +339,10 @@ def build_memento_channel(
         lines = [f"[memento] branches {offset + 1}-{offset + len(page)} of {total}:"]
         for index, ref, active in page:
             about = f" — {ref.description}" if ref.description else ""
+            declared = f" [{ref.status}]" if ref.status else ""
             status = "" if active else " (archived)"
             here = " <- you are here" if ref.name == current else ""
-            lines.append(f"  {ref.name} #{index}{about}{status}{here}")
+            lines.append(f"  {ref.name} #{index}{declared}{about}{status}{here}")
         return "\n".join(lines)
 
     @chan.build.command(name="read", always_observe=True)
@@ -490,5 +497,24 @@ def build_memento_channel(
         except KeyError:
             return f"[memento] no commit at `{coord}`"
         return path
+
+    @chan.build.command(name="document")
+    async def document(branch: str = "", description: str = "", status: str = "") -> str:
+        """Change a line's label or its declared status — and record the change on that line.
+
+        `description` is the one-line label shown in the branch list; a line's *motivation*
+        belongs in its ground, not here. `status` is the author's claim about attention —
+        `active`, `parked` or `done` — while whether the line actually moved is read off its
+        commits and never stored.
+
+        :param branch: the line; empty = the one you are on.
+        :param description: the new one-line label; empty = leave it.
+        :param status: `active`, `parked` or `done`; empty = leave it.
+        """
+        return await control.document(
+            branch or None,
+            description=description or None,
+            status=status or None,
+        )
 
     return chan

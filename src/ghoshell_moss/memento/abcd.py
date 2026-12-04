@@ -432,6 +432,10 @@ class BranchRef(BaseModel):
 
     name: str = Field(...)
     description: str = Field(default="")
+    status: str = Field(
+        default="",
+        description="Mirror of the branch's declared status, so a catalog row is self-sufficient.",
+    )
     branch_id: str = Field(...)
     parent_id: str = Field(
         default="",
@@ -471,6 +475,14 @@ class BranchMeta(BaseModel):
     )
     name: str = Field(...)
     description: str = Field(default="")
+    status: str = Field(
+        default="",
+        description=(
+            "The line's declared state: `active`, `parked` or `done`; empty = never declared. "
+            "Activity is observed from commits and never stored — this field is the author's "
+            "claim about where the line stands in their attention, not a measurement."
+        ),
+    )
     metatype: str = Field(default="", description="Type of the branch when produced.")
     metadata: dict[str, Any] = Field(default_factory=dict, description="Extensible metadata.")
     fork_from: ForkRef | None = Field(

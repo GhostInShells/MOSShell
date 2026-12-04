@@ -756,6 +756,67 @@ class FsBranch(AioBranch, Branch):
         self._memento.emit("child", self.address())
         return branch
 
+    # ── the mutable half of meta ──────────────────────────────────────────
+
+    async def adocument(
+            self,
+            *,
+            description: str | None = None,
+            status: str | None = None,
+    ) -> BranchMeta:
+        """Async twin of :meth:`document` — submitted to the owner's writer, in order."""
+        return await asyncio.to_thread(self.document, description=description, status=status)
+
+    def document(
+            self,
+            *,
+            description: str | None = None,
+            status: str | None = None,
+    ) -> BranchMeta:
+        """Rewrite the label and the declared status. Creation facts stay frozen.
+
+        Both files carry a description and they are not the same file: ``meta.json`` is the
+        branch's own record, ``{name}.ref.json`` is what the catalog reads. Writing one and not
+        the other is how a line ends up listed under a name it no longer claims.
+        """
+        return self._memento._wait(
+            self._memento._submit("document", lambda: self._do_document(description, status)),
+        )
+
+    def _do_document(
+            self,
+            description: str | None,
+            status: str | None,
+    ) -> BranchMeta:
+        meta = self.meta()
+        update: dict[str, Any] = {}
+        if description is not None:
+            update["description"] = description
+        if status is not None:
+            update["status"] = status
+        if not update:
+            return meta
+        meta = meta.model_copy(update=update)
+        _write_json(self._meta_path(), meta.model_dump(mode="json"))
+        ref_path = self._memento._ref_path(self._name)
+        data = _read_json(ref_path)
+        if data is not None:
+            try:
+                ref = BranchRef(**data)
+            except Exception:
+                ref = None
+            if ref is not None:
+                _write_json(
+                    ref_path,
+                    ref.model_copy(
+                        update={"description": meta.description, "status": meta.status},
+                    ).model_dump(mode="json"),
+                )
+        self._meta_cache = meta
+        self._description = meta.description
+        self._memento._branch_rows_cache = None
+        return meta
+
     def ensure_memento(self, seq: int) -> Path:
         """Synchronous surface: submit the memento creation to the owner's writer and wait."""
         return self._memento._wait(

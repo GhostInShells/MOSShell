@@ -210,3 +210,50 @@ async def test_branch_admin_flag_mounts_fork_and_archive(tmp_path: Path):
     async with chan.bootstrap() as runtime:
         assert runtime.get_command("fork") is not None
         assert runtime.get_command("archive") is not None
+
+
+# ── the mutable half of a line's meta ─────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_document_rewrites_the_label_and_records_it_on_the_line(tmp_path: Path):
+    """A label that changes silently makes the line claim a purpose it never recorded."""
+    mementos = _manager(tmp_path)
+    control = mementos.control(
+        "emanation", "main", or_create=True, commit_anchor=_anchor(),
+    )
+    async with control:
+        await control.ensure_branch("main")
+
+    async with control:
+        receipt = await control.document(description="where the line stands", status="parked")
+
+    assert "where the line stands" in receipt
+    assert "recorded" in receipt
+    meta = await control.branch_meta()
+    assert meta.description == "where the line stands"
+    assert meta.status == "parked"
+
+    async with control:
+        view = await control.aview()
+    assert view is not None
+    # the anchor carrying op=describe is on the line now
+    async with control:
+        commits = await control.list_commits()
+    assert any("describe" in c.title for c in commits)
+
+
+@pytest.mark.asyncio
+async def test_document_without_a_writable_anchor_still_changes_the_meta(tmp_path: Path):
+    mementos = _manager(tmp_path)
+    control = mementos.control("emanation", "main", or_create=True)
+    async with control:
+        await control.ensure_branch("main")
+
+    async with control:
+        receipt = await control.document(status="active")
+
+    assert "active" in receipt
+    assert "not recorded" in receipt
+    meta = await control.branch_meta()
+    assert meta.status == "active"
