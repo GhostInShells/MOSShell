@@ -31,6 +31,7 @@ from ghoshell_moss.ghosts.dolores.emanation.kinds.worker import (
     scope_conflict,
     scope_key,
     scope_metadata,
+    task_head,
     task_note,
 )
 from ghoshell_moss.ghosts.dolores.emanation.session import DshEmanationSession
@@ -237,8 +238,10 @@ async def test_a_line_exists_at_definition_and_returns_after_archive(tmp_path: P
 
     branch = await module.ensure_line(target)
     works = await module.describe_works()
-    assert branch in works
-    assert "packages/foo" in works  # the portable relative scope key
+    # The notice names the proposition, not the memento address: the scope key is the
+    # fallback description, and the line name is a debug coordinate, not a label.
+    assert "packages/foo" in works
+    assert branch not in works
     assert "idle" in works  # no loop on it yet — a work, not a running executor
 
     memento = module.mementos.get("worker", or_create=True)
@@ -248,7 +251,7 @@ async def test_a_line_exists_at_definition_and_returns_after_archive(tmp_path: P
 
     again = await module.ensure_line(target)
     assert again == branch
-    assert branch in await module.describe_works()
+    assert "packages/foo" in await module.describe_works()
 
 
 @pytest.mark.asyncio
@@ -287,11 +290,42 @@ async def test_describe_works_reads_the_scope_from_metadata_not_the_description(
 
     works = await module.describe_works()
 
-    assert "custom-line" in works
+    # The scope comes from metadata; the description is rendered as the proposition and the
+    # memento name stays out of the notice.
     assert "packages/foo" in works
+    assert "not a scope description" in works
 
 
 # ── what a commit remembers ───────────────────────────────────────────────
+
+
+def test_the_line_description_is_the_tasks_first_line():
+    """The works notice names the proposition; a path or a hash tells a reader nothing."""
+    assert task_head("write the parser\nwith tests") == "write the parser with tests"
+    long = task_head("x" * 200)
+    assert len(long) == 80
+    assert long.endswith("…")
+
+
+@pytest.mark.asyncio
+async def test_a_line_created_with_a_task_head_shows_it(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+
+    await module.ensure_line(target, description=task_head("add the inbox read face"))
+
+    works = await module.describe_works()
+    assert "add the inbox read face" in works
+    assert "packages/foo" in works  # the scope label still rides along
+
+
+@pytest.mark.asyncio
+async def test_read_without_a_live_run_says_so(tmp_path: Path):
+    module = _module(tmp_path)
+    target = _scope(tmp_path, "foo")
+
+    result = await module.read_scope(str(target))
+    assert "no live run" in result
 
 
 def test_the_ask_is_its_own_marker_note():

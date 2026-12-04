@@ -265,6 +265,18 @@ def _split_first_line(text: str) -> tuple[str, str]:
     return "", ""
 
 
+def task_head(task: str, limit: int = 80) -> str:
+    """The task's own head, flattened to one line and bounded — the line's description.
+
+    The description rides the works notice, so it has to be one line a reader can act on —
+    not an id, not a path. The full task still lives in the ask commit.
+    """
+    flat = " ".join(str(task or "").split())
+    if not flat:
+        return ""
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + "…"
+
+
 def task_note(task: str) -> str:
     """The task's ask, as its own marker commit.
 
@@ -374,6 +386,7 @@ class WorkerLoop(EmanationLoop):
         self._run_id = f"{info.unique_name}#{uuid.uuid4().hex[:8]}"
         self._inbox: asyncio.Queue[tuple[str, DshSessionRef | None]] = asyncio.Queue()
         self._session: EmanationSession | None = None
+        self._connection: DshConnection | None = None
         self._closed = False
         self._parked = False
         self._turn_number: int | None = None
@@ -495,10 +508,8 @@ class WorkerLoop(EmanationLoop):
             compact_notice=self._config.compact_notice,
         )
         self._session = session
+        self._connection = module.connection
         try:
-            # The ask is a fact before the transport opens: the ego proposed it, and the line
-            # records it even if this session never comes up.
-            await self._commit_task(control, output)
             async with session:
                 try:
                     while True:
@@ -519,12 +530,71 @@ class WorkerLoop(EmanationLoop):
                             if pair is None:
                                 return
                         self._task, self._ask_ref = pair
-                        await self._commit_task(control, output)
                 finally:
                     await self._settle(session)
         finally:
             self._closed = True
             self._session = None
+
+    async def last_turn(self) -> str:
+        """What the run did in its last turn — the blocks, never their results.
+
+        The ego's window into a silently working emanation. A turn's tool calls say what is
+        being done and how long ago; the outputs stay out, because they are what the worker
+        is going to commit, and reading them here would let the ego grade work in flight.
+        """
+        session = self._session
+        connection = self._connection
+        if session is None or connection is None:
+            return "no session is open"
+        try:
+            anchor = await session.to_anchor()
+        except Exception as error:
+            return f"cannot locate the session: {error}"
+        turn = int(self._turn_number or anchor.turn or 0)
+        if turn <= 0:
+            return "no turn has run yet"
+        ref = DshSessionRef(
+            session_id=anchor.session_id,
+            start_turn=max(turn - 1, 0),
+            end_turn=turn,
+        )
+        try:
+            payload = await connection.call(_READ_ROUTE, {"ref": ref.model_dump(mode="json")})
+        except Exception as error:
+            return f"cannot read the session: {error}"
+        events = [event_from_dict(event) for event in (payload or {}).get("events", [])]
+        calls = [event for event in events if event.meta.type == "tool/call"]
+        header = (
+            f"worker {self._target} · last turn {turn} · "
+            f"{'parked' if self._parked else 'running'} · {self._ago(events)}"
+        )
+        if not calls:
+            return f"{header}\nthe last turn made no tool calls"
+        lines = [header]
+        for event in calls:
+            name = str((event.data or {}).get("name") or "?")
+            arguments = " ".join(str((event.data or {}).get("arguments") or "").split())
+            if len(arguments) > 160:
+                arguments = arguments[:159] + "…"
+            lines.append(f"  @ {name}({arguments})")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _ago(events: list) -> str:
+        """How long ago the last event landed — the difference between working and stuck."""
+        stamps = [getattr(event.meta, "time", 0) or 0 for event in events]
+        last = max(stamps) if stamps else 0
+        if not last:
+            return "no timestamp"
+        seconds = time.time() - (last / 1000 if last > 1e12 else last)
+        if seconds < 0:
+            return "just now"
+        if seconds < 90:
+            return f"{int(seconds)}s ago"
+        if seconds < 5400:
+            return f"{int(seconds // 60)}m ago"
+        return f"{int(seconds // 3600)}h ago"
 
     async def _park(self, session) -> tuple | None:
         """Wait for the next task, or for the session to fall quiet.
@@ -767,11 +837,13 @@ class WorkerLoop(EmanationLoop):
             control: MementoControl,
             output: Callable[[EmanationOutput], None],
     ) -> None:
-        """Write the task's ask as its own commit before any work starts.
+        """Write the task's ask as its own commit when the task is handed to the session.
 
         The ask's anchor is the **ego's** turn — the span that proposed the task — not the
         worker's session. A long directory history must still answer "how was this asked?",
-        and `read` / `chat` at that coordinate reach the conversation that framed it.
+        and `read` / `chat` at that coordinate reach the conversation that framed it. The
+        commit happens at the handoff, not at `develop`: a proposal the run never picked up
+        must not sit on the line as if it had been taken.
         """
         note = task_note(self._task)
         async with control:
@@ -817,6 +889,10 @@ class WorkerLoop(EmanationLoop):
         self._answer_coord = ""
         self._in_task = True
         try:
+            # The ask is written when the task is handed to the open session — the ego turn
+            # still anchors it (that is how it was asked), but the line no longer records a
+            # proposal that the run may never have picked up.
+            await self._commit_task(control, output)
             await session.inject([self._task_message()])
             for attempt in range(self._config.max_nudges + 1):
                 result: DshRunResult = await session.steer([self._wake_message()])
@@ -1243,7 +1319,7 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
 
     # ── the scope's line ─────────────────────────────────────────────────────
 
-    async def ensure_line(self, target: Path) -> str:
+    async def ensure_line(self, target: Path, description: str = "") -> str:
         """Create the scope's line if it is absent; return its branch name.
 
         A worker's name is defined by its scope, so the line exists the moment the ego hands
@@ -1259,7 +1335,8 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         async with control:
             await control.ensure_branch(
                 description=(
-                    "worker improvements: "
+                    description.strip()
+                    or "worker improvements: "
                     f"{scope_key(target, self._ctx.project_home, ghost_home)}"
                 ),
                 metatype="worker",
@@ -1306,12 +1383,18 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         for index, ref in entries:
             target, label = await self._work_scope(memento, ref)
             running = target is not None and target in live
-            rows.append((running, index, label, ref.name))
+            # The proposal, not the address: a hash suffix tells a reader nothing, and a line
+            # is addressed by its target, not by its memento name.
+            description = (ref.description or "").strip()
+            if not description or description.startswith("worker improvements:"):
+                description = label
+            rows.append((running, index, description, label))
         rows.sort(key=lambda row: (not row[0], -row[1]))
         lines = [f"works (owner `{self._config.owner}`):"]
-        for running, index, label, name in rows[:limit]:
+        for running, index, description, label in rows[:limit]:
             state = "running" if running else "idle   "
-            lines.append(f"  {state}  {label}   line `{name}` #{index}")
+            where = f" · {label}" if label != description else ""
+            lines.append(f"  {state}  {description}{where}  #{index}")
         if len(rows) > limit:
             lines.append(f"  … {len(rows) - limit} more")
         return "\n".join(lines)
@@ -1348,6 +1431,19 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             :param name: instance name; empty derives one from the path.
             """
             return await self.develop(target, task, name)
+
+        @channel.build.command()
+        async def read(target: str) -> str:
+            """Read what the run is doing right now — the last turn's actions, not their results.
+
+            Use it when a worker has been quiet: the header says whether it is running or
+            parked and how long ago its last event landed; the blocks say what it did. The
+            outputs are deliberately withheld — they are the deliverable, and grading work in
+            flight is the ego's job at review, not here.
+
+            :param target: the directory, the same address `develop` takes.
+            """
+            return await self.read_scope(target)
 
         @channel.build.command()
         async def archive(target: str) -> str:
@@ -1397,7 +1493,7 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
                 "stop it first or pick a non-overlapping directory"
             )
 
-        await self.ensure_line(path)
+        await self.ensure_line(path, description=task_head(text))
         info = self.meta.new_info(
             name or instance_name_for(path, self._ctx.project_home, ghost_home),
             description=f"worker for {path} — line {branch}",
@@ -1414,6 +1510,21 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
         )
         receipt = await self.add(loop)
         return f"{receipt}; line `{branch}`"
+
+    async def read_scope(self, target: str) -> str:
+        """The `read` backend — one live run's last turn, pulled on demand.
+
+        Public-internal: the channel command is a thin closure, and tests call this directly.
+        """
+        try:
+            path = normalize_target(target, self._ctx.project_home)
+            self.validate_target(path)
+        except (ValueError, OSError) as error:
+            return f"[worker] {error}"
+        live = self.live_for(path)
+        if live is None:
+            return f"[worker] no live run at {path} — read its line instead"
+        return await live.last_turn()
 
     async def archive_scope(self, target: str) -> str:
         """Close this scope's work — the explicit ending, and the only one.
@@ -1492,7 +1603,9 @@ class WorkerEmanation(EmanationMeta):
             "The target is either a project subtree or a ghost-home field (e.g. `journal/`). "
             "Before handing work over, read the context yourself and set the boundary. The "
             "worker reads the whole project but writes only inside its target; reviewing the "
-            "result stays yours.\n"
+            "result stays yours. `read` shows what a live run is doing — the last turn's "
+            "actions and how long ago its last event landed, never the results. Use it when a "
+            "worker has gone quiet; it is a read, not a nudge.\n"
             "\n"
             "Every task writes two commits to a memento line named after the directory, in "
             "owner `worker`: the **ask** (op `task`, anchored at your turn that proposed it) and "
