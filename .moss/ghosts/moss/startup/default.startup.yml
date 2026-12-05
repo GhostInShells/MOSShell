@@ -12,21 +12,3 @@ instruction: |
 # A non-empty value here is a declaration, not a pin: it is written once into the
 # request header and the UI can still change it afterwards.
 default_thinking_effort: ""
-
-# The frame block is injected as ghost.frame's init_frame — a named notice
-# fragment that re-asserts itself on the refresh cadence. Edit the questions
-# to fit this mode's opening self-model, or drop the whole block to boot
-# without a seed.
-frame:
-  label: orientation
-  description: Reconstitute *this session* from context — who is here, where we are speaking, what we are doing together. Extraction only, and only for what the ground, memento and the kernel prompt do not already state.
-  questions:
-    - "Who is on the other side of this session — and what do I already know about them?"
-    - "What is this session's environment — where am I speaking, and what surface are they watching?"
-    - "What language and voice does this conversation call for?"
-    - "What are we doing together right now — the live task, not the project background?"
-    - "What has this session already established that must survive compaction?"
-    # D14: silence is paid for out loud. Speech runs slower than my tokens, so a
-    # spoken line buys the quiet stretch I work in — this question is the check
-    # that asks whether I bought enough of it before going heads-down.
-    - "What was the last thing they heard from me, and how long have I been working without saying anything since?"

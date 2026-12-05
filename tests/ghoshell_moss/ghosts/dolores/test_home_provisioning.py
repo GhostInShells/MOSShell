@@ -133,27 +133,22 @@ class TestStubsSync:
         assert doc is not None
         assert doc.command == "<say>hi</say>"
         assert doc.instruction == "预热"
-        assert doc.frame is None
 
-    def test_load_startup_parses_frame_block(self, tmp_path: Path):
-        """The frame block is retained as raw config — the frame channel is dropped."""
+    def test_load_startup_ignores_unknown_blocks(self, tmp_path: Path):
+        """A startup written for an older shape still boots — unknown keys are not fatal."""
         (tmp_path / "startup").mkdir(parents=True)
         (tmp_path / "startup" / "default.startup.yml").write_text(
             "instruction: hi\n"
             "frame:\n"
             "  label: orient\n"
-            "  description: reconstruct\n"
             "  questions:\n"
-            "    - Where am I?\n"
-            "    - Who is here?\n",
+            "    - Where am I?\n",
             encoding="utf-8",
         )
         ghost = _dolores(home=tmp_path)
         doc = ghost._load_startup()
         assert doc is not None
-        assert doc.frame is not None
-        assert doc.frame["label"] == "orient"
-        assert doc.frame["questions"] == ["Where am I?", "Who is here?"]
+        assert doc.instruction == "hi"
 
     def test_load_startup_parses_thinking_effort(self, tmp_path: Path):
         """boot 思考档声明可读; 手写未加引号的 off (YAML 1.1 bool) 不能把整份 startup 打掉."""
@@ -185,10 +180,8 @@ class TestStubsSync:
         assert stub.is_file()
         data = yaml.safe_load(stub.read_text(encoding="utf-8"))
         doc = StartupDoc.model_validate(data)
-        # The shipped stub still carries the frame block — retained as raw config after the
-        # frame channel was dropped.
-        assert doc.frame is not None
-        assert doc.frame.get("questions")
+        # The shipped stub is what every new ghost boots on — it must carry the warm-up.
+        assert doc.instruction
 
     def test_override_on_version_mismatch(self, tmp_path: Path):
         (tmp_path / ".dolores.yml").write_text("version: dev_0\n")
