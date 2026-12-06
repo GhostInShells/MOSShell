@@ -199,13 +199,13 @@ attention engineering
 
 ## Materials（物料索引）
 
-调研与设计阶段的产物按命题收在 **[`design/`](../../../../../../design/README.md)**，不堆在本目录。
-本目录只放讨论提纲；产物在下面两处：
+调研与设计阶段的产物按命题收在 **[`design/`](design/README.md)**，与讨论提纲同属本工作流。
+FEATURE 只放提纲与索引；产物在下面两处：
 
 | 命题 | 位置 | 现在有什么 |
 |---|---|---|
-| 集群运行时的视觉语言 | [`design/visual-language/`](../../../../../../design/visual-language/README.md) | 纲领、视图拓扑 v1、**按拓扑摆好的六个视图样例**（L0/L1×3/L2×2）、图墙、定妆照 |
-| task 文档与组件模型 | [`design/task-model/`](../../../../../../design/task-model/README.md) | task 文档骨架 + 三份真实任务样例（BOM 与装配图的数据形态） |
+| 集群运行时的视觉语言 | [`design/visual-language/`](design/visual-language/README.md) | 纲领、视图拓扑 v1、**按拓扑摆好的六个视图样例**（L0/L1×3/L2×2）、图墙、定妆照 |
+| task 文档与组件模型 | [`design/task-model/`](design/task-model/README.md) | task 文档骨架 + 三份真实任务样例（BOM 与装配图的数据形态） |
 
 视觉语言的三句话结论（D28）：
 1. 主题不是配色，是**语法包**：星辰（场与总量）/ 蓝图（结构与审计）/ 带子（流与吞吐）。

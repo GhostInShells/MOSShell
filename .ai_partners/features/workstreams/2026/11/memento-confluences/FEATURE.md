@@ -347,7 +347,7 @@ class Confluence(BaseModel):
 - `src/ghoshell_moss/memento/abcd.py` — 契约（Note 的 last-wins、CommitRef 的 metadata 教义）
 - `src/ghoshell_moss/memento/_fs_memento.py` — 实现（seq 计算、O_APPEND、FileLocker、`_write_text` 的 tmp+rename）
 - `src/ghoshell_moss/agents/blueprint/memento_agent.py` — 第一个消费方
-- `design/task-model/` — D28 的 BOM + op 图（task 是视图，不是类型）
+- `.ai_partners/features/workstreams/2026/10/dsh-agent-swarm/design/task-model/` — D28 的 BOM + op 图（task 是视图，不是类型）
 - 相关 workstream：`dsh-node`（memento-agent 的第一版通过它落地）
 
 ## 关联
