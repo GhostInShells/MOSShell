@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+import psutil
+
 from ghoshell_moss.core.blueprint.cell import (
     CellRuntimeInfo, DuplicatedError, ExecSpec, MatchPattern, NodeLauncher,
     NodeManager, NodeManifest, NodeProbeError, ProjectRelativePath, CellAddress,
@@ -457,14 +459,48 @@ class ProjectNodeManager(NodeManager):
         info.delete_invalid(self._env.cell_runtimes_dir)
         return True
 
-    def prune(self, *, keep_alive: bool = False, force: bool = False) -> tuple[int, int, int]:
+    @staticmethod
+    def is_self_or_ancestor(pid: int) -> bool:
+        """True when ``pid`` is this process or one of its ancestors.
+
+        A host cell on that chain is the ghost that started us; pruning or
+        killing it would shut down our own shell. This is a hard floor: no flag
+        may override it.
+        """
+        if pid <= 0:
+            return False
+        if pid == os.getpid():
+            return True
+        try:
+            return pid in {parent.pid for parent in psutil.Process().parents()}
+        except psutil.Error:
+            return False
+
+    def prune(
+            self,
+            *,
+            keep_alive: bool = False,
+            force: bool = False,
+            force_host: bool = False,
+    ) -> tuple[int, int, int]:
         """清孤儿 runtime 账本. 返回 (removed, killed, skipped).
 
         默认 kill 活着的孤儿 (它们持有 singleton 锁); keep_alive=True 只删死账本.
+
+        活着的 host 默认跳过——它是 ghost 自己的进程, 误杀等于自杀。祖先链上的
+        host 无论 force_host 如何都跳过; force_host 只能杀不是祖先的 host。
+        死掉的 host 账本照常清理: 没有进程可杀, 只清条目。
         """
         removed = killed = skipped = 0
         for info in self.list_runtimes():
+            is_host = info.cell.role == "host"
             if info.is_alive():
+                if is_host and self.is_self_or_ancestor(info.pid):
+                    skipped += 1
+                    continue
+                if is_host and not force_host:
+                    skipped += 1
+                    continue
                 if keep_alive:
                     skipped += 1
                     continue

@@ -716,6 +716,15 @@ def kill_node(
         if matched is None:
             raise typer.Exit(code=1)
 
+        # Hard floor: never kill the process that started us. A ghost (or an agent it
+        # spawned) must not be able to shut its own shell down through this command.
+        if matched.cell.role == "host" and manager.is_self_or_ancestor(matched.pid):
+            print_error(
+                f"Refusing to kill host '{matched.address}': it is this process or its "
+                "ancestor. Run the command from outside the ghost."
+            )
+            raise typer.Exit(code=2)
+
         manager.kill_cell(matched.address, force=force)
         print_success(f"Killed {matched.address} (pid={matched.pid}).")
 
@@ -734,15 +743,25 @@ def prune_nodes(
         False, "--force", "-f",
         help="Immediate SIGKILL for live orphans (skip graceful window).",
     ),
+    force_host: bool = typer.Option(
+        False, "--force-host",
+        help=(
+            "Allow pruning a live host cell. Never applies to this process's own "
+            "ancestor chain — that is a hard floor."
+        ),
+    ),
 ):
     """Prune stale runtime entries. Default: kills alive orphans (they hold singleton locks).
 
-    --keep-alive: only remove dead entries.
+    --keep-alive: only remove dead entries. A live host is skipped unless
+    --force-host, and never when it is this process or its ancestor.
     """
     with Project.discover() as project:
         manager = project.nodes
 
-        removed, killed, skipped = manager.prune(keep_alive=keep_alive, force=force)
+        removed, killed, skipped = manager.prune(
+            keep_alive=keep_alive, force=force, force_host=force_host,
+        )
         if removed == 0 and skipped == 0:
             print_info("No runtime entries to prune.")
             return
