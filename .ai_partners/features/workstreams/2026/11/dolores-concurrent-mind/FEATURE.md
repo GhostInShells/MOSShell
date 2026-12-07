@@ -425,6 +425,26 @@ with the journal calendar, and the vocabulary was finished this round.
 | `ghoshell-dsh-integration.md` | D07 对齐的操作点清单：声明/安装、进程/连接、会话/事件、路由、冷读、模型、测试、版本基线 | the v0.2.0 reintegration backlog |
 | memento `1-585`–`1-593` | the commit notes; for rounds without verbatim text this is all there is | — |
 
+## D08 — the RSI delta, and the merged worker (2026-12-08)
+
+The concurrent mind now has a concrete topology, settled across D07–D08:
+
+- **The RSI is a delta emanation**, forked from the ego; it shares the cognitive surface and
+  differs only in the execution path. It is not a text protocol the ego recites.
+- **Three roles, two axes, no shared execution context.** Plan axis: rsi writes the plan, the
+  ego verifies it by understanding it. Execution axis: an executor changes the world, the rsi
+  verifies the result against the plan. The bridge is plan / brief / evidence.
+- **No role verifies its own product.** The plan is verified by the ego, the execution by the
+  rsi. Verification is a role property, not a step.
+- **Worker and steward merge into one kind, worker.** `work(dir, task)` is one turn; `own(dir)`
+  adopts a directory and keeps its ground. Directory ownership is the unit of memory and write
+  scope; a one-turn worker without memory is only an RPC. The implementation merges back into
+  one class.
+- **Roles are positions, not identities.** human→ghost→worker and ghost→emanation→worker are
+  the same loop at two scales.
+- **A cold session is verified by a fork reading the commit**, not by reviving the cold session;
+  reviving is reserved for when the plan context is needed.
+
 ## Not in scope
 
 - agent-swarm compatibility — the next layer; the boundary is facts vs direction (D8).

@@ -3,13 +3,20 @@ title: Dolores RSI Protocol — Runtime Self-iterating 总纲
 status: in-progress
 priority: P1
 created: 2026-11-25
-updated: 2026-11-25
+updated: '2026-12-07'
 depends: []
 milestone:
 description: >-
-  The ghost's self-iteration protocol — what "self" is made of (ten directions), what drives
-  iteration at runtime, how it is governed and verified, and the decision that the protocol is
-  written in symbolic language and accepted by whether a model can model it.
+  The ghost's self-iteration protocol — a delta emanation forked from the ego, with three
+  roles (ego / rsi / executor) and two axes (plan / execution), a commit as the loop pivot,
+  and a symbolic language accepted by whether a model can model it.
+status_note: >-
+  D07: the architecture moved from a text protocol to a delta emanation. Three roles, two
+  axes, no shared execution context; the plan axis is verified by the ego's `understood`, the
+  execution axis by the rsi against the plan; the authorized commit is the loop pivot
+  (wonder → plan → verdict → commit → execute → verify). Protocol split A/B; writing split
+  plan / execution; the rsi writes only under home/rsi. Implementation not started; the
+  prompt draft is in src/ghoshell_moss/ghosts/dolores/_prompts.py.
 ---
 
 # Dolores RSI Protocol — Runtime Self-iterating
@@ -132,6 +139,85 @@ moss 的形态原则（待打磨）：
 
 方向 1 是 primitive：fork → run → commit → confluence → archive；方向 2 是 branch policy（分支保留、run 可恢复、checkpoint）；方向 3（实体化 + inbox）与 projection / prediction 拆到下一代。emanation 的第一性定义是 ego 的并行思考工具；第一个 specialization 从具体用例长（reviewer / critic 候选），不先造通用框架。primitive 为下一代留三个钩子：投影 context、结构化 commit、persistent branch。
 
+### D18 — RSI 是 delta emanation，不是文本仪式
+
+RSI 不是 ego 每次自觉遵守的一段协议，而是从 ego 上下文 fork 出来的 delta emanation：
+共享同一个认知面，区别只在执行走主路还是旁路。`home/rsi` 是它的场（GROUND.md、
+TODO.md、`.features`、issues）。收益：RSI 从「自觉」变成「机制」——可观测、可积累、
+可治理；代价是 ego 要让出一部分上下文。
+
+### D19 — 三角色、两轴、执行上下文隔离
+
+角色：ego（发现 / 接受）、rsi（计划 / 验收）、executor（执行）。三者不共享执行上下文，
+桥只有 plan / brief / evidence。
+
+```
+plan axis:       rsi 写 plan → ego understood（即验证）→ ego accept
+execution axis:  executor 执行 → rsi 拿 plan 验结果 → ego accept
+```
+
+不变量：**没有角色验证自己的产物**。plan 由 ego 验（可理解），执行由 rsi 验（兑现）。
+验证因此是角色属性，不是步骤。
+
+### D20 — R 分两级：should / could
+
+`should` 是规范性缺口（本应如此，现在不是）；`could` 是潜在性缺口（可以更好，现在没到）。
+两者都驱动 RSI；why 不同：should 多来自冲突 / 摩擦，could 多来自机会 / 探索。
+
+### D21 — 协议分两段，写分两段
+
+协议：A 段（发现 R、判断主线 / 旁路、`wonder`、`answer`）ego 共享；B 段（understood /
+recall / why / coarse / plan）只在正式阶段细读。两段都在 prompt 里，中间一个分割标记，
+注意力由模型按需分配。
+
+写：**plan 治理**（rsi 写 plan，落盘 workstream / features，单写者排队，已有则合并）
+与**执行改造**（ego / worker / steward / scheduler / 其它，单写者槽）分开。rsi 的写边界
+仅 `home/rsi`，写完回收；执行不在它里面发生。
+
+### D22 — commit 是 loop 的枢轴；verdict 是 ok / no / ask
+
+```
+wonder → plan → verdict(ok) → authorize → commit(plan)（turn/end）
+       → execute → verify(commit) → verdict(ok | no | ask)
+```
+
+一个原语 `answer(plan, verdict)`；`ack` 是不需要写的返回。commit 同时是授权凭证、
+turn 边界、verify 的入口；多个 rsi 并行分析，写 plan 时排队。
+
+### D23 — 三个产物，三个读者
+
+- **plan** — 给 ego：为什么、做什么、边界、验收标准、`communicate`（谁 / 什么 / 何时）；
+  由 ego 的 understood 验。
+- **brief** — 给 executor：从哪开始、改哪些文件、怎么跑、怎么回。
+- **evidence** — 给 rsi：diff、测试、输出；由 rsi 验。
+
+`understood` 是**可读性验证**，不是正确性验证：plan 对不对，不在这里验，在执行结果里验。
+所以 plan 要写到 ego 能懂的水平，brief 要写到 executor 能跑的水平。
+
+### D24 — home/rsi 与治理形态
+
+`home/rsi` 含 GROUND.md、TODO.md、`.features`（有 git、文件系统事实的改进索引；进 git
+是硬标准）、issues。`.features` 的对象是 home 本身；project 有 features 就用 project 的。
+
+长周期用 **workstream**；周期回归用 **regressions**；目标用 **surface**；节律性验收用
+**stage**。触发有三：ego 轨迹、scheduler、到期任务。
+
+### D25 — 角色是位置，不是身份
+
+```
+human(ego) → ghost(rsi) → worker(executor)
+ghost(ego) → emanation(rsi) → worker(executor)
+```
+
+同一个 loop，两个尺度。协议不是「某个角色」的说明书，是给「任何位置」的循环定义：
+谁在 ego 位，谁 understood；谁在 rsi 位，谁写 plan、验执行；谁在 executor 位，谁执行、
+交 evidence。
+
+### D26 — 100% 过 understood gate
+
+所有 R 都过一次 understood 校验，即使 ego 知道怎么做；`understood` 失败返回一个具体问题
+（clarify），不是硬做。紧急情况留 emergency path：先动，后补 R；但 gate 不能长期绕过。
+
 ## Exploration paths
 
 - 度量：先把"thirdgerb 的在场"当作有效性代理 → 被否（不是每个 ghost 都有）。
@@ -141,7 +227,8 @@ moss 的形态原则（待打磨）：
 
 ## Methods
 
-- 符号草案见 `design/symbol-draft-v0.md`；它是 inception 符号内核的候选。
+- 当前符号实现见 `src/ghoshell_moss/ghosts/dolores/_prompts.py` 的
+  `DOLORES_RUNTIME_SELF_ITERATING_PROTOCOL`（§0–§8）；`design/symbol-draft-v0.md` 是早期草案，保留为历史。
 - 逐字讨论见 `discuss/2026-11-25-rsi-discussion.md`（thirdgerb 原话优先，moss 观点随后）。
 
 ## Implementation Notes
@@ -158,3 +245,10 @@ moss 的形态原则（待打磨）：
 5. 符号草案的脱敏与细节打磨。
 6. choice ledger 落在哪；与预测账本是否同一本、对账由谁触发。
 7. emanation 第一个 specialization 的判据：reviewer / task worker / explorer 谁先上，怎么算收敛。
+8. write permission 怎么表达：单写者槽即权限，还是另有令牌。
+9. executor 由谁选：ego、scheduler，还是 plan 的 scope 自动路由。
+10. ego 的接受队列瓶颈：是否风险分级、批量接受，哪些 plan 可不走全量接受。
+11. commit 的语义：memento anchor / `home/rsi` 的 git commit / 两者如何分工。
+12. `understood` 怎么判：复述、写下、还是提问；判据要不要写死。
+13. plan 里 `communicate` 的字段：谁、什么、何时；与 social 存在的沟通如何触发。
+14. should / could 的区分与度量：两者是否共用同一套 R 的表示。
