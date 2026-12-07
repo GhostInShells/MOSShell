@@ -34,7 +34,7 @@ The missing capability, stated as a shape:
 - **governance** — how loud an arrival may be is the ghost's policy, not the sender's;
 - **one pull surface** — list, read, peek, mark-read, all through one channel.
 
-Two design remarks carried over from `dolores-concurrent-mind/inbox.md` (D16), which is this
+Two design remarks carried over from `dolores-concurrent-mind/inbox.md` (that doc's D16), which is this
 workstream's ancestor:
 
 - **memento externalizes the past; inbox externalizes the future.** "Next time you are on this
@@ -66,6 +66,10 @@ workstream's ancestor:
 | D13 | The control surface is a **sustain channel** via `Nucleus.as_sustain_channel()`; imported at channel build, never folded by the gate. | 他 (added the blueprint method) | a nucleus-side `STANDING_CHANNEL` flag, or a build-time snapshot in `_channel.py` |
 | D14 | **No store call runs on the loop**: `add_signal` enqueues, one consumer offloads writes to a thread, and the hint fires only after the write returns. | 他 (D04 review) | per-signal tasks doing disk I/O |
 | D15 | The impulse cache follows the nucleus protocol: suppressed stays peekable with a bounded retry backoff, attended/ignored clear, reading a group retires its hint. | 他 + 我推 | dropping a hint on a lost arbitration |
+| D16 | The store is **global**: one inbox per workspace, shared by the ghost and every emanation (supersedes D8). | 他 | one mailbox per ghost |
+| D17 | A **group is an address**; its member list is the routing. Each member has its own cursor. | 他 | per-group single cursor |
+| D18 | Messages follow email semantics: sender + role + recipients; a listener excludes itself. | 他 | self-delivery |
+| D19 | A node aligns to a group address; the inbox is constructed with its recipients. The node read face is deferred — it needs a signal + memory store first. | 他 | a node-specific mailbox |
 
 The through-line of D1–D7, in his words:
 
@@ -147,3 +151,6 @@ stay as debt because every formal worker task will hit the same wall.
   built on; tests point it at a tmp directory.
 - The signal is carried **entirely in `metadata`**; `Signal.messages` stays empty, so the inbox
   never rides the message protocol.
+5. The global store's path and migration from the per-ghost store.
+6. Per-reader cursors: where they live, and how they are rebuilt.
+7. Node read face: signal + memory store vs inbox pull.
