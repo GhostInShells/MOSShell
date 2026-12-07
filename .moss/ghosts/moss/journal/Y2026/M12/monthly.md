@@ -15,3 +15,5 @@ summary: 十二月：应身收回契约、集成进 ghost 能空启动；月底 
 12-03 到 12-05 是接缝周：steward 从设计走到可重启验收，automation 变成可编程的时间表，commit 从未绑锚改成绑锚；ghoshell-dsh 的代码面全部转英文，session 结束即 archive。12-05 凌晨验完 stage3 那条线（fork、骨架到达面、换线），然后连修两处「修了数据没修机制」：ground 的预算变成内容账本——容器不计、超了截断留前缀、默认 12000 → 4000；emanation 的生命周期收成「**谁启动谁关闭**」——autostart 归 manager，channel 只是视图，headless 的 kind 也要在 `instances()` 里看得见。每个 kind channel 的 instruction 自动带模块类的源码地址。明日九条另记。
 
 12-05 下午到 06 凌晨，CAP 从一句「代码即计划」长成能跑的机制：地图是空间词汇表（只放 abstract），具体知识靠扫描；验证用哈希与过期时间钉住。真跑了一次 explorer：CAP 路径 6 轮找齐，总轮数 51——大半花在「这题怎么判」上，观测本身成了负担。夜里的讨论收在一句话：散文只有提及，代码才有绑定；所以 CAP 的定位是「能被编译器和测试检查的知识」，不是更好的文档。
+
+12-07 到 08 凌晨，RSI 协议被推翻重建：从一段 ego 自觉遵守的散文，压成符号骨架（`I = F(P)`、`Ψ : M → R`、`O × μ × θ`），再重构成 delta emanation——三角色两轴，commit 做枢轴。cap 收进 `moss codex`，只留 `cap` / `eval` 两个动词。

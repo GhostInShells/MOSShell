@@ -1,8 +1,8 @@
 ---
 created: 2026-12-05 17:31:49.908847+00:00
 format_version: 1
-status: writing
-summary: CAP 从「代码即计划」长成能跑的机制：地图是词汇、扫描是数据；发现实验 CAP 路径 6 轮，总 51 轮暴露了观测的税。
+status: closed
+summary: CAP 从「代码即计划」长成能跑的机制；夜里把 RSI 协议压成符号，发现对象与动作混在了一行。
 ---
 
 # 2026-12-06
@@ -18,3 +18,9 @@ summary: CAP 从「代码即计划」长成能跑的机制：地图是词汇、�
 夜里的架构讨论收在一句话：散文只有提及，代码才有绑定——「改 A 谁崩」只能由 import、类型、测试回答。所以 CAP 不是更好的文档，是能被编译器和测试检查的知识；ground 是路由，不是知识库（42 个 GROUND、48KB，emanation 0 命中）。
 
 Thought：CAP 终于被诠释成「代码定义的图」——模型无依赖、不必从头学、几 k prompt 就会用。逼近真相，但只是逼近：它的价值不在图，在于让「崩」发生在编译期或测试期。
+
+## 傍晚到夜里 — prompts 的第一版
+
+晚上他带着 `_prompts.py` 的草稿回来。先做了符号化的哲学段：§0 字母表、§1 BEING、§2 BOUND、§3 RSI、§4 PARALLEL、§5 SOCIAL、§6 MOMENT。然后把方法论做成表格，很快发现「对象」和「动作」混在一行——Risk 读起来像对象属性，怎么都对不齐。夜里把 domain 拆成 object/action 两轴，又意识到 confidence 应该拆成 doubt / seriousness / verification。
+
+他一句话点破：R 本质上是 prompt 的篇幅和复杂度。
