@@ -69,6 +69,7 @@ __all__ = [
     "Confluence",
     "Note",
     "CommitMessage",
+    "StagedFile",
     "BranchRef",
     "BranchEvent",
     "ForkRef",
@@ -304,6 +305,29 @@ class Note(BaseModel):
             "the declaration."
         ),
     )
+
+
+class StagedFile(BaseModel):
+    """One file handed to the drawer — a row of the branch's ``staging/index.jsonl``.
+
+    ``stage`` puts the file in the branch's ``staging/`` directory immediately; the **next**
+    commit moves it into that commit's memento directory and appends ``- [title](to)`` to
+    ``MEMENTO.md``. The link is written only after the move succeeds — a link to a file that
+    is not there would be a lie. ``to`` is relative to the commit directory; empty means the
+    file keeps its name. ``mv=False`` copies and leaves the source where it was.
+    """
+
+    title: str = Field(description="The link text written into MEMENTO.md.")
+    filename: str = Field(description="The file's name inside the branch's staging directory.")
+    relative_path: str = Field(
+        default="",
+        description="Destination under the commit's memento directory; empty = the staged filename.",
+    )
+    mv: bool = Field(
+        default=True,
+        description="True = the source was moved into staging; False = copied and left in place.",
+    )
+    created: AwareDatetime = Field(default_factory=_now_utc)
 
 
 _COMMIT_OP_LINE = re.compile(
@@ -756,6 +780,20 @@ class BranchReader(ABC):
         """
 
     @abstractmethod
+    def search(self, pattern: str, *, limit: int = 50) -> list[CommitView]:
+        """Regex over each commit's note — its title is the first line, the rest is the body.
+
+        Newest first, at most ``limit`` hits. Only real notes are searched: a broken placeholder
+        carries no text worth matching. ``pattern`` is a Python regular expression; an invalid
+        one raises ``ValueError`` instead of returning an empty result — a silent no-match
+        would be indistinguishable from "nothing happened".
+        """
+
+    @abstractmethod
+    def staged(self) -> list[StagedFile]:
+        """Files waiting in this branch's ``staging/`` for the next commit to absorb."""
+
+    @abstractmethod
     def view(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
         """The most recent n commits in detail + earlier ones folded; the forked parent as a pointer.
 
@@ -888,6 +926,24 @@ class Branch(BranchReader, ABC):
         overwritten** (that is the writer's content). A seq that does not exist raises KeyError.
         This is the writer-side interface; readers use the ``CommitView.memento`` field. memento
         seeds only the template — everything after that is the writer's.
+        """
+
+    @abstractmethod
+    def stage(
+            self,
+            title: str,
+            path: str | Path,
+            *,
+            to: str = "",
+            mv: bool = True,
+    ) -> StagedFile:
+        """Hand one file to the drawer — immediate, absorbed by the next commit.
+
+        The file lands in this branch's ``staging/`` now. The next ``commit`` moves it into that
+        commit's memento directory, then appends ``- [title](to)`` to ``MEMENTO.md``; the link is
+        written only after the move succeeds. ``to`` is relative to the commit directory and may
+        not escape it; empty keeps the source name. ``mv=False`` copies and leaves the source.
+        Requires the owner's write block.
         """
 
     @abstractmethod

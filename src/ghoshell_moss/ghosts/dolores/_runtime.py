@@ -582,6 +582,7 @@ class Dolores(Ghost):
             prompt_manager=self._container.force_fetch(PromptManager),
             commit_anchor=self._commit_anchor,
             checkout_hook=self._checkout_hook,
+            stage_roots=(Path(self._matrix.env.project_path), self._home),
         )
 
     def _journal_channel(self) -> "Channel | None":

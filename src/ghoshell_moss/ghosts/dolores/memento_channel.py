@@ -33,9 +33,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone, tzinfo
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, MutableChannel, new_channel
@@ -135,6 +137,18 @@ def _parse_date(value: str | None, field: str, tz: str | None = None) -> datetim
     return parsed.replace(tzinfo=zone)
 
 
+def _match_line(message: str, pattern: str) -> str:
+    """The first line of the note that actually matches — the hit, not just the title."""
+    try:
+        regex = re.compile(pattern)
+    except re.error:
+        return ""
+    for line in message.splitlines():
+        if regex.search(line):
+            return line.strip()[:240]
+    return ""
+
+
 # The two anchors a checkout writes. Their description lives here once: the command's own doc
 # renders from this table, so a wording change cannot rot in one place while the other keeps
 # the old story.
@@ -198,6 +212,7 @@ def build_memento_channel(
     prompt_manager: PromptManager | None = None,
     commit_anchor: Callable[..., Awaitable[str]] | None = None,
     checkout_hook: Callable[[str, str, str], Awaitable[str]] | None = None,
+    stage_roots: tuple[Path, ...] = (),
     name: str = "memento",
     description: str | None = None,
 ) -> MutableChannel:
@@ -210,6 +225,8 @@ def build_memento_channel(
         不挂 ``commit`` 命令 —— 写面归 ego (turn span 记账在它手里), 这里只透传.
     :param checkout_hook: 换线后端 (收 name / title / note, 返回回执). None = 不挂 ``checkout``;
         换线是 ego 的转场 (turn/end 落两笔锚 + 发 signal), channel 只做校验与排队.
+    :param stage_roots: 允许 stage 的根目录; 相对路径按第一个根解析. 空 = 不挂 ``stage``
+        (没有允许范围就没有一条能通过的路径).
     :param name: CTML 标签名.
     :param description: 覆盖默认描述.
 
@@ -398,6 +415,39 @@ def build_memento_channel(
                 lines.extend(f"    {line}" for line in digest.body.splitlines())
         return "\n".join(lines)
 
+    @chan.build.command(name="search", always_observe=True)
+    async def search(
+        pattern: str,
+        branch: str | None = None,
+        limit: int = 50,
+        owner: str | None = None,
+    ) -> str:
+        """Find commits by regex over their note — the title is its first line, the body the rest.
+
+        Use it instead of a shell grep: the pattern runs against the trajectory itself, newest
+        first, and every hit is a coordinate you can `read` or `view` next.
+
+        :param pattern: a Python regular expression, e.g. `staging|stage` or `(?i)memento`.
+        :param branch: None = the line you are on.
+        :param limit: at most how many hits, 50 by default.
+        :param owner: another memento owner to read; None = your own trajectory.
+        """
+        try:
+            hits = await manager.search(pattern, name=branch, limit=limit, owner=owner)
+        except ValueError as error:
+            return f"[memento] {error}"
+        if not hits:
+            line = branch or (manager.active_branch if owner is None else MAIN)
+            return f"[memento] no commit on `{line}` matches `{pattern}`"
+        lines = [f"[memento] {len(hits)} match(es) for `{pattern}`:"]
+        for view in hits:
+            title = view.title
+            lines.append(f"{view.coord} {title}")
+            snippet = _match_line(view.message, pattern)
+            if snippet and snippet != title:
+                lines.append(f"    {snippet}")
+        return "\n".join(lines)
+
     @chan.build.command(name="chat", always_observe=True)
     async def chat_off_record(coord: str, prompt: str, owner: str | None = None) -> str:
         """Talk one round with the context of a memento anchor — the answer arrives later.
@@ -502,5 +552,39 @@ def build_memento_channel(
         except KeyError:
             return f"[memento] no commit at `{coord}`"
         return path
+
+    if stage_roots:
+        roots = tuple(root.resolve() for root in stage_roots)
+
+        @chan.build.command(name="stage")
+        async def stage(title: str, path: str, to: str = "", mv: bool = True) -> str:
+            """Hand a file to this line's drawer — it moves into the next commit's memento.
+
+            The file enters `staging/` now. The next commit moves it into that commit's own
+            directory and appends a `[title](to)` link to `MEMENTO.md`; the link is written
+            only after the move, so it never points at a file that is not there.
+
+            :param title: the link text written into MEMENTO.md; one line.
+            :param path: the file to stage; it must stay inside the project workspace or the ghost home.
+            :param to: destination relative to the commit directory; empty keeps the file name.
+            :param mv: True moves the source; False copies and leaves it where it was.
+            """
+            source = Path(path).expanduser()
+            if not source.is_absolute():
+                source = roots[0] / source
+            source = source.resolve()
+            if not any(source.is_relative_to(root) for root in roots):
+                return (
+                    f"[memento] refused: `{path}` is outside the workspace and the ghost home"
+                )
+            if not source.is_file():
+                return f"[memento] no file at `{path}`"
+            try:
+                row = await manager.stage(title, str(source), to=to, mv=mv)
+            except (ValueError, FileNotFoundError) as error:
+                return f"[memento] {error}"
+            where = row.relative_path or row.filename
+            verb = "moved" if mv else "copied"
+            return f"[memento] staged `{row.title}` ({verb}) — the next commit takes it to `{where}`"
 
     return chan

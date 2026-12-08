@@ -46,6 +46,7 @@ from ghoshell_moss.memento.abcd import (
     Confluence,
     ForkRef,
     Note,
+    StagedFile,
 )
 
 __all__ = ["AioBranchReader", "AioBranch", "AioMemento"]
@@ -109,6 +110,14 @@ class AioBranchReader(ABC):
         """Async read — see ``abcd.BranchReader.pending_children``."""
 
     @abstractmethod
+    async def asearch(self, pattern: str, *, limit: int = 50) -> list[CommitView]:
+        """Async read — see ``abcd.BranchReader.search``."""
+
+    @abstractmethod
+    async def astaged(self) -> list[StagedFile]:
+        """Async read — see ``abcd.BranchReader.staged``."""
+
+    @abstractmethod
     async def aview(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
         """Async read — see ``abcd.BranchReader.view``."""
 
@@ -166,6 +175,17 @@ class AioBranch(AioBranchReader, ABC):
     @abstractmethod
     async def aensure_memento(self, seq: int) -> Path:
         """Async write under the owner write block — see ``abcd.Branch.ensure_memento``."""
+
+    @abstractmethod
+    async def astage(
+            self,
+            title: str,
+            path: str | Path,
+            *,
+            to: str = "",
+            mv: bool = True,
+    ) -> StagedFile:
+        """Async write under the owner write block — see ``abcd.Branch.stage``."""
 
     @abstractmethod
     async def adocument(

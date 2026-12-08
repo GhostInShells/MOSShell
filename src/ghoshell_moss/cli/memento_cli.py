@@ -283,6 +283,51 @@ def branch_create(
         print_success(f"created branch `{branch.ref.name}` at {branch.path}")
 
 
+@branch_app.command("search")
+def branch_search(
+    pattern: str = typer.Argument(..., help="a Python regular expression."),
+    name: Optional[str] = typer.Option(None, "--branch", "-b"),
+    limit: int = typer.Option(50, "--limit", "-n"),
+    root: Optional[Path] = typer.Option(None, "--root"),
+):
+    """Grep the trajectory itself — regex over each anchor's note (title + body)."""
+    resolved = _resolve_root(root)
+    m = _open(resolved)
+    target = _branch(m, name)
+    try:
+        hits = target.search(pattern, limit=limit)
+    except ValueError as error:
+        print_error(str(error))
+        raise typer.Exit(code=2) from None
+    if not hits:
+        print_info(f"no match for `{pattern}`")
+        return
+    for view in hits:
+        echo(f"{view.coord:<12} {view.title}")
+
+
+@branch_app.command("stage")
+def branch_stage(
+    title: str = typer.Argument(..., help="the link text written into MEMENTO.md."),
+    path: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
+    to: str = typer.Option("", "--to", help="destination under the commit directory; empty = the file name."),
+    mv: bool = typer.Option(True, "--mv/--copy", help="move the source (default) or copy it."),
+    name: Optional[str] = typer.Option(None, "--branch", "-b"),
+    root: Optional[Path] = typer.Option(None, "--root"),
+):
+    """Hand a file to the drawer; the next commit moves it into its memento directory."""
+    resolved = _resolve_root(root)
+    with _open_writable(resolved) as m:
+        target = _branch(m, name)
+        try:
+            row = target.stage(title, path, to=to, mv=mv)
+        except (ValueError, FileNotFoundError) as error:
+            print_error(str(error))
+            raise typer.Exit(code=2) from None
+        where = row.relative_path or row.filename
+        print_success(f"staged `{row.title}`; the next commit takes it to `{where}`")
+
+
 # -- spec -----------------------------------------------------------------
 
 

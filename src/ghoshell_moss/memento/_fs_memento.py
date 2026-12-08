@@ -57,6 +57,8 @@ import json
 import logging
 import os
 import queue
+import re
+import shutil
 import tempfile
 import threading
 import weakref
@@ -81,6 +83,7 @@ from ghoshell_moss.memento.abcd import (
     Memento,
     MementoReadonlyError,
     Note, BranchReader,
+    StagedFile,
 )
 from ghoshell_moss.memento.aio import AioBranch, AioMemento
 
@@ -93,9 +96,8 @@ This directory belongs to commit `{coord}` (created {created}).
 Nothing here is managed: memento does not version it, sync it, or clean it up. What
 this place holds, and how it is governed, is yours to write down.
 
-This template text is still here, which means nothing has been written yet. Replace
-it with the index of this place — what this commit produced, what a reader should
-look at first.
+Write the index of this place below — what this commit produced, what a reader
+should look at first. Staged files append their links here.
 """
 
 
@@ -343,6 +345,15 @@ class FsBranch(AioBranch, Branch):
     def _claimed_children_path(self) -> Path:
         return self._dir() / ".children.jsonl"
 
+    def _staging_dir(self) -> Path:
+        return self._dir() / "staging"
+
+    def _staging_index_path(self) -> Path:
+        return self._staging_dir() / "index.jsonl"
+
+    def _claimed_staging_path(self) -> Path:
+        return self._dir() / ".staging.jsonl"
+
     # ── construction-time facts ──
     @property
     def ref(self) -> BranchRef:
@@ -496,6 +507,14 @@ class FsBranch(AioBranch, Branch):
                 claimed.unlink()
             except OSError:  # the commit is durable; a leftover file is re-read and de-duped
                 self._logger.warning("could not clear claimed staging file %s", claimed, exc_info=True)
+        # The anchor is durable before any file moves: a crash here leaves the claimed index
+        # for the next commit to retry, never a file in a directory that has no anchor.
+        try:
+            self._absorb_staged(ref)
+        except Exception:  # noqa: BLE001 — the commit must not be undone by a file move
+            self._logger.exception(
+                "branch %r: staged files were not absorbed; the next commit retries", self._name,
+            )
         self._memento.emit("commit", self.address(), coord=f"{self.index}-{ref.seq}")
         if message:
             self.note(ref.id, message, recipients=recipients)
@@ -628,6 +647,30 @@ class FsBranch(AioBranch, Branch):
     def pending_children(self) -> list[Child]:
         """Branches created from this one that the next commit has not absorbed yet."""
         return self._read_staged_view(self._children_inbox_path(), Child, "children")
+
+    def search(self, pattern: str, *, limit: int = 50) -> list[CommitView]:
+        """Regex over notes, newest first. See ``BranchReader.search``."""
+        try:
+            regex = re.compile(pattern)
+        except re.error as exc:
+            raise ValueError(f"bad regex: {exc}") from None
+        if limit <= 0:
+            return []
+        notes = self.notes()
+        hits: list[CommitView] = []
+        for ref in reversed(self.commits()):
+            note = notes.get(ref.id)
+            if note is None or note.error:
+                continue
+            if regex.search(note.message):
+                hits.append(self._commit_view(ref, notes, self.index))
+                if len(hits) >= limit:
+                    break
+        return hits
+
+    def staged(self) -> list[StagedFile]:
+        """Files waiting in ``staging/`` for the next commit to absorb."""
+        return self._read_staged_view(self._staging_index_path(), StagedFile, "staging")
 
     def add_child(self, child: Child) -> None:
         """Synchronous surface: submit the child row to the owner's writer and wait for it."""
@@ -841,6 +884,76 @@ class FsBranch(AioBranch, Branch):
             _write_text(path, _MEMENTO_TEMPLATE.format(coord=view.coord, created=view.created.isoformat()))
         return path
 
+    def stage(self, title: str, path: str | Path, *, to: str = "", mv: bool = True) -> StagedFile:
+        """Synchronous surface: submit the staged file to the owner's writer and wait."""
+        return self._memento._wait(self._memento._submit(
+            "stage", lambda: self._do_stage(title, path, to=to, mv=mv),
+        ))
+
+    def _do_stage(self, title: str, path: str | Path, *, to: str = "", mv: bool = True) -> StagedFile:
+        title = title.strip()
+        if not title or "\n" in title:
+            raise ValueError("stage needs a one-line title")
+        source = Path(path).expanduser()
+        if not source.is_file():
+            raise FileNotFoundError(f"stage source is not a file: {source}")
+        staging = self._staging_dir()
+        if source.resolve().is_relative_to(staging.resolve()):
+            raise ValueError("stage source is already inside this branch's staging directory")
+        relative = (to or source.name).strip().replace("\\", "/")
+        if not relative or relative.startswith("/") or ".." in Path(relative).parts:
+            raise ValueError(f"stage destination must stay inside the commit directory: {to!r}")
+        staging.mkdir(parents=True, exist_ok=True)
+        filename = source.name
+        if (staging / filename).exists():
+            stem, suffix = source.stem, source.suffix
+            counter = 2
+            while (staging / f"{stem}-{counter}{suffix}").exists():
+                counter += 1
+            filename = f"{stem}-{counter}{suffix}"
+        target = staging / filename
+        if mv:
+            shutil.move(str(source), str(target))
+        else:
+            shutil.copy2(source, target)
+        row = StagedFile(title=title, filename=filename, relative_path=relative, mv=mv)
+        _append_jsonl(self._staging_index_path(), [row.model_dump(mode="json")])
+        return row
+
+    def _absorb_staged(self, ref: CommitRef) -> None:
+        """Move the claimed staging rows into this commit's memento, then index each one.
+
+        The link is written only after the file has landed: a link to a missing file would be
+        a lie. A row that cannot be absorbed is quarantined and the commit still lands — the
+        branch must never need file-level repair to move again.
+        """
+        rows = self._claim(self._staging_index_path(), self._claimed_staging_path())
+        if not rows:
+            return
+        memento_file = self._do_ensure_memento(ref.seq)
+        commit_dir = memento_file.parent
+        for row in rows:
+            item, reason = self._parse_staged(row, StagedFile)
+            if item is None:
+                self._quarantine("staging", row if isinstance(row, str) else json.dumps(row), reason)
+                continue
+            relative = item.relative_path or item.filename
+            staged = self._staging_dir() / item.filename
+            if not staged.is_file():
+                self._quarantine("staging", json.dumps(row), f"staged file is missing: {item.filename}")
+                continue
+            destination = commit_dir / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staged, destination)
+            with memento_file.open("a", encoding="utf-8") as fh:
+                fh.write(f"- [{item.title}]({relative})\n")
+        try:
+            self._claimed_staging_path().unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self._logger.warning("could not clear claimed staging index", exc_info=True)
+
     # ── read-side projection ──
     def _commit_view(self, commit: CommitRef, notes: dict[str, Note], branch_index: int) -> CommitView:
         return CommitView(branch_index=branch_index, ref=commit, note=notes.get(commit.id))
@@ -1039,6 +1152,14 @@ class FsBranch(AioBranch, Branch):
     async def apending_children(self) -> list[Child]:
         return await asyncio.to_thread(self.pending_children)
 
+    async def asearch(self, pattern: str, *, limit: int = 50) -> list[CommitView]:
+        await self.acommits()
+        await self.anotes()
+        return await asyncio.to_thread(self.search, pattern, limit=limit)
+
+    async def astaged(self) -> list[StagedFile]:
+        return await asyncio.to_thread(self.staged)
+
     async def aview(self, *, n: int = 10, until: int | None = None, titles: int = 8) -> BranchView:
         commits = await self.acommits()
         notes = await self.anotes()
@@ -1097,6 +1218,18 @@ class FsBranch(AioBranch, Branch):
         return await self._memento._await(
             self._memento._submit("ensure_memento", lambda: self._do_ensure_memento(seq)),
         )
+
+    async def astage(
+            self,
+            title: str,
+            path: str | Path,
+            *,
+            to: str = "",
+            mv: bool = True,
+    ) -> StagedFile:
+        return await self._memento._await(self._memento._submit(
+            "stage", lambda: self._do_stage(title, path, to=to, mv=mv),
+        ))
 
 
 # ── FsMemento ──────────────────────────────────────────────────────────────────

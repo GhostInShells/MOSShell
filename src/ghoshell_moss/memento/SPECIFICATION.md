@@ -72,6 +72,7 @@ owner
 | **Child** | a branch created from this one, recorded at the position where it happened | says that and when, never why |
 | **Fork** | a new branch starting from a coordinate on an existing one | a reference, never a copy |
 | **Commit memento** | an unmanaged directory a commit may own for its own materials, marked by ``MEMENTO.md`` | memento reports whether it is claimed; never reads it |
+| **Staged file** | a file waiting in a branch's ``staging/`` for the next commit | moved into that commit's memento; its link is written only after the move |
 
 ## Lifecycle
 
@@ -106,6 +107,15 @@ owner
 
 7. **Archive.** Release the name and keep everything else. An archived branch and its
    commits stay readable by coordinate; the name may be given to a new branch.
+
+8. **Stage a file.** Hand a file to a branch's staging area — immediate, durable. The next
+   commit moves each staged file into its own memento directory and appends
+   ``- [title](path)`` to ``MEMENTO.md``. The link is written **after** the move succeeds;
+   a link to a file that is not there would be a lie. ``mv=False`` copies instead of moving.
+
+9. **Search the notes.** A regular expression over one branch's notes, newest first; the
+   title is the first line and the rest is the body. A broken placeholder is not searched.
+   An invalid pattern is refused rather than returned as an empty result.
 
 ## Identity, position, name
 

@@ -98,13 +98,14 @@ class TestMementoChannel:
         commit_anchor.calls = calls
         return commit_anchor
 
-    def _channel(self, tmp_path: Path, connection=None, *, with_commit: bool = False):
+    def _channel(self, tmp_path: Path, connection=None, *, with_commit: bool = False, stage_roots=()):
         from ghoshell_moss.ghosts.dolores.memento_channel import build_memento_channel
 
         manager, memento = self._manager(tmp_path, connection)
         chan = build_memento_channel(
             manager,
             commit_anchor=self._committer(manager) if with_commit else None,
+            stage_roots=stage_roots,
         )
         return chan, manager, memento
 
@@ -129,6 +130,44 @@ class TestMementoChannel:
         )
         assert path == str(node_dir)
         assert not node_dir.exists()
+
+    @pytest.mark.asyncio
+    async def test_search_reads_the_trajectory_itself(self, tmp_path: Path):
+        chan, manager, _ = self._channel(tmp_path)
+        await manager.commit(
+            session_id="s1", start_turn=0, end_turn=1, message="alpha\nbody mentions staging",
+        )
+        async with chan.bootstrap() as runtime:
+            result = await runtime.execute_command("search", args=("staging",))
+        assert "1-1" in result
+        assert "alpha" in result
+
+    @pytest.mark.asyncio
+    async def test_search_refuses_a_bad_regex(self, tmp_path: Path):
+        chan, _, _ = self._channel(tmp_path)
+        async with chan.bootstrap() as runtime:
+            result = await runtime.execute_command("search", args=("(",))
+        assert "bad regex" in result
+
+    @pytest.mark.asyncio
+    async def test_stage_refuses_a_path_outside_the_allowed_roots(self, tmp_path: Path):
+        chan, _, _ = self._channel(tmp_path, stage_roots=(tmp_path,))
+        outside = tmp_path.parent / "outside.md"
+        outside.write_text("x", encoding="utf-8")
+        async with chan.bootstrap() as runtime:
+            result = await runtime.execute_command("stage", args=("t", str(outside)))
+        assert "refused" in result
+        assert outside.exists()
+
+    @pytest.mark.asyncio
+    async def test_stage_hands_a_file_to_the_drawer(self, tmp_path: Path):
+        chan, _, _ = self._channel(tmp_path, stage_roots=(tmp_path,))
+        source = tmp_path / "plan.md"
+        source.write_text("hello", encoding="utf-8")
+        async with chan.bootstrap() as runtime:
+            result = await runtime.execute_command("stage", args=("plan", str(source)))
+        assert "staged" in result
+        assert not source.exists()
 
     @pytest.mark.asyncio
     async def test_memento_dir_on_unknown_coord_returns_hint(self, tmp_path: Path):

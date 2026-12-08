@@ -70,6 +70,7 @@ from ghoshell_moss.memento.abcd import (
     CommitRef,
     CommitView,
     Note,
+    StagedFile,
 )
 from ghoshell_moss.memento.aio import AioBranch, AioMemento
 from ghoshell_moss.message import Message, format_zone
@@ -1104,6 +1105,32 @@ class EgoMementoManager:
                 created=view.created, broken=view.is_broken,
             ))
         return digests
+
+    async def search(
+            self,
+            pattern: str,
+            *,
+            name: str | None = None,
+            limit: int = 50,
+            owner: str | None = None,
+    ) -> list[CommitView]:
+        """Regex over one line's notes (title + body), newest first; ``ValueError`` on a bad regex."""
+        branch = await self._scoped(owner).aget_branch(self._default_branch(owner, name))
+        if branch is None:
+            return []
+        return await branch.asearch(pattern, limit=limit)
+
+    async def stage(
+            self,
+            title: str,
+            path: str,
+            *,
+            to: str = "",
+            mv: bool = True,
+    ) -> StagedFile:
+        """Hand one file to the line the ego lives on — the next commit absorbs it."""
+        branch = await self._branch()
+        return await branch.astage(title, path, to=to, mv=mv)
 
     async def resolve(self, coord: str, *, owner: str | None = None) -> CommitView | None:
         """坐标 (如 ``1-27``) → CommitView; 格式错 / 不存在返回 None. read / chat 的入口."""

@@ -33,6 +33,7 @@ from .abcd import (
     Memento,
     MementoReadonlyError,
     Note,
+    StagedFile,
 )
 from .aio import AioBranch, AioBranchReader, AioMemento
 from .manager import MementoManager
@@ -65,6 +66,7 @@ __all__ = [
     "Memento",
     "MementoReadonlyError",
     "Note",
+    "StagedFile",
     "AioBranch",
     "AioBranchReader",
     "AioMemento",
