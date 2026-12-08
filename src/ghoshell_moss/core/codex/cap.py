@@ -63,6 +63,8 @@ def render_family(report: ScanReport) -> str:
             suffix = "" if hit.generations == 1 else f"  · gen {hit.generations}"
             if hit.via != "ast":
                 suffix += "  · by import"
+            if hit.origin != "space":
+                suffix += "  · from the package"
             lines.append(f"  {hit.module}:{hit.klass}{suffix}")
     else:
         lines.append(f"family of {report.base} — nothing found")

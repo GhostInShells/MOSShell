@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,6 +63,10 @@ class FamilyHit:
     """``ast`` when the source settled it, ``import`` when only the object could."""
     generations: int = 1
     """1 = a direct child. Above 1 the match is by base *name*, not by object."""
+    origin: str = "space"
+    """``space`` when the class's own file sits under the root, ``package`` when this
+    space re-exports a class defined elsewhere. A reader needs both facts: the class is
+    what they install, the origin is what they can edit."""
 
 
 @dataclass(frozen=True)
@@ -228,12 +233,26 @@ class CodeSpace:
                     if _is_subclass(module, cls.name, base):
                         hits.append(_hit(parsed, cls, "import"))
 
+        if not isinstance(base, str):
+            # Source cannot see a re-export: a package that names a mechanism in its
+            # ``__init__`` declares it for this space without a class statement to parse.
+            # Those modules are already in memory (the manifest imported them), so the
+            # answer is read off the live namespaces instead of the files.
+            hits.extend(self._declared_hits(base, imported))
+
         if generations != 1:
             hits = _expand_lineage(
                 records, hits, target=target, limit=generations, thorough=thorough
             )
             if exclude_manifest:
                 hits = [hit for hit in hits if hit.file.resolve() != self.manifest]
+
+        # One class can be reached twice — once from its source, once from a namespace that
+        # re-exports it. The source wins: it is where the reader can change it.
+        unique: dict[tuple[str, str], FamilyHit] = {}
+        for hit in hits:
+            unique.setdefault((hit.module, hit.klass), hit)
+        hits = list(unique.values())
 
         hits.sort(key=lambda hit: (hit.generations, hit.module, hit.lineno, hit.klass))
         return ScanReport(
@@ -244,6 +263,64 @@ class CodeSpace:
             skipped=tuple(skipped),
             imported=tuple(imported),
         )
+
+    def _declared_hits(self, base: type, imported: list[str]) -> list[FamilyHit]:
+        """Classes the already-imported modules hold — the ones source cannot show.
+
+        The manifest's ``import`` lines are what put a home package in memory, so this walk
+        costs nothing: it reads namespaces that already exist. Only modules under the root
+        are walked — a package the kernel owns is not part of this space, even when a home
+        module re-exports from it. The base itself is excluded: the reader asked who inherits
+        it, not where it is defined.
+        """
+        root = self.root.resolve()
+        seen: set[str] = set()
+        queue: list[ModuleType] = []
+        try:
+            queue.append(importlib.import_module(self.module))
+        except ImportError:
+            return []
+        found: dict[tuple[str, str], FamilyHit] = {}
+        while queue:
+            module = queue.pop()
+            name = getattr(module, "__name__", "")
+            if name in seen:
+                continue
+            seen.add(name)
+            local = 0
+            for value in list(vars(module).values()):
+                if isinstance(value, ModuleType):
+                    file = getattr(value, "__file__", None)
+                    if file and Path(file).resolve().is_relative_to(root):
+                        queue.append(value)
+                    continue
+                if not isinstance(value, type) or value is base:
+                    continue
+                try:
+                    inherits_base = issubclass(value, base)
+                except TypeError:
+                    continue
+                if not inherits_base:
+                    continue
+                key = (value.__module__, value.__qualname__)
+                if key in found:
+                    continue
+                module_obj = sys.modules.get(value.__module__)
+                file = getattr(module_obj, "__file__", None)
+                local += 1
+                found[key] = FamilyHit(
+                    module=name,
+                    file=Path(file).resolve() if file else Path(""),
+                    klass=value.__name__,
+                    lineno=_line_of(value),
+                    bases=tuple(item.__name__ for item in value.__bases__),
+                    via="import",
+                    origin=_origin_of_object(value, root),
+                )
+            if local and name not in imported:
+                imported.append(name)
+        return list(found.values())
+
 
 
 def _hit(parsed: ParsedModule, cls: ClassDef, via: str, generations: int = 1) -> FamilyHit:
@@ -256,6 +333,26 @@ def _hit(parsed: ParsedModule, cls: ClassDef, via: str, generations: int = 1) ->
         via=via,
         generations=generations,
     )
+
+
+def _line_of(value: type) -> int:
+    """Where a class starts, for a hit that never came from a parsed file."""
+    try:
+        return inspect.getsourcelines(value)[1]
+    except (OSError, TypeError):
+        return 0
+
+
+def _origin_of_object(value: type, root: Path) -> str:
+    """Where a class's own file lives: inside the space, or in a package this space uses."""
+    module = sys.modules.get(value.__module__)
+    file = getattr(module, "__file__", None) if module is not None else None
+    if not file:
+        return "package"
+    try:
+        return "space" if Path(file).resolve().is_relative_to(root) else "package"
+    except OSError:
+        return "package"
 
 
 def _expand_lineage(

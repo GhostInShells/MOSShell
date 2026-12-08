@@ -319,3 +319,29 @@ def test_memory_block_escapes_what_would_read_as_markup(tmp_path: Path, monkeypa
     text = cap.memory_block()
     assert "&lt;not a tag&gt;" in text
     assert "<not a tag>" not in text
+
+
+def test_a_reexport_is_found_by_reading_the_manifest_namespace(tmp_path: Path, monkeypatch):
+    """A home package that names a mechanism declares it — source alone cannot see that."""
+    import types
+
+    lib = types.ModuleType("cap_family_lib")
+    lib.Widget = type("Widget", (), {})
+    lib.Special = type("Special", (lib.Widget,), {})
+    sys.modules["cap_family_lib"] = lib
+    space = _space(tmp_path, {
+        "code_as_prompt.py": "import homepkg  # the home's default face\n",
+        "homepkg/__init__.py": "from cap_family_lib import Special  # re-export\n",
+    })
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        importlib.invalidate_caches()
+        report = space.scan(lib.Widget)
+
+        assert _names(report) == [("homepkg", "Special")]
+        assert report.hits[0].origin == "package"  # declared here, defined outside the space
+        assert report.import_hits == 1
+        assert report.imported == ("homepkg",)
+    finally:
+        for name in [n for n in sys.modules if n == "homepkg" or n == "cap_family_lib"]:
+            sys.modules.pop(name, None)

@@ -8,3 +8,4 @@ from DOLORES.caps import *
 
 # --- home packages --- #
 import DOLORES.emanations  # emanation definitions
+import DOLORES.mindflow_idle  # the default idle hooks — Plan / PlanWatch

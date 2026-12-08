@@ -9,3 +9,4 @@ from DOLORES.caps import *
 # --- home packages --- #
 import DOLORES.agents  # home dsh code-driven agents
 import DOLORES.emanations  # emanation definitions
+import DOLORES.mindflow_idle  # the default idle hooks — Plan / PlanWatch
