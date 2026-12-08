@@ -255,10 +255,59 @@ def test_render_names_the_family_and_the_counts(tmp_path: Path):
 
     space = _chain_space(tmp_path)
     text = render_family(space.scan("CAP"))
-    assert str(space.root) in text
-    assert "pkg.chain:A" in text
+    # An address, a line, no path: the module names the file, the root names the module.
+    assert "base: CAP" in text
+    assert "  pkg.chain:A  L" in text
     assert "gen 2" in text
-    assert "scanned 1 file ·" in text
+    assert str(space.root) not in text
+    assert "scanned 1 file" in text
+    # The manifest skip is the design, not a finding; a hit without a docstring is one.
+    assert "skipped" not in text
+    assert "no docstring" in text
+
+
+def test_a_class_seen_twice_is_one_hit(tmp_path: Path, monkeypatch):
+    """A star re-export puts the same class in the manifest namespace; identity keeps it one."""
+    doc = "One cap, declared once."
+    space = _space(tmp_path, {
+        "code_as_prompt.py": "from homepkg import *\n",
+        "homepkg/__init__.py": f"class Only(CAP):\n    '''{doc}'''\n",
+    })
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        importlib.invalidate_caches()
+        report = space.scan("CAP")
+        assert _names(report) == [("homepkg", "Only")], report.hits
+        assert report.hits[0].doc == doc
+    finally:
+        sys.modules.pop("code_as_prompt", None)
+        sys.modules.pop("homepkg", None)
+
+
+def test_a_leaf_cap_is_its_own_family(tmp_path: Path, monkeypatch):
+    """Nothing inherits it, and it is a CAP — "not found" would be the wrong sentence."""
+    space = _space(tmp_path, {
+        "code_as_prompt.py": PROTOCOL,
+        "pkg/__init__.py": "",
+        "pkg/only.py": (
+            "from ghoshell_moss.code_as_prompt import CAP\n"
+            "\n"
+            "class Only(CAP):\n"
+            "    '''The only one.'''\n"
+        ),
+    })
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        importlib.invalidate_caches()
+        from pkg.only import Only
+
+        report = space.scan(Only)
+        assert [(hit.klass, hit.generations) for hit in report.hits] == [("Only", 0)]
+        assert report.hits[0].doc == "The only one."
+    finally:
+        sys.modules.pop("pkg.only", None)
+        sys.modules.pop("pkg", None)
+        sys.modules.pop("code_as_prompt", None)
 
 
 def test_render_space_names_protocol_manifest_and_index(tmp_path: Path):

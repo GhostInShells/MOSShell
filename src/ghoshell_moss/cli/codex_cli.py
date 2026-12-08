@@ -520,11 +520,6 @@ def cap_command(
 
     _print_plain(render_family(report))
 
-    if not report.hits:
-        print_info("Nothing inherits it yet — define a subclass in this space, then run cap again.")
-    else:
-        print_info("Read the class source of the one you want — that source is the whole contract.")
-
 
 @codex_app.command(
     "run",

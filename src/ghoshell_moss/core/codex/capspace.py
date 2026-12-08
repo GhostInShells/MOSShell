@@ -68,6 +68,9 @@ class FamilyHit:
     space re-exports a class defined elsewhere. A reader needs both facts: the class is
     what they install, the origin is what they can edit."""
 
+    doc: str = ""
+    """The class docstring — for a CAP it IS the instruction, so it travels with the hit.""" 
+
 
 @dataclass(frozen=True)
 class ScanReport:
@@ -79,6 +82,8 @@ class ScanReport:
     """
 
     base: str
+    base_path: str
+    """The base as an import address — ``module:Class`` — the handle a reader can use."""
     origin: Path | None
     hits: tuple[FamilyHit, ...]
     scanned: int
@@ -190,6 +195,7 @@ class CodeSpace:
         same object. ``generations`` on each hit is what makes that auditable.
         """
         target = base if isinstance(base, str) else base.__name__
+        import_path = base if isinstance(base, str) else _generate_import_path(base)
         origin = None if isinstance(base, str) else _origin_of(base)
 
         hits: list[FamilyHit] = []
@@ -248,15 +254,25 @@ class CodeSpace:
                 hits = [hit for hit in hits if hit.file.resolve() != self.manifest]
 
         # One class can be reached twice — once from its source, once from a namespace that
-        # re-exports it. The source wins: it is where the reader can change it.
-        unique: dict[tuple[str, str], FamilyHit] = {}
+        # re-exports it. Keying on the class's own address (file, line, name) rather than on
+        # the module it was seen through is what makes those two one class instead of two.
+        # The source wins: it is where the reader can change it.
+        unique: dict[tuple[str, int, str], FamilyHit] = {}
         for hit in hits:
-            unique.setdefault((hit.module, hit.klass), hit)
+            key = (str(hit.file.resolve()) if hit.file else "", hit.lineno, hit.klass)
+            unique.setdefault(key, hit)
         hits = list(unique.values())
+
+        if not hits and isinstance(base, type) and _is_cap(base):
+            # Nothing inherits it, and it is itself a CAP — then the answer to "which CAPs
+            # are here" is the class asked about. A leaf is a family of one; saying "not
+            # found" about a class that is standing right there is the wrong sentence.
+            hits = [_object_hit(base, base.__module__, self.root, via="base", generations=0)]
 
         hits.sort(key=lambda hit: (hit.generations, hit.module, hit.lineno, hit.klass))
         return ScanReport(
             base=target,
+            base_path=import_path,
             origin=origin,
             hits=tuple(hits),
             scanned=scanned,
@@ -305,18 +321,8 @@ class CodeSpace:
                 key = (value.__module__, value.__qualname__)
                 if key in found:
                     continue
-                module_obj = sys.modules.get(value.__module__)
-                file = getattr(module_obj, "__file__", None)
                 local += 1
-                found[key] = FamilyHit(
-                    module=name,
-                    file=Path(file).resolve() if file else Path(""),
-                    klass=value.__name__,
-                    lineno=_line_of(value),
-                    bases=tuple(item.__name__ for item in value.__bases__),
-                    via="import",
-                    origin=_origin_of_object(value, root),
-                )
+                found[key] = _object_hit(value, name, root, via="import")
             if local and name not in imported:
                 imported.append(name)
         return list(found.values())
@@ -332,6 +338,7 @@ def _hit(parsed: ParsedModule, cls: ClassDef, via: str, generations: int = 1) ->
         bases=cls.bases,
         via=via,
         generations=generations,
+        doc=cls.doc,
     )
 
 
@@ -414,6 +421,37 @@ def _parent_generation(
             if name in known:
                 best = known[name] if best is None else min(best, known[name])
     return best
+
+
+def _is_cap(value: type) -> bool:
+    from ghoshell_moss.code_as_prompt import CAP
+
+    try:
+        return issubclass(value, CAP) and value is not CAP
+    except TypeError:
+        return False
+
+
+def _object_hit(value: type, module: str, root: Path, *, via: str, generations: int = 1) -> FamilyHit:
+    """A hit read off a live class object — the fallback source can never reach."""
+    file = getattr(sys.modules.get(value.__module__), "__file__", None)
+    return FamilyHit(
+        module=module,
+        file=Path(file).resolve() if file else Path(""),
+        klass=value.__name__,
+        lineno=_line_of(value),
+        bases=tuple(item.__name__ for item in value.__bases__),
+        via=via,
+        generations=generations,
+        origin=_origin_of_object(value, root),
+        doc=(inspect.getdoc(value) or "").strip(),
+    )
+
+
+def _generate_import_path(cls: type) -> str:
+    from ghoshell_common.helpers import generate_import_path
+
+    return generate_import_path(cls)
 
 
 def _origin_of(base: type) -> Path | None:

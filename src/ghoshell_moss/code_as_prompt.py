@@ -33,3 +33,11 @@ class CAP:
     # Machinery does not belong here. A public method is a signature and one line;
     # what it calls lives in the module. That is what keeps the class readable and
     # the implementation replaceable.
+    #
+    # A docstring is therefore not optional. It is not documentation about the cap, it
+    # IS the cap's instruction: `moss codex cap` prints its first line as the index
+    # entry, and `ModelFunc` hands it to the model as the instruction of every call. A
+    # cap without one is invisible in the index and mute at the call site, so an empty
+    # docstring is a defect — the renderer marks it instead of passing it over. Write
+    # the first line for a reader who is deciding whether to look further, and the rest
+    # for the one who has already decided.

@@ -39,6 +39,18 @@ class ModelFunc(CAP, BaseModel, ABC):
     these fields. The prompt is a string or a `Prompt` (the `@` file protocol applies).
     """
 
+    def __repr__(self) -> str:
+        """Print the answer as the data structure it is — indented JSON, field order kept.
+
+        The default pydantic repr is one long line; a nested answer read from a terminal is
+        worth more than a compact one.
+        """
+        return self.model_dump_json(indent=2)
+
+    def __str__(self) -> str:
+        """`print(answer)` reads the same as `repr(answer)` — pydantic keeps its own `__str__`."""
+        return self.model_dump_json(indent=2)
+
     @classmethod
     def default_config(cls) -> ModelFuncConfig:
         """The instruction this class always uses — override to fix one."""

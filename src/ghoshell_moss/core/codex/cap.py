@@ -49,33 +49,45 @@ def _import_path(cls: type) -> str:
 
 
 def render_family(report: ScanReport) -> str:
-    """One family: where the base came from, who inherits it, what the scan did."""
-    lines = ["--- family ---"]
-    if report.origin is not None:
-        lines.append(f"base: {report.base}  (from {report.origin})")
-    else:
-        lines.append(f"base: {report.base}")
+    """One family: the base's address, then every subclass as address + line + docstring.
 
+    An address is ``module:Class`` — the same string a caller installs by, so nothing here
+    repeats a path: the module names the file, and the root names where the module starts.
+    The docstring is printed because for a CAP it is not documentation, it is the
+    instruction the model reads; a hit without one is marked, not silently passed over.
+    """
+    lines = ["--- family ---", f"base: {report.base_path}"]
     if report.hits:
-        direct = sum(1 for hit in report.hits if hit.generations == 1)
-        lines.append(f"family of {report.base} — {len(report.hits)} found ({direct} direct)")
-        for hit in report.hits:
-            suffix = "" if hit.generations == 1 else f"  · gen {hit.generations}"
-            if hit.via != "ast":
-                suffix += "  · by import"
-            if hit.origin != "space":
-                suffix += "  · from the package"
-            lines.append(f"  {hit.module}:{hit.klass}{suffix}")
-    else:
-        lines.append(f"family of {report.base} — nothing found")
+        lines.append("")
+    for hit in report.hits:
+        marks = []
+        if hit.generations > 1:
+            marks.append(f"gen {hit.generations}")
+        if hit.via == "import":
+            marks.append("by import")
+        if hit.origin != "space":
+            marks.append("from the package")
+        suffix = f"  · {' · '.join(marks)}" if marks else ""
+        line = f"  {hit.module}:{hit.klass}"
+        if hit.lineno:
+            line += f"  L{hit.lineno}"
+        lines.append(line + suffix)
+        doc = (hit.doc or "").strip()
+        if not doc:
+            lines.append("    ⚠ no docstring — a CAP's docstring is the instruction its caller reads")
+            continue
+        for doc_line in doc.splitlines():
+            lines.append(f"    {doc_line}".rstrip())
 
+    lines.append("")
     files = "file" if report.scanned == 1 else "files"
-    lines.append(
-        f"scanned {report.scanned} {files} · skipped {len(report.skipped)}"
-        f" · imported {len(report.imported)}"
-    )
+    lines.append(f"scanned {report.scanned} {files}")
+    # The manifest is always skipped — that is the design, not a finding. A file that could
+    # not be read or parsed is a hole in the answer, so it is the only skip worth a line.
     for path, reason in report.skipped:
-        lines.append(f"  skipped {path}  ({reason})")
+        if reason == "the manifest":
+            continue
+        lines.append(f"  {reason}: {path}")
     return "\n".join(lines)
 
 

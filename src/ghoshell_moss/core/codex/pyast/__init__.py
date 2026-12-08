@@ -39,6 +39,9 @@ class ClassDef:
     lineno: int
     dynamic: bool = False
     """A base is not a name or an attribute — a call, a star, a subscript. Unnameable."""
+    doc: str = ""
+    """The class docstring, cleaned — empty when it has none. For a CAP this is the
+    instruction its caller reads, so an empty one is a defect, not a style choice."""
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,7 @@ def _class_def(node: ast.ClassDef) -> ClassDef:
         bases=tuple(bases),
         lineno=node.lineno,
         dynamic=dynamic,
+        doc=ast.get_docstring(node, clean=True) or "",
     )
 
 
