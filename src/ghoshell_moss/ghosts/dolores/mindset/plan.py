@@ -20,16 +20,18 @@ Two operators, one state machine:
 
 - ``Plan`` — no plan on the line. It knocks once (write one at this path, or clear the
   hook); as soon as the file exists it hands over to ``PlanWatch``.
-- ``PlanWatch`` — a plan exists. The notice carries its path; when every step is done it
-  stages the finished plan into the next commit and clears the slot.
+- ``PlanWatch`` — a plan exists. The notice carries its path, and it knocks once each time
+  the next step changes; when every step is done it stages the finished plan into the next
+  commit and clears the slot.
 
 Both return ``(next_operator, signal)`` — the idle contract's state machine. A transition
 is the hook's own move, so the runtime records it before delivering the signal and never
 asks ``dispose()`` for it.
 
-Everything is addressed without the working directory: the verbs take the **memento root**
-and ``owner/branch`` as their first two arguments, and ``write_plan`` bakes the real values
-into the file's guide when it creates it. A subprocess therefore never needs to ``cd``.
+Everything is addressed without the working directory: the verbs take ``owner/branch`` — the
+line is given to them, never inferred — and the memento root is looked up from the process's
+ghost home. ``write_plan`` writes the same ``owner/branch`` into the guide it generates, so a
+subprocess never needs to ``cd``, and a guide never carries a path.
 
 Frontmatter is read and written with the ``frontmatter`` package, the same way ``MossMeta``
 does it — a plan is a document, not a hand-rolled YAML block.
@@ -37,7 +39,6 @@ does it — a plan is a document, not a hand-rolled YAML block.
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -46,12 +47,13 @@ import frontmatter
 from pydantic import BaseModel, Field, ValidationError
 
 from ghoshell_moss.core.blueprint.mindflow import Signal
-from ghoshell_moss.memento import new_local_memento_from_root
 
 from .idle import WhenMindflowIdle
 
 if TYPE_CHECKING:
     from ghoshell_container import IoCContainer
+
+    from ghoshell_moss.ghosts.dolores.mementos.manager import DoloresMementoManager
 
     from ghoshell_moss.memento.aio import AioBranch
 
@@ -59,6 +61,9 @@ __all__ = ["Plan", "PlanWatch", "read_plan", "write_plan"]
 
 PLAN_FILE = "plan.md"
 """The plan's name inside a branch directory — beside ``GROUND.md``, one file per line."""
+
+_UNSET = object()
+"""A next step that has not been announced yet — distinct from ``None`` (nothing left)."""
 
 _logger = logging.getLogger("ghoshell_moss.ghosts.dolores.plan")
 
@@ -77,24 +82,24 @@ Write a step by adding a row:
 
 Mark one done from anywhere:
 
-    moss codex run -c "from ghoshell_moss.ghosts.dolores.mindset.plan import Plan; Plan.done('{root}', '{owner_branch}', 'build')"
+    moss codex run -c "from ghoshell_moss.ghosts.dolores.mindset.plan import Plan; Plan.done('{owner_branch}', 'build')"
 
 Check progress:
 
-    moss codex run -c "from ghoshell_moss.ghosts.dolores.mindset.plan import Plan; Plan.status('{root}', '{owner_branch}')"
+    moss codex run -c "from ghoshell_moss.ghosts.dolores.mindset.plan import Plan; Plan.status('{owner_branch}')"
 """
 
 
 class Plan(WhenMindflowIdle):
     """A plan on this line — the state where none exists yet, and the verbs that move it.
 
-    Two observations only: a plan exists (hand over to ``PlanWatch``; the notice carries the
-    path), or it does not (one knock asks to write one or clear the hook). The knock fires
-    once per line — a missing file must not become a metronome.
+    Two observations only: a plan exists (hand over to ``PlanWatch`` and let it report the
+    first step in the same window), or it does not (one knock asks to write one or clear the
+    hook). The knock fires once per line — a missing file must not become a metronome.
 
-    The record format is the nested ``Doc``/``Step`` classes. ``done`` and ``status`` take the
-    memento root and ``owner/branch``; ``write_plan`` bakes those values into the file's guide,
-    so a subprocess never needs a working directory.
+    The record format is the nested ``Doc``/``Step`` classes. ``done`` and ``status`` take
+    ``owner/branch`` only — the memento root is discovered from the environment, so the guide
+    a line writes is portable and no subprocess needs a working directory.
     """
 
     class Step(BaseModel):
@@ -145,82 +150,132 @@ class Plan(WhenMindflowIdle):
             temp.replace(target)
             return target
 
-    def __init__(self) -> None:
-        self._branch = ""
-        self._asked = False
+    def __init__(self, name: str = "", description: str = "") -> None:
+        self._name = name
+        self._description = description
+        self._line = ""
 
     def description(self) -> str:
-        return "no plan"
+        return f"plan: {self._name or 'init'} — waiting to be written"
 
     async def idle(self, ioc: "IoCContainer") -> tuple["WhenMindflowIdle | None", "Signal | None"]:
-        """Knock once when the line has no plan; hand over as soon as one exists."""
+        """Write the plan once, then hand the slot to the watcher — installing this hook is
+        the init.
+
+        The file is the side effect, so the announcement is a ``notify``, not a knock: a knock
+        is dropped when the ghost is busy and the signal must arrive exactly once. The branch
+        the hook lives on names itself; nothing here is inferred from a working directory.
+        """
         branch = await _current_branch(ioc)
         if branch is None:
             return self, None
         directory = Path(branch.path)
-        if str(directory) != self._branch:
-            self._branch = str(directory)
-            self._asked = False
+        self._line = branch.ref.name
         path = directory / PLAN_FILE
         if path.is_file():
-            return PlanWatch(directory), None
-        if self._asked:
-            return self, None
-        self._asked = True
-        return self, self.knock(
-            f"plan: no plan on this line — write one at {path}, or clear this hook."
+            return await PlanWatch(directory, branch).take_over()
+        from ghoshell_moss.ghosts.dolores.mementos.manager import EGO_OWNER
+
+        owner_branch = f"{EGO_OWNER}/{branch.ref.name}"
+        _new_doc(self._name, self._description, None, owner_branch).write(directory)
+        return PlanWatch(directory, branch), _notify(
+            f"plan: wrote {path} — edit it in place", name=type(self).__name__,
         )
 
-    # ── the verbs (root + owner/branch, baked into the guide) ─────────────
+    # ── the verbs (owner/branch only; the root is discovered) ─────────────
 
     @classmethod
-    def done(cls, memento_root: str, owner_branch: str, step: str) -> str:
-        """Mark one step done in that branch's `plan.md`."""
-        return mark_done(step, _plan_directory(memento_root, owner_branch))
+    def done(cls, owner_branch: str, step: str, *, home: str | Path | None = None) -> str:
+        """Mark one step done in that line's `plan.md`."""
+        return mark_done(step, _line_directory(_ego_mementos(home), owner_branch))
 
     @classmethod
-    def status(cls, memento_root: str, owner_branch: str) -> str:
-        """Render that branch's `plan.md` as a checklist, naming the next step."""
-        return render_status(_plan_directory(memento_root, owner_branch))
+    def status(cls, owner_branch: str, *, home: str | Path | None = None) -> str:
+        """Render that line's `plan.md` as a checklist, naming the next step."""
+        return render_status(_line_directory(_ego_mementos(home), owner_branch))
 
 
 class PlanWatch(WhenMindflowIdle):
-    """A plan exists — report its path, and stage it once every step is done.
+    """A plan on this line — report the next step once per change, stage it when all are done.
 
-    It stays as long as the file is there. If the file disappears (another writer, a
-    checkout), it hands back to ``Plan``; after staging it clears the slot instead — a
-    finished plan is not a missing one, and must not re-enter the asking state.
+    Every idle window re-reads the file, but it only speaks when the answer changed: the
+    first window after it takes over, and the window after a step was marked done. Silence
+    means "same next step as last time", never "nothing to do".
+
+    It never leaves. A line without a plan is a line waiting for one, so the state stays and
+    its notice says how to start one — that is what lets this hook be mounted by default: it
+    costs nothing while there is no plan, and it is already watching when one appears.
+
+    A finished plan is staged and then the file is gone; that is not the same as "no plan ever
+    existed", so the slot stays rather than clearing, and the notice falls back to the hint.
     """
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, branch: "AioBranch | None" = None) -> None:
         self._directory = directory
+        self._branch = branch
         self._description = str(directory / PLAN_FILE)
+        self._announced: object = _UNSET
 
     def description(self) -> str:
         return self._description
 
+    @property
+    def _empty_description(self) -> str:
+        return (
+            f"no plan on this line — install "
+            f"`cap:{type(self).__module__}:Plan` to start one"
+        )
+
+    async def take_over(self) -> tuple["WhenMindflowIdle | None", "Signal | None"]:
+        """The first window of this state — read the plan and report it at once."""
+        try:
+            doc = read_plan(self._directory)
+        except ValueError:
+            self._description = f"{self._directory / PLAN_FILE} (unreadable)"
+            return self, None
+        if doc is None or not doc.steps:
+            self._description = str(self._directory / PLAN_FILE)
+            return self, None
+        return await self.advance(doc)
+
     async def idle(self, ioc: "IoCContainer") -> tuple["WhenMindflowIdle | None", "Signal | None"]:
         branch = await _current_branch(ioc)
         if branch is None:
             return self, None
-        directory = Path(branch.path)
-        self._directory = directory
-        path = directory / PLAN_FILE
-        self._description = str(path)
+        self._branch = branch
+        self._directory = Path(branch.path)
+        path = self._directory / PLAN_FILE
         if not path.is_file():
-            return Plan(), None
+            self._description = self._empty_description
+            self._announced = _UNSET
+            return self, None
+        self._description = str(path)
         try:
-            doc = read_plan(directory)
+            doc = read_plan(self._directory)
         except ValueError:
             self._description = f"{path} (unreadable)"
             return self, None
         if doc is None or not doc.steps:
             return self, None
-        if not all(step.status == "done" for step in doc.steps):
+        return await self.advance(doc)
+
+    async def advance(self, doc: "Plan.Doc") -> tuple["WhenMindflowIdle | None", "Signal | None"]:
+        """Stage a finished plan; otherwise knock only when the next step changed."""
+        path = self._directory / PLAN_FILE
+        next_step = next((step.name for step in doc.steps if step.status != "done"), None)
+        if next_step is None:
+            if self._branch is None or not await _stage_finished(self._branch, self._directory, doc):
+                return self, None
+            self._description = self._empty_description
+            self._announced = _UNSET
+            return self, self.knock("plan: complete — staged into the next commit")
+        if next_step == self._announced:
             return self, None
-        if not await _stage_finished(branch, directory, doc):
-            return self, None
-        return None, self.knock("plan: complete — staged into the next commit")
+        self._announced = next_step
+        done = sum(1 for step in doc.steps if step.status == "done")
+        return self, self.knock(
+            f"plan: {done}/{len(doc.steps)} done, next: {next_step} — {path}"
+        )
 
 
 def read_plan(directory: str | Path = ".") -> "Plan.Doc | None":
@@ -229,24 +284,86 @@ def read_plan(directory: str | Path = ".") -> "Plan.Doc | None":
 
 
 def write_plan(
+        owner_branch: str,
         name: str = "",
         description: str = "",
         steps: list[dict] | None = None,
+        home: str | Path | None = None,
 ) -> str:
-    """Create a self-explanatory ``plan.md`` in the working directory (a branch directory).
+    """Create a self-explanatory ``plan.md`` on one line — from any working directory.
 
-    The guide is generated with this line's memento root and ``owner/branch`` already in it,
-    so its ``Plan.done`` / ``Plan.status`` commands work from anywhere.
+    The line is **given**, not discovered: the caller is the hook that lives on it, and the
+    guide it writes carries the same ``owner/branch`` back, so a later command has nothing to
+    infer. Only the root is looked up — the ghost home from the environment, ``.memento``
+    under it — which is why a guide never carries a path.
+    :param owner_branch: the line, as ``owner/branch`` (e.g. ``ego/main``).
+    :param home: the ghost home; empty = this process's environment.
     """
-    directory = Path.cwd()
-    root, owner_branch = _locate(directory)
-    doc = Plan.Doc(
+    directory = _line_directory(_ego_mementos(home), owner_branch)
+    return f"wrote {_new_doc(name, description, steps, owner_branch).write(directory)}"
+
+
+def _new_doc(
+        name: str,
+        description: str,
+        steps: list[dict] | None,
+        owner_branch: str,
+) -> "Plan.Doc":
+    """Build the document a line starts from — the guide carries only ``owner/branch``."""
+    return Plan.Doc(
         name=name,
         description=description,
         steps=[Plan.Step(**step) for step in (steps or [])],
-        body=_GUIDE.format(root=root, owner_branch=owner_branch),
+        body=_GUIDE.format(owner_branch=owner_branch),
     )
-    return f"wrote {doc.write(directory)}"
+
+
+def _notify(text: str, name: str) -> "Signal":
+    """A notice that cannot be missed — a knock is dropped when the ghost is busy.
+
+    Writing a plan is a side effect that already happened, so its announcement is owed: the
+    signal goes out as ``notify`` (buffered on a lost challenge, never suppressed) and asks
+    for the next turn, with the hook's name on the container so the message says who spoke.
+    """
+    from ghoshell_moss.core.mindflow.notify_nucleus import NotifySignalMeta
+    from ghoshell_moss.message import Message
+
+    return NotifySignalMeta(next=True).to_signal(
+        Message.new(tag="idle_hook", name=name).with_content(text),
+        role="mind",
+    )
+
+
+def _ego_mementos(home: str | Path | None = None) -> "DoloresMementoManager":
+    """The ghost's memento owners, opened read-only — the one place the root is spelled.
+
+    Discovery is two facts that are already on disk: the ghost home (from the environment
+    this process sealed, or `home` when given), and the ``.memento`` constant under it. The
+    owner directory's existence is checked here so a bad home fails loudly, not later inside
+    a branch lookup.
+    """
+    from ghoshell_moss.ghosts.dolores.mementos.manager import (
+        DOLORES_MEMENTO_ROOT,
+        DoloresMementoManager,
+        EGO_OWNER,
+    )
+
+    root = Path(_ghost_home(home)) / DOLORES_MEMENTO_ROOT
+    if not (root / EGO_OWNER).is_dir():
+        raise ValueError(f"no ego memento under {root} — is that a ghost home?")
+    return DoloresMementoManager(home=root, logger=_logger)
+
+
+def _ghost_home(home: str | Path | None) -> Path:
+    """This process's ghost home — from the environment it sealed, not from a search."""
+    if home is not None:
+        return Path(home)
+    from ghoshell_moss.core.blueprint.environment import Environment
+
+    try:
+        return Environment.discover().ghost_home
+    except EnvironmentError as exc:
+        raise ValueError(f"no ghost home to write a plan into: {exc}") from None
 
 
 def mark_done(step: str, directory: str | Path = ".") -> str:
@@ -297,32 +414,26 @@ async def _current_branch(ioc: "IoCContainer") -> "AioBranch | None":
     return await memento.aget_branch(state.branch or "main")
 
 
-def _plan_directory(memento_root: str | Path, owner_branch: str) -> Path:
-    """Resolve ``owner/branch`` under a memento root to that branch's directory."""
+def _line_directory(mementos: "DoloresMementoManager", owner_branch: str) -> Path:
+    """Resolve ``owner/branch`` through the owner registry to that line's directory.
+
+    The line must be live: a name with no ref behind it never existed, and a name that only an
+    archived line answers to was released — writing a plan there would write into a closed
+    drawer, so both are refused instead of resolved.
+    """
     owner, _, name = owner_branch.partition("/")
     if not owner or not name:
         raise ValueError(f"owner_branch must look like `owner/branch`: {owner_branch!r}")
-    memento = new_local_memento_from_root(Path(memento_root), owner, logger=_logger)
-    branch = memento.get_branch(name)
+    try:
+        memento = mementos.get(owner)
+    except FileNotFoundError:
+        raise ValueError(f"no memento owner {owner!r} in this ghost home") from None
+    branch = memento.get_branch(name, archived=False)
     if branch is None:
-        raise ValueError(f"no branch `{name}` under {Path(memento_root) / owner}")
+        if memento.get_branch(name) is not None:
+            raise ValueError(f"branch `{name}` is archived — its name was released, not reused")
+        raise ValueError(f"no branch `{name}` under owner {owner!r}")
     return branch.path
-
-
-def _locate(directory: Path) -> tuple[str, str]:
-    """From a branch directory, derive (memento root, ``owner/branch-name``)."""
-    if directory.parent.name != "branches":
-        raise ValueError(f"write_plan must run from a branch directory, not {directory}")
-    owner_dir = directory.parent.parent
-    root = owner_dir.parent
-    for ref in owner_dir.glob("*.ref.json"):
-        try:
-            data = json.loads(ref.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if data.get("branch_id") == directory.name and data.get("name"):
-            return str(root), f"{owner_dir.name}/{data['name']}"
-    raise ValueError(f"cannot find the branch name for {directory}")
 
 
 async def _stage_finished(branch: "AioBranch", directory: Path, doc: "Plan.Doc") -> bool:
