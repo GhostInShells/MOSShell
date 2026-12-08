@@ -1,9 +1,9 @@
 ---
 title: Ghost Mindflow Hook
-status: in-progress
+status: completed
 priority: P1
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-12-08
 depends: []
 milestone:
 description: >-
@@ -103,12 +103,75 @@ The lesson generalizes past this test: **a case that cannot happen in the real p
 a case, it is a bug in the test.** Write the order the runtime actually takes — leave the
 window first, then arm — or the test will demand a kernel change the kernel does not need.
 
+## Landed — the hook contract (D08)
+
+The entry point the slice left open is now a CAP. A hook is a class in the ghost's own
+code space; `moss codex cap` finds it the same way it finds any capability, and `on_idle`
+takes its exact address — no registry, no discovery of its own:
+
+```python
+from ghoshell_moss.ghosts.dolores.mindset.idle import WhenMindflowIdle
+
+
+class SayLater(WhenMindflowIdle):
+    def __init__(self, seconds: float = 60.0, text: str = ""): ...
+    def description(self) -> str: ...
+    async def idle(self, ioc): ...
+```
+
+```
+<ghost:on_idle path="DOLORES.mindflow_idle.say_later:SayLater"
+               kwargs="{'seconds': 6, 'text': '...'}" delay="0"/>
+```
+
+`WhenMindflowIdle` is re-declared in the ghost-home manifest, so the same code space that
+indexes `Skill` also indexes the hook base. Installing reloads the hook's module, which is
+why editing a hook file and calling `on_idle` again is the whole iteration loop — no
+restart for the hook file, no second mechanism to remember.
+
+### Decisions that moved
+
+- **D2 revised — one swappable hook, not a registry.** The ghost registers exactly one
+  mindflow callback for its whole life; `on_idle` only changes what that callback points
+  at. Several behaviours belong inside one hook class, not as several hooks competing for
+  the same window. A hook that refuses `dispose()` keeps its place and the install is
+  refused.
+- **D3/D4 revised — in-process CAP, not a subprocess node.** The chosen position is *no
+  harness*: a constraint the runtime enforces on itself protects nobody and misleads the
+  human. The real boundaries are `home/user` and the hardware; review of dangerous action
+  belongs to the system bypass, not to a check the process can skip. This keeps a hook
+  cheap to write in one file and to reload in place.
+- **Failure is visible, never swallowed.** A hook that cannot be constructed is reported
+  in the install receipt and the previous hook is removed; an exception inside `idle()` is
+  turned into one `notify` signal and the hook is removed, so the ghost learns why it
+  stopped.
+- **The notice exists only when there is something to say.** `<idle>` carries the hook's
+  address and `description()`; with no hook installed the fragment is omitted (`None`),
+  not a business zero — a named fragment is the shape that can say `<idle removed/>` once.
+- **The knock is a message, not prose.** The hook's default delivery is a `Message` with
+  tag `idle_hook`, `name` the hook's class, and `role="mind"`:
+  `<percepts><mind><idle_hook name="SayLater">…</idle_hook></mind></percepts>`. The role is
+  the container; `new_knock_signal` gained a `role=""` parameter, so the default stays the
+  `inputs` slot for `idle-knock` and every existing caller.
+- **`once` is the hook's own, for now.** `SayLater(once=True)` self-silences after firing
+  and flips `description()` to `· fired`; a runtime-level once (remove after one run,
+  cancellation included) is still open.
+
+Verified live: install → a knock after 6 quiet seconds arrives as
+`<idle_hook name="SayLater">`; the notice shows `· fired`; the next idle window is silent.
+
+The window still runs the hook **once per idle window**, not once per installation. A
+persistent hook is therefore a per-window program; a reminder is the `once` variant.
+
 ## Open questions
 
 - The idle window: how long without a signal, how long without an action, and who decides?
 - Hook timeout and cancellation: what happens to a hook that runs too long, and who cancels it?
-- Knock priority and cooldown: repeated idling must not turn into noise.
-- Order and failure policy when several hooks hang on one idle.
+- Knock priority and cooldown: repeated idling must not turn into noise; `once` answers the
+  reminder case, but a deliberately repeating hook still needs a cadence.
+- Runtime-level `once`: remove the hook after one run (cancellation included) instead of
+  keeping a fired instance on the channel.
+- Several hooks on one idle (D2's original shape) — deferred, not ruled out.
 - When to branch-ify: global under the ghost home first, or straight to per-branch?
 
 ## Quotes (原文)
@@ -124,3 +187,6 @@ window first, then arm — or the test will demand a kernel change the kernel do
 `mindflow-signal.svg` (this directory): the main line is mindflow → idle → idle hook →
 N hooks; on the right the two paths and `ghost_home/hooks/`; the control line below is
 channel → notice → knock; at the bottom, why a cross-process node.
+
+> The drawing records the October direction (N hooks, cross-process node). The landed
+> shape is the in-process CAP above: one hook, reloaded by `on_idle`.

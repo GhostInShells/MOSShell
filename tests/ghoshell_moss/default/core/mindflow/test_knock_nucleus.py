@@ -59,6 +59,14 @@ def test_signal_meta_match_rejects_wrong_name():
     assert KnockSignalMeta.from_signal(fake) is None
 
 
+def test_signal_meta_role_classifies_without_touching_priority():
+    """role 是投递身份: 默认不分类 (走 inputs), 传值原样落到 Signal, 分类不改优先级."""
+    assert not new_knock_signal('payload').role
+    signal = new_knock_signal('payload', role='mind')
+    assert signal.role == 'mind'
+    assert signal.priority == Priority.BACKGROUND
+
+
 # ============================================================
 # KnockNucleus.build_impulse — default mode 的忠实实装
 # ============================================================

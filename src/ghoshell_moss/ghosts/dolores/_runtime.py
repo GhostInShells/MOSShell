@@ -14,13 +14,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
+from ghoshell_common.helpers import import_from_path
 from ghoshell_container import Contracts
 from typing_extensions import Self
 
 from ghoshell_moss.core.blueprint.ghost import Ghost, GhostEvent, GhostMeta, Logos
 from ghoshell_moss.core.blueprint.host import MossSystemPrompter
 from ghoshell_moss.core.blueprint.matrix import Matrix
-from ghoshell_moss.core.blueprint.mindflow import Mindflow, Thinking
+from ghoshell_moss.core.blueprint.mindflow import Mindflow, Priority, Signal, Thinking
 from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.concepts.shell import MOSShell
@@ -39,6 +40,7 @@ from .journal.contract import DoloresJournal
 from .mementos import DoloresMementoManager
 from .mindset.beside import BesideRuntime, EgoBesideMindConfig
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
+from .mindset.idle import WhenMindflowIdle
 from .mindset.prompter import PromptManager
 
 if TYPE_CHECKING:
@@ -72,6 +74,9 @@ _PI_AI_ID = "llm-pi-ai"
 # Shape that can be written as a YAML plain scalar; everything else becomes a JSON-quoted
 # string (still a legal YAML scalar).
 _PLAIN_SCALAR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+# What a hook answers when it refuses to be replaced: the current one stays installed.
+_IDLE_KEPT = "idle hook not replaced: the current hook refused to dispose"
 
 # -- the ghost plugin (a dsh bundle) -------------------------------------------
 # Package name / entry id / install path are three faces of one fact: they correspond to
@@ -348,6 +353,10 @@ class Dolores(Ghost):
         # the plugin bundles' patches, installed in __aenter__ — the launcher applies each with
         # --patch. Order matters: the ghost's own plugin, then the session-verb service.
         self._plugin_patches: list[Path] = []
+        # The idle hook `on_idle` installs. Mindflow holds exactly one callback (registered in
+        # __aenter__); installing a different hook only changes what that callback points at.
+        self._idle_hook: WhenMindflowIdle | None = None
+        self._idle_delay: float = 0.0
 
     # ── Ghost ABC ──────────────────────────────────
 
@@ -507,6 +516,16 @@ class Dolores(Ghost):
             from .mindset.beside.channel import EgoBesideChannel
 
             channel = new_ghost_channel(notices=self._named_notices)
+
+            @channel.build.command(name="on_idle")
+            async def on_idle(
+                path: str,
+                kwargs: dict | None = None,
+                delay: float = 0.0,
+            ) -> str:
+                """Set the idle hook — `module:Class` from `moss codex cap`, plus its kwargs."""
+                return self._install_idle(path, kwargs, delay)
+
             # Mount what exists right now. A factory is mounted as a factory: the channel
             # resolves it with its own container, which is this runtime's container — so the
             # beside factory reads the config store and the runtime from where they already are,
@@ -568,14 +587,113 @@ class Dolores(Ghost):
         return build_journal_channel(self._container.force_fetch(DoloresJournal))
 
     def _named_notices(self) -> dict[str, str | None]:
-        """The root's warm face — only what changes: which model is actually running.
+        """The root's warm face — only what changes: the running model, the installed idle hook.
 
-        Its source is the request header the ego observes, not the catalog's default: the
-        question is "what is thinking right now", not "where would a new session start".
+        The model's source is the request header the ego observes, not the catalog's default:
+        the question is "what is thinking right now", not "where would a new session start".
         """
         from .model_channel import identity_text
 
-        return {"model": identity_text(self._model_organ().read_identity())}
+        return {
+            "model": identity_text(self._model_organ().read_identity()),
+            "idle": self._idle_notice(),
+        }
+
+    # ── the idle hook ────────────────────────────────────────────────────
+
+    def _idle_notice(self) -> str | None:
+        """The installed hook, as warm state — no hook is no fragment.
+
+        A named fragment is the only shape that can report a removal; a business zero here
+        would tell the model "none" on every frame, and "nothing installed" is not news —
+        `on_idle` is in the interface, and the answer to setting it is the command's receipt.
+        """
+        hook = self._idle_hook
+        if hook is None:
+            return None
+        cls = type(hook)
+        address = f"{cls.__module__}:{cls.__name__}"
+        detail = hook.description()
+        return f"{address} {detail}" if detail else address
+
+    async def _idle_tick(self, _moments) -> None:
+        """The single mindflow idle callback — dispatch to whatever `on_idle` installed."""
+        hook = self._idle_hook
+        if hook is None:
+            return
+        if self._idle_delay > 0:
+            await asyncio.sleep(self._idle_delay)
+        try:
+            signal = await hook.idle(self._container)
+        except Exception as exc:
+            self._idle_hook = None
+            self._idle_delay = 0.0
+            signal = Signal(
+                name="notify",
+                priority=Priority.NOTICE,
+                description=f"idle hook removed: {type(exc).__name__}",
+                messages=[Message.new(tag="idle_hook").with_content(
+                    f"{type(hook).__module__}:{type(hook).__name__} raised "
+                    f"{type(exc).__name__}: {exc}\n"
+                    "The hook has been removed; install another with `on_idle`."
+                )],
+            )
+        if signal is None:
+            return
+        # Through the matrix, not straight into mindflow: an in-process shortcut would be a
+        # delivery no monitor can see. Sync on purpose — the delivery closes this idle window
+        # and cancels the task we are running in, so an awaited call would die mid-flight.
+        self._matrix.send_signal_to_ghost(signal)
+
+    def _install_idle(self, path: str, kwargs: dict | None, delay: float) -> str:
+        """Load, verify and construct the hook; anything that fails removes the previous one.
+
+        `path` is the exact address `moss codex cap <Base>` prints — `module:Class`. There is no
+        lookup and no guessing: a hook the ghost cannot name is a hook it never found, and
+        finding it is the command's own job. Constructing here rather than at the first idle
+        window means a hook that cannot be built is reported in this answer, not swallowed later.
+        """
+        path = path.strip()
+        if not path:
+            return "idle hook cleared" if self._clear_idle() else _IDLE_KEPT
+        params = dict(kwargs or {})
+        try:
+            hook_cls = self._load_idle_class(path)
+            hook = hook_cls(**params)
+        except Exception as exc:
+            kept = self._clear_idle()
+            prefix = "" if kept else _IDLE_KEPT + "; "
+            return f"{prefix}idle hook not installed: {type(exc).__name__}: {exc}"
+        if not self._clear_idle():
+            return _IDLE_KEPT
+        self._idle_hook = hook
+        self._idle_delay = max(0.0, delay)
+        return f"idle hook: {path}"
+
+    def _clear_idle(self) -> bool:
+        """Drop the current hook unless it refuses to go. False means it is still installed."""
+        hook = self._idle_hook
+        if hook is not None and not hook.dispose():
+            return False
+        self._idle_hook = None
+        self._idle_delay = 0.0
+        return True
+
+    @staticmethod
+    def _load_idle_class(path: str) -> type[WhenMindflowIdle]:
+        """Resolve `module:Class`, reloading an already-loaded module.
+
+        Reloading here is deliberate: installing is the moment a changed hook file takes
+        effect, so the ghost never has to remember a second command to see its own edit.
+        """
+        module_name = path.split(":", 1)[0]
+        existing = sys.modules.get(module_name)
+        if existing is not None:
+            importlib.reload(existing)
+        hook_cls = import_from_path(path)
+        if not (isinstance(hook_cls, type) and issubclass(hook_cls, WhenMindflowIdle)):
+            raise TypeError(f"`{path}` is not a WhenMindflowIdle subclass")
+        return hook_cls
 
     def _model_channel(self) -> "Channel | None":
         from .model_channel import new_model_channel
@@ -750,6 +868,9 @@ class Dolores(Ghost):
         return self
 
     async def _enter_lifecycle(self) -> None:
+        # One idle callback for the ghost's whole life: mindflow never sees a registration
+        # change, so `on_idle` can swap hooks without racing a window.
+        self.mindflow().when_idle(self._idle_tick)
         # file IO is offloaded to a thread; session.output stays on the main loop (avoid cross-thread).
         action = await asyncio.to_thread(self._sync_stubs)
         # DOLORES capabilities live under <ghost_home>/python/src; register before any module
@@ -869,6 +990,8 @@ class Dolores(Ghost):
                 logger=self.logger,
             )
         )
+        # The live state starts on the line the manager woke up on; a checkout moves it there.
+        self._ego_state.branch = self._memento_manager.active_branch
         self._ego = await self._exit_stack.enter_async_context(
             DoloresEgo(
                 launcher=self.dsh_launcher,

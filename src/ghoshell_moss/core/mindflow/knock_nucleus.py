@@ -164,11 +164,14 @@ def new_knock_signal(
         description: str = '',
         stale_timeout: float = 0,
         hint: str = '',
+        role: str = '',
 ) -> Signal:
     """Helper — construct a ``knock`` signal in one call.
 
     A knock without a message is dropped downstream, so callers should always pass
-    at least one message.
+    at least one message. ``role`` is the delivery identity: empty (the default) lands
+    in the ``inputs`` slot; a word routes it to ``percepts[role]``, whose tag becomes
+    the message's container. Role classifies, it never changes priority.
     """
     return KnockSignalMeta().to_signal(
         *messages,
@@ -176,4 +179,5 @@ def new_knock_signal(
         stale_timeout=stale_timeout,
         priority=priority,
         hint=hint,
+        role=role or None,
     )

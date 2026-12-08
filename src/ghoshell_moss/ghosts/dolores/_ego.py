@@ -28,6 +28,7 @@ import dataclasses
 import html
 import logging
 import re
+import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -323,12 +324,19 @@ class EgoState:
     - ``turn_in_flight``: the turn currently being written, set on ``turn/start`` and
       cleared on ``turn/end``. A writer inside a turn must use this, not ``turn`` —
       anchoring on ``turn`` while the turn is still open seals the previous one.
+    - ``branch``: the ego's current memento line. A checkout moves it, so a reader asks
+      here instead of remembering a name it saw once.
+    - ``thinking``: whether a thinking transaction is running right now.
+    - ``thinking_since``: when that transaction started (``time.monotonic``), None when idle.
     """
 
     def __init__(self) -> None:
         self.session_id: str | None = None
         self.turn: int = 0
         self.turn_in_flight: int | None = None
+        self.branch: str | None = None
+        self.thinking: bool = False
+        self.thinking_since: float | None = None
 
 
 class DoloresEgo:
@@ -1024,6 +1032,7 @@ class DoloresEgo:
             )
             return
         manager.switch_branch(request.name)
+        self._state.branch = manager.active_branch
         self._emit_line_switch(outcome.surface, request)
 
     def _emit_line_switch(self, surface: Message, request: CheckoutRequest) -> None:
@@ -1387,6 +1396,8 @@ class DoloresEgo:
             self.default_thinking_effort = None
         else:
             effort = ""
+        self._state.thinking = True
+        self._state.thinking_since = time.monotonic()
         await self._lifecycle.fire_thinking_start(
             ThinkingStartEvent(seq=thinking_seq, turn=self._last_turn, effort=effort)
         )
@@ -1451,6 +1462,8 @@ class DoloresEgo:
             ok = False
             self._logger.exception("thinking/exit failed — degraded; state may be stale")
         finally:
+            self._state.thinking = False
+            self._state.thinking_since = None
             self._lifecycle.fire_thinking_exit(
                 ThinkingExitEvent(seq=thinking_seq, ok=ok)
             )
