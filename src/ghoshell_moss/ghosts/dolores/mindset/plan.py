@@ -210,14 +210,16 @@ class PlanWatch(WhenMindflowIdle):
     existed", so the slot stays rather than clearing, and the notice falls back to the hint.
     """
 
-    def __init__(self, directory: Path, branch: "AioBranch | None" = None) -> None:
-        self._directory = directory
+    def __init__(self, directory: str | Path | None = None, branch: "AioBranch | None" = None) -> None:
+        # No directory at construction: this hook is mounted by config, not by a caller
+        # that already knows the line. The first idle window finds it.
+        self._directory = Path(directory) if directory is not None else None
         self._branch = branch
-        self._description = str(directory / PLAN_FILE)
+        self._description = str(Path(directory) / PLAN_FILE) if directory is not None else ""
         self._announced: object = _UNSET
 
     def description(self) -> str:
-        return self._description
+        return self._description or self._empty_description
 
     @property
     def _empty_description(self) -> str:
