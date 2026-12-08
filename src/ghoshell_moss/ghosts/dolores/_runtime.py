@@ -37,7 +37,7 @@ from .constants import DOLORES_META_DIRECTORY
 from .context import DoloresContext
 from .emanation.task import EmanationTasks
 from .journal.contract import DoloresJournal
-from .mementos import DoloresMementoManager
+from .mementos import DoloresMementoManager, EGO_OWNER
 from .mindset.beside import BesideRuntime, EgoBesideMindConfig
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 from .mindset.idle import SayLater, WhenMindflowIdle, parse_idle_spec
@@ -63,7 +63,6 @@ from ._prompts import (
 )
 
 # ego 轨迹索引的 owner 名. memento home 归 DoloresMementos 管; 名字进坐标, 不能从路径猜.
-_EGO_OWNER = "ego"
 
 # settings.yaml 里承载默认模型的 section 名 (dsh-agent-default-model 的 settings namespace).
 # 该段由 ghost 在首次 seed 时按 DoloresMeta.default_model 一次性写入, 之后归 ghost home 自治
@@ -631,8 +630,13 @@ class Dolores(Ghost):
         hook = self._idle_hook
         if hook is None:
             return
+        next_hook: WhenMindflowIdle | None = None
         try:
-            signal = await hook.idle(self._container)
+            result = await hook.idle(self._container)
+            if isinstance(result, tuple):
+                next_hook, signal = result
+            else:  # a hook that predates the operator contract stays where it is
+                next_hook, signal = hook, result
         except Exception as exc:
             # A faulted hook is unbound, not kept: it cannot be asked to dispose itself.
             self._unbind_idle()
@@ -646,6 +650,11 @@ class Dolores(Ghost):
                     "The hook has been removed; install another with `on_idle`."
                 )],
             )
+        # A transition is the hook's own move, recorded before the signal lands: the next
+        # window already runs the new operator. It never asks ``dispose()`` — that gate is for
+        # an external install or clear, not for a state machine stepping itself.
+        if next_hook is not hook:
+            self._idle_hook = next_hook
         if signal is None:
             return
         # Through the matrix, not straight into mindflow: an in-process shortcut would be a
@@ -862,7 +871,7 @@ class Dolores(Ghost):
         """Non-lifecycle contracts the ghost needs; the runtime instantiates them at boot."""
         from .configs import DoloresConfigStore
         from .journal.contract import DoloresJournal
-        from .mementos import DoloresMementoManager
+        from .mementos import DoloresMementoManager, EGO_OWNER
         from .mindset.prompter import PromptManager
         return Contracts.new(
             DoloresConfigStore, PromptManager, EmanationTasks, DoloresJournal, DoloresMementoManager,
@@ -938,7 +947,7 @@ class Dolores(Ghost):
         dolores_mementos = self._container.force_fetch(DoloresMementoManager)
         # The ego owner's write block is held for the ghost's lifetime — entered once here,
         # released when the exit stack unwinds. The manager only wraps the handle inside it.
-        _ego_memento = dolores_mementos.get(_EGO_OWNER, or_create=True)
+        _ego_memento = dolores_mementos.get(EGO_OWNER, or_create=True)
         await self._exit_stack.enter_async_context(_ego_memento)
         if await _ego_memento.aget_branch(branch_name) is None:
             await _ego_memento.acreate_branch(branch_name)

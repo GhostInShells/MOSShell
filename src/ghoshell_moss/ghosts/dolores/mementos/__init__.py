@@ -12,11 +12,12 @@ read/chat/commit hooks, and the manager only knows owner names.
 """
 
 from .control import CommitDigest, MementoControl
-from .manager import DOLORES_MEMENTO_ROOT, DoloresMementoManager, FsDoloresMementosProvider
+from .manager import DOLORES_MEMENTO_ROOT, EGO_OWNER, DoloresMementoManager, FsDoloresMementosProvider
 from .view import MementoViewConfig, render_memento
 
 __all__ = [
     "DOLORES_MEMENTO_ROOT",
+    "EGO_OWNER",
     "CommitDigest",
     "DoloresMementoManager",
     "FsDoloresMementosProvider",

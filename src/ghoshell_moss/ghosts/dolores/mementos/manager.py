@@ -24,12 +24,17 @@ from .view import MementoViewConfig
 
 __all__ = [
     "DOLORES_MEMENTO_ROOT",
+    "EGO_OWNER",
     "DoloresMementoManager",
     "FsDoloresMementosProvider",
 ]
 
 # The memento home under a ghost home: one directory per owner name.
 DOLORES_MEMENTO_ROOT = ".memento"
+
+# The owner whose line the ego lives on. It is a name, not a path: a subprocess or a hook
+# asks the registry for it instead of guessing a directory.
+EGO_OWNER = "ego"
 
 
 class DoloresMementoManager(FsMementoManager):

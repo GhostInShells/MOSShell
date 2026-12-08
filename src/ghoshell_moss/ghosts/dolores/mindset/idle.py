@@ -66,8 +66,13 @@ class WhenMindflowIdle(CAP, ABC):
     """
 
     @abstractmethod
-    async def idle(self, ioc: "IoCContainer") -> "Signal | None":
-        """Deliver a signal, or return None to stay silent.
+    async def idle(self, ioc: "IoCContainer") -> "tuple[WhenMindflowIdle | None, Signal | None]":
+        """Run one idle window: return ``(next_hook, signal)``.
+
+        ``next_hook`` is the operator for the **next** window — return ``self`` to stay,
+        another hook to transition, or ``None`` to clear the slot. A transition is the hook's
+        own move, not an install: it does not ask ``dispose()``. The signal is delivered after
+        the transition is recorded, so the next window already runs the new operator.
 
         ``ioc`` is the live runtime: any contract bound there is reachable, and a hook that
         needs something new asks the container rather than having its signature grow. Raising
@@ -151,10 +156,10 @@ class SayLater(WhenMindflowIdle):
 
     async def idle(self, ioc):
         if self._fired or not self._text:
-            return None
+            return self, None
         await asyncio.sleep(self._seconds)
         self._fired = True
-        return self.knock(self._text)
+        return self, self.knock(self._text)
 
 
 @dataclass
