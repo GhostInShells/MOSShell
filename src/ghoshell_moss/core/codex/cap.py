@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import inspect
 
-from .capspace import PROTOCOL_MODULE, CodeSpace, ScanReport
+from .capspace import PROTOCOL_MODULE, CapSpaceError, CodeSpace, ScanReport
 
-__all__ = ["render_family", "render_space"]
+__all__ = ["memory_block", "render_family", "render_space"]
+
+CAP_CLI = "moss codex cap"
+"""The command this face is: the handle a reader uses to refresh or go deeper."""
 
 
 def render_space(space: CodeSpace, *, index: tuple[type, ...], manifest_source: str) -> str:
@@ -72,3 +75,27 @@ def render_family(report: ScanReport) -> str:
     for path, reason in report.skipped:
         lines.append(f"  skipped {path}  ({reason})")
     return "\n".join(lines)
+
+
+def memory_block(space: CodeSpace | None = None) -> str:
+    """The same face ``cap`` prints, wrapped as a ``<code_as_prompt>`` memory block.
+
+    One renderer, two consumers: nothing here summarises or reshapes what the command
+    says. A missing space renders as an empty string — absence is not worth a line every
+    frame — and nothing in here raises, because a code space must not take a session down.
+    """
+    try:
+        space = space or CodeSpace.locate()
+        index = space.index()
+        source = space.manifest_source()
+    except CapSpaceError:
+        # Absence is not news. A memory child that says "there is nothing here" on every
+        # frame is noise; the command is where a missing space gets reported loudly.
+        return ""
+    body = _escape(render_space(space, index=index, manifest_source=source))
+    return f'<code_as_prompt cli="{CAP_CLI}">\n{body}\n</code_as_prompt>'
+
+
+def _escape(text: str) -> str:
+    """Escape what would read as markup, exactly as the journal does with its prose."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

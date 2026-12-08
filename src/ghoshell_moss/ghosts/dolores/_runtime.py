@@ -325,6 +325,10 @@ class Dolores(Ghost):
         # opening and never lives here.
         self._journal: DoloresJournal | None = None
         self._journal_view: str | None = None
+        # ``<code_as_prompt>`` — the code space's face, rendered from the same function the
+        # `cap` command prints. A second child of ``<memory>``, not a channel: what the space
+        # declares belongs to cognition, not to something the model must remember to ask for.
+        self._cap_view: str | None = None
         # <memory instanced_at> — the snapshot's absolute anchor, stored/rendered in UTC.
         self._memory_instanced_at: datetime | None = None
         self._exit_stack = contextlib.AsyncExitStack()
@@ -640,12 +644,13 @@ class Dolores(Ghost):
         Read through the ghost's public ``memories()`` interface: an ego session, a fork or
         another body gets the same container, not a private copy.
         """
-        if self._journal_view is None:
+        parts = [part for part in (self._journal_view, self._cap_view) if part]
+        if not parts:
             return []
         attributes = {}
         if self._memory_instanced_at is not None:
             attributes["instanced_at"] = self._memory_instanced_at.strftime("%Y-%m-%dT%H:%M:%SZ")
-        return [Message.new(tag="memory", attributes=attributes).with_content(self._journal_view)]
+        return [Message.new(tag="memory", attributes=attributes).with_content("\n".join(parts))]
 
     async def refresh_memory(self) -> None:
         """Re-render the shared ``<memory>`` face — the only writer of the cache ``memories()`` reads.
@@ -659,8 +664,8 @@ class Dolores(Ghost):
         an async render. The ego calls this at every epoch boundary; the sync side only reads
         what it left.
         """
-        journal = await self._render_journal()
-        self._journal_view = journal
+        self._journal_view = await self._render_journal()
+        self._cap_view = self._render_cap()
         self._memory_instanced_at = datetime.now(timezone.utc)
 
     async def _render_journal(self) -> str | None:
@@ -671,6 +676,20 @@ class Dolores(Ghost):
             return await self._journal.render()
         except Exception:
             self.logger.exception("journal: cannot render the memory view")
+            return None
+
+    def _render_cap(self) -> str | None:
+        """The code space as a memory block — absence is normal, a broken read is not fatal.
+
+        ``memory_block`` renders a missing space as an empty string; anything else that
+        escapes is a bug and is logged, because a code space must not take a session down.
+        """
+        try:
+            from ghoshell_moss.core.codex.cap import memory_block
+
+            return memory_block()
+        except Exception:
+            self.logger.exception("codex: cannot render the code space for memory")
             return None
 
     def mindflow(self) -> Mindflow:

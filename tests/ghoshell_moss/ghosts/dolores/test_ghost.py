@@ -139,6 +139,26 @@ class TestDoloresMemories:
         ghost = _dolores()
         assert ghost.memories() == []
 
+    @pytest.mark.asyncio
+    async def test_cap_block_rides_the_same_memory_container(self, monkeypatch):
+        """`code_as_prompt` is a second child of <memory>, not a channel."""
+        from ghoshell_moss.core.codex import cap as cap_module
+
+        ghost = _dolores()
+        ghost._journal = _FakeJournal(
+            '<journal at="2026-11-19"><day date="2026-11-19">today</day></journal>'
+        )
+        monkeypatch.setattr(
+            cap_module,
+            "memory_block",
+            lambda *args, **kwargs: '<code_as_prompt cli="moss codex cap">face</code_as_prompt>',
+        )
+        await ghost.refresh_memory()
+
+        text = ghost.memories()[0].to_content_string()
+        assert "<journal" in text
+        assert '<code_as_prompt cli="moss codex cap">face</code_as_prompt>' in text
+
 
 class _FakeJournal:
     def __init__(self, text: str):

@@ -294,3 +294,28 @@ def test_index_keeps_only_cap_subclasses(tmp_path: Path, monkeypatch):
         assert [cls.__name__ for cls in space.index()] == ["Family"]
     finally:
         sys.modules.pop("code_as_prompt", None)
+
+
+# ── the memory face ──────────────────────────────────────────────────
+
+
+def test_memory_block_is_absent_without_a_space(monkeypatch):
+    from ghoshell_moss.core.codex import cap
+
+    def _missing(cls, module="code_as_prompt"):
+        raise CapSpaceError("`code_as_prompt` is not importable")
+
+    monkeypatch.setattr(CodeSpace, "locate", classmethod(_missing))
+    assert cap.memory_block() == ""
+
+
+def test_memory_block_escapes_what_would_read_as_markup(tmp_path: Path, monkeypatch):
+    from ghoshell_moss.core.codex import cap
+
+    space = _space(tmp_path, {"code_as_prompt.py": PROTOCOL})
+    monkeypatch.setattr(CodeSpace, "locate", classmethod(lambda cls, module="code_as_prompt": space))
+    monkeypatch.setattr(CodeSpace, "index", lambda self: ())
+    monkeypatch.setattr(CodeSpace, "manifest_source", lambda self: "x = '<not a tag>'")
+    text = cap.memory_block()
+    assert "&lt;not a tag&gt;" in text
+    assert "<not a tag>" not in text
