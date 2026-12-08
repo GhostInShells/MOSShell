@@ -40,7 +40,7 @@ from .journal.contract import DoloresJournal
 from .mementos import DoloresMementoManager
 from .mindset.beside import BesideRuntime, EgoBesideMindConfig
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
-from .mindset.idle import WhenMindflowIdle
+from .mindset.idle import SayLater, WhenMindflowIdle, parse_idle_spec
 from .mindset.prompter import PromptManager
 
 if TYPE_CHECKING:
@@ -356,7 +356,6 @@ class Dolores(Ghost):
         # The idle hook `on_idle` installs. Mindflow holds exactly one callback (registered in
         # __aenter__); installing a different hook only changes what that callback points at.
         self._idle_hook: WhenMindflowIdle | None = None
-        self._idle_delay: float = 0.0
 
     # ── Ghost ABC ──────────────────────────────────
 
@@ -518,13 +517,17 @@ class Dolores(Ghost):
             channel = new_ghost_channel(notices=self._named_notices)
 
             @channel.build.command(name="on_idle")
-            async def on_idle(
-                path: str,
-                kwargs: dict | None = None,
-                delay: float = 0.0,
-            ) -> str:
-                """Set the idle hook — `module:Class` from `moss codex cap`, plus its kwargs."""
-                return self._install_idle(path, kwargs, delay)
+            async def on_idle(text__: str) -> str:
+                """Install the idle hook from one line.
+
+                - empty: clear the installed hook.
+                - `!30s <text>`: a reminder — wait 30s of quiet, then knock with the text.
+                - `cap:<module:Class>(k=v)`: install a hook class from the code space; the
+                  parenthesised part is keyword arguments (Python literals only).
+
+                A replacing call that fails leaves no hook: the intent to replace was expressed.
+                """
+                return self._install_idle(text__)
 
             # Mount what exists right now. A factory is mounted as a factory: the channel
             # resolves it with its own container, which is this runtime's container — so the
@@ -607,13 +610,19 @@ class Dolores(Ghost):
         A named fragment is the only shape that can report a removal; a business zero here
         would tell the model "none" on every frame, and "nothing installed" is not news —
         `on_idle` is in the interface, and the answer to setting it is the command's receipt.
+
+        `description()` is hook code: a broken one may cost the line, never the notice frame.
         """
         hook = self._idle_hook
         if hook is None:
             return None
         cls = type(hook)
         address = f"{cls.__module__}:{cls.__name__}"
-        detail = hook.description()
+        try:
+            detail = hook.description()
+        except Exception:
+            self.logger.exception("idle hook %s: description() failed", address)
+            return address
         return f"{address} {detail}" if detail else address
 
     async def _idle_tick(self, _moments) -> None:
@@ -621,13 +630,11 @@ class Dolores(Ghost):
         hook = self._idle_hook
         if hook is None:
             return
-        if self._idle_delay > 0:
-            await asyncio.sleep(self._idle_delay)
         try:
             signal = await hook.idle(self._container)
         except Exception as exc:
-            self._idle_hook = None
-            self._idle_delay = 0.0
+            # A faulted hook is unbound, not kept: it cannot be asked to dispose itself.
+            self._unbind_idle()
             signal = Signal(
                 name="notify",
                 priority=Priority.NOTICE,
@@ -645,21 +652,27 @@ class Dolores(Ghost):
         # and cancels the task we are running in, so an awaited call would die mid-flight.
         self._matrix.send_signal_to_ghost(signal)
 
-    def _install_idle(self, path: str, kwargs: dict | None, delay: float) -> str:
-        """Load, verify and construct the hook; anything that fails removes the previous one.
+    def _install_idle(self, spec: str) -> str:
+        """Parse the spec, construct the hook, and swap it in — a replace is atomic.
 
-        `path` is the exact address `moss codex cap <Base>` prints — `module:Class`. There is no
-        lookup and no guessing: a hook the ghost cannot name is a hook it never found, and
-        finding it is the command's own job. Constructing here rather than at the first idle
-        window means a hook that cannot be built is reported in this answer, not swallowed later.
+        A non-empty spec expresses the intent to replace: if it cannot be installed, the
+        previous hook is gone too. A caller that wants a try re-binds the old spec itself.
         """
-        path = path.strip()
-        if not path:
-            return "idle hook cleared" if self._clear_idle() else _IDLE_KEPT
-        params = dict(kwargs or {})
         try:
-            hook_cls = self._load_idle_class(path)
-            hook = hook_cls(**params)
+            parsed = parse_idle_spec(spec)
+        except ValueError as exc:
+            # A non-empty call is a replacement intent even when the spec is malformed.
+            kept = self._clear_idle()
+            prefix = "" if kept else _IDLE_KEPT + "; "
+            return f"{prefix}idle hook not installed: {exc}"
+        if parsed.kind == "clear":
+            return "idle hook cleared" if self._clear_idle() else _IDLE_KEPT
+        try:
+            if parsed.kind == "say":
+                hook = SayLater(parsed.seconds, parsed.text)
+            else:
+                hook_cls = self._load_idle_class(parsed.path)
+                hook = hook_cls(**parsed.kwargs)
         except Exception as exc:
             kept = self._clear_idle()
             prefix = "" if kept else _IDLE_KEPT + "; "
@@ -667,16 +680,20 @@ class Dolores(Ghost):
         if not self._clear_idle():
             return _IDLE_KEPT
         self._idle_hook = hook
-        self._idle_delay = max(0.0, delay)
-        return f"idle hook: {path}"
+        if parsed.kind == "say":
+            return f"idle reminder: {parsed.seconds:g}s → {parsed.text}"
+        return f"idle hook: {parsed.path}"
+
+    def _unbind_idle(self) -> None:
+        """Drop the current hook without asking it — for a hook that already faulted."""
+        self._idle_hook = None
 
     def _clear_idle(self) -> bool:
         """Drop the current hook unless it refuses to go. False means it is still installed."""
         hook = self._idle_hook
         if hook is not None and not hook.dispose():
             return False
-        self._idle_hook = None
-        self._idle_delay = 0.0
+        self._unbind_idle()
         return True
 
     @staticmethod

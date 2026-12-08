@@ -105,24 +105,26 @@ window first, then arm — or the test will demand a kernel change the kernel do
 
 ## Landed — the hook contract (D08)
 
-The entry point the slice left open is now a CAP. A hook is a class in the ghost's own
-code space; `moss codex cap` finds it the same way it finds any capability, and `on_idle`
-takes its exact address — no registry, no discovery of its own:
-
-```python
-from ghoshell_moss.ghosts.dolores.mindset.idle import WhenMindflowIdle
-
-
-class SayLater(WhenMindflowIdle):
-    def __init__(self, seconds: float = 60.0, text: str = ""): ...
-    def description(self) -> str: ...
-    async def idle(self, ioc): ...
-```
+The entry point the slice left open is one command with one string argument. Three forms,
+no second surface:
 
 ```
-<ghost:on_idle path="DOLORES.mindflow_idle.say_later:SayLater"
-               kwargs="{'seconds': 6, 'text': '...'}" delay="0"/>
+<ghost:on_idle>!30s look at the journal</ghost:on_idle>
+<ghost:on_idle>cap:DOLORES.hooks.journal:CheckJournal(window="week")</ghost:on_idle>
+<ghost:on_idle></ghost:on_idle>
 ```
+
+- empty — clear the installed hook;
+- `!<n><s|m|h> <text>` — a reminder: the runtime's hidden default hook, one shot;
+- `cap:<module:Class>(k=v)` — a hook class from the code space; the parenthesised part is
+  keyword arguments, parsed as an AST call and evaluated literal-by-literal (no code runs).
+
+The grammar is deliberately not free prose. A mistyped cap address must never silently
+become reminder text, so only `!` and `cap:` prefixes are accepted; anything else is
+refused with the two forms named. `SayLater` is internal — it does not appear in
+`moss codex cap`, so the simple case costs no discovery surface. A hook that needs CTML or
+a CommandSignal is a file: a program. That is also the answer to the quoting problem —
+CTML lives in Python, never inside a CTML string.
 
 `WhenMindflowIdle` is re-declared in the ghost-home manifest, so the same code space that
 indexes `Skill` also indexes the hook base. Installing reloads the hook's module, which is
@@ -141,10 +143,12 @@ restart for the hook file, no second mechanism to remember.
   human. The real boundaries are `home/user` and the hardware; review of dangerous action
   belongs to the system bypass, not to a check the process can skip. This keeps a hook
   cheap to write in one file and to reload in place.
-- **Failure is visible, never swallowed.** A hook that cannot be constructed is reported
-  in the install receipt and the previous hook is removed; an exception inside `idle()` is
-  turned into one `notify` signal and the hook is removed, so the ghost learns why it
-  stopped.
+- **A replace is a replace, even when it fails.** A non-empty spec expresses the intent to
+  replace, so a failed install leaves no hook; a caller that wants a fallback re-binds the
+  old spec itself.
+- **Failure is visible, never swallowed.** Install errors come back in the receipt; a
+  runtime exception unbinds the hook and sends one `notify`. `description()` is hook code
+  and is guarded: a broken line costs the line, not the notice frame.
 - **The notice exists only when there is something to say.** `<idle>` carries the hook's
   address and `description()`; with no hook installed the fragment is omitted (`None`),
   not a business zero — a named fragment is the shape that can say `<idle removed/>` once.
@@ -153,15 +157,13 @@ restart for the hook file, no second mechanism to remember.
   `<percepts><mind><idle_hook name="SayLater">…</idle_hook></mind></percepts>`. The role is
   the container; `new_knock_signal` gained a `role=""` parameter, so the default stays the
   `inputs` slot for `idle-knock` and every existing caller.
-- **`once` is the hook's own, for now.** `SayLater(once=True)` self-silences after firing
-  and flips `description()` to `· fired`; a runtime-level once (remove after one run,
-  cancellation included) is still open.
+- **`once` is the hook's own.** The `!` default is one-shot; a program hook decides its
+  own lifecycle. The window still runs a hook **once per idle window**, not once per
+  installation.
 
-Verified live: install → a knock after 6 quiet seconds arrives as
-`<idle_hook name="SayLater">`; the notice shows `· fired`; the next idle window is silent.
-
-The window still runs the hook **once per idle window**, not once per installation. A
-persistent hook is therefore a per-window program; a reminder is the `once` variant.
+The mechanism was verified live on the previous install surface (install → knock → fired →
+silent). The one-line spec and its parser are covered by unit tests; the live rerun waits
+for a restart, because `on_idle` is kernel code.
 
 ## Open questions
 

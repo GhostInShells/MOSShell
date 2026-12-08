@@ -21,18 +21,26 @@ Write one as a class in the ghost's code space::
 
 Install it from the ghost channel::
 
-    <ghost:on_idle path="DOLORES.mindflow_idle.check_journal" />
+    <ghost:on_idle>cap:DOLORES.hooks.check_journal:CheckJournal(window="week")</ghost:on_idle>
 
-An empty path, a module that fails to import, or a class that cannot be constructed removes
-the hook instead of leaving a broken one. ``idle()`` runs once per mindflow idle window: the
-window closes when a real signal arrives and the run is cancelled with it, so the hook never
-competes with attention. It returns a ``Signal`` to deliver, or ``None`` to stay silent;
-signal names and their tiers are listed by ``moss manifests signals``.
+A reminder needs no class at all::
+
+    <ghost:on_idle>!30s look at the journal</ghost:on_idle>
+
+An empty body clears the installed hook, and a replacement that fails leaves none — the
+intent to replace was expressed. ``idle()`` runs once per mindflow idle window: the
+window closes when a real signal arrives and the run is cancelled with it, so the hook
+never competes with attention. It returns a ``Signal`` to deliver, or ``None`` to stay
+silent; signal names and their tiers are listed by ``moss manifests signals``.
 """
 
 from __future__ import annotations
 
+import ast
+import asyncio
+import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ghoshell_moss.code_as_prompt import CAP
@@ -44,7 +52,7 @@ if TYPE_CHECKING:
     from ghoshell_moss.ghosts.dolores._ego import EgoState
     from ghoshell_moss.ghosts.dolores.context import DoloresContext
 
-__all__ = ["WhenMindflowIdle"]
+__all__ = ["WhenMindflowIdle", "parse_idle_spec"]
 
 
 class WhenMindflowIdle(CAP, ABC):
@@ -121,3 +129,108 @@ class WhenMindflowIdle(CAP, ABC):
             Message.new(tag="idle_hook", name=name).with_content(text or name),
             role="mind",
         )
+
+
+class SayLater(WhenMindflowIdle):
+    """The `!` form — the runtime's hidden default, not a CAP family.
+
+    Sleep ``seconds`` of quiet, then deliver ``text`` back to yourself as a knock. A real
+    signal arriving first cancels the run, so nothing is said — this is "remind me if
+    nothing happens", not a timer that fires regardless. It is a reminder, so it fires once:
+    after that the instance stays installed but silent, and ``description()`` says so.
+    """
+
+    def __init__(self, seconds: float, text: str) -> None:
+        self._seconds = max(0.0, float(seconds))
+        self._text = text
+        self._fired = False
+
+    def description(self) -> str:
+        state = " · fired" if self._fired else ""
+        return f"{self._seconds:g}s → {self._text}{state}"
+
+    async def idle(self, ioc):
+        if self._fired or not self._text:
+            return None
+        await asyncio.sleep(self._seconds)
+        self._fired = True
+        return self.knock(self._text)
+
+
+@dataclass
+class IdleSpec:
+    """What one `on_idle` body means — the parsed form of the command's spec string."""
+
+    kind: str  # "clear" | "say" | "cap"
+    seconds: float = 0.0
+    text: str = ""
+    path: str = ""
+    kwargs: dict = field(default_factory=dict)
+
+
+_SAY_SPEC = re.compile(
+    r"^!\s*(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>[smh])\s+(?P<text>.+)$",
+    re.DOTALL,
+)
+_UNITS = {"s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+def parse_idle_spec(spec: str) -> IdleSpec:
+    """Parse the one argument of `on_idle`.
+
+    Three forms, in one string:
+
+    - empty — clear the installed hook;
+    - ``!<n><s|m|h> <text>`` — a reminder, the runtime's hidden default hook;
+    - ``cap:<module:Class>(k=v, ...)`` — a hook class from the code space; the parenthesised
+      part is keyword arguments, and every value must be a Python literal.
+
+    Everything is explicit: a malformed spec raises ``ValueError`` instead of guessing, so a
+    mistyped cap address can never silently become reminder prose.
+    """
+    spec = spec.strip()
+    if not spec:
+        return IdleSpec(kind="clear")
+    if spec.startswith("!"):
+        match = _SAY_SPEC.match(spec)
+        if match is None:
+            raise ValueError('a reminder looks like "!30s some words" (units: s, m, h)')
+        seconds = float(match.group("value")) * _UNITS[match.group("unit")]
+        return IdleSpec(kind="say", seconds=seconds, text=match.group("text").strip())
+    if spec.startswith("cap:"):
+        return _parse_cap_spec(spec[len("cap:"):].strip())
+    raise ValueError(
+        'idle hook spec must be "!<n><s|m|h> <text>" or "cap:<module:Class>(kwargs)"'
+    )
+
+
+def _parse_cap_spec(body: str) -> IdleSpec:
+    """`<module:Class>` plus an optional Python call's keyword arguments."""
+    if not body:
+        raise ValueError("cap: needs a module:Class address")
+    if "(" not in body:
+        return IdleSpec(kind="cap", path=body)
+    path, _, tail = body.partition("(")
+    path = path.strip()
+    tail = tail.rstrip()
+    if not path:
+        raise ValueError("cap: needs a module:Class before '('")
+    if not tail.endswith(")"):
+        raise ValueError(f"cap: call is not closed: {body!r}")
+    args = tail[:-1].strip()
+    kwargs: dict = {}
+    if args:
+        try:
+            call = ast.parse(f"f({args})", mode="eval").body
+        except SyntaxError as exc:
+            raise ValueError(f"cap: cannot parse arguments: {exc.msg}") from None
+        if not isinstance(call, ast.Call) or call.args:
+            raise ValueError("cap: only keyword arguments are supported")
+        for keyword in call.keywords:
+            if keyword.arg is None:
+                raise ValueError("cap: **kwargs is not supported")
+            try:
+                kwargs[keyword.arg] = ast.literal_eval(keyword.value)
+            except ValueError:
+                raise ValueError(f"cap: argument {keyword.arg!r} is not a literal") from None
+    return IdleSpec(kind="cap", path=path, kwargs=kwargs)
