@@ -18,6 +18,7 @@ import contextlib
 import frontmatter
 import os
 import stat
+import sys
 
 __all__ = [
     'Environment',
@@ -400,6 +401,14 @@ class Environment:
             if value:
                 os.environ[key] = str(value)
 
+        # ghost 的代码空间排在 sys.path **最后**: 它只能新增一个没人占用的顶层模块,
+        # 永远盖不掉 stdlib 和已安装的包. 顺序就是那条纪律本身.
+        # sys.path 不随子进程继承, 所以每个自己 seal 的子进程都会重做这一步.
+        if not self.no_ghost:
+            codex_root = self.codex_root
+            if codex_root.is_dir() and str(codex_root) not in sys.path:
+                sys.path.append(str(codex_root))
+
         global _environment
         _environment = self
         self._sealed = True
@@ -425,9 +434,14 @@ class Environment:
         global _environment
         if _environment is not None:
             return _environment
-        env = cls()
         if not bootstrap:
-            return env
+            # The contract is an assertion, not a fallback: constructing here would hand
+            # back an unsealed Environment that looks usable and silently ignores the
+            # scope the caller expected upstream to have sealed.
+            raise EnvironmentNotSealedError(
+                "Environment.discover(bootstrap=False): no sealed Environment in this process."
+            )
+        env = cls()
         env.seal()
         return env
 
@@ -612,6 +626,16 @@ class Environment:
         return self.workspace_path / 'ghosts' / self.ghost_name
 
     @property
+    def codex_root(self) -> Path:
+        """The ghost's own code space — ``ghost_home/python/src``.
+
+        Never created here: a ghost without this directory simply has no code space,
+        and it is ``moss codex cap`` that says so, not the environment that invents
+        an empty one.
+        """
+        return self.ghost_home / 'python' / 'src'
+
+    @property
     def mode_home(self) -> Path:
         """当前 mode 的 home 目录 (workspace/modes/<mode_name>)."""
         return self.workspace_path / 'modes' / self.mode_name
@@ -671,20 +695,35 @@ class Environment:
     @staticmethod
     @contextlib.contextmanager
     def fixture():
-        global _environment
-        # 保留原始值.
-        origin = _environment
-        origin_env = {}
-        for key in Environment.runtime_scope_keys():
-            if key in os.environ:
-                origin_env[key] = os.environ[key]
+        """Sandbox the process-level environment for one test.
 
-        yield
-        _environment = origin
-        for key in Environment.runtime_scope_keys():
-            if key in os.environ:
-                os.environ.pop(key)
-        os.environ.update(origin_env)
+        A test must not inherit whatever ``MOSS_*`` the shell that launched pytest
+        happens to carry: a running runtime exports its whole scope into ``os.environ``,
+        and :meth:`__init__` falls back to reading exactly those keys. So the sandbox
+        clears on **entry**, not only on exit — otherwise the parent process decides
+        what the test sees.
+
+        ``sys.path`` is part of the same sandbox: sealing a ghost that has a code space
+        appends it, and that entry must not outlive the test that caused it.
+        """
+        global _environment
+        origin = _environment
+        scope_keys = Environment.runtime_scope_keys()
+        origin_env = {key: os.environ[key] for key in scope_keys if key in os.environ}
+        origin_path = list(sys.path)
+
+        _environment = None
+        for key in scope_keys:
+            os.environ.pop(key, None)
+
+        try:
+            yield
+        finally:
+            _environment = origin
+            for key in scope_keys:
+                os.environ.pop(key, None)
+            os.environ.update(origin_env)
+            sys.path[:] = origin_path
 
     @staticmethod
     def init_workspace(workspace_dir: Path, force: bool = False) -> None:

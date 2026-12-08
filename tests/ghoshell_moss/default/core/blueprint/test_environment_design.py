@@ -576,3 +576,21 @@ class TestMossMetaWriteToFile:
         meta.write_to_file()  # 不传 file 参数, 必须能成功
         reloaded = MossMeta.read_from_file(ws / MOSS_META_FILE)
         assert reloaded.default_mode == 'desktop'
+
+
+# ==================================================================
+# Environment — fixture (process state sandbox)
+# ==================================================================
+
+class TestEnvironmentFixture:
+    def test_inherited_scope_is_hidden_on_entry_and_restored_after(self):
+        """A pytest run inside a live ghost must not let its MOSS_* decide the test."""
+        os.environ[ENV_MOSS_MODE_KEY] = 'leaked'
+        try:
+            with Environment.fixture():
+                assert ENV_MOSS_MODE_KEY not in os.environ
+                with pytest.raises(EnvironmentNotSealedError):
+                    Environment.discover(bootstrap=False)
+            assert os.environ[ENV_MOSS_MODE_KEY] == 'leaked'
+        finally:
+            os.environ.pop(ENV_MOSS_MODE_KEY, None)

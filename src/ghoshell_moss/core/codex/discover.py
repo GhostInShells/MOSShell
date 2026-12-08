@@ -14,19 +14,21 @@ Author / AI Persona:
 """
 
 import concurrent.futures
-import inspect
 import importlib
 import importlib.util
+import inspect
 import pkgutil
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from types import ModuleType
-from typing import Any, Callable, Iterator, Optional, Tuple, TypeVar
+from typing import Any, Optional, TypeVar
 
 __all__ = [
-    'ModuleManifest', 'MemberPredicate',
-    'CodexReflectionError', 'ScanError',
-    'scan_module', 'from_module', 'scan_package',
-    'is_subclass_of', 'is_class', 'is_routine', 'is_native_to',
+    'CodexReflectionError', 'MemberPredicate',
+    'ModuleManifest', 'ScanError',
+    'from_module',
+    'is_class', 'is_native_to', 'is_routine', 'is_subclass_of',
+    'scan_module', 'scan_package',
 ]
 
 # Type alias for member filtering closures
@@ -98,7 +100,7 @@ class ModuleManifest:
             self,
             predicate: Optional[MemberPredicate] = None,
             respect_all: bool = True,
-    ) -> Iterator[Tuple[str, Any]]:
+    ) -> Iterator[tuple[str, Any]]:
         """
         Lazily yields members of the module.
 
@@ -205,7 +207,9 @@ def scan_package(
         timeout: Maximum seconds for any single module import.
     """
     if parse is None:
-        parse = lambda x: True
+
+        def parse(x) -> bool:
+            return True
 
     def _collect(module_path: str, exc: Exception, stage: str) -> None:
         if errors is not None:
@@ -295,3 +299,4 @@ def is_native_to(module_path: str) -> MemberPredicate:
         return getattr(obj, '__module__', None) == module_path
 
     return _predicate
+

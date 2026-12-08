@@ -8,9 +8,7 @@ import importlib
 import pkgutil
 import os
 import ast
-import json
-import sys
-import subprocess
+import traceback
 from pathlib import Path
 from typing import Optional, List, Tuple
 
@@ -24,6 +22,11 @@ from ghoshell_moss.cli.utils import (
     print_success, print_error, print_info, print_code, echo,
     print_simple_panel, print_simple_table, console
 )
+
+
+def _print_plain(text: str) -> None:
+    """Print text as it is — no markup, no highlighting, no wrapping."""
+    console.print(text, markup=False, highlight=False, soft_wrap=True)
 
 
 def _resolve_import_path(import_path: str):
@@ -416,70 +419,141 @@ def list_modules(
         console.print(f"[dim]{prefix}{tip}[/dim]")
 
 
-# for safety consider, remove eval from default commands
-# @codex_app.command("eval")
-def eval_code(
-    code: str = typer.Argument(default="", help="Python code to execute"),
-    module: Optional[str] = typer.Option(
-        None, "--module", "-m",
-        help="Import path of module to use as execution context (types and imports available)",
-    ),
-    file: Optional[Path] = typer.Option(
-        None, "--file", "-f",
-        help="Read code from file instead of argument",
-    ),
+@codex_app.command("cap")
+def cap_command(
+        base: str = typer.Argument(
+            "",
+            help="A class to look for, as module:Class. Empty = the protocol's own CAP.",
+        ),
+        thorough: bool = typer.Option(
+            False, "--thorough",
+            help="Settle by importing: follow aliases, verify direct hits, fall back on dynamic bases.",
+        ),
+        depth: int = typer.Option(-1, "--depth", help="Directory depth below the root. -1 = no limit."),
+        generations: str = typer.Option(
+            "all", "--generations", help="How far down the lineage: an integer, or `all`.",
+        ),
+        private: bool = typer.Option(False, "--private", help="Walk `_`-prefixed packages too."),
+        verbose: bool = typer.Option(False, "--verbose", "-v", help="Print each file as it is scanned."),
 ):
     """
-    Execute arbitrary Python code in the live MOSS runtime for introspection.
+    Find who inherits a class in the ghost's code space.
 
-    Use this when you need to inspect runtime state that static reflection
-    (get-interface, get-source, list) cannot reach — live object graphs,
-    async coroutine state, multi-process topology, or dynamic attributes.
+    The space is wherever `code_as_prompt` is importable; the directory holding it is
+    the root. With no argument the protocol file is rendered first, so the contract and
+    the family are read together.
 
-    Output is JSON with two fields:
-      {"returns": <value>, "std_output": "<captured print() output>"}
-
-    Assign to __result__ to return a structured value. Use print() for
-    free-form output. Both work simultaneously — print() goes to std_output,
-    __result__ goes to returns. Non-JSON-serializable returns are repr()'d.
-
-    --module runs code in the context of an already-imported module, so
-    its types and imports are directly available without re-importing.
-    This is the "second reflection" pattern: read a module with get-interface
-    or get-source, then poke its runtime state with eval --module.
-
-    Examples:
-      moss codex eval "__result__ = type(42)"
-      moss codex eval -m ghoshell_moss.host.moss_runtime "print(dir())"
-      moss codex eval -m ghoshell_moss "print(Channel.__mro__)"
-      moss codex eval -f debug_script.py
+    Two depths, two questions: `--depth` bounds the walk, `--generations` bounds the
+    lineage. Beyond one generation a match is by base name — each hit carries its
+    generation so a doubtful one is visible.
     """
-    if file:
+    from ghoshell_moss.core.codex.cap import render_family, render_space
+    from ghoshell_moss.core.codex.capspace import CapSpaceError, CodeSpace
+
+    try:
+        space = CodeSpace.locate()
+    except CapSpaceError as exc:
+        print_error(str(exc))
+        print_info(
+            "A ghost has a code space when `code_as_prompt.py` sits in "
+            "`<ghost_home>/python/src` — that directory is then on sys.path."
+        )
+        raise typer.Exit(code=1)
+
+    if not base:
+        # No argument asks a different question: what does this space publish? The
+        # protocol file is a re-export, so the answer is its exported classes — the
+        # index a reader then queries by name.
         try:
-            code = file.read_text()
-        except FileNotFoundError:
-            print_error(f"File not found: {file}")
+            index = space.index()
+            manifest_source = space.manifest_source()
+        except CapSpaceError as exc:
+            print_error(str(exc))
             raise typer.Exit(code=1)
+        _print_plain(render_space(space, index=index, manifest_source=manifest_source))
+        return
 
-    if not code.strip():
-        print_error("No code to execute. Provide code as argument or via --file.")
+    try:
+        target = _resolve_import_path(base)
+    except ImportError as exc:
+        print_error(f"Failed to import '{base}': {exc}")
+        raise typer.Exit(code=1)
+    try:
+        lineage = None if generations.strip().lower() == "all" else int(generations)
+    except ValueError:
+        print_error(f"--generations expects an integer or `all`, got {generations!r}")
         raise typer.Exit(code=1)
 
-    request = json.dumps({"code": code, "module": module})
-
-    child = subprocess.run(
-        [sys.executable, "-m", "ghoshell_moss.cli._eval_child"],
-        input=request,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-
-    if child.returncode != 0:
-        print_error(f"Code execution failed:\n{child.stderr.rstrip()}")
+    progress = (lambda path: echo(f"  scanning {path}")) if verbose else None
+    try:
+        report = space.scan(
+            target,
+            thorough=thorough,
+            max_depth=None if depth < 0 else depth,
+            generations=lineage,
+            private=private,
+            progress=progress,
+        )
+    except CapSpaceError as exc:
+        print_error(str(exc))
         raise typer.Exit(code=1)
 
-    console.print(child.stdout.rstrip())
+    _print_plain(render_family(report))
+
+    if not report.hits:
+        print_info("Nothing inherits it yet — define a subclass in this space, then run cap again.")
+    else:
+        print_info("Read the class source of the one you want — that source is the whole contract.")
+
+
+@codex_app.command(
+    "run",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+)
+def run_python(
+        ctx: typer.Context,
+        file: Optional[Path] = typer.Argument(None, help="A Python file to run as __main__."),
+        code: Optional[str] = typer.Option(None, "-c", help="Source to run, like `python -c`."),
+        module: Optional[str] = typer.Option(
+            None, "-m",
+            help="A module: run it as a script, or — with `-c` — the context the source runs in.",
+        ),
+):
+    """
+    Run Python with the MOSS environment already loaded.
+
+    Three forms, all running as `__main__`: `-c <source>`, `-m <module>`, or a file.
+    `-m` with `-c` runs the source inside a disposable copy of that module, so the
+    module itself is not rebound — a probe, not a sandbox.
+
+    Anything after `--` is handed to the program as its argv, the way `python file.py a
+    b` does: `moss codex run plan_x.py -- done Ship`.
+    """
+    from ghoshell_moss.core.codex import runner
+
+    if not any((file, code, module)):
+        print_error("Nothing to run. Use `-c <source>`, `-m <module>`, or a file path.")
+        raise typer.Exit(code=1)
+    if file and (code or module):
+        print_error("A file cannot be combined with -c or -m.")
+        raise typer.Exit(code=1)
+
+    extra = list(ctx.args)
+    try:
+        runner.load_environment()
+        if code and module:
+            runner.run_in_module_context(module, code, extra)
+        elif code:
+            runner.run_code(code, extra)
+        elif module:
+            runner.run_module(module, extra)
+        else:
+            runner.run_file(file, extra)
+    except SystemExit:
+        raise
+    except Exception:
+        traceback.print_exc()
+        raise typer.Exit(code=1)
 
 
 # ---------------------------------------------------------------------------
