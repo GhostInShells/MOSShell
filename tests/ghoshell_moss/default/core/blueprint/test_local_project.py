@@ -1,24 +1,37 @@
 """LocalProject 单元测试 — ghosts / modes 发现、cells 构造、缓存."""
 
-import sys
 from pathlib import Path
 
 import pytest
 
 from ghoshell_moss.core.blueprint.environment import (
-    Environment, DEFAULT_WORKSPACE_DIR_NAME, MossMeta, MOSS_META_FILE,
+    Environment, DEFAULT_WORKSPACE_DIR_NAME,
 )
-from ghoshell_moss.core.blueprint.project import HostModeMeta, HOST_MODE_FILE
-from ghoshell_moss.core.blueprint.ghost import GhostMeta
+from ghoshell_moss.core.blueprint.project import HOST_MODE_FILE
 from ghoshell_moss.project.local_project import LocalProject
 from ghoshell_moss.project.local_host_mode import LocalHostMode
 from ghoshell_moss.contracts.llms import LLMConfig
+
+
+@pytest.fixture(autouse=True)
+def _sandboxed_environment():
+    """Give every test its own environment instead of the shell's.
+
+    Two things come from here. Inherited ``MOSS_*`` would otherwise decide what the test
+    sees — a running runtime exports its whole scope, and ``Environment.__init__`` reads
+    exactly those keys. And sealing registers the process singleton that the ConfigStore
+    provider's ``Environment.discover()`` asserts on; a test that only constructs an
+    Environment never satisfies that.
+    """
+    with Environment.fixture():
+        yield
 
 
 def _minimal_project(tmp_path: Path) -> tuple[Path, Environment]:
     ws = tmp_path / DEFAULT_WORKSPACE_DIR_NAME
     ws.mkdir()
     env = Environment(workspace=ws)
+    env.seal()
     return ws, env
 
 

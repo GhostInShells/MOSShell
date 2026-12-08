@@ -24,6 +24,26 @@ from ghoshell_moss.cli.utils import (
 )
 
 
+@codex_app.callback()
+def _load_environment() -> None:
+    """Load the process's runtime environment before any codex command runs.
+
+    The ghost's source root is a property of Environment, not something each command should
+    know: sealing the environment puts `<ghost_home>/python/src` on `sys.path`, and that is
+    what every import here — the manifest `code_as_prompt` included — stands on.
+
+    Outside any workspace there is no runtime domain and therefore no code space to find.
+    That is a normal state, not a failure: the command runs, and what depends on the space
+    reports its absence.
+    """
+    from ghoshell_moss.core.blueprint.environment import Environment
+
+    try:
+        Environment.discover()
+    except EnvironmentError:
+        return
+
+
 def _print_plain(text: str) -> None:
     """Print text as it is — no markup, no highlighting, no wrapping."""
     console.print(text, markup=False, highlight=False, soft_wrap=True)

@@ -145,6 +145,7 @@ ENV_PARENT_CELL_ADDRESS_KEY = 'MOSS_PARENT_CELL_ADDRESS'
 
 PROJECT_MANIFESTS_PACKAGE = 'MOSS.manifests'
 GHOST_MANIFESTS_PACKAGE = 'MOSS.ghosts'
+GHOST_PYTHON_SOURCE = Path('python', 'src')
 
 # 与运行配置项有关的 Env Key
 MOSSEnvConfigKey: TypeAlias = Literal[
@@ -401,13 +402,9 @@ class Environment:
             if value:
                 os.environ[key] = str(value)
 
-        # ghost 的代码空间排在 sys.path **最后**: 它只能新增一个没人占用的顶层模块,
-        # 永远盖不掉 stdlib 和已安装的包. 顺序就是那条纪律本身.
-        # sys.path 不随子进程继承, 所以每个自己 seal 的子进程都会重做这一步.
-        if not self.no_ghost:
-            codex_root = self.codex_root
-            if codex_root.is_dir() and str(codex_root) not in sys.path:
-                sys.path.append(str(codex_root))
+        codex_root = self.ghost_source_root.absolute()
+        if codex_root.exists() and codex_root.is_dir() and str(codex_root) not in sys.path:
+            sys.path.append(str(codex_root))
 
         global _environment
         _environment = self
@@ -626,14 +623,14 @@ class Environment:
         return self.workspace_path / 'ghosts' / self.ghost_name
 
     @property
-    def codex_root(self) -> Path:
+    def ghost_source_root(self) -> Path:
         """The ghost's own code space — ``ghost_home/python/src``.
 
         Never created here: a ghost without this directory simply has no code space,
         and it is ``moss codex cap`` that says so, not the environment that invents
         an empty one.
         """
-        return self.ghost_home / 'python' / 'src'
+        return self.ghost_home / GHOST_PYTHON_SOURCE
 
     @property
     def mode_home(self) -> Path:
