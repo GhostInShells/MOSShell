@@ -5,8 +5,10 @@ capabilities live in the space itself, and tools that are not caps (a plan, an a
 imported from their own module by whoever needs them.
 """
 
+from .model_func import ModelFunc
 from .skill import Skill
 
 __all__ = [
+    "ModelFunc",
     "Skill",
 ]
