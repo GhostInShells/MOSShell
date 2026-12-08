@@ -440,10 +440,13 @@ class NodeManifest(BaseModel):
     def from_proc(cls) -> 'NodeManifest':
         """Build identity from the current process: walk up from the __main__ script; degrade
         to a temporary identity when none is found."""
-        from importlib import import_module
         import inspect
-        main = import_module('__main__')
-        script_file = Path(inspect.getfile(main))
+        main = sys.modules.get('__main__')
+        try:
+            script_file = Path(inspect.getfile(main))
+        except TypeError:
+            # `python -c` and a REPL have no source file; their own directory is the address.
+            script_file = Path.cwd()
         exec_spec = ExecSpec(command=sys.executable, args=' '.join(sys.argv))
         return cls.from_script(script_file, exec_spec=exec_spec)
 
@@ -455,12 +458,19 @@ class NodeManifest(BaseModel):
             description: str = '',
             category: str = '',
     ) -> 'NodeManifest':
-        """Create a node manifest in the current process."""
-        manifest = cls.from_proc()
-        manifest.name = name
-        manifest.description = description
-        manifest.category = category
-        return manifest
+        """Create a node manifest in the current process, named by the caller.
+
+        Nothing is looked up — no script file, no ``NODE.md`` — and ``cwd`` is the
+        process's own directory.
+        """
+        return cls(
+            name=name,
+            description=description,
+            category=category,
+            singleton=True,
+            persist=False,
+            exec=ExecSpec(command=sys.executable, args=' '.join(sys.argv)),
+        )
 
 
 class CellRuntimeInfo(BaseModel):
