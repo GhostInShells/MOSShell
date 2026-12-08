@@ -271,14 +271,12 @@ def build_memento_channel(
         coord: str | None = None,
         owner: str | None = None,
     ) -> str:
-        """Look at one line's view — the window at the tip, or one scrolled back by coordinate.
+        """Look at one line's view — the tip window, or the trajectory before a coordinate.
 
-        :param branch: branch name. None = the line you are on.
+        :param branch: None = the line you are on.
         :param limit: at most how many commits, counted back from the window's end.
-        :param coord: cursor — render the trajectory *before* this commit, e.g. `1-700`.
-            The commit itself is excluded: it is the place you already stand, not the view.
-            `history` reads a range instead.
-        :param owner: another memento owner to read; None = your own trajectory.
+        :param coord: cursor — render *before* this commit; the commit itself is excluded.
+        :param owner: another memento owner; None = your own trajectory.
         """
         if coord:
             hit = await manager.resolve(coord, owner=owner)
@@ -311,15 +309,13 @@ def build_memento_channel(
 
     @chan.build.command(name="fork")
     async def fork(name: str, description: str = "", coord: str = "") -> str:
-        """Open a new line from this one — at the tip, or from a past coordinate on it.
+        """Open a new line from this one — at the tip, or from a past coordinate.
 
-        A line is where a direction of work lives: it keeps the parent as its fork point and
-        carries its own ground. Fork from a coordinate when the direction started earlier than
-        now.
+        A line carries its own ground and keeps the parent as its fork point.
 
-        :param name: the new line's name — unique, no path separators, not `main`'s.
-        :param description: one line on what this line is for; it rides the branch list.
-        :param coord: fork from this commit (`{index}-{seq}`) instead of the tip; must be on the current line.
+        :param name: unique, no path separators, not `main`'s.
+        :param description: one line on what this line is for.
+        :param coord: fork from this commit (`{index}-{seq}`); must be on the current line.
         """
         try:
             branch = await manager.fork_branch(name, description, coord)
@@ -332,8 +328,8 @@ def build_memento_channel(
     async def archive(name: str) -> str:
         """Close a line and every line forked from it.
 
-        Not deletion: the trajectory stays readable by index, the name is just released.
-        `main` cannot be archived, and neither can the line you are living on.
+        Not deletion: the trajectory stays by index, the name is released. `main` and the
+        line you live on cannot be archived.
 
         :param name: the branch to close.
         """
@@ -350,9 +346,9 @@ def build_memento_channel(
     async def branches(offset: int = 0, limit: int = 20, owner: str | None = None) -> str:
         """List every branch — closed lines included — one page at a time.
 
-        :param offset: start at this 0-based branch position; `total` in the answer says how to page.
+        :param offset: start at this 0-based position; `total` says how to page.
         :param limit: rows in this page, 20 by default.
-        :param owner: another memento owner to read; None = your own trajectory.
+        :param owner: another memento owner; None = your own trajectory.
         """
         total, page = await manager.branch_catalog(offset, limit, owner=owner)
         if not page:
@@ -372,7 +368,7 @@ def build_memento_channel(
         """Read a span's raw conversation.
 
         :param coord: commit coordinate, e.g. `1-27`.
-        :param owner: another memento owner to read; None = your own trajectory.
+        :param owner: another memento owner; None = your own trajectory.
         """
         try:
             text = await manager.read(coord, owner=owner)
@@ -390,13 +386,13 @@ def build_memento_channel(
     ) -> str:
         """List one line's commits over a time range — like `git log --oneline`, with detail.
 
-        A timestamp without an offset is read in `tz`; an offset it carries itself wins.
+        A timestamp without an offset is read in `tz`; an offset it carries wins.
 
         :param branch: None = the line you are on.
         :param from_date: start of the range, inclusive; ISO.
         :param until_date: end of the range, inclusive; ISO.
         :param tz: an IANA name or an offset like `+08:00`; empty = this machine's clock.
-        :param owner: another memento owner to read; None = your own trajectory.
+        :param owner: another memento owner; None = your own trajectory.
         """
         try:
             start = _parse_date(from_date, "from_date", tz)
@@ -422,15 +418,14 @@ def build_memento_channel(
         limit: int = 50,
         owner: str | None = None,
     ) -> str:
-        """Find commits by regex over their note — the title is its first line, the body the rest.
+        """Find commits by regex over their notes — title first line, body the rest.
 
-        Use it instead of a shell grep: the pattern runs against the trajectory itself, newest
-        first, and every hit is a coordinate you can `read` or `view` next.
+        Use it instead of a shell grep; newest first.
 
-        :param pattern: a Python regular expression, e.g. `staging|stage` or `(?i)memento`.
+        :param pattern: a Python regular expression.
         :param branch: None = the line you are on.
         :param limit: at most how many hits, 50 by default.
-        :param owner: another memento owner to read; None = your own trajectory.
+        :param owner: another memento owner; None = your own trajectory.
         """
         try:
             hits = await manager.search(pattern, name=branch, limit=limit, owner=owner)
@@ -452,13 +447,12 @@ def build_memento_channel(
     async def chat_off_record(coord: str, prompt: str, owner: str | None = None) -> str:
         """Talk one round with the context of a memento anchor — the answer arrives later.
 
-        The other side sees only what had happened by the time that commit was made. This returns
-        a receipt at once, and the answer arrives as a delivery of its own, so nothing holds the
-        turn. Slow and token-hungry: read the span first when you only need to recall it.
+        Returns a receipt at once; the answer arrives as a delivery. Slow: read the span
+        first when you only need to recall it.
 
         :param coord: commit coordinate, e.g. `1-27`.
         :param prompt: what you want to ask.
-        :param owner: another memento owner to read; None = your own trajectory.
+        :param owner: another memento owner; None = your own trajectory.
         """
         view = await manager.resolve(coord, owner=owner)
         if view is None:
@@ -538,11 +532,10 @@ def build_memento_channel(
 
     @chan.build.command(name="memento_dir", always_observe=True)
     async def memento_dir(coord: str, owner: str | None = None) -> str:
-        """The directory this commit owns — where the mementos of that moment live.
+        """The directory this commit owns — where its mementos live.
 
-        Only the address: the directory is not created for you, and nothing here reads or lists
-        it. Write into it with your own file tools. `MEMENTO.md` is its index — its presence is
-        what marks this anchor as having a memento space.
+        Only the address: it is not created for you, and nothing here reads or lists it.
+        `MEMENTO.md` is its index; write the contents with your own file tools.
 
         :param coord: commit coordinate, e.g. `1-27`.
         :param owner: another memento owner's anchor; None = your own trajectory.
@@ -558,16 +551,17 @@ def build_memento_channel(
 
         @chan.build.command(name="stage")
         async def stage(title: str, path: str, to: str = "", mv: bool = True) -> str:
-            """Hand a file to this line's drawer — it moves into the next commit's memento.
+            """Hand a file to this line's next commit — only when all three hold: it deserves
+            memory, it will go stale or change, and git does not already index it (code and
+            docs do).
 
-            The file enters `staging/` now. The next commit moves it into that commit's own
-            directory and appends a `[title](to)` link to `MEMENTO.md`; the link is written
-            only after the move, so it never points at a file that is not there.
+            It waits in `staging/`; the next commit moves it into its directory and appends a
+            link to `MEMENTO.md` after the move succeeds.
 
-            :param title: the link text written into MEMENTO.md; one line.
-            :param path: the file to stage; it must stay inside the project workspace or the ghost home.
-            :param to: destination relative to the commit directory; empty keeps the file name.
-            :param mv: True moves the source; False copies and leaves it where it was.
+            :param title: link text in MEMENTO.md; one line.
+            :param path: the file; inside the project workspace or the ghost home.
+            :param to: destination under the commit directory; empty keeps the name.
+            :param mv: move (default) or copy.
             """
             source = Path(path).expanduser()
             if not source.is_absolute():
