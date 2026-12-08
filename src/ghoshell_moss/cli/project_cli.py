@@ -171,3 +171,55 @@ def overwrite_stubs(
     print_info("  git diff .moss/")
     print_info("  git checkout .moss/   # revert unwanted overwrites")
     print_info("  git add .moss/ -p     # stage desired changes")
+
+
+@project_app.command(
+    name="set_credential",
+    short_help="Store one machine credential — the value is read from stdin, never argv.",
+)
+def set_credential(
+        name: str = typer.Argument(..., help="Environment-variable style name, e.g. DEEPSEEK_API_KEY."),
+) -> None:
+    """Write or replace one entry in the machine credential file (default `~/.moss_env`).
+
+    The value is prompted for without echo and never appears in the process arguments or
+    the shell history. The file is created `0600`; MOSS reads it at environment discovery
+    and keeps the name out of every child's inherited environment.
+    """
+    import getpass
+
+    from ghoshell_moss.core.blueprint.credentials import set_credential as _set, credential_file
+
+    try:
+        value = getpass.getpass(f"{name}: ")
+    except (EOFError, KeyboardInterrupt):
+        print_error("aborted — nothing written")
+        raise typer.Exit(code=1)
+    try:
+        path = _set(name, value)
+    except ValueError as e:
+        print_error(f"refused: {e}")
+        raise typer.Exit(code=1)
+    print_success(f"stored {name} in {path} (0600, not exported to child processes)")
+
+
+@project_app.command(
+    name="credentials",
+    short_help="List stored credential names and fingerprints — never the values.",
+)
+def credentials() -> None:
+    """Show what the machine holds. The digest tells two keys apart; the value is not shown.
+
+    A value that can be printed is a value that cannot be stored — read the file yourself
+    if you must see it.
+    """
+    from ghoshell_moss.core.blueprint.credentials import credential_file, fingerprint, read_credentials
+
+    path = credential_file()
+    values = read_credentials(path)
+    if not values:
+        print_info(f"no credentials in {path}")
+        echo("Store one with: moss project set_credential NAME")
+        return
+    rows = [[name, fingerprint(value), "exported" if name in os.environ else "-"] for name, value in values.items()]
+    print_simple_table(rows, headers=["name", "sha256[:8]", "in this process"], title=str(path))

@@ -11,6 +11,11 @@ from typing_extensions import Self
 from pathlib import Path
 from importlib import resources
 
+from ghoshell_moss.core.blueprint.credentials import (
+    credential_names,
+    load_credentials,
+    strip_credentials,
+)
 from ghoshell_moss.message import unique_id
 from ghoshell_moss.contracts.workspace import Workspace, LocalWorkspace
 from pydantic import BaseModel, Field
@@ -311,6 +316,9 @@ class Environment:
         """
         初始化 MOSS 的进程级别环境发现.
         """
+        # Machine credentials first: every provider below resolves ``$VAR`` references
+        # through ``os.environ``, and the shell is not expected to have exported them.
+        load_credentials()
         # 通过 workspace 实现初始化.
         if not workspace:
             workspace = self.find_workspace_path()
@@ -685,7 +693,9 @@ class Environment:
 
         if not with_os_env:
             return data
-        env_data = os.environ.copy()
+        # The child environment inherits this process's environment minus the credentials:
+        # a child that needs one runs its own discovery and reads the same file.
+        env_data = strip_credentials(os.environ.copy())
         env_data.update(data)
         return env_data
 
@@ -709,8 +719,15 @@ class Environment:
         origin_env = {key: os.environ[key] for key in scope_keys if key in os.environ}
         origin_path = list(sys.path)
 
+        # Credentials are process state too: a test must not see whatever the machine's
+        # file happened to declare before the sandbox opened.
+        credential_keys = credential_names()
+        origin_credentials = {key: os.environ[key] for key in credential_keys if key in os.environ}
+
         _environment = None
         for key in scope_keys:
+            os.environ.pop(key, None)
+        for key in credential_keys:
             os.environ.pop(key, None)
 
         try:
@@ -720,6 +737,9 @@ class Environment:
             for key in scope_keys:
                 os.environ.pop(key, None)
             os.environ.update(origin_env)
+            for key in credential_keys:
+                os.environ.pop(key, None)
+            os.environ.update(origin_credentials)
             sys.path[:] = origin_path
 
     @staticmethod
