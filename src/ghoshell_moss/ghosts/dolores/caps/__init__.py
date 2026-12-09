@@ -4,7 +4,7 @@ Definitions live beside their mechanisms (``mindset``, ``agent``); this module o
 them, so a ghost-home manifest stays one line and a CAP scan sees every open-box class.
 """
 
-from ghoshell_moss.ghosts.dolores.agent import DoloresAgentClass
+from ghoshell_moss.ghosts.dolores.agent import DoloresAgent, DoloresAgentClass
 from ghoshell_moss.ghosts.dolores.mindset.caps import WhenMindflowIdle
 
-__all__ = ["DoloresAgentClass", "WhenMindflowIdle"]
+__all__ = ["DoloresAgent", "DoloresAgentClass", "WhenMindflowIdle"]

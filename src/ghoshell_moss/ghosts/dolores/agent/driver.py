@@ -31,7 +31,6 @@ import inspect
 import json
 import linecache
 import logging
-import os
 import re
 import sys
 import threading
@@ -41,15 +40,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from urllib.parse import parse_qs, urlparse
 
-from ghoshell_dsh.v0_2_0 import DSH_VERSION
 from ghoshell_dsh.v0_2_0.session import DshRunResult
-from ghoshell_dsh.v0_2_0.types.sessions import SessionCreateParams
 from typing_extensions import Self
 
 from ghoshell_moss.agents.blueprint._agentic_class_helpers import reflect_blocks
-from ghoshell_moss.agents.blueprint.agent import AgentPreset
 from ghoshell_moss.agents.blueprint.agentic_class import (
     AgentClassDriver,
     AgentCtx,
@@ -62,10 +57,10 @@ from ghoshell_moss.agents.blueprint.agentic_class import (
     CallRecord,
     agent_execution,
 )
-from ghoshell_moss.core.blueprint.environment import Environment
 from ghoshell_moss.core.codex.compiler import Compiler
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection, DshConnectionConfig, DshSession
 from ghoshell_moss.deepseek_harness.v0_2_0.agent import DshAgentSession
+from ghoshell_moss.ghosts.dolores.agent.runtime import ENV_RELATIVE, AgentRuntime, close_carrier
 
 __all__ = ["DoloresAgentClassDriver", "close_agent_class_runtime"]
 
@@ -75,8 +70,6 @@ _LOOPS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, DoloresAgentClassDr
     weakref.WeakKeyDictionary()
 )
 _LOOPS_LOCK = threading.Lock()
-_ENV_RELATIVE = Path("runtime/cache/agentic_class/dolores.json")
-_CACHE_RELATIVE = Path("runtime/cache/agentic_class")
 
 _INTRO = """You implement interaction under the MOSShell Agent Class Protocol
 (`ghoshell_moss.agents.blueprint.agentic_class`).
@@ -139,6 +132,8 @@ framework: the source you were given is the protocol, <debug> is how you see liv
 the protocol's implementation only matters when something is actually broken."""
 
 
+_DEFAULT_CANCEL_REASON = "the caller cancelled this call"
+
 _GENERATION_ERRORS = (
     SyntaxError,
     IndentationError,
@@ -157,7 +152,7 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
     """One per event loop; a bash subprocess is its usual owner."""
 
     def __init__(self) -> None:
-        self._agent_runtime = _AgentRuntime()
+        self._agent_runtime = AgentRuntime()
         self._prepare_lock = asyncio.Lock()
         self._sessions: dict[str, tuple[DshAgentSession, bool]] = {}
         self._config: DshConnectionConfig | None = None
@@ -188,7 +183,7 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
         pid: int | None = None,
     ) -> Path:
         """Publish Dolores' own runtime environment for the class driver to read."""
-        path = Path(workspace_path) / _ENV_RELATIVE
+        path = Path(workspace_path) / ENV_RELATIVE
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "version": 1,
@@ -237,82 +232,31 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
     ) -> None:
         if ctx.session is not None:
             return
-        connection = await self._agent_runtime.connection()
-        self._config = connection.config
         config = ctx.config
-        env = self._agent_runtime.environment()
-        workspace = _resolve_workspace(env.project_path, config.workspace)
-        cwd = str(workspace)
-        title = ctx.title
         if config.session_id and config.session_id in self._sessions:
             raise AgentSessionConflictError(
                 f"agentic class: session id {config.session_id!r} is already bound"
             )
-        raw: DshSession | None = None
-        try:
-            if config.session_id:
-                raw = connection.attach_session(config.session_id, follow=True)
-                await raw.__aenter__()
-            else:
-                value = await connection.client.session_create(
-                    SessionCreateParams(cwd=cwd, agentPreset=config.preset or None)
-                )
-                raw = connection.attach_session(str(value.sessionId), follow=True)
-                await raw.__aenter__()
-            await raw.wait_follow_snapshot(timeout=10.0)
-            # A policy that fails to apply is not a preference. A read-only session that quietly
-            # came up writable is the worst thing this class can produce, so it is fatal there;
-            # a writable session left on the default is logged and goes on.
-            want = "read-only" if config.readonly else "workspace-write"
-            try:
-                policy = await raw.set_policy(sandbox=want, approval="never")
-            except Exception:
-                logger.exception(
-                    "agentic class: could not apply policy %s to session %s", want, raw.session_id
-                )
-                if config.readonly:
-                    raise
-            else:
-                actual = getattr(policy, "sandbox", None)
-                if actual is not None and actual != want:
-                    raise AgentMethodUnavailableError(
-                        f"agentic class: session {raw.session_id} reports sandbox {actual!r}, "
-                        f"asked for {want!r}"
-                    )
-            with contextlib.suppress(Exception):
-                await raw.rename(title=title)
-            session = DshAgentSession(
-                raw,
-                hive="dolores",
-                engine=f"dsh@{DSH_VERSION}",
-                name=ctx.modulename,
-                preset=AgentPreset(id=config.preset),
-                title=title,
-                cwd=cwd,
-            )
-            session.prime(title=title, preset=config.preset, cwd=cwd)
-            ctx.session = session
-            ctx._session_id = raw.session_id
-            self._sessions[raw.session_id] = (session, config.archive_after_close)
-            logger.info(
-                "agentic class: opened session %s for %s (%s) workspace=%s",
-                raw.session_id,
-                ctx.modulename,
-                title,
-                workspace,
-            )
-        except asyncio.CancelledError:
-            if raw is not None:
-                with contextlib.suppress(Exception, asyncio.CancelledError):
-                    await asyncio.shield(raw.archive_session(stop=True))
-            raise
-        except Exception as exc:
-            if raw is not None:
-                with contextlib.suppress(Exception):
-                    await raw.archive_session(stop=True)
-            raise AgentMethodUnavailableError(
-                f"agentic class: cannot open session for {ctx.modulename}: {exc}"
-            ) from exc
+        session = await self._agent_runtime.open_session(
+            workspace=config.workspace,
+            preset=config.preset,
+            readonly=config.readonly,
+            title=ctx.title,
+            name=ctx.modulename,
+            model=config.model,
+            effort=config.effort,
+            session_id=config.session_id,
+        )
+        self._config = self._agent_runtime.config
+        ctx.session = session
+        ctx._session_id = session.id
+        self._sessions[session.id] = (session, config.archive_after_close)
+        logger.info(
+            "agentic class: opened session %s for %s (%s)",
+            session.id,
+            ctx.modulename,
+            ctx.title,
+        )
 
     def _register_exit(self) -> None:
         if not self._exit_registered:
@@ -446,7 +390,7 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
             record.session_id = session.id
             ctx.calls.append(record)
             with contextlib.suppress(Exception, asyncio.CancelledError):
-                await asyncio.shield(raw.cancel())
+                await asyncio.shield(session.cancel(_DEFAULT_CANCEL_REASON))
             raise
         except BaseException as exc:
             record.error = f"{type(exc).__name__}: {exc}"
@@ -530,8 +474,10 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                     with agent_execution():
                         return await implementation(target, *args, **kwargs)
                 except asyncio.CancelledError:
-                    with contextlib.suppress(Exception):
-                        await raw.cancel()
+                    current = ctx.session
+                    if current is not None:
+                        with contextlib.suppress(Exception, asyncio.CancelledError):
+                            await asyncio.shield(current.cancel(_DEFAULT_CANCEL_REASON))
                     raise
                 except Exception as exc:
                     if not isinstance(exc, _GENERATION_ERRORS):
@@ -629,24 +575,21 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
 
     # -- cancel / close ------------------------------------------------- #
 
-    async def cancel(self, ctx: AgentCtx[DshAgentSession]) -> None:
+    async def cancel(self, ctx: AgentCtx[DshAgentSession], reason: str = "") -> None:
         session = ctx.session
         if session is None:
             return
         with contextlib.suppress(Exception, asyncio.CancelledError):
-            await asyncio.shield(session.engine_session.cancel())
+            await asyncio.shield(session.cancel(reason or _DEFAULT_CANCEL_REASON))
 
     async def close(self) -> None:
         if self._closed:
             return
         self._closed = True
         for session_id, (session, archive) in list(self._sessions.items()):
+            await close_carrier(session, archive=archive)
             if archive:
-                with contextlib.suppress(Exception):
-                    await session.engine_session.archive_session(stop=True)
                 logger.info("agentic class: archived session %s", session_id)
-            with contextlib.suppress(Exception):
-                await session.close()
         self._sessions.clear()
         if self._exit_registered:
             atexit.unregister(self._archive_at_exit)
@@ -665,121 +608,6 @@ async def close_agent_class_runtime() -> None:
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
-
-
-def _resolve_workspace(project_home: object, value: str | None) -> Path:
-    home = Path(project_home).resolve()
-    path = Path(value).expanduser() if value else Path.cwd()
-    if not path.is_absolute():
-        path = home / path
-    path = path.resolve()
-    if not path.is_relative_to(home):
-        raise AgentMethodUnavailableError(
-            f"agentic class: workspace {path} is outside project home {home}"
-        )
-    return path
-
-
-@dataclass(frozen=True)
-class _Environment:
-    dsh_url: str
-    workspace_path: Path
-    project_path: Path
-    ghost_home: Path | None
-    default_workspace: Path
-    pid: int | None
-
-
-class _AgentRuntime:
-    """Dolores-owned dsh connection, fed by its environment declaration."""
-
-    def __init__(self) -> None:
-        self._connection: DshConnection | None = None
-        self._lock = asyncio.Lock()
-        self._closed = False
-        self._environment: _Environment | None = None
-
-    def environment(self) -> _Environment:
-        if self._environment is not None:
-            return self._environment
-        env = Environment.discover(bootstrap=True)
-        path = env.workspace_path / _ENV_RELATIVE
-        if not path.is_file():
-            raise AgentMethodUnavailableError(
-                f"agentic class: no environment declaration at {path}; start Dolores first"
-            )
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        pid = payload.get("pid")
-        if pid is not None:
-            try:
-                os.kill(int(pid), 0)
-            except (OSError, ValueError) as exc:
-                raise AgentMethodUnavailableError(
-                    f"agentic class: dsh pid {pid} is not alive"
-                ) from exc
-        self._environment = _Environment(
-            dsh_url=payload["dsh_url"],
-            workspace_path=Path(payload.get("workspace_path", env.workspace_path)),
-            project_path=Path(payload.get("project_path", env.project_path)),
-            ghost_home=Path(payload["ghost_home"]) if payload.get("ghost_home") else None,
-            default_workspace=Path(payload.get("default_workspace", env.project_path)),
-            pid=pid,
-        )
-        return self._environment
-
-    async def connection(self) -> DshConnection:
-        if self._closed:
-            raise AgentMethodUnavailableError("agentic class: runtime is closed")
-        current = self._connection
-        if current is not None and current.is_running():
-            return current
-        async with self._lock:
-            current = self._connection
-            if current is not None and current.is_running():
-                return current
-            env = self.environment()
-            config = _dsh_config(env.dsh_url)
-            connection = DshConnection(config)
-            try:
-                await connection.__aenter__()
-            except BaseException as exc:
-                with contextlib.suppress(Exception):
-                    await connection.__aexit__(type(exc), exc, exc.__traceback__)
-                raise AgentMethodUnavailableError(
-                    f"agentic class: cannot connect to dsh at {config.base_url}: {exc}"
-                ) from exc
-            self._connection = connection
-            logger.info("agentic class: connected to dsh %s", config.base_url)
-            return connection
-
-    async def debug_artifact(self, session_id: str, turn: int, text: str) -> Path:
-        path = (
-            self.environment().workspace_path
-            / _CACHE_RELATIVE
-            / session_id
-            / f"debug-{turn}.txt"
-        )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        return path
-
-    async def aclose(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        connection = self._connection
-        self._connection = None
-        if connection is not None:
-            with contextlib.suppress(Exception):
-                await connection.__aexit__(None, None, None)
-
-
-def _dsh_config(url: str) -> DshConnectionConfig:
-    parsed = urlparse(url)
-    if not parsed.hostname:
-        raise AgentMethodUnavailableError(f"agentic class: invalid dsh url {url!r}")
-    token = parse_qs(parsed.query).get("token", [None])[0]
-    return DshConnectionConfig(host=parsed.hostname, port=parsed.port or 3083, token=token)
 
 
 @dataclass(frozen=True)

@@ -60,3 +60,32 @@ def test_class_workspace_cannot_escape_the_project_home(monkeypatch: pytest.Monk
     with pytest.raises(ValueError):
         class Out(DoloresAgentClass):
             workspace = "/tmp/elsewhere"
+
+
+def test_class_defaults_reach_the_config() -> None:
+    class Custom(DoloresAgentClass):
+        """A custom agent."""
+
+        preset = "minimal"
+        model = "provider/model"
+        session_id = "borrowed"
+        timeout = 30.0
+        max_attempts = 3
+
+        async def agent_x(self) -> str:
+            """X."""
+
+    ctx = AgentCtx.get(Custom())
+
+    assert ctx is not None
+    assert ctx.config.preset == "minimal"
+    assert ctx.config.model == "provider/model"
+    assert ctx.config.session_id == "borrowed"
+    assert ctx.config.timeout == 30.0
+    assert ctx.config.max_attempts == 3
+
+
+def test_effort_is_validated_at_class_definition() -> None:
+    with pytest.raises(ValueError):
+        class Bad(DoloresAgentClass):
+            effort = "maximum"

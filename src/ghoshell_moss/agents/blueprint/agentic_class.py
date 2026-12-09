@@ -414,8 +414,8 @@ class AgentClassDriver(ABC, Generic[SessionT]):
         """Render the exact first instruction + call envelope without opening a session."""
         raise NotImplementedError
 
-    async def cancel(self, ctx: AgentCtx[SessionT]) -> None:
-        """Cancel this instance's in-flight turn; called when the caller is cancelled."""
+    async def cancel(self, ctx: AgentCtx[SessionT], reason: str = "") -> None:
+        """Cancel this instance's in-flight turn; ``reason`` is injected for the agent."""
         return None
 
     async def close(self) -> None:
@@ -511,12 +511,16 @@ def agent_method(method: AgentMethod) -> AgentMethod:
                 entered = True
                 await driver.prepare(ctx, self, method)
                 return await driver.call(ctx, self, method, *args, **kwargs)
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as exc:
             # Only cancel the session this call actually entered; a task cancelled while
-            # waiting on the instance lock must not cancel another call's turn.
+            # waiting on the instance lock must not cancel another call's turn. The reason
+            # rides the cancellation message when the caller gave one.
             if entered:
+                reason = str(exc) or (
+                    f"{type(self).__name__}.{method.__name__} was cancelled by the caller"
+                )
                 with contextlib.suppress(Exception, asyncio.CancelledError):
-                    await driver.cancel(ctx)
+                    await asyncio.shield(driver.cancel(ctx, reason))
             raise
 
     _wrapper.__agent_method__ = True  # type: ignore[attr-defined]

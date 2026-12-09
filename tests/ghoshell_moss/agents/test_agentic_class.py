@@ -215,3 +215,48 @@ def test_turn_ownership_is_proven_by_the_call_id() -> None:
 
     assert _turn_opened_by(events, "abc123") is True
     assert _turn_opened_by(events, "ffff") is False
+
+
+class _HangingDriver(AgentClassDriver):
+    _last = None
+
+    @classmethod
+    def for_loop(cls):
+        if cls._last is None:
+            cls._last = cls()
+        return cls._last
+
+    def __init__(self) -> None:
+        self.cancelled: list[str] = []
+
+    async def prepare(self, ctx, target, method) -> None:
+        pass
+
+    async def call(self, ctx, target, method, *args, **kwargs):
+        await asyncio.sleep(30)
+
+    async def cancel(self, ctx, reason: str = "") -> None:
+        self.cancelled.append(reason)
+
+
+def test_cancellation_carries_a_reason() -> None:
+    _HangingDriver._last = None
+
+    @agent_class(AgentConfig(), driver=_HangingDriver)
+    class Slow:
+        @agent_method
+        async def wait(self) -> str:
+            ...
+
+    async def _run() -> None:
+        driver = _HangingDriver.for_loop()
+        instance = Slow()
+        task = asyncio.create_task(instance.wait())
+        await asyncio.sleep(0.01)
+        task.cancel("user interrupted")
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+        assert driver.cancelled == ["user interrupted"]
+
+    asyncio.run(_run())

@@ -26,6 +26,7 @@ from ghoshell_moss.ghosts.dolores.agent.driver import DoloresAgentClassDriver
 __all__ = ["DoloresAgentClass"]
 
 _OP_PREFIX = "agent_"
+_EFFORTS = ("off", "low", "high", "max")
 
 
 def _project_home() -> Path:
@@ -40,7 +41,20 @@ def _config_of(cls: type) -> AgentConfig:
         workspace=str(workspace) if workspace is not None else None,
         readonly=bool(getattr(cls, "readonly", True)),
         preset=str(getattr(cls, "preset", "") or ""),
+        model=str(getattr(cls, "model", "") or ""),
+        session_id=str(getattr(cls, "session_id", "") or ""),
+        timeout=float(getattr(cls, "timeout", 600.0)),
+        max_attempts=int(getattr(cls, "max_attempts", 10)),
+        archive_after_close=bool(getattr(cls, "archive_after_close", True)),
     )
+
+
+def _validate_effort(cls: type) -> None:
+    effort = getattr(cls, "effort", "low")
+    if effort not in _EFFORTS:
+        raise ValueError(
+            f"{cls.__name__}.effort must be one of {_EFFORTS}, got {effort!r}"
+        )
 
 
 def _validate_workspace(cls: type) -> None:
@@ -87,9 +101,11 @@ class DoloresAgentClass(CAP):
     - ``__context__()`` supplies static context, rendered once per session; ``__notice__()``
       supplies what changed, rendered before every call. Both are optional; empty text is
       not rendered.
-    - ``workspace`` / ``readonly`` / ``effort`` / ``preset`` / ``reflect_source`` /
-      ``reflect_interface`` are class-level defaults. ``workspace`` and ``readonly`` may be
-      overridden on the instance; the workspace must stay inside the project home.
+    - ``workspace`` / ``readonly`` / ``effort`` / ``preset`` / ``model`` / ``session_id`` /
+      ``timeout`` / ``max_attempts`` / ``archive_after_close`` are class-level defaults;
+      ``reflect_source`` / ``reflect_interface`` are reflection hints. Only ``workspace`` and
+      ``readonly`` may be overridden per instance; the workspace must stay inside the project
+      home.
     - An instance cannot be constructed inside an agent call (``__run__`` / ``__debug__``);
       build agents outside and hold them. Calling ops on existing instances is fine.
     - Do not override ``__new__``: it binds the runtime to the instance.
@@ -99,11 +115,17 @@ class DoloresAgentClass(CAP):
     readonly: bool = True
     effort: str = "low"
     preset: str = ""
+    model: str = ""
+    session_id: str = ""
+    timeout: float = 600.0
+    max_attempts: int = 10
+    archive_after_close: bool = True
     reflect_source: list[Any] = []
     reflect_interface: list[Any] = []
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        _validate_effort(cls)
         _validate_workspace(cls)
         _wrap_ops(cls)
 

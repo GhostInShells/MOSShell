@@ -9,7 +9,9 @@ description: Agentic class — class 是 op 表、instance 是身体、method �
 > `src/ghoshell_moss/agents/blueprint/agentic_class.py`、
 > `src/ghoshell_moss/agents/blueprint/_agentic_class_helpers.py`、
 > `src/ghoshell_moss/ghosts/dolores/agent/driver.py`、
-> `src/ghoshell_moss/ghosts/dolores/agent/base.py`。
+> `src/ghoshell_moss/ghosts/dolores/agent/base.py`、
+> `src/ghoshell_moss/ghosts/dolores/agent/session.py`、
+> `src/ghoshell_moss/ghosts/dolores/agent/runtime.py`。
 >
 > 位置：dsh-agent-swarm 的底 primitives，不是 swarm 本身。它定义的是 swarm 里
 > "一个可编程 agent" 的形状：class 是 surface，instance 是 body，session 是记忆。
@@ -130,6 +132,29 @@ agent_func 把 op 绑在函数上：一个函数一个 agent，session 按 modul
 - 实例构造在执行期被拒：`agent_execution` ContextVar 由 driver 在跑生成代码时置位，基类
   `__new__` 检查。不限制多实例，只禁止在 `__run__` / `__debug__` 里递归造 agent。
 - `workspace` 是约定：类级在 `__init_subclass__` 校验，实例级在 `prepare` 校验，边界都是 project home。
+
+**KD17 — 第二套协议：DoloresAgent 持有 session。**
+- `DoloresAgent(CAP)` 是 dsh AgentPreset 的代码化声明：`preset` 是类的身份；
+  `workspace` / `readonly` / `model` / `effort` / `timeout` 是实例化默认值。
+- 实例即 session；驱动只有 `steer`（严格一轮，返回 `final_response`）与 `cancel`
+  （先注入原因再中断）；`session` 是读口，`connection` 给 plugin 方法用；`close` 归档销毁。
+- 两套协议共用 `agent/runtime.py`（environment / connection / open_session / archive）。
+- 开箱三模式在 `DOLORES.agents.dsh_openbox`：`StandardAgent` / `CreatorAgent` /
+  `MinimalAgent`，docstring 即 description。
+- 取消一律注入原因：`task.cancel("...")` 的 message 优先，否则用默认句。
+
+## D09 修订（对旧 KD 的事实校正）
+
+- **KD5** 的“一轮只有 `<run>` 或 `<debug>`”已被 **KD14** 扩展为 `<run>` / `<debug>` /
+  `<raw>` 三选一。
+- **KD7** 的 `writable` 三旋钮已退役：class 只声明 `workspace` 与 `readonly`，没有独立的
+  writable root。
+- **KD16** 说实例级 workspace 在 `prepare` 校验；实现落在 `runtime.open_session` 的
+  `resolve_workspace`，语义不变。
+- 本文件“真机证据”一节引用的 `DOLORES/agentic_demo.py` 等文件已随 `ee5b75f5`（emanation
+  重构）删除；当前可跑的真机面是 `Explorer` 与 `DOLORES.agents.dsh_openbox` 三件。
+- D09 真机补充：`MinimalAgent` / `StandardAgent` 各跑通一轮；`StandardAgent` 只读调研
+  `DoloresAgent` 本身，读源码并带行号回答，同时自己列出了缺口清单。
 
 ## 真机证据
 
