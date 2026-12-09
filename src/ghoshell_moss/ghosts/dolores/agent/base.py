@@ -106,7 +106,7 @@ class DoloresAgentClass(CAP):
       ``reflect_source`` / ``reflect_interface`` are reflection hints. Only ``workspace`` and
       ``readonly`` may be overridden per instance; the workspace must stay inside the project
       home.
-    - An instance cannot be constructed inside an agent call (``__run__`` / ``__debug__``);
+    - An instance cannot be constructed inside an agent call (``__run__`` / ``debug``);
       build agents outside and hold them. Calling ops on existing instances is fine.
     - Do not override ``__new__``: it binds the runtime to the instance.
     """
@@ -133,7 +133,7 @@ class DoloresAgentClass(CAP):
         if in_agent_execution():
             raise AgentRecursionError(
                 f"{cls.__name__} cannot be constructed inside an agent call: "
-                "build agents outside __run__/__debug__, or hold an instance"
+                "build agents outside __run__/debug, or hold an instance"
             )
         instance = object.__new__(cls)
         ctx: AgentCtx = AgentCtx(_config_of(cls), driver_type=DoloresAgentClassDriver)

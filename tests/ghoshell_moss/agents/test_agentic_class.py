@@ -163,7 +163,7 @@ def test_two_blocks_are_a_protocol_error() -> None:
     from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
 
     parsed = _parse_answer(
-        "<debug>\nasync def __debug__(self) -> str:\n    return 'x'\n</debug>\n"
+        "<debug>\nasync def debug(self) -> str:\n    return 'x'\n</debug>\n"
         "<run>\nasync def __run__(self):\n    return 1\n</run>"
     )
 
@@ -191,6 +191,23 @@ def test_quoted_blocks_inside_a_payload_are_content() -> None:
 
     assert parsed.error is None
     assert parsed.run is not None
+
+
+def test_a_debug_block_compiles_and_runs_against_the_live_instance() -> None:
+    """The <debug> block must be executable Python: CPython refuses to bind ``__debug__``,
+    so the block defines ``debug`` and that is the name the driver looks up."""
+    from types import ModuleType
+
+    from ghoshell_moss.ghosts.dolores.agent.driver import _compile_generated
+
+    namespace = ModuleType("debug_facsimile")
+    code = "async def debug(self, name: str = 'x') -> str:\n    return f'{self.secret}:{name}'"
+    fn = _compile_generated(namespace, code, "debug")
+
+    async def _run() -> None:
+        assert await fn(SimpleNamespace(secret="s"), "n") == "s:n"
+
+    asyncio.run(_run())
 
 
 def test_dsml_style_is_not_a_second_syntax() -> None:

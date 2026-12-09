@@ -9,7 +9,7 @@ one method call is one op, and the class source is the op table — the current 
 the request envelope, never as a re-rendered method. `close` archives every session by
 session id (never by workspace). `AgentCtx` itself has no lifecycle.
 
-The generated `__run__(self, ...)`/`__debug__(self, ...)` are compiled into a facsimile of
+The generated `__run__(self, ...)`/`debug(self, ...)` are compiled into a facsimile of
 the defining module (attrs copied, imports preserved); the first argument is the live
 instance. No proxy: the generated function is a module-level local function.
 
@@ -105,7 +105,7 @@ Compiled into a facsimile of the module and called with the live instance; the r
 is the method's value, passed through unchanged.
 
 <debug>
-async def __debug__(self, ...the method's parameters) -> str:
+async def debug(self, ...the method's parameters) -> str:
     ...
 </debug>
 Run against the real instance and arguments; the string it returns comes back as
@@ -510,7 +510,7 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                     continue
                 debug_rounds += 1
                 try:
-                    debug = _compile(ctx, parsed.debug, "__debug__")
+                    debug = _compile(ctx, parsed.debug, "debug")
                 except AgentMethodProtocolError as exc:
                     attempt += 1
                     if attempt >= ctx.config.max_attempts:
@@ -716,8 +716,6 @@ def _compile_generated(
     except (SyntaxError, IndentationError) as exc:
         raise AgentMethodProtocolError(f"generated code does not compile: {exc}") from exc
     fn = namespace.__dict__.get(name)
-    if name == "debug" and fn is None:
-        fn = namespace.__dict__.get("__debug__")
     if fn is None:
         raise AgentMethodProtocolError(f"generated code did not define {name}")
     if not inspect.iscoroutinefunction(fn):

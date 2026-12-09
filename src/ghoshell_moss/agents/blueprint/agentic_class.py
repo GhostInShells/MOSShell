@@ -21,7 +21,7 @@ Contract:
   to a user, not a brief to the agent. Write each for its reader.
 - The agent answers with exactly one block: ``<run>`` (a module-level
   ``async def __run__(self, ...)``) produces the method's value; ``<debug>``
-  (``async def __debug__(self, ...) -> str``) inspects the live instance; ``<raw>``
+  (``async def debug(self, ...) -> str``) inspects the live instance; ``<raw>``
   returns a ``str``-annotated method's value verbatim. A turn without exactly one
   block fails with ``AgentMethodProtocolError``.
 - **Two context hooks, two lifetimes.** ``__context__`` returns static facts and is
@@ -189,7 +189,7 @@ def agent_execution() -> Generator[None, None, None]:
     """Mark the span where generated agent code runs.
 
     Construction of any agent class is refused inside it: an agent that builds another agent
-    from its own ``__run__``/``__debug__`` would recurse without a natural stop.
+    from its own ``__run__``/``debug`` would recurse without a natural stop.
     """
     token = _AGENT_EXECUTION.set(True)
     try:
@@ -203,7 +203,7 @@ class AgentMethodUnavailableError(AgentMethodError):
 
 
 class AgentMethodProtocolError(AgentMethodError):
-    """The agent's answer does not satisfy the __run__/__debug__ protocol."""
+    """The agent's answer does not satisfy the __run__/debug protocol."""
 
 
 class AgentMethodReentryError(AgentMethodError):
@@ -398,7 +398,7 @@ class AgentClassDriver(ABC, Generic[SessionT]):
         *args: Any,
         **kwargs: Any,
     ) -> Any:
-        """Run one blocking ``__debug__``/``__run__`` exchange and return the method's value.
+        """Run one blocking ``debug``/``__run__`` exchange and return the method's value.
 
         The current op is named in the request envelope; the method is not re-rendered.
         """
