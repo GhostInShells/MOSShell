@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,23 +116,102 @@ def test_unbound_method_is_refused() -> None:
         asyncio.run(Other().tell_secret())
 
 
-# ── the `raw:` fast path — prose costs no compilation ─────────────────────
+# ── the answer protocol — one syntax, three blocks ───────────────────────
 
 
-def test_raw_prefix_is_taken_verbatim() -> None:
-    from ghoshell_moss.ghosts.dolores.agentic_class_driver import _parse_answer
+def test_raw_block_is_taken_verbatim() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
 
-    parsed = _parse_answer("raw:\n这是一段话, 不是代码。")
+    parsed = _parse_answer("<raw>\n这是一段话, 不是代码。\n</raw>")
 
     assert parsed.raw == "这是一段话, 不是代码。"
     assert parsed.run is None
     assert parsed.debug is None
+    assert parsed.error is None
 
 
-def test_a_run_block_still_answers_when_there_is_no_raw_prefix() -> None:
-    from ghoshell_moss.ghosts.dolores.agentic_class_driver import _parse_answer
+def test_raw_block_keeps_the_payload_text() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+
+    parsed = _parse_answer("<raw>\n  keep spaces\nand lines\n</raw>")
+
+    assert parsed.raw == "  keep spaces\nand lines"
+
+
+def test_a_run_block_still_answers() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
 
     parsed = _parse_answer("<run>\nasync def __run__(self):\n    return 1\n</run>")
 
     assert parsed.raw is None
+    assert parsed.debug is None
     assert parsed.run is not None
+
+
+def test_the_old_prefix_is_not_a_dialect() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+
+    parsed = _parse_answer("raw:\n这是一段话。")
+
+    assert parsed.raw is None
+    assert parsed.run is None
+    assert parsed.debug is None
+    assert parsed.error is None
+
+
+def test_two_blocks_are_a_protocol_error() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+
+    parsed = _parse_answer(
+        "<debug>\nasync def __debug__(self) -> str:\n    return 'x'\n</debug>\n"
+        "<run>\nasync def __run__(self):\n    return 1\n</run>"
+    )
+
+    assert parsed.error is not None
+    assert "whole answer" in parsed.error
+
+
+def test_prose_before_a_block_is_not_an_answer() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+
+    parsed = _parse_answer("Here is the answer:\n<run>\nasync def __run__(self):\n    return 1\n</run>")
+
+    assert parsed.run is None
+    assert parsed.error is None  # no block at the start: the retry path, not a parse
+
+
+def test_quoted_blocks_inside_a_payload_are_content() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+
+    parsed = _parse_answer(
+        "<run>\nasync def __run__(self):\n"
+        "    # answer with <debug> only if needed\n"
+        "    return '<debug>x</debug>'\n</run>"
+    )
+
+    assert parsed.error is None
+    assert parsed.run is not None
+
+
+def test_dsml_style_is_not_a_second_syntax() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+
+    parsed = _parse_answer("<|run|>\nasync def __run__(self):\n    return 1\n<|/run|>")
+
+    assert parsed.run is None
+    assert parsed.error is None
+
+
+class _Event:
+    def __init__(self, kind: str, text: str) -> None:
+        self.meta = SimpleNamespace(type=kind)
+        self.data = {"content": [{"type": "text", "text": text}]}
+
+
+def test_turn_ownership_is_proven_by_the_call_id() -> None:
+    from ghoshell_moss.ghosts.dolores.agent.driver import _turn_opened_by
+
+    events = [_Event("user/message", '<call id="abc123" method="ask">')]
+
+    assert _turn_opened_by(events, "abc123") is True
+    assert _turn_opened_by(events, "ffff") is False

@@ -15,15 +15,22 @@ Declare::
 
 Contract:
 - One instance owns one session; one method call is one blocking op.
-- The agent answers with one module-level ``async def __run__(self, ...)`` or
-  ``__debug__``; the turn must contain exactly one of them, otherwise the call
-  fails with ``AgentMethodProtocolError``.
+- **Docstrings are a surface with two readers.** The defining module's docstring is
+  the agent's prompt: it is what the agent reads to know what it is. Class and
+  method docstrings are the caller's API documentation — they describe capabilities
+  to a user, not a brief to the agent. Write each for its reader.
+- The agent answers with exactly one block: ``<run>`` (a module-level
+  ``async def __run__(self, ...)``) produces the method's value; ``<debug>``
+  (``async def __debug__(self, ...) -> str``) inspects the live instance; ``<raw>``
+  returns a ``str``-annotated method's value verbatim. A turn without exactly one
+  block fails with ``AgentMethodProtocolError``.
+- **Two context hooks, two lifetimes.** ``__context__`` returns static facts and is
+  rendered once per session; ``__notice__`` returns what has changed and is rendered
+  before every call. Both are optional, sync or async, and return ``str``.
 - The driver compiles the generated function into a facsimile of the defining
   module and calls it with the live instance; module imports and ``self`` fields
   are available. The return value is passed through unchanged; wrap an op in a
   plain method if you need extra validation.
-- Optional ``__context__`` returns a string appended to the first instruction in
-  ``<instance-context>``; it is called once per session.
 - The class source is the op table; the current op travels in the call envelope.
 - Sessions are per instance and process-scoped. An explicit ``AgentConfig.session_id``
   is not shared and must be set before the first call; the driver archives by
@@ -62,11 +69,13 @@ import functools
 import inspect
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from types import ModuleType
 from typing import Any, Generic, Literal, TypeVar
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, ref
 
 from pydantic import BaseModel, Field
 from typing_extensions import Self
@@ -84,10 +93,13 @@ __all__ = [
     "AgentMethodReentryError",
     "AgentMethodTimeoutError",
     "AgentMethodUnavailableError",
+    "AgentRecursionError",
     "AgentSessionConflictError",
     "CallRecord",
     "agent_class",
+    "agent_execution",
     "agent_method",
+    "in_agent_execution",
 ]
 
 
@@ -158,6 +170,34 @@ class AgentMethodError(RuntimeError):
     """Base class for agentic class failures."""
 
 
+class AgentRecursionError(AgentMethodError):
+    """An agent class was constructed inside an agent call — the recursion the guard refuses."""
+
+
+_AGENT_EXECUTION: ContextVar[bool] = ContextVar(
+    "ghoshell_moss.agent_execution", default=False
+)
+
+
+def in_agent_execution() -> bool:
+    """Whether generated agent code is running right now."""
+    return _AGENT_EXECUTION.get()
+
+
+@contextmanager
+def agent_execution() -> Generator[None, None, None]:
+    """Mark the span where generated agent code runs.
+
+    Construction of any agent class is refused inside it: an agent that builds another agent
+    from its own ``__run__``/``__debug__`` would recurse without a natural stop.
+    """
+    token = _AGENT_EXECUTION.set(True)
+    try:
+        yield
+    finally:
+        _AGENT_EXECUTION.reset(token)
+
+
 class AgentMethodUnavailableError(AgentMethodError):
     """The instance/session/driver is not available."""
 
@@ -212,15 +252,24 @@ class AgentCtx(Generic[SessionT]):
         self.instance_id = uuid.uuid4().hex[:8]
         self.reflect_source: list[Any] = []
         self.reflect_interface: list[Any] = []
-        self._instance: object | None = None
+        self._instance: ref[object] | None = None
         self._session_id = config.session_id
 
     # -- binding -------------------------------------------------------- #
 
     def bind(self, instance: object) -> None:
-        """Bind to an instance. The weak map is a lookup, not the session's owner."""
-        self._instance = instance
+        """Bind to an instance. The weak map is a lookup, not the session's owner.
+
+        The reference is weak on both sides: a ctx must never keep its instance alive, or the
+        WeakKeyDictionary entry could never be collected and every agent would leak.
+        """
+        self._instance = ref(instance)
         _INSTANCES[instance] = self
+
+    @property
+    def instance(self) -> object | None:
+        """The bound instance while it is alive; None once it is gone."""
+        return self._instance() if self._instance is not None else None
 
     @classmethod
     def get(cls, instance: object) -> Self | None:
@@ -276,9 +325,8 @@ class AgentCtx(Generic[SessionT]):
 
     # -- context -------------------------------------------------------- #
 
-    async def context_call(self, instance: object) -> str:
-        """Render the instance's ``__context__`` hook, if it has one."""
-        method = getattr(instance, "__context__", None)
+    async def _hook(self, instance: object, name: str) -> str:
+        method = getattr(instance, name, None)
         if method is None:
             return ""
         value = method()
@@ -286,24 +334,34 @@ class AgentCtx(Generic[SessionT]):
             value = await value
         return value if isinstance(value, str) else str(value)
 
+    async def context_call(self, instance: object) -> str:
+        """Render the instance's ``__context__`` hook — static facts, once per session."""
+        return await self._hook(instance, "__context__")
+
+    async def notice_call(self, instance: object) -> str:
+        """Render the instance's ``__notice__`` hook — what changed, once per call."""
+        return await self._hook(instance, "__notice__")
+
     # -- debug (RSI) ---------------------------------------------------- #
 
     async def debug_interface(self) -> str:
         """Render the reflected interface without opening a session."""
-        if self._instance is None:
-            raise AgentMethodUnavailableError("agentic class: debug needs a bound instance")
+        instance = self.instance
+        if instance is None:
+            raise AgentMethodUnavailableError("agentic class: debug needs a live bound instance")
         from ._agentic_class_helpers import render_interface
 
-        return render_interface(self, self._instance)
+        return render_interface(self, instance)
 
     async def debug_prompt(self, method_name: str, *args: Any, **kwargs: Any) -> str:
         """Render the exact first instruction + call envelope without opening a session."""
-        if self._instance is None:
-            raise AgentMethodUnavailableError("agentic class: debug needs a bound instance")
-        method = getattr(self._instance, method_name, None)
+        instance = self.instance
+        if instance is None:
+            raise AgentMethodUnavailableError("agentic class: debug needs a live bound instance")
+        method = getattr(instance, method_name, None)
         if method is None:
             raise AgentMethodUnavailableError(f"agentic class: no method {method_name!r}")
-        return await self.driver.debug_prompt(self, self._instance, method, args, kwargs)
+        return await self.driver.debug_prompt(self, instance, method, args, kwargs)
 
 
 class AgentClassDriver(ABC, Generic[SessionT]):
@@ -381,6 +439,10 @@ def agent_class(
     methods stay reachable. The class-level config is copied per instance; override
     workspace/readonly with AgentCtx.configure before the first call.
 
+    The defining module's docstring is the agent's prompt; class and method docstrings are
+    the caller's API documentation. Optional ``__context__`` / ``__notice__`` hooks supply
+    static (once per session) and per-call context.
+
     `reflect_source` / `reflect_interface` are explicit hints for **imported** dependencies
     only — the class's own module source is always printed. Use `reflect_source` for
     pydantic/dataclass contracts and other small imported sources (the field definitions are
@@ -424,10 +486,10 @@ def agent_class(
 def agent_method(method: AgentMethod) -> AgentMethod:
     """Declare a blocking op on an agentic class; the body is never executed.
 
-    The agent answers with one ``<run>``/``__run__`` or ``__debug__`` block; a turn
-    without one fails with ``AgentMethodProtocolError``. The return value is passed
-    through unchanged; wrap the op in a plain method for extra validation.
-    Same-instance reentry is rejected; inline the logic instead.
+    The agent answers with exactly one ``<run>`` (its value), ``<debug>`` (inspection) or
+    ``<raw>`` (verbatim text) block; anything else fails with ``AgentMethodProtocolError``.
+    The return value is passed through unchanged; wrap the op in a plain method for extra
+    validation. Same-instance reentry is rejected; inline the logic instead.
     """
 
     @functools.wraps(method)

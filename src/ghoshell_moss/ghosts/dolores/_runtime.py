@@ -1074,7 +1074,7 @@ class Dolores(Ghost):
                 self._step_end_discard()
                 self._step_end_discard = None
             # agentic class sessions are owned by this loop: archive them before dsh exits.
-            from .agentic_class_driver import close_agent_class_runtime
+            from .agent import close_agent_class_runtime
 
             with contextlib.suppress(Exception):
                 await close_agent_class_runtime()
@@ -1292,7 +1292,7 @@ class Dolores(Ghost):
         The driver owns the write path; this runtime only supplies the URL, the
         workspace/project/ghost paths, and the dsh pid for its liveness probe.
         """
-        from .agentic_class_driver import DoloresAgentClassDriver
+        from .agent import DoloresAgentClassDriver
 
         process = getattr(getattr(self._dsh_launcher, "_dsh_process", None), "process", None)
         pid = getattr(process, "pid", None)

@@ -38,7 +38,11 @@ def render_space(space: CodeSpace, *, index: tuple[type, ...], manifest_source: 
             lines.append(f"      {first[0]}")
     if not index:
         lines.append("  nothing — the manifest exports no CAP subclass")
-    lines += ["", "ask for one family — moss codex cap <module:Class>"]
+    lines += [
+        "",
+        "one family — moss codex cap <module:Class> lists its subclasses;",
+        "             moss codex get-source <module:Class> prints its source.",
+    ]
     return "\n".join(lines)
 
 

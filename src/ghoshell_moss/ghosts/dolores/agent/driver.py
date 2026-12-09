@@ -35,6 +35,7 @@ import os
 import re
 import sys
 import threading
+import uuid
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from ghoshell_dsh.v0_2_0 import DSH_VERSION
+from ghoshell_dsh.v0_2_0.session import DshRunResult
 from ghoshell_dsh.v0_2_0.types.sessions import SessionCreateParams
 from typing_extensions import Self
 
@@ -58,6 +60,7 @@ from ghoshell_moss.agents.blueprint.agentic_class import (
     AgentMethodUnavailableError,
     AgentSessionConflictError,
     CallRecord,
+    agent_execution,
 )
 from ghoshell_moss.core.blueprint.environment import Environment
 from ghoshell_moss.core.codex.compiler import Compiler
@@ -74,6 +77,67 @@ _LOOPS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, DoloresAgentClassDr
 _LOOPS_LOCK = threading.Lock()
 _ENV_RELATIVE = Path("runtime/cache/agentic_class/dolores.json")
 _CACHE_RELATIVE = Path("runtime/cache/agentic_class")
+
+_INTRO = """You implement interaction under the MOSShell Agent Class Protocol
+(`ghoshell_moss.agents.blueprint.agentic_class`).
+
+The protocol makes a Python class the interface. Its agent runtime is bound to one live
+instance; the caller drives it by invoking an `@agent_method` on that instance, and you
+execute inside the method call — operating the object's attributes and functions directly
+and returning the method's value. Because your answer is Python rather than a prompt-shaped
+reply, you can build strongly typed data structures, and a multi-agent task can express
+loops, data exchange and branching as ordinary Turing-complete Python instead of a low-code
+layer or another harness.
+
+What you are given:
+- Your runtime protocol is the source of the class's module, printed next. Its module
+  docstring is your prompt; every name that module imports is available to you. Class and
+  method docstrings are the caller's API, not your brief.
+- The class is already instantiated. `self` is the live object: its attributes are real
+  state, shared with the caller and carried across calls. The session is your memory.
+- The caller opens each request by invoking one agent method. You run inside that call and
+  return that method's value.
+- If the class declares `__context__`, its text follows the source once, as static context.
+  If it declares `__notice__`, its text arrives with each call, as the changing part of the
+  world.
+
+A call arrives as one `<call>` message naming the method and carrying its args and kwargs.
+Answer it with exactly one of these three blocks, and nothing else:
+
+<run>
+async def __run__(self, ...the method's parameters) -> <its return annotation>:
+    ...
+</run>
+Compiled into a facsimile of the module and called with the live instance; the return value
+is the method's value, passed through unchanged.
+
+<debug>
+async def __debug__(self, ...the method's parameters) -> str:
+    ...
+</debug>
+Run against the real instance and arguments; the string it returns comes back as
+<debug-result>, and you may then answer with <run>. Use it to see live values; keep it free
+of side effects.
+
+<raw>
+the exact text to return
+</raw>
+For a method annotated `-> str`, prefer this: the text is returned verbatim with nothing
+compiled. Use <run> only when the text must be computed from `self` or the arguments.
+
+The block is the whole answer: its opening tag comes first, and nothing follows its closing
+tag. A turn without exactly one block fails the call; there is no other syntax.
+
+Rules:
+- The signature must match exactly; parameter names, kinds and defaults are checked.
+- Do not invoke another `@agent_method` on the same instance — inline the logic in this <run>.
+- Protocol and execution errors retry; on an irreversible side effect, raise
+  AgentMethodAbortError to stop retrying.
+
+Assume this mechanism is already running. Spend the turn on the call, not on re-deriving the
+framework: the source you were given is the protocol, <debug> is how you see live state, and
+the protocol's implementation only matters when something is actually broken."""
+
 
 _GENERATION_ERRORS = (
     SyntaxError,
@@ -151,6 +215,8 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                 f"agentic class: {type(target).__name__}.{method.__name__} re-entered"
             )
         async with self._prepare_lock:
+            if ctx.session is None:
+                _sync_instance_config(ctx, target)
             module = _module_for(ctx, target)
             if not ctx.modulename:
                 ctx.modulename = module.__name__
@@ -274,6 +340,56 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                 with contextlib.suppress(Exception):
                     await connection.archive_session(session_id, stop=True)
 
+    # -- prompt layers (once) ------------------------------------------- #
+
+    async def _seed(
+        self, ctx: AgentCtx[DshAgentSession], target: object, module: ModuleType, raw: DshSession
+    ) -> None:
+        """Lay down the session-start layers: intro, protocol source, static context.
+
+        Injected, not prompted: they sit in the next-step inbox and are claimed before the
+        first call, so the model reads them once, in order, and never pays for them again.
+        """
+        messages = [_INTRO, _source_message(ctx, module)]
+        context = await _context_message(ctx, target)
+        if context:
+            messages.append(context)
+        for message in messages:
+            await raw.inject(message, wait="accepted")
+        logger.info(
+            "agentic class: primed session %s for %s (%d layers)",
+            raw.session_id,
+            ctx.modulename,
+            len(messages),
+        )
+
+    # -- one authoritative turn ------------------------------------------ #
+
+    async def _drive(
+        self,
+        raw: DshSession,
+        message: str,
+        timeout: float,
+        call_id: str | None,
+    ) -> DshRunResult:
+        """Cancel whatever the session is doing, steer this message in, prove the turn is ours.
+
+        A live turn is stale work: the caller's call is the only authority. ``cancel`` is a
+        no-op on an idle agent, and dsh's waking-after-abort rule resolves the race between
+        the abort and this steer.
+        """
+        try:
+            await raw.cancel()
+        except Exception:
+            logger.warning("agentic class: cancel before steer failed", exc_info=True)
+        result = await raw.run(message, mode="steer", timeout=timeout)
+        if call_id is not None and not _turn_opened_by(result.events, call_id):
+            raise AgentMethodUnavailableError(
+                "agentic class: the turn was not opened by this call — "
+                "another writer spoke into the session"
+            )
+        return result
+
     # -- call ----------------------------------------------------------- #
 
     async def call(
@@ -295,15 +411,14 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
             raise AgentMethodUnavailableError("agentic class: session was not created")
         raw = session.engine_session
         module = _module_for(ctx, target)
-        first = not getattr(ctx, "_instruction_sent", False)
-        message = _call_message(ctx, target, method, args, kwargs)
-        if first:
-            instruction = await _build_instruction(ctx, target, method, module)
-            message = f"{instruction}\n\n{message}"
+        if not getattr(ctx, "_primed", False):
+            await self._seed(ctx, target, module, raw)
+            ctx._primed = True  # type: ignore[attr-defined]
+        call_id = uuid.uuid4().hex[:8]
+        message = await _call_message(ctx, target, method, args, kwargs, call_id)
         record = CallRecord(method=method.__name__, args=list(args), kwargs=dict(kwargs))
         try:
-            run = await raw.run(message, timeout=ctx.config.timeout)
-            ctx._instruction_sent = True  # type: ignore[attr-defined]
+            run = await self._drive(raw, message, ctx.config.timeout, call_id)
             record.session_id = session.id
             result = await self._protocol_loop(
                 ctx, target, method, raw, run.final_response or "", args, kwargs
@@ -348,9 +463,12 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
         kwargs: dict[str, Any],
     ) -> str:
         module = _module_for(ctx, target)
-        instruction = await _build_instruction(ctx, target, method, module)
-        call = _call_message(ctx, target, method, args, kwargs)
-        return f"{instruction}\n\n{call}"
+        parts = [_INTRO, _source_message(ctx, module)]
+        context = await _context_message(ctx, target)
+        if context:
+            parts.append(context)
+        parts.append(await _call_message(ctx, target, method, args, kwargs, "debug"))
+        return "\n\n---\n\n".join(parts)
 
     async def _protocol_loop(
         self,
@@ -365,9 +483,35 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
         attempt = 0
         debug_rounds = 0
         while True:
+            token = uuid.uuid4().hex[:8]
             parsed = _parse_answer(answer)
-            if parsed.raw is not None and _returns_text(method):
-                return parsed.raw
+            if parsed.error is not None:
+                attempt += 1
+                if attempt >= ctx.config.max_attempts:
+                    raise AgentMethodProtocolError(f"agentic class: {parsed.error}")
+                answer = await self._run(
+                    raw, _protocol_retry(parsed.error, answer, token), ctx.config.timeout, token
+                )
+                continue
+            if parsed.raw is not None:
+                if _returns_text(method):
+                    return parsed.raw
+                attempt += 1
+                if attempt >= ctx.config.max_attempts:
+                    raise AgentMethodProtocolError(
+                        f"agentic class: <raw> answers a str-returning method only; "
+                        f"{method.__name__} returns "
+                        f"{inspect.signature(method).return_annotation!r}"
+                    )
+                answer = await self._run(
+                    raw,
+                    _protocol_retry(
+                        "<raw> is only valid for a method annotated `-> str`", answer, token
+                    ),
+                    ctx.config.timeout,
+                    token,
+                )
+                continue
             if parsed.run is not None:
                 try:
                     implementation = _compile(
@@ -378,12 +522,13 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                     if attempt >= ctx.config.max_attempts:
                         raise
                     answer = await self._run(
-                        raw, _protocol_retry(exc, answer), ctx.config.timeout
+                        raw, _protocol_retry(exc, answer, token), ctx.config.timeout, token
                     )
                     continue
                 ctx.active = True
                 try:
-                    return await implementation(target, *args, **kwargs)
+                    with agent_execution():
+                        return await implementation(target, *args, **kwargs)
                 except asyncio.CancelledError:
                     with contextlib.suppress(Exception):
                         await raw.cancel()
@@ -395,12 +540,28 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                     if attempt >= ctx.config.max_attempts:
                         raise
                     answer = await self._run(
-                        raw, _execution_retry(exc), ctx.config.timeout
+                        raw, _execution_retry(exc, token), ctx.config.timeout, token
                     )
                     continue
                 finally:
                     ctx.active = False
-            if parsed.debug is not None and debug_rounds < ctx.config.max_debug_rounds:
+            if parsed.debug is not None:
+                if debug_rounds >= ctx.config.max_debug_rounds:
+                    attempt += 1
+                    if attempt >= ctx.config.max_attempts:
+                        raise AgentMethodProtocolError(
+                            f"agentic class: debug rounds are exhausted for "
+                            f"{method.__name__}; answer with <run>"
+                        )
+                    answer = await self._run(
+                        raw,
+                        _protocol_retry(
+                            "debug rounds are exhausted; answer with <run>", answer, token
+                        ),
+                        ctx.config.timeout,
+                        token,
+                    )
+                    continue
                 debug_rounds += 1
                 try:
                     debug = _compile(ctx, parsed.debug, "__debug__")
@@ -409,12 +570,13 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                     if attempt >= ctx.config.max_attempts:
                         raise
                     answer = await self._run(
-                        raw, _protocol_retry(exc, answer), ctx.config.timeout
+                        raw, _protocol_retry(exc, answer, token), ctx.config.timeout, token
                     )
                     continue
                 ctx.active = True
                 try:
-                    value = await debug(target, *args, **kwargs)
+                    with agent_execution():
+                        value = await debug(target, *args, **kwargs)
                 except Exception as exc:
                     value = f"debug raised {type(exc).__name__}: {exc}"
                 finally:
@@ -422,23 +584,29 @@ class DoloresAgentClassDriver(AgentClassDriver[DshAgentSession]):
                 text = value if isinstance(value, str) else repr(value)
                 text = await self._debug_result(raw.session_id, debug_rounds, text, ctx)
                 answer = await self._run(
-                    raw, f"<debug-result>\n{text}\n</debug-result>", ctx.config.timeout
+                    raw,
+                    f'<debug-result id="{token}">\n{text}\n</debug-result>',
+                    ctx.config.timeout,
+                    token,
                 )
                 continue
             attempt += 1
             if attempt >= ctx.config.max_attempts:
                 raise AgentMethodProtocolError(
-                    f"agentic class: {method.__name__} produced no __run__ block; "
+                    f"agentic class: {method.__name__} produced no answer block; "
                     f"last answer: {answer[:800]!r}"
                 )
             answer = await self._run(
                 raw,
-                _protocol_retry("no __run__ or __debug__ block found", answer),
+                _protocol_retry("no <run>, <debug> or <raw> block found", answer, token),
                 ctx.config.timeout,
+                token,
             )
 
-    async def _run(self, raw: DshSession, message: str, timeout: float) -> str:
-        result = await raw.run(message, timeout=timeout)
+    async def _run(
+        self, raw: DshSession, message: str, timeout: float, token: str | None = None
+    ) -> str:
+        result = await self._drive(raw, message, timeout, token)
         return result.final_response or ""
 
     async def _debug_result(
@@ -619,41 +787,81 @@ class ParsedAnswer:
     run: str | None = None
     debug: str | None = None
     raw: str | None = None
+    error: str | None = None
 
 
-_RUN_RE = re.compile(r"<\|?run\|?>\s*(.*?)\s*<\|?/run\|?>", re.DOTALL | re.IGNORECASE)
-_DEBUG_RE = re.compile(r"<\|?debug\|?>\s*(.*?)\s*<\|?/debug\|?>", re.DOTALL | re.IGNORECASE)
-_RUN_FENCE_RE = re.compile(r"```[^\n]*\brun\b[^\n]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
-_DEBUG_FENCE_RE = re.compile(r"```[^\n]*\bdebug\b[^\n]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+# One syntax, three blocks, and the block is the whole answer. Anchoring on the first tag and
+# closing on the last matching tag keeps quoted tags inside the payload from counting as a second
+# block — the parser never scans for the other kinds. No `raw:` prefix, no `<|run|>`, no bare
+# fence.
+_OPEN_RE = re.compile(r"\A\s*<(run|debug|raw)>", re.IGNORECASE)
 
 
-_RAW_PREFIX = "raw:"
+def _strip_outer_fence(text: str) -> str:
+    """Tolerate one markdown fence wrapping the whole answer; it is presentation, not syntax."""
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    lines = stripped.splitlines()
+    if len(lines) >= 2 and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1]).strip()
+    return stripped
 
 
 def _parse_answer(text: str | None) -> ParsedAnswer:
     if not text:
         return ParsedAnswer()
-    # The fast path for prose: `raw:` on the first line means "the rest is the answer, verbatim".
-    # Nothing is compiled, so a text answer costs no rounds of thinking about the protocol.
-    stripped = text.lstrip()
-    if stripped.startswith(_RAW_PREFIX):
-        body = stripped[len(_RAW_PREFIX):]
-        return ParsedAnswer(raw=body.lstrip("\r\n"))
-    run = _RUN_RE.search(text)
-    debug = _DEBUG_RE.search(text)
-    if run is None and debug is None:
-        run = _RUN_FENCE_RE.search(text)
-        debug = _DEBUG_FENCE_RE.search(text)
-    return ParsedAnswer(
-        run=_strip_fence(run.group(1)) if run is not None else None,
-        debug=_strip_fence(debug.group(1)) if debug is not None else None,
-    )
+    body = _strip_outer_fence(text)
+    opened = _OPEN_RE.match(body)
+    if opened is None:
+        return ParsedAnswer()
+    kind = opened.group(1).lower()
+    matched = re.fullmatch(rf"<{kind}>(.*)</{kind}>", body, re.DOTALL | re.IGNORECASE)
+    if matched is None:
+        return ParsedAnswer(
+            error=(
+                f"<{kind}> must be the whole answer: nothing before its opening tag, "
+                f"and its closing tag must be the last thing"
+            )
+        )
+    payload = matched.group(1)
+    if kind == "raw":
+        # Verbatim: only the newline the tag itself introduced is removed.
+        if payload.startswith("\r\n"):
+            payload = payload[2:]
+        elif payload.startswith("\n"):
+            payload = payload[1:]
+        if payload.endswith("\r\n"):
+            payload = payload[:-2]
+        elif payload.endswith("\n"):
+            payload = payload[:-1]
+        return ParsedAnswer(raw=payload)
+    return ParsedAnswer(**{kind: _strip_fence(payload)})
 
 
 def _returns_text(method: AgentMethod) -> bool:
-    """Whether the op's value is plain text — the only shape `raw:` can honestly answer."""
+    """Whether the op's value is plain text — the only shape `<raw>` can honestly answer."""
     annotation = inspect.signature(method).return_annotation
     return annotation is str or annotation == "str"
+
+
+def _turn_opened_by(events: list[Any], call_id: str) -> bool:
+    """Whether this turn's own input carries the call id — the only ownership proof the wire
+    offers today (session/prompt returns no message id)."""
+    needle = f'id="{call_id}"'
+    for event in events:
+        try:
+            if event.meta.type != "user/message":
+                continue
+            blocks = (event.data or {}).get("content") or []
+            text = "\n".join(
+                str(block.get("text") or "") for block in blocks if isinstance(block, dict)
+            )
+        except Exception:  # an unreadable event is simply not our proof
+            continue
+        if needle in text:
+            return True
+    return False
 
 
 def _strip_fence(code: str) -> str:
@@ -708,6 +916,26 @@ def _default_repr(value: Any) -> str:
     return _safe_repr(value)
 
 
+def _sync_instance_config(ctx: AgentCtx, target: object) -> None:
+    """An instance field overrides the class-level default, read once before the session.
+
+    The base class validates a class-level ``workspace`` at definition time; an instance
+    value can only be checked here, because ``__new__`` runs before ``__init__``.
+    """
+    patch: dict[str, Any] = {}
+    workspace = getattr(target, "workspace", None)
+    if workspace is not None:
+        patch["workspace"] = str(workspace)
+    readonly = getattr(target, "readonly", None)
+    if readonly is not None:
+        patch["readonly"] = bool(readonly)
+    if not patch:
+        return
+    if all(getattr(ctx.config, key) == value for key, value in patch.items()):
+        return
+    ctx.config = ctx.config.model_copy(update=patch)
+
+
 def _module_for(ctx: AgentCtx, target: object) -> ModuleType:
     module = sys.modules.get(ctx.modulename)
     if module is None:
@@ -730,94 +958,51 @@ def _module_digest(module: ModuleType) -> str:
     return hashlib.sha256(source.encode("utf-8")).hexdigest()[:12] if source else "nosource"
 
 
-async def _build_instruction(
-    ctx: AgentCtx,
-    target: object,
-    method: AgentMethod,
-    module: ModuleType,
-) -> str:
+def _source_message(ctx: AgentCtx, module: ModuleType) -> str:
     try:
         source = inspect.getsource(module)
     except Exception:
         source = f"# source unavailable for {module.__name__}"
-    signature = inspect.signature(method)
-    doc = inspect.getdoc(method) or ""
-    raw_hint = (
-        "\n- If the answer is just prose, put `raw:` on the first line and the text after it.\n"
-        "  Nothing is compiled and the text is returned as-is — no <run> block, no code."
-        if _returns_text(method)
-        else ""
-    )
-    context = await ctx.context_call(target)
-    context_block = (
-        f"\n<instance-context>\n{context.strip()}\n</instance-context>\n" if context.strip() else ""
-    )
+    block = f"Your protocol source — `{module.__name__}`:\n\n```python\n{source}\n```"
     reflected = reflect_blocks(ctx)
-    return f"""You implement one method of an agentic class in the MOSS project.
-
-Class: `{module.__name__}.{type(target).__name__}`
-Method: `{method.__name__}`
-Signature: `{signature}`
-Docstring: {doc}
-
-The method body is never executed. Answer with exactly one module-level async function:
-
-<run>
-async def __run__(self, ...same parameters and return annotation as the method):
-    ...
-</run>
-
-The first parameter is the live instance; the rest matches the method signature. The
-wrapper compiles your code into a facsimile of the class's module — every module-level name
-(imports included) and every `self` attribute is available. Return the method's value.
-
-If you need to inspect runtime values first, answer instead with:
-
-<debug>
-async def __debug__(self, ...same parameters...) -> str:
-    ...
-</debug>
-
-The wrapper calls it with the real instance and arguments, then sends back <debug-result>
-with the string it returned.
-
-This class is an op table: the module source below contains every `@agent_method`; the
-current request envelope names the one to answer. Do not re-implement the others.
-
-Answer protocol:{raw_hint}
-- Otherwise the answer must contain exactly one <run> or <debug> block; a turn without
-  one fails with AgentMethodProtocolError.
-- The signature must match exactly; parameter names, kinds and defaults are checked.
-- The return value is passed through unchanged; wrap the op in a plain method if you
-  need extra validation.
-- Protocol/execution errors retry up to {ctx.config.max_attempts}. If a failure is a
-  known irreversible side effect, raise AgentMethodAbortError to stop retries.
-- Do not call another @agent_method on the same instance; inline the logic in this <run>.
-- One <run> answers one call. Do not build a general-purpose library.
-{context_block}
-<module-source>
-```python
-{source}
-```
-</module-source>
-{reflected}"""
+    return f"{block}\n\n{reflected}" if reflected else block
 
 
-def _call_message(
+async def _context_message(ctx: AgentCtx, target: object) -> str:
+    context = (await ctx.context_call(target)).strip()
+    if not context:
+        return ""
+    return f"<context>\n{context}\n</context>"
+
+
+async def _notice_message(ctx: AgentCtx, target: object) -> str:
+    notice = (await ctx.notice_call(target)).strip()
+    if not notice:
+        return ""
+    return f"<notice>\n{notice}\n</notice>"
+
+
+async def _call_message(
     ctx: AgentCtx,
     target: object,
     method: AgentMethod,
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
+    call_id: str,
 ) -> str:
-    # Only what changes between two calls, plus the one line the answer must satisfy. The
-    # docstring is the op's brief and already travelled with the instruction (the module source
-    # carries it); repeating it every call is the prompt leaking into the envelope.
-    return f"""<call module="{ctx.modulename}" class="{type(target).__name__}" method="{method.__name__}">
-signature: {inspect.signature(method)}
-args: {_safe_repr(args)}
-kwargs: {_safe_repr(kwargs)}
-</call>"""
+    """The per-turn envelope: what changed (notice) and what is being called.
+
+    Nothing static — no source, no context, no class or method signature — travels here. The id
+    is the ownership proof: the driver checks it against the turn's own input.
+    """
+    notice = await _notice_message(ctx, target)
+    call = (
+        f'<call id="{call_id}" method="{method.__name__}">\n'
+        f"args: {_safe_repr(args)}\n"
+        f"kwargs: {_safe_repr(kwargs)}\n"
+        f"</call>"
+    )
+    return f"{notice}\n{call}" if notice else call
 
 
 def _safe_repr(value: Any) -> str:
@@ -841,18 +1026,18 @@ def _compile(
     return _compile_generated(ctx.sandbox, code, name, expected)
 
 
-def _protocol_retry(detail: object, previous: str) -> str:
+def _protocol_retry(detail: object, previous: str, token: str) -> str:
     return (
-        "<protocol-error>\n"
+        f'<protocol-error id="{token}">\n'
         f"{detail}\n"
         "</protocol-error>\n"
         "Your previous answer was:\n"
         f"{previous[:1200]}\n"
-        "Answer with exactly one <run> block (or one <debug> block)."
+        "Start the answer with <run>, <debug> or <raw>; the block must be the whole answer."
     )
 
 
-def _execution_retry(exc: BaseException) -> str:
+def _execution_retry(exc: BaseException, token: str) -> str:
     import traceback
 
     text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
@@ -862,7 +1047,7 @@ def _execution_retry(exc: BaseException) -> str:
     if isinstance(exc, AgentMethodReentryError):
         hint = "\nDo not call @agent_method methods on the same instance; implement the method directly."
     return (
-        "<run-error>\n"
+        f'<run-error id="{token}">\n'
         f"{text}\n"
         "</run-error>\n"
         "The implementation raised. Fix it and answer with a new <run> block."

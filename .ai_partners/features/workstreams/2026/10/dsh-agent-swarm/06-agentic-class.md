@@ -8,7 +8,8 @@ description: Agentic class — class 是 op 表、instance 是身体、method �
 > 本篇记技术决策：为什么做、解决了什么、边界在哪；不记实现方案。实现细节在
 > `src/ghoshell_moss/agents/blueprint/agentic_class.py`、
 > `src/ghoshell_moss/agents/blueprint/_agentic_class_helpers.py`、
-> `src/ghoshell_moss/ghosts/dolores/agentic_class_driver.py`。
+> `src/ghoshell_moss/ghosts/dolores/agent/driver.py`、
+> `src/ghoshell_moss/ghosts/dolores/agent/base.py`。
 >
 > 位置：dsh-agent-swarm 的底 primitives，不是 swarm 本身。它定义的是 swarm 里
 > "一个可编程 agent" 的形状：class 是 surface，instance 是 body，session 是记忆。
@@ -105,6 +106,30 @@ agent_func 把 op 绑在函数上：一个函数一个 agent，session 按 modul
 **KD12 — 可观测性靠手动持有，不建 children 链。**
 - 先建 A，再建 B 并让 B 持有 A；调用方同时持有双方，两个 ctx 都能查。
 - 不在 `CallRecord` 里链 B 的 calls；B 的 trace 在 B 的 session。
+
+**KD13 — 提示词分三层，只发一次。**
+- intro：机制层。只讲协议是什么、为什么存在、三条回答协议、规则与边界；不出现任何具体 method / 签名 / docstring。
+- source：定义模块的源码原样。**module docstring 是 agent 的 brief**；class / method docstring 是调用方的 API。
+- context：`__context__` 静态一次；`__notice__` 每轮一次，随 call 到达。
+- 会话开始时 `inject(wait="accepted")` 三层，再 steer call；dsh 在 turn 起点先 claim next-step、再 claim next-turn，顺序天然成立。
+
+**KD14 — 回答协议只有一种语法。**
+- `<run>` / `<debug>` / `<raw>` 三选一，有且只有一个；`raw:` 前缀、`<|run|>`、裸 fenced block 都不做。
+- `<raw>` 只对 `-> str` 的 method 有效。
+
+**KD15 — agent method 调用抢占 session。**
+- 每次调用（含协议重试）先 `cancel()` 再 `run(mode="steer")`；在跑的 turn 视为 stale work。
+- 用 `<call id>` 在 turn 的 user/message 里证明归属；证明不了就报 foreign turn，不把别人的回合当答案。
+- 先例：`EmanationSession.steer`。
+
+**KD16 — 机制进基类，用户只继承一个 CAP。**
+- `ghoshell_moss.ghosts.dolores.agent.base:DoloresAgentClass`：`__init_subclass__` 只包装
+  `async def agent_*`，`__new__` 建 ctx 并绑定；driver / config / decorator 对子类不可见。
+- 定义按机制放 `mindset/` 与 `agent/`，导出集中到 `ghoshell_moss.ghosts.dolores.caps` 作为开箱；
+  home 的 `code_as_prompt.py` 只 import 这一行。
+- 实例构造在执行期被拒：`agent_execution` ContextVar 由 driver 在跑生成代码时置位，基类
+  `__new__` 检查。不限制多实例，只禁止在 `__run__` / `__debug__` 里递归造 agent。
+- `workspace` 是约定：类级在 `__init_subclass__` 校验，实例级在 `prepare` 校验，边界都是 project home。
 
 ## 真机证据
 

@@ -1,0 +1,10 @@
+"""The Dolores open-box CAP surface — one import for the ghost's code space.
+
+Definitions live beside their mechanisms (``mindset``, ``agent``); this module only re-exports
+them, so a ghost-home manifest stays one line and a CAP scan sees every open-box class.
+"""
+
+from ghoshell_moss.ghosts.dolores.agent import DoloresAgentClass
+from ghoshell_moss.ghosts.dolores.mindset.caps import WhenMindflowIdle
+
+__all__ = ["DoloresAgentClass", "WhenMindflowIdle"]
