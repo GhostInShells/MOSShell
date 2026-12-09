@@ -26,9 +26,13 @@ class _FakeEngine:
     def __init__(self) -> None:
         self.cancels = 0
         self.runs: list[tuple[str, str, float | None]] = []
+        self.injected: list[tuple[str, str]] = []
 
     async def cancel(self) -> None:
         self.cancels += 1
+
+    async def inject(self, text: str, *, wait: str = "claimed") -> None:
+        self.injected.append((text, wait))
 
     async def run(self, text: str, *, mode: str = "queue", timeout: float | None = None):
         self.runs.append((text, mode, timeout))
@@ -73,6 +77,20 @@ def test_steer_rejects_a_foreign_turn() -> None:
 
         with pytest.raises(AgentMethodUnavailableError, match="not opened by this message"):
             await agent.steer("hello")
+
+    asyncio.run(_run())
+
+
+def test_inject_lays_context_without_a_turn() -> None:
+    async def _run() -> None:
+        agent = DoloresAgent()
+        carrier = _FakeCarrier()
+        agent._session = carrier
+
+        await agent.inject("you are player 3")
+
+        assert carrier.engine_session.injected == [("you are player 3", "accepted")]
+        assert carrier.engine_session.runs == []
 
     asyncio.run(_run())
 

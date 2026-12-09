@@ -40,10 +40,12 @@ class DoloresAgent(CAP):
     Subclass and declare the preset id (``preset``); the class docstring is the preset's
     description. The other fields are instantiation defaults — override them per instance.
 
-    Driving is only ``steer`` and ``cancel``:
+    Driving is ``steer``, ``inject`` and ``cancel``:
 
     - ``steer(message)`` sends one turn and returns its final answer. ``str`` and
       ``list[Message]`` are accepted; the turn is strictly one.
+    - ``inject(message)`` puts context into the session **without running a turn**; the next
+      ``steer`` claims it first. Use it to lay down a role or a public log, then ask once.
     - ``cancel(reason)`` interrupts the turn in flight and injects the reason, so the model
       knows why it was cut off. Cancelling the calling task does the same.
 
@@ -83,7 +85,7 @@ class DoloresAgent(CAP):
         if in_agent_execution():
             raise AgentRecursionError(
                 f"{type(self).__name__} cannot be constructed inside an agent call: "
-                "build agents outside __run__/__debug__, or hold an instance"
+                "build agents outside __run__/debug, or hold an instance"
             )
         if workspace is not None:
             self.workspace = workspace
@@ -176,6 +178,17 @@ class DoloresAgent(CAP):
                 "another writer spoke into the session"
             )
         return result.final_response or ""
+
+    async def inject(self, message: str | list[Message]) -> None:
+        """Put a message into the session log without waking the model.
+
+        dsh claims it at the next step boundary, in arrival order and before the steer
+        message that opens the turn — so context can be laid down (a role, a public log)
+        and then one ``steer`` runs the turn with all of it already in view. Inject while
+        the session is idle; a running turn would claim it into its own next step.
+        """
+        carrier = await self._ensure_session()
+        await carrier.engine_session.inject(_text_of(message), wait="accepted")
 
     async def cancel(self, reason: str = "") -> None:
         """Interrupt the turn in flight and inject the reason into the session."""
