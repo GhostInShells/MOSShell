@@ -8,11 +8,13 @@ from ghoshell_moss.cli.utils import (
     print_error, print_warning,
     print_panel, echo, set_ai_mode, is_ai_mode
 )
+# Imported eagerly: these survive on a `[cli]`-level install. Groups whose modules need
+# matrix/host/mcp are imported inside their dependency gate below — the CLI must import
+# on the layer that declares it, not only where every extra happens to be installed.
 from ghoshell_moss.cli import (
-    codex_cli, project_cli, manifests_cli,
-    ctml_cli, features_cli, docs_cli,
-    start_cli, modes_cli, ghosts_cli, nodes_cli, networks_cli,
-    ground_cli, llms_cli, audio, mcp_cli, skills_cli, memento_cli,
+    codex_cli, project_cli, ctml_cli, features_cli, docs_cli,
+    start_cli, modes_cli, ghosts_cli, ground_cli, llms_cli, skills_cli,
+    memento_cli, bin_cli,
 )
 from ghoshell_moss.core.blueprint.project import register_control_flow_exit
 from ghoshell_moss.depends import depend_matrix, depend_mcp
@@ -39,7 +41,8 @@ app.add_typer(start_cli.start_app, name="start", short_help="Orient yourself —
 app.add_typer(codex_cli.codex_app, name="codex", short_help="Runtime introspection and code evaluation tools")
 app.add_typer(project_cli.project_app, name="project", short_help="MOSS Project tools")
 app.add_typer(ctml_cli.ctml_app, name="ctml", short_help="environment ctml manager")
-app.add_typer(skills_cli.skills_app, name="skills", short_help="MOSS skills — 复合任务技能 (发现/读取)")
+app.add_typer(skills_cli.skills_app, name="skills", short_help="MOSS skills — task-oriented skills (list / read / export)")
+app.add_typer(bin_cli.bin_app, name="bin", short_help="The workspace's exported binaries — list / seed")
 app.add_typer(features_cli.features_app, name="features", short_help="AI-native feature tracking")
 app.add_typer(docs_cli.docs_app, name="docs", short_help="Systematic architecture reference docs (low frequency)")
 app.add_typer(modes_cli.modes_app, name="modes", short_help="List and inspect available runtime modes")
@@ -56,6 +59,8 @@ try:
 except ImportError:
     pass
 else:
+    from ghoshell_moss.cli import nodes_cli, networks_cli, manifests_cli, audio
+
     app.add_typer(nodes_cli.nodes_app, name="nodes", short_help="Discover, create, launch, and maintain node cells")
     app.add_typer(networks_cli.networks_app, name="networks", short_help="List and inspect available network configurations")
     app.add_typer(manifests_cli.manifest_app, name="manifests", short_help="MOSS workspace manifest tools")
@@ -67,6 +72,8 @@ try:
 except ImportError:
     pass
 else:
+    from ghoshell_moss.cli import mcp_cli
+
     app.add_typer(mcp_cli.mcp_app, name="mcp", short_help="MCP client/server management")
 
 
@@ -307,32 +314,6 @@ def init_project(
     except Exception as e:
         print_error(f"Failed to initialize: {e}")
         raise typer.Exit(code=1)
-
-
-@app.command(
-    name="shell-init",
-    short_help="Export MOSS environment variables for shell evaluation",
-)
-def shell_init() -> None:
-    """Output shell-compatible export statements for the current MOSS environment.
-
-    Usage:
-        eval $(moss shell-init)
-        eval $(moss --mode desktop --ghost echo shell-init)
-
-    All values come from MOSS.md defaults or CLI override parameters.
-    """
-    from ghoshell_moss.core.blueprint.environment import Environment
-
-    try:
-        env = Environment.discover()
-    except EnvironmentError as e:
-        print_error(f"Environment discovery failed: {e}")
-        raise typer.Exit(code=1)
-
-    for key, value in env.dump_runtime_scope().items():
-        if value:
-            echo(f"export {key}='{value}'")
 
 
 # ---------------------------------------------------------------------------

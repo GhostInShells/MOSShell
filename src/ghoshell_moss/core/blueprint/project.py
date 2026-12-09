@@ -611,6 +611,20 @@ class Project(ABC):
         container = self.container
         container.bootstrap()
 
+    def bootstrap_cli(self) -> str:
+        """Seed ``<workspace>/bin`` with ``moss`` / ``python`` and put it on ``PATH``.
+
+        A runtime started as ``python -m ghoshell_moss.cli`` has no ``moss`` on ``PATH``, so
+        every child — a node, a dsh shell, an agent's bash — would have to guess. The shims
+        pin this interpreter and this package; ``os.environ`` carries the result to every
+        child. Called once by the host cell; a node inherits and does not seed again.
+        """
+        from ghoshell_moss.core.blueprint.bin_export import seed_and_activate
+
+        directory = seed_and_activate(self.env.workspace_path)
+        self.logger.info("cli shims exported to %s", directory)
+        return directory
+
     @property
     @abstractmethod
     def container(self) -> IoCContainer:

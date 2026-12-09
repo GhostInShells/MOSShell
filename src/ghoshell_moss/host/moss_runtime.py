@@ -14,7 +14,6 @@ from typing_extensions import Self
 from pathlib import Path
 import janus
 
-from ghoshell_moss.core.blueprint.shell_trajectory import MShellTrajectory
 from ghoshell_moss.message.message import Message
 from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.core.ctml.shell.ctml_shell import CTMLShell
@@ -27,14 +26,13 @@ from ghoshell_moss.core.blueprint.environment import Environment
 from ghoshell_moss.core.blueprint.cell import CellEventLevel
 from ghoshell_moss.core.blueprint.states_channel import new_shell_main_channel
 from ghoshell_moss.core.ctml import new_ctml_shell
+from ghoshell_moss.core.ctml.versions import CTML_VERSION
 from ghoshell_moss.core.helpers import ThreadSafeEvent
 from ghoshell_moss.contracts import Workspace, SystemPrompter, BaseSystemPrompter
 from ghoshell_moss.contracts.configs import ConfigInstanceRegisterBootstrapper
 from ghoshell_moss.contracts.resource import ResourceStorageFactoryBootstrapper
 from ghoshell_moss.contracts.speech import Speech
 from ghoshell_moss.contracts.voice import Voice, VoiceLifecycle
-
-from ghoshell_moss.matrix.matrix_impl import MatrixImpl
 
 import contextlib
 import asyncio
@@ -72,7 +70,7 @@ class ShellRuntimeImpl(MOSShellRuntime):
             env: Environment,
             workspace: Workspace,
             mode: HostMode,
-            matrix: MatrixImpl,
+            matrix: Matrix,
             run_shell_on_start: bool = True,
             speech: bool = True,
             listen: bool = False,
@@ -165,8 +163,8 @@ class ShellRuntimeImpl(MOSShellRuntime):
                 "MOSS system instruction — assembled from ctml/project/mode/static layers."
             ),
         )
-        # ctml slot: 版本优先 mode > moss_meta
-        ctml_version = self._mode.meta.ctml_version or self._env.moss_meta.ctml_version
+        # ctml slot: 版本优先 mode > default version
+        ctml_version = self._mode.meta.ctml_version or CTML_VERSION
         ctml_prompt = self._load_ctml_prompt(ctml_version)
         prompter.with_prompter(
             MossSystemPrompter.MOSS_SLOT,

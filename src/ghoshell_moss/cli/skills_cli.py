@@ -21,7 +21,7 @@ SKILLS_HOST = "moss-skills"
 
 skills_app = typer.Typer(
     name="skills",
-    help="MOSS skills — 复合任务的行动导向技能 (发现/读取/导出).",
+    help="MOSS skills — task-oriented skills: discover, read, export.",
     no_args_is_help=True,
 )
 

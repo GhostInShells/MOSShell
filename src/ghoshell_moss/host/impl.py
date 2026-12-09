@@ -87,6 +87,7 @@ class Host(IHost):
 
         每次调用返回新实例, Host 不缓存. 调用方 (MossRuntimeImpl 等) 自持生命周期.
         """
+        self.export_cli(cell)
         runtime_info = CellRuntimeInfo(
             address=cell.address,
             pid=self._env.pid,
@@ -102,6 +103,17 @@ class Host(IHost):
             adapter=adapter,
             network=network,
         )
+
+    def export_cli(self, cell: 'Cell') -> None:
+        """Seed ``<workspace>/bin`` for this cell and put it first on ``PATH``.
+
+        Only a host exports: it owns the environment its children inherit, and a node
+        that seeded too would race on the same files. The shims pin this interpreter, so
+        a child started as a bare ``python main.py`` still finds ``moss`` and the same
+        interpreter.
+        """
+        if cell.is_host:
+            self._project.bootstrap_cli()
 
     def run(
             self,

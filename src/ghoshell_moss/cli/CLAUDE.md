@@ -13,10 +13,13 @@
 所有命令行入口注册在根目录 `pyproject.toml` 的 `[project.scripts]` 下:
 
 ```toml
-moss       = "ghoshell_moss.cli:main_entry"
-moss-shell = 'ghoshell_moss.cli.moss_debug_repl:moss_shell_main'
-moss-ghost = 'ghoshell_moss.cli.ghost_run:ghost_run_main'
+moss       = "ghoshell_moss.cli._entry:moss_entry"
+moss-shell = "ghoshell_moss.cli._entry:moss_shell_entry"
+moss-ghost = "ghoshell_moss.cli._entry:moss_ghost_entry"
 ```
+
+三个入口都先过 `_entry.py`（只 import 标准库）：缺 `[cli]` / `[host]` 套件时打印一行
+安装提示并以 2 退出，而不是抛 ImportError traceback。
 
 安装后 (`uv sync --active --all-extras`), 这些命令可在 `.venv/bin/` 下找到可执行文件。
 

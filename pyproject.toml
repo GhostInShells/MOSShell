@@ -32,20 +32,17 @@ cli = [
     "rich", # was implicit via typer
     "python-dotenv>=1.0.0", # was in [matrix], needed by Project.bootstrap()
 ]
+# Layers above cli reference it rather than restating its requirement list: an extra
+# is a superset of the one below, and each requirement is declared exactly once.
 matrix = [
-    "typer>=0.24.1",
-    "rich",
-    "python-dotenv>=1.0.0",
+    "ghoshell-moss[cli]",
     "eclipse-zenoh>=1.8.0", # matrix 唯一新增
+    "prompt-toolkit>=3.0.52", # audio/nodes interactive surfaces
 ]
 host = [
-    "typer>=0.24.1",
-    "rich",
+    "ghoshell-moss[matrix]",
     "httpx>=0.28.0", # launcher outbound HTTP (web 表面)
     "websockets>=15.0.1", # launcher mux WS 下行
-    "python-dotenv>=1.0.0",
-    "eclipse-zenoh>=1.8.0",
-    "prompt-toolkit>=3.0.52",
     "pexpect>=4.9.0",
     "miniaudio>=0.67",
     "loadenv>=0.1.1",
@@ -69,9 +66,11 @@ mcp = ["mcp>=2.0.0", "uvicorn>=0.37.0"]
 
 
 [project.scripts]
-moss = "ghoshell_moss.cli:main_entry"
-moss-shell = 'ghoshell_moss.cli.moss_debug_repl:moss_shell_main'
-moss-ghost = 'ghoshell_moss.cli.ghost_run:ghost_run_main'
+# All three go through the stdlib-only guard: a bare install gets one line naming the
+# missing extra instead of an ImportError traceback.
+moss = "ghoshell_moss.cli._entry:moss_entry"
+moss-shell = "ghoshell_moss.cli._entry:moss_shell_entry"
+moss-ghost = "ghoshell_moss.cli._entry:moss_ghost_entry"
 
 [tool.setuptools.packages.find]
 where = ["src"]
