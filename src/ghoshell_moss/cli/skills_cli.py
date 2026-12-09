@@ -1,8 +1,11 @@
-"""Skills CLI — MOSS 复合任务技能 (SKILL.md) 的发现与读取.
+"""Skills CLI — MOSS 复合任务技能 (SKILL.md) 的发现、读取与导出.
 
 取代 moss howtos. skills 随 CLI 分发 (cli/skills/), 默认扫描包内技能,
---root 覆盖探索任意目录的 skills. 只做发现/读取, 无 LLM 依赖 —
+--root 覆盖探索任意目录的 skills. 只做发现/读取/导出, 无 LLM 依赖 —
 旧 recall 需 LLMFuncs 配置, 已移除 (见 cli/skills/AGENTS.md).
+
+`export` 把同一批 SKILL.md 交给别的 harness (dsh / claude / 任意目录), 让人类
+在那些工具里也能按名字唤起技能; 导出只写目标, 不动源, 默认只打印计划。
 """
 
 import asyncio
@@ -10,6 +13,7 @@ import json
 import typer
 from pathlib import Path
 
+from .skills_export import export_skills as _export_skills
 from .utils import console, print_error, print_info, print_simple_table
 
 SKILLS_ROOT = Path(__file__).resolve().parent / "skills"
@@ -17,7 +21,7 @@ SKILLS_HOST = "moss-skills"
 
 skills_app = typer.Typer(
     name="skills",
-    help="MOSS skills — 复合任务的行动导向技能 (发现/读取).",
+    help="MOSS skills — 复合任务的行动导向技能 (发现/读取/导出).",
     no_args_is_help=True,
 )
 
@@ -118,3 +122,41 @@ def read_skill(
         console.print(f"[bold blue]{kb.host}://{resolved_path}[/bold blue]\n")
         syntax = Syntax(text, "markdown", theme="monokai", line_numbers=True)
         console.print(syntax)
+
+
+@skills_app.command(name="export")
+def export_skills(
+    to: str = typer.Option(..., "--to", "-t", help="Target harness: dsh | claude | a directory."),
+    scope: str = typer.Option(
+        "project", "--scope", help="For a known harness: project | user."
+    ),
+    skill: str = typer.Option(
+        None, "--skill", "-s", help="Comma-separated skill names; default = all."
+    ),
+    root: Path = typer.Option(None, "--root", help="Source skills root (default: bundled)."),
+    force: bool = typer.Option(False, "--force", help="Replace a target that differs."),
+    write: bool = typer.Option(False, "--yes", help="Write the files; without it, print the plan."),
+    cwd: Path = typer.Option(None, "--cwd", help="Project root for --scope project."),
+):
+    """Export SKILL.md files into another harness's skill root (dry run by default)."""
+    wanted = [name.strip() for name in skill.split(",") if name.strip()] if skill else None
+    try:
+        results = _export_skills(
+            to,
+            root=root,
+            scope=scope,
+            skills=wanted,
+            force=force,
+            dry_run=not write,
+            cwd=cwd,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        print_error(str(exc))
+        raise typer.Exit(code=1)
+    if not results:
+        print_info("No skills matched.")
+        return
+    rows = [[entry.action, entry.skill, str(entry.target)] for entry in results]
+    print_simple_table(rows, headers=["Action", "Skill", "Target"], title=f"skills export → {to}")
+    if not write:
+        print_info("Dry run — add --yes to write these files.")
