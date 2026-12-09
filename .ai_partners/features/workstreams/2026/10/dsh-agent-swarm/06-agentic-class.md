@@ -37,7 +37,7 @@ agent_func 把 op 绑在函数上：一个函数一个 agent，session 按 modul
 - 这解决了 agent_func 的"函数级身份"问题，也让"一个类 = 一个领域 surface"成立。
 
 **KD2 — 不 proxy；生成 module 级函数，编译进定义模块的 facsimile。**
-- agent 返回 `async def __run__(self, ...)`（或 `__debug__`）；driver 把它编译进
+- agent 返回 `async def __run__(self, ...)`（或 `debug`）；driver 把它编译进
   定义模块的仿制体，用活 instance 调；module imports 与 `self` 字段都可用。
 - 不走 proxy、不走 CTML channel；单个 op 直接在 bash sandbox 里 `python -c` 跑。
 - 这让生成代码保持普通 Python 语义，也让组合、单测、grep 都成立。
@@ -95,7 +95,7 @@ agent_func 把 op 绑在函数上：一个函数一个 agent，session 按 modul
 - 迭代变成：改 class/decorator → `python -c` 看 interface/prompt → 再跑 agent。
 
 **KD10 — 返回值原样透传；不做通用强类型校验。**
-- `__run__` 的返回就是 method 的返回注解，不是 str；`__debug__` 才是 str。
+- `__run__` 的返回就是 method 的返回注解，不是 str；`debug` 才是 str。
 - 需要额外校验，就在 plain method 里包一层：`foo` 调 `_foo`，validate 后返回。
 - blueprint 不替 Python 做通用类型系统。
 
@@ -171,6 +171,43 @@ agent_func 把 op 绑在函数上：一个函数一个 agent，session 按 modul
 - `BlueprintReader`：把 blueprint 自身作为 `reflect_source` 起一个 agent 自评，
   结论是"能，一眼能看懂"。
 - 反射对照：`PydanticSourceDemo` / `PydanticInterfaceDemo`；debug 无 session。
+
+## D09 夜：两个 CAP，一个 node
+
+**CAP 是这件事的发现面。** AgentClass 与 Agent 现在都以 CAP 暴露在 code space 里：
+
+- `ghoshell_moss.ghosts.dolores.caps.DoloresAgentClass` / `DoloresAgent`：`moss codex cap`
+  扫得到、`moss codex get-source` 读得到。两者共用 `agent/runtime.py`
+  （environment / connection / open_session / archive），差别只在"一轮里模型写什么"——
+  代码（`<run>`）还是话（`steer`）。
+- `DoloresAgent` 补了 `inject(text)`：把状态包推进会话，不占一轮；`steer` 严格一轮、
+  返回 `final_response`，取消先 cancel stale。
+- 为什么强调 CAP：类只有同时是"可寻址的地址"和"模型可读的一句话"，才真的长在代码空间里；
+  文档里的类不算。
+
+**node 是这件事的演示面。** `.moss/ghosts/moss/nodes/werewolf_stage`（ghost home）：
+
+- 9 个 `DoloresAgent` 当玩家（minimal preset、只读、effort=low），1 个
+  `DoloresAgentClass` 当 host：一个 `agent_play` op 跑完整局，引擎是强类型
+  `stage/engine.py`，编排在生成代码里。
+- op 链：`__run__` → `_ask(seat, ...)` → `player.inject(state)` + `player.steer(ask)`
+  → 解析 → 引擎推进 → `_save`。生成代码在局中多次落盘（`state.json` / transcript），
+  交付物是副作用，不是返回值。
+- 展示层：游戏侧自由跑、事件入展示队列，presenter 按流式 TTS 的节奏推页面；每个玩家
+  动作之后在 turn 边界 `wait_shown(seq)` 回压，游戏最多领先一圈——否则页面上的
+  pause/step 会作用于一局已经跑完的牌桌。
+- 页面与 channel 同源：`start / pause / resume / step / stop / status / events / voice /
+  reveal / audition`；page 是人的面，channel 是 ghost 的控制面。
+
+**这个组合能做什么。** CAP 化的 agent 不是"能对话的对象"，而是**可被另一个模型的生成
+代码编排的强类型端点**：一个 node 可以同时是九个会话 + 一个编排会话 + 一个引擎 + 一个
+页面，而且编排本身是模型写出来的代码。这是 dsh-agent-swarm 想要的最小可用形状：不是
+"多个 agent 聊起来"，是"一个 agent 能把另一个 agent 当函数调"。
+
+**D09 的协议教训。** `<debug>` 的示例名曾写成 `__debug__`；CPython 禁止绑定 `__debug__`
+（`def __debug__` 直接 SyntaxError），driver 也按这个名字编译，整条调试路径不可达。
+现改为 `debug`，并补了一条真的编译并执行 debug 块的测试。教训：**协议文档里写的语法，
+必须有一条测试真的编译并执行过**——文档与运行时各活各的，比没有文档更坏。
 
 ## 未决
 

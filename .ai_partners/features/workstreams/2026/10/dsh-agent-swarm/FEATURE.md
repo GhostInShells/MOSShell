@@ -23,8 +23,12 @@ status_note: >-
   D24: the class-level agent surface (agentic class) landed -- a class is the op table, an
   instance owns one session, and methods are blocking ops. It supersedes agent_func, which
   is now removed. The swarm prototype itself is still not implemented.
+
+  D09: the class-level surface is now CAP-exposed (DoloresAgentClass / DoloresAgent) and a
+  node-level demonstration exists -- werewolf_stage runs nine DoloresAgent seats under one
+  DoloresAgentClass host, all composed from generated code. See 06-agentic-class.md.
 title: DSH Agent Swarm
-updated: '2026-11-24'
+updated: '2026-12-09'
 ---
 
 # DSH Agent Swarm

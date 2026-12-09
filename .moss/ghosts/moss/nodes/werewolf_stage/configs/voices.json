@@ -1,0 +1,41 @@
+{
+  "enabled": true,
+  "narrator": {
+    "speaker": "vivi 2.0"
+  },
+  "seats": {
+    "1": {
+      "speaker": "知性灿灿"
+    },
+    "2": {
+      "speaker": "爽朗少年"
+    },
+    "3": {
+      "speaker": "小何"
+    },
+    "4": {
+      "speaker": "云舟"
+    },
+    "5": {
+      "speaker": "清新女声 2.0"
+    },
+    "6": {
+      "speaker": "大壹"
+    },
+    "7": {
+      "speaker": "刘飞 2.0"
+    },
+    "8": {
+      "speaker": "甜美小源 2.0"
+    },
+    "9": {
+      "speaker": "小天"
+    }
+  },
+  "events": {
+    "speech": true,
+    "night": true,
+    "vote": true,
+    "system": true
+  }
+}

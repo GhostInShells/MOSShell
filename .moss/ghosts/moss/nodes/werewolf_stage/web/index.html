@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>狼人杀 · 圆桌</title>
+  <link rel="stylesheet" href="/style.css"/>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-name">狼人杀 · 圆桌</span>
+      <span class="brand-meta" id="brand-meta">seed —</span>
+    </div>
+    <div class="phase-chip" id="phase-chip">等待开局</div>
+    <div class="top-actions">
+      <button id="voice-toggle" class="switch" title="语音">
+        <span class="switch-dot"></span><span>语音</span>
+      </button>
+      <button id="god-toggle" class="switch god" title="上帝视角">
+        <span class="switch-dot"></span><span>上帝视角</span>
+      </button>
+      <button id="settings-btn" class="ghost-btn">音色</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="table-wrap">
+      <div class="table" id="table">
+        <div class="center">
+          <div class="phase-icon" id="phase-icon">☾</div>
+          <div class="phase-title" id="phase-title">等待开局</div>
+          <div class="phase-sub" id="phase-sub">九人局 · 3 狼 / 1 预言家 / 1 女巫 / 1 猎人 / 3 村民</div>
+          <div class="center-pulse" id="center-pulse"></div>
+        </div>
+        <div class="seats" id="seats"></div>
+      </div>
+
+      <div class="controls">
+        <label class="seed-field">种子
+          <input id="seed-input" type="number" min="0" step="1" value="7"/>
+        </label>
+        <label class="seed-field demo-field"><input id="demo-input" type="checkbox"/> 演练</label>
+        <button id="start-btn" class="primary">开始</button>
+        <button id="pause-btn" disabled>暂停</button>
+        <button id="step-btn" disabled>单步</button>
+        <button id="stop-btn" disabled>停止</button>
+        <span class="stats" id="stats"></span>
+      </div>
+      <div class="controls-hint" id="controls-hint">
+        开始后，每位玩家依次发言与投票；暂停在下一个玩家动作前生效。
+      </div>
+    </section>
+
+    <aside class="transcript">
+      <div class="t-head">
+        <span>发言记录</span>
+        <span class="live" id="live-dot"></span>
+      </div>
+      <div class="t-body" id="log"></div>
+      <div class="t-foot" id="t-foot"></div>
+    </aside>
+  </main>
+</div>
+
+<div class="drawer-mask" id="drawer-mask"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div>
+      <div class="drawer-title">音色配置</div>
+      <div class="drawer-sub">每个座位一个音色；保存后新台词生效。</div>
+    </div>
+    <button id="drawer-close" class="ghost-btn">关闭</button>
+  </div>
+  <div class="drawer-body">
+    <div class="voice-status" id="voice-status"></div>
+    <div class="voice-rows" id="voice-rows"></div>
+    <div class="drawer-section">
+      <div class="drawer-label">朗读哪些事件</div>
+      <div class="event-toggles" id="event-toggles"></div>
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <button id="voice-save" class="primary">保存</button>
+    <span class="drawer-note" id="drawer-note"></span>
+  </div>
+</aside>
+
+<script src="/app.js"></script>
+</body>
+</html>
