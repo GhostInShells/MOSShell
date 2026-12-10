@@ -115,8 +115,13 @@ def test_descendant_process_resolves_ghost_layer(tmp_path):
         "MOSS_MODE_NAME": "desktop",
     })
     code = textwrap.dedent("""
+        from ghoshell_moss.core.blueprint.environment import Environment
         from ghoshell_moss.contracts.configs import ConfigType
         from ghoshell_moss.project.providers.configs_provider import EnvConfigStoreProvider
+
+        # A descendant entry bootstraps from the inherited scope first (Project.load does
+        # exactly this); the provider itself only asserts that upstream sealed.
+        Environment.discover()
 
         class Tts(ConfigType):
             voice: str = 'x'

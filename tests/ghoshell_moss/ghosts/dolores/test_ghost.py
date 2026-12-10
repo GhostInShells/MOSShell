@@ -97,6 +97,14 @@ class TestGhostTopology:
 class TestDoloresMemoriesFromHome:
     """Dolores.memories — ground 渲染为第一条存在主义记忆."""
 
+    @pytest.fixture(autouse=True)
+    def _no_code_space(self, monkeypatch):
+        """Pin the cap block off: the code space is located by importing a module, so
+        whatever another test left in ``sys.modules`` must not decide this answer."""
+        from ghoshell_moss.core.codex import cap as cap_module
+
+        monkeypatch.setattr(cap_module, "memory_block", lambda *args, **kwargs: "")
+
     @pytest.mark.asyncio
     async def test_memories_empty_without_home(self):
         """无 home → 无 ground 渲染, memories 返回空."""

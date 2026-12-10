@@ -101,21 +101,22 @@ class MacroStoreModule(ChannelModule):
     整体不可用 (``macro_load`` / ``micro``), 其余命令退化为纯会话态.
     """
 
-    def __init__(self, root: Path | str | None = None):
+    def __init__(self, root: Path | str | None = None, *, discover_project_root: bool = False):
         self._root: Path | None = Path(root).expanduser().resolve() if root is not None else None
+        self._discover_project_root = discover_project_root
         self._macros: dict[str, _Macro] = {}
         self._own_commands: dict[str, Command] = {}
 
     @classmethod
     def new_from_moss_project(cls) -> "MacroStoreModule":
-        """从已 seal 的 MOSS 环境发现 project path, 以其为权限边界实例化.
+        """Declare the module for default mode's HOST channel; discover the root at startup.
 
-        供 default mode 的 HOST channel 接线; 须在上游已 seal 环境后调用
-        (``Environment.discover(bootstrap=False)`` 否则抛 EnvironmentNotSealedError).
+        Importing a mode's ``channels.py`` is declaration, not entry: scans and stub
+        fixtures import it in a process with no sealed Environment. The environment
+        belongs to startup — by then upstream has sealed, and
+        ``Environment.discover(bootstrap=False)`` is the assertion it belongs there.
         """
-        from ghoshell_moss.core.blueprint.environment import Environment
-
-        return cls(root=Environment.discover(bootstrap=False).project_path)
+        return cls(discover_project_root=True)
 
     # -- ChannelModule protocol ----------------------------------------------
 
@@ -126,6 +127,10 @@ class MacroStoreModule(ChannelModule):
         return self._own_commands
 
     async def on_startup(self) -> None:
+        if self._discover_project_root and self._root is None:
+            from ghoshell_moss.core.blueprint.environment import Environment
+
+            self._root = Environment.discover(bootstrap=False).project_path.resolve()
         io_available = lambda: self._root is not None and self._root.is_dir()  # noqa: E731
         self._own_commands = {
             "macro": PyCommand(self._macro, name="macro", macro=True),

@@ -392,5 +392,5 @@ def test_a_reexport_is_found_by_reading_the_manifest_namespace(tmp_path: Path, m
         assert report.import_hits == 1
         assert report.imported == ("homepkg",)
     finally:
-        for name in [n for n in sys.modules if n == "homepkg" or n == "cap_family_lib"]:
+        for name in [n for n in sys.modules if n in ("homepkg", "cap_family_lib", "code_as_prompt")]:
             sys.modules.pop(name, None)
