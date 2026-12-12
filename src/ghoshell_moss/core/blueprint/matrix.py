@@ -141,6 +141,27 @@ class Matrix(Facade):
         # more matrix level communication's protocol are defined in session
         self.session.add_signal(signal)
 
+    # -- message plane -- #
+
+    def message_box(self, identity: str | None = None) -> "MessageBox":
+        """
+        The process-wide message plane, bound to one account.
+
+        An address is the identity (a non-empty, ``/``-separated string); a room
+        is ``owner:name``; every account holds a view per room with its roles and
+        read cursor. The returned handle opens its own rooms (``room(name)``),
+        lists the views it belongs to, reads them, and posts with an optional
+        audience of role tags.
+
+        ``identity`` is an account address; ``None`` resolves the default ghost
+        account from the environment. The bus is assembled by the project layer;
+        this method is only the code-as-prompt entry point.
+        """
+        from ghoshell_moss.core.blueprint.message_bus import MessageBus
+
+        bus = self.container.force_fetch(MessageBus)
+        return bus.account(identity)
+
     # -- this cell's network-facing side -- #
 
     @abstractmethod
