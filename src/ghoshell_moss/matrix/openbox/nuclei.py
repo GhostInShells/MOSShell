@@ -17,14 +17,12 @@ from ghoshell_moss.core.mindflow import (
     MindDeliveryNucleusMeta,
     NotifyNucleusMeta,
 )
-from ghoshell_moss.core.mindflow.inbox import InboxNucleusMeta
 from ghoshell_moss.core.mindflow.scheduler import SchedulerNucleusMeta
 
 __all__ = [
     'aside_nucleus',
     'cell_event_nucleus',
     'command_nucleus',
-    'inbox_nucleus',
     'input_nucleus',
     'interrupt_nucleus',
     'knock_nucleus',
@@ -62,6 +60,3 @@ mind_delivery_nucleus = MindDeliveryNucleusMeta()
 
 # scheduler — the ghost's own time plan; a due instant becomes an aside/knock/notify/interrupt signal
 scheduler_nucleus = SchedulerNucleusMeta()
-
-# inbox — the ghost's mailbox; a delivery is stored, then governed by its group's tier
-inbox_nucleus = InboxNucleusMeta()
