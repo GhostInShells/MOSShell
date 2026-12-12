@@ -404,6 +404,16 @@ class MessageBox(ABC):
         ...
 
     @abstractmethod
+    def set_notice(self, room: str, level: str) -> View:
+        """Change this account's own notice level in one room.
+
+        ``state`` is the persistent state face, ``hint`` shows only while the
+        room has unread messages, and ``silent`` only adds to the aggregate
+        unread count. The cursor and counters are preserved.
+        """
+        ...
+
+    @abstractmethod
     def on_update(self, callback: Callable[[Message], None]) -> Callable[[], None]:
         """Register a local callback for messages visible to this account.
 

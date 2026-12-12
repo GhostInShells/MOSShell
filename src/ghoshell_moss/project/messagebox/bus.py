@@ -250,6 +250,20 @@ class SqliteMessageBox(MessageBox):
     def mark_read(self, room: str) -> View:
         return self._bus.store.mark_read(self._info.address, room)
 
+    def set_notice(self, room: str, level: str) -> View:
+        view = self._bus.store.get_view(self._info.address, room)
+        if view is None:
+            raise PermissionError(
+                f"messagebox: account {self._info.address!r} has no view in room {room!r}"
+            )
+        return self._bus.store.add_view(
+            self._info.address,
+            room,
+            roles=view.roles,
+            can_send=view.can_send,
+            notice_level=level,
+        )
+
     def on_update(self, callback: Callable[[Message], None]) -> Callable[[], None]:
         return self._bus.register_listener(self._info.address, callback)
 

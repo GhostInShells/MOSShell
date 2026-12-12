@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from ghoshell_moss.channels.messagebox_channel import new_messagebox_channel
+from ghoshell_moss.channels.messagebox_channel import (
+    _render_named_notices,
+    _render_notice,
+    new_messagebox_channel,
+)
+from ghoshell_moss.core.blueprint.message_bus import View
 from ghoshell_moss.project.messagebox.bus import LocalMessageBus
 from ghoshell_moss.project.messagebox.sqlite_store import SqliteMessageStore
 
@@ -79,3 +84,70 @@ async def test_member_channel_is_pull_only(bus):
             "send", kwargs={"room": ROOM, "text__": "hi"}
         )
         assert "sent" in sent
+
+
+def _view(
+    account: str,
+    room: str,
+    *,
+    roles: tuple[str, ...] = (),
+    unread: int = 0,
+    total: int = 3,
+    level: str = "hint",
+) -> View:
+    return View(
+        account=account,
+        room=room,
+        roles=roles,
+        unread=unread,
+        total=total,
+        notice_level=level,
+    )
+
+
+def test_three_tier_notice_rendering():
+    views = [
+        _view("ghost/moss", "ghost/moss:state-room", level="state"),
+        _view("ghost/moss", "ghost/moss:hint-room", unread=2, level="hint"),
+        _view("ghost/moss", "ghost/moss:silent-room", unread=5, level="silent"),
+    ]
+
+    notice = _render_notice("ghost/moss", views)
+    assert "7 unread" in notice
+    assert "hint-room" in notice
+    assert "state-room" not in notice  # tier 1 lives in named notices
+    assert "silent-room" not in notice  # tier 3 only contributes to the count
+
+    named = _render_named_notices(views)
+    assert named["ghost.moss-state-room"].startswith("0/3")
+    assert named["ghost.moss-hint-room"] is None
+    assert named["ghost.moss-silent-room"] is None
+
+
+@pytest.mark.asyncio
+async def test_notice_level_can_be_set_on_add_and_changed(bus):
+    owner = bus.account()
+    owner.room("general")
+
+    chan = new_messagebox_channel(owner, manage=True)
+    async with chan.bootstrap() as runtime:
+        added = await runtime.execute_command(
+            "add",
+            kwargs={
+                "room": ROOM,
+                "account": PEER,
+                "roles": "peer",
+                "notice": "state",
+            },
+        )
+        assert "notice: state" in added
+
+        members = owner.room_at(ROOM).members()
+        peer_view = next(view for view in members if view.account == PEER)
+        assert peer_view.notice_level == "state"
+
+        changed = await runtime.execute_command(
+            "set_notice", kwargs={"room": ROOM, "level": "silent"}
+        )
+        assert "silent" in changed
+        assert owner.view(ROOM).notice_level == "silent"

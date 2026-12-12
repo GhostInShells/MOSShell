@@ -33,7 +33,10 @@ def _render_view(view: View, *, show_account: bool = False) -> str:
     roles = ", ".join(view.roles) or "-"
     writable = "send" if view.can_send else "read-only"
     who = f"{view.account} · " if show_account else ""
-    return f"{who}{view.room} · roles: {roles} · unread {view.unread}/{view.total} · {writable}"
+    return (
+        f"{who}{view.room} · roles: {roles} · unread {view.unread}/{view.total} · "
+        f"{writable} · notice: {view.notice_level}"
+    )
 
 
 def _render_message(message: Message) -> str:
@@ -46,6 +49,37 @@ def _render_message(message: Message) -> str:
 def _notice_name(room: str) -> str:
     """A named-notice key is an XML tag token: no whitespace, `<`, `>` or `/`."""
     return room.replace("/", ".").replace(":", "-").replace(" ", "_")
+
+
+def _render_notice(address: str, views: list[View]) -> str:
+    """The unnamed warm notice: the aggregate, plus tier-2 hints.
+
+    Tier 1 (`state`) lives in named notices; tier 2 (`hint`) speaks here only
+    while the room has unread messages; tier 3 (`silent`) only contributes to
+    the aggregate count.
+    """
+    if not views:
+        return f"[messagebox] {address} · no views"
+    unread = sum(view.unread for view in views)
+    lines = [f"[messagebox] {address} · {len(views)} view(s) · {unread} unread"]
+    for view in views:
+        if view.notice_level == "hint" and view.unread > 0:
+            roles = ", ".join(view.roles) or "-"
+            lines.append(f"  hint: {view.room} · {view.unread} unread · roles: {roles}")
+    return "\n".join(lines)
+
+
+def _render_named_notices(views: list[View]) -> dict[str, str | None]:
+    """Tier-1 rooms as persistent named fragments; every other tier is cleared."""
+    notices: dict[str, str | None] = {}
+    for view in views:
+        key = _notice_name(view.room)
+        if view.notice_level != "state":
+            notices[key] = None
+            continue
+        roles = ", ".join(view.roles) or "-"
+        notices[key] = f"{view.unread}/{view.total} · roles: {roles}"
+    return notices
 
 
 def new_messagebox_channel(
@@ -99,23 +133,11 @@ def new_messagebox_channel(
 
     @chan.build.notice
     def _notice() -> str:
-        rows = box.views()
-        if not rows:
-            return f"[messagebox] {box.address} · no views"
-        unread = sum(view.unread for view in rows)
-        return f"[messagebox] {box.address} · {len(rows)} view(s) · {unread} unread"
+        return _render_notice(box.address, box.views())
 
     @chan.build.named_notices
     def _named_notices() -> dict[str, str | None]:
-        notices: dict[str, str | None] = {}
-        for view in box.views():
-            key = _notice_name(view.room)
-            if view.unread <= 0:
-                notices[key] = None
-                continue
-            roles = ", ".join(view.roles) or "-"
-            notices[key] = f"{view.unread} unread · roles: {roles}"
-        return notices
+        return _render_named_notices(box.views())
 
     @chan.build.command(name="views", always_observe=True)
     async def views() -> str:
@@ -190,6 +212,20 @@ def new_messagebox_channel(
         except Exception as error:
             return f"error: {error}"
 
+    @chan.build.command(name="set_notice", always_observe=False)
+    async def set_notice(room: str, level: str = "hint") -> str:
+        """Change your own notice level in one room: state | hint | silent.
+
+        :param room: the full room address.
+        :param level: `state` = always in the state face; `hint` = only while
+            the room has unread messages; `silent` = only the aggregate count.
+        """
+        try:
+            view = box.set_notice(room, level)
+        except Exception as error:
+            return f"error: {error}"
+        return f"{view.room} · notice: {view.notice_level}"
+
     @chan.build.command(name="members", always_observe=True)
     async def members(room: str) -> str:
         """List the views in one room — who is in it and which roles they hold.
@@ -229,6 +265,7 @@ def new_messagebox_channel(
             account: str,
             roles: str = "",
             can_send: bool = True,
+            notice: str = "hint",
         ) -> str:
             """Owner only: add or update a member's view.
 
@@ -236,17 +273,22 @@ def new_messagebox_channel(
             :param account: the member's account address.
             :param roles: comma-separated role tags.
             :param can_send: whether the member may post.
+            :param notice: `state` | `hint` | `silent` — the old three tiers.
             """
             try:
                 view = box.room_at(room).add(
                     account,
                     roles=_csv(roles),
                     can_send=can_send,
+                    notice_level=notice,
                 )
             except Exception as error:
                 return f"error: {error}"
             roles_text = ", ".join(view.roles) or "-"
-            return f"added {view.account} to {view.room} · roles: {roles_text}"
+            return (
+                f"added {view.account} to {view.room} · roles: {roles_text} · "
+                f"notice: {view.notice_level}"
+            )
 
         @chan.build.command(name="remove", always_observe=False)
         async def remove(room: str, account: str) -> str:

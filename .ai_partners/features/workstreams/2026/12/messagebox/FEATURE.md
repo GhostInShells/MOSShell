@@ -73,7 +73,7 @@ multi-writer, idempotent append) are kept.
 |---|---|---|---|
 | D12 | **Address is identity.** A non-empty, `/`-separated string; unique per store; immutable after creation; archived addresses are reserved. `:` is reserved for the room separator and is not allowed inside an address. Conventions (`ghost/moss`, `emanation/kind/name`, `agent/kind/session_id`) are recommended, not enforced. | 他 + 我 | a separate uid registry; rename; derived-from-path names |
 | D13 | **Room is `owner_address:room_name`.** The owner is the prefix; the room name is a slug and immutable. A DM is a two-view room whose owner is the initiator. | 他 | workspace objects; rooms without an owner; per-room policies |
-| D14 | **A view is the membership and the read model.** `(account, room) → roles, can_send, cursor, total, unread, notice_level`. Having a view is what "being in the room" means. | 他 + 我 | a separate membership table on the read path; per-room fan-out copies |
+| D14 | **A view is the membership and the read model.** `(account, room) → roles, can_send, cursor, total, unread, notice_level`; `notice_level` is the old tier 1/2/3 as `state` / `hint` / `silent`. Having a view is what "being in the room" means. | 他 + 我 | a separate membership table on the read path; per-room fan-out copies |
 | D15 | **Messages are stored once per room, broadcast with a global seq.** Envelope: `seq / room / sender / audience / body / tags / message_type / created_at`. No `to`; a directed message is a DM room. | 他 | per-receiver message rows; a mandatory `to` field |
 | D16 | **Visibility is role tags.** Empty `audience` = every view in the room; non-empty = views whose `roles` intersect `audience`; the room owner always sees all. | 他 | policy tables; ACL evaluation on every read |
 | D17 | **Broadcast + per-account filter.** Every message is published on the store's topic; each account filters by its own view list. This is a soft boundary, not encryption. | 他 | hard multi-tenant isolation in v1 |
@@ -223,6 +223,12 @@ CREATE INDEX idx_messages_room_seq ON messages(room, seq);
   `matrix.register_lifecycle_object(bridge)` — the synchronous registration path
   (append before the run, schedule an enter if already running). No `bus.start()`
   and no `MatrixImpl` change.
+- Three-tier notice: `View.notice_level` carries the old tier 1/2/3 as
+  `state` / `hint` / `silent`. The channel renders `state` as a persistent named
+  fragment, `hint` as an unnamed notice line only while the room has unread
+  messages, and `silent` only in the aggregate unread count. `add(notice=...)`
+  sets a member's level; `set_notice` changes the account's own level without
+  moving the cursor.
 - Loopback test `test_topic_loopback.py`: two bridges on one queue-based topic
   service; an idle `await wake.wait()` is woken by the callback (no polling),
   then the body is read through the cursor.
