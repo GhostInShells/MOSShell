@@ -239,6 +239,16 @@ CREATE INDEX idx_messages_room_seq ON messages(room, seq);
   its openbox declaration, and its tests were deleted, and the old workstream
   docs were dropped with the code.
 
+### Proof (D13)
+
+- `.playground/messagebox-werewolf/werewolf.py` — a 9-seat Werewolf harness over
+  the message box, no node and no channel. The host owns `ghost/moss:werewolf`;
+  each seat is an `emanation/seat-N` account with role tags; the harness reads
+  each seat's view and prints the host's full trajectory beside the seat
+  slices. Deterministic seed 2026: werewolves win (survivors 2, 3, 5); role
+  cards, werewolf chat, seer check and witch prompt appear only in the intended
+  views; public messages appear in every view.
+
 ### Pending
 
 - Dolores worker/ego integration is deferred by thirdgerb: the callback entry
