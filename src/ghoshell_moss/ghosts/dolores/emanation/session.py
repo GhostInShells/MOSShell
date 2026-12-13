@@ -572,6 +572,9 @@ class DshEmanationSession(EmanationSession):
             # Buckets re-delivered at every epoch boundary. The loop's motive lives here: a
             # compaction may drop the conversation, never why this run exists.
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
+            # A default face for a workspace with no GROUND.md of its own — the kind's desk.
+            # A desk that writes its own GROUND.md overrides it.
+            workspace_ground_template: str | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
         """
@@ -589,6 +592,8 @@ class DshEmanationSession(EmanationSession):
         :param channels: organs exposed as gated children of the body's main channel.
         :param epoch_context: epoch buckets registered before the first frame and kept across
             every compaction.
+        :param workspace_ground_template: a default face for a workspace with no GROUND.md of
+            its own; a desk that writes GROUND.md overrides it.
         """
         self._connection = connection
         self._info = info
@@ -618,6 +623,12 @@ class DshEmanationSession(EmanationSession):
         self._compacting = False
         self._channels = list(channels or ())
         self._epoch_context = dict(epoch_context or {})
+        # The workspace's field, rendered at every epoch opening. It is session-level, not a
+        # kind's: every body stands somewhere, and the face of that place is the same question
+        # for all of them. The provider is sync because the observer's epoch hooks are sync;
+        # the async render happens before the body opens and on every compaction.
+        self._workspace_ground: list[Message] = []
+        self._workspace_ground_template = workspace_ground_template
         self._logger = logger or logging.getLogger(__name__)
         self._stack = contextlib.AsyncExitStack()
         self._body: _Body | None = None
@@ -700,12 +711,34 @@ class DshEmanationSession(EmanationSession):
             main.build.virtual_children(lambda: dict(children))
         return main
 
+    async def _refresh_workspace_ground(self) -> None:
+        """Render the session's place into the epoch bucket — sync provider, async fill.
+
+        The observer's epoch hooks are synchronous, so the face is rendered here and the
+        provider only hands over the cached messages. Registering the key even when the render
+        is empty keeps the bucket's identity stable: a later compaction can fill it without
+        rebuilding the body.
+        """
+        from .ground import render_workspace_ground
+
+        self._workspace_ground = await render_workspace_ground(
+            self._workspace,
+            self._ctx,
+            template=self._workspace_ground_template,
+            logger=self._logger,
+        )
+        self._epoch_context["workspace_ground"] = lambda: list(self._workspace_ground)
+
     async def __aenter__(self) -> DshEmanationSession:
         if self._running:
             return self
         self._running = True
         await self._stack.__aenter__()
         try:
+            # The workspace's field is part of every epoch, including the first. Rendering it
+            # before the body starts means the first frame already carries the place; a render
+            # failure is a missing bucket, never a failed session.
+            await self._refresh_workspace_ground()
             self._body = _Body(
                 self._info.unique_name,
                 main_channel=self.build_main_channel(),
@@ -888,6 +921,9 @@ class DshEmanationSession(EmanationSession):
                 "epoch below are the surface you keep."
             )
             await self.compact(cut_turn=turn, notice=notice)
+            # The surface is gone; the place may have changed under it. Refresh the field before
+            # the new epoch snapshots it, so a compaction cannot keep a stale workspace face.
+            await self._refresh_workspace_ground()
             # A new epoch makes the emanation's own frame the latest one again.
             self._require_body().observer.new_epoch()
             await self._inject_session_frame(reason="context compacted")

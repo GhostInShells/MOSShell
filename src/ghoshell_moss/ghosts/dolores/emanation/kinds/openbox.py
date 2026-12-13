@@ -8,7 +8,8 @@ ghost side.
 of one ground field. The rest are still declarations in the ghost's own home, or not built yet.
 """
 
+from .explorer import explorer
 from .steward import steward
 from .worker import worker
 
-__all__ = ["steward", "worker"]
+__all__ = ["explorer", "steward", "worker"]

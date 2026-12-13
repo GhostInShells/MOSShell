@@ -325,9 +325,13 @@ class MementoControl:
         return await render_memento(
             memento, view,
             config=self._config,
-            ground_dir=self._ground_dir,
-            template=self._template,
-            boundary=self._boundary,
+            # A branch ground belongs to the owner whose line it is. A cross-owner read is a
+            # read of someone else's line; rendering the caller's ground_dir against their
+            # branch id would touch a directory that is not this line's face (or create a
+            # stray one). The path is the interface for another owner's desk.
+            ground_dir=self._ground_dir if owner is None else None,
+            template=self._template if owner is None else None,
+            boundary=self._boundary if owner is None else None,
             logger=self._logger,
         )
 

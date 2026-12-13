@@ -18,9 +18,16 @@ status_note: >-
   carries the anchor's ref.created; the journal module is the first consumer. The shutdown
   phases (on_sleep/on_shutdown) are a separate workstream (dolores-shutdown). D25 16:29:
   superego is reframed as a phenomenon (rsi D14), not an owner; emanation scope narrowed to
-  parallel task offload (D29).
+  parallel task offload (D29). D14 (2026-12-14): the explorer landed as an emanation kind —
+  a topic line with a desk under `<ghost home>/.memento/explorer/branches/<id>/ground`, a
+  pull-only pointer (`meta`), and a message-box account; the D17 one-turn read-only explorer
+  is superseded. The same slice added the shared `workspace_ground` epoch bucket (ego and
+  every emanation) and the deterministic ground-channel id (root hash). Also D14: `EmanationMeta`
+  is a CAP, `ghost.emanations.load` imports/reloads a kind from the code space, and `set_meta`
+  replaces it live (D35 — the manager owns every loaded kind, `default_child` decides boot
+  loading, and `load`/`unload` move a kind between the notice and the child surface).
 title: Dolores Concurrent Mind — one ghost, several attentions at once
-updated: '2026-11-20'
+updated: '2026-12-14'
 ---
 
 # Dolores Concurrent Mind
@@ -43,9 +50,10 @@ updated: '2026-11-20'
 >   signal as the surface's only path into the next turn), `beside_think.md` (D16–D17: the first
 >   `beside` slice — `ghost.beside.think`, per-step issuance, the verified dsh `step/end` edge,
 >   the delivery-nucleus bug the concurrent-chat probe exposed, and the three defects the first
->   live run cost; **built, live-exercised**), `explorer.md` (D17: the explorer mechanism — a
->   one-turn ego fork dispatched by name whose answer is a commit on its own memento branch;
->   **design settled, not built**), `worker.md` (D03–D04: the worker emanation — the work is the
+>   live run cost; **built, live-exercised**), `explorer.md` (D17: a one-turn ego fork
+>   dispatched by name; **superseded by D14** — explorer is now an emanation kind: a topic line
+>   with a desk, `explore` / `archive` / `meta`, a message-box account; **built**), `worker.md`
+>   (D03–D04: the worker emanation — the work is the
 >   subject and a run is its executor, one line per scope, commit/pending as the turn's only acts;
 >   **prototype, rewritten once after a live run**), `steward.md` (D04: the steward emanation — one
 >   delegate per ground field, authorization is liveness, create / retire / ask, branch-local
@@ -117,9 +125,11 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D28 | **superego is a phenomenon, not an independent owner** — the invariant/attractor of the ego's domain-local RSI iterations, with causal efficacy (consistency, decision tendencies) but no session / identity / branch | 他 (D25 16:16) + rsi D14 | a separate Σ session/owner; reifying the governor | D25 |
 | D29 | **emanation this generation = ego's parallel thinking tool / bounded task offload** — direction 1 (fork → run → commit → confluence) is the primitive, direction 2 is a branch policy, direction 3 + projection / prediction are next-gen | 他 + 我 (D25 16:29) + rsi D17 | building the general actor / inbox now | D25 |
 | D30 | **a kind is an `EmanationMeta(ConfigType)` whose `factory` builds one control channel** — the meta is the manifest, the config, and the channel factory; instances are runtime-hosted objects, never channels | 他 (D26) | the kind owning an async-iterator loop policy; per-spawn channel-tree mutation | discuss/2026-11-26-emanation-as-module.md |
-| D31 | **`enabled` decides existence; `autostart` decides sustain vs. virtual child** — a disabled kind is not mounted at all; a non-autostart kind is a closed child the ego mounts on demand | 他 (D26) | an "always mounted, sometimes disabled" channel | same |
+| D31 | **`enabled` decides existence; `autostart` decides sustain vs. virtual child** — a disabled kind is not mounted at all; a non-autostart kind is a closed child the ego mounts on demand. *The sustain half is superseded by D35: the manager owns every loaded module, loaded kinds are direct children, and `default_child` decides only what is loaded at boot.* | 他 (D26) | an "always mounted, sometimes disabled" channel | same |
 | D32 | **no import restriction on ghost-authored kinds** — the file edit is the audit surface (a globally visible action), so loading code from the ghost's own tree needs no extra gate | 他 (D26) | sandboxing the ghost's own Python tree | same |
 | D33 | **the first specialization is `deep_reasoning`** — a read-only thread whose branch is the step machine (`open` + `step(name)` / `rewind(name)`); steps are untyped `{name, prompt}` | 他 + 我 (D26) | typed step enums; a separate plan store | discuss/2026-11-26-emanation-as-module.md |
+| D34 | **explorer is an emanation kind with a desk** — one topic line (owner `explorer`), workspace = `<branch dir>/ground`, message box `emanation/explorer/<name>`; `explore` starts/feeds, `meta` is the pull-only pointer surface (info / branch dir / line address / anchor / mailbox), `archive` closes the line and leaves the desk | 他 (D14) + 我 | the D17 one-turn read-only explorer; a per-directory worker as the research kind | `explorer.md` (D14 section), `emanation/kinds/explorer.py` |
+| D35 | **the manager owns every loaded kind; loaded kinds are direct children; `default_child` decides boot loading** — a runtime-loaded kind must be replaceable and closable. `load` imports/reloads the declaration and lets `set_meta` build first and close the old module second; `unload` closes a kind and leaves its declaration in the notice; each rebuilt channel is a fresh object, so the tree replaces the runtime | 他 (D14) + 我 | D31's sustain/virtual split; gate + mount; stable channel ids/revisions | `emanation/blueprint.py`, `emanation/manager.py`, `emanation/load.py` |
 
 ## Plan
 

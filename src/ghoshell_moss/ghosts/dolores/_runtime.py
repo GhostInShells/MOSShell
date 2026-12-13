@@ -535,8 +535,10 @@ class Dolores(Ghost):
             channel.import_channels(*(
                 organ for organ in (
                     self._ground_channel(),
+                    self._home_ground_channel(),
                     self._memento_channel(),
                     self._model_channel(),
+                    self._messagebox_channel(),
                     EgoBesideChannel.factory,
                     self._emanation_channel(),
                 ) if organ is not None
@@ -556,18 +558,45 @@ class Dolores(Ghost):
     # model pays for. Nothing here knows about the root channel; they are passed in as sources.
 
     def _ground_channel(self) -> "Channel | None":
-        """The project's field, when the project has one — an environment, not an organ."""
+        """The project's field — an environment, not an organ.
+
+        Mounted even when the project root has no GROUND.md: the channel can still render the
+        subfields it contains (the ghost home, a line's desk), and a missing root face is an
+        empty face, not a missing capability. The id is the root hash, so a mode that mounts the
+        same project ground dedups with this fallback instead of painting a second face.
+        """
         from ghoshell_moss.channels.ground_channel import new_ground_channel
 
-        candidate = Path(self._matrix.env.project_path)
-        if not (candidate / "GROUND.md").is_file():
-            return None
+        project = Path(self._matrix.env.project_path)
         return new_ground_channel(
-            candidate,
+            project,
             name="project_ground",
             description=(
                 "The project's cognitive field — call `render` for a face of any position "
                 "inside the project."
+            ),
+        )
+
+    def _home_ground_channel(self) -> "Channel | None":
+        """The ghost home's field, mounted only when the project root cannot reach it.
+
+        If the home is inside the project, the project ground already covers it (one home, one
+        channel); a second face would be the same reach under a different name. When the home
+        lives outside, the project ground's boundary stops before it, so the home needs its own
+        channel — the two roots are disjoint scopes, not duplicates.
+        """
+        from ghoshell_moss.channels.ground_channel import new_ground_channel
+
+        project = Path(self._matrix.env.project_path).resolve()
+        home = Path(self._home).resolve()
+        if home.is_relative_to(project):
+            return None
+        return new_ground_channel(
+            home,
+            name="home_ground",
+            description=(
+                "The ghost home's cognitive field — call `render` for a face of any position "
+                "inside the home."
             ),
         )
 
@@ -588,6 +617,30 @@ class Dolores(Ghost):
         from .channels.journal_channel import build_journal_channel
 
         return build_journal_channel(self._container.force_fetch(DoloresJournal))
+
+    def _messagebox_channel(self) -> "Channel | None":
+        """The ghost's own account on the message plane — rooms, members, and news.
+
+        One account, one channel; the group is shared with every emanation so the address
+        convention is written once. When no message plane is assembled in this process (a
+        ghost-less project, a unit test), the organ is simply absent — the same rule the
+        ground channel follows.
+        """
+        from ghoshell_moss.caps import MessageBoxGroup
+        from ghoshell_moss.core.blueprint.message_bus import MessageBus
+
+        bus = self._container.get(MessageBus)
+        if bus is None:
+            return None
+        ghost = getattr(bus, "default_account", None)
+        if not ghost:
+            return None
+        try:
+            return MessageBoxGroup(bus, ghost=ghost).ghost_channel(channel_name="messagebox")
+        except Exception:
+            # A side channel is not worth a failed boot: the ghost can still talk to its shell.
+            self.logger.exception("ghost: messagebox channel unavailable")
+            return None
 
     def _named_notices(self) -> dict[str, str | None]:
         """The root's warm face — only what changes: the running model, the installed idle hook.
@@ -780,7 +833,9 @@ class Dolores(Ghost):
         container is the contract; the journal is its first child, and future memory organs
         append here without changing the caller. The memento is not here: it is the ego's
         ``<memento>`` epoch opening, rebuilt at every epoch boundary (see
-        ``DoloresEgo._open_cognition_epoch``). The ground stays in the instruction.
+        ``DoloresEgo._open_cognition_epoch``). The ghost home's ground stays in the instruction;
+        the project's workspace field is the ego epoch's ``workspace_ground``, rendered by the
+        same helper every emanation uses.
 
         ``instanced_at`` is when *this* memory instance was formed — the anchor every time
         inside it is read against. It is not "now": the block is a snapshot, and the number

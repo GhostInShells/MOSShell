@@ -108,3 +108,58 @@ async def test_instruction_names_the_home(home):
         await runtime.refresh_metas()
         meta = runtime.self_meta()
     assert str(home.resolve()) in (meta.instruction or "")
+
+
+def test_one_home_one_channel_id(home):
+    """The id is the permission boundary: same root, same channel; another root, another one."""
+    same = _chan(home)
+    again = _chan(home)
+    other = _chan(home / "data")
+    assert same.id() == again.id()
+    assert same.id() != other.id()
+
+
+def test_the_boundary_is_a_policy_not_an_identity(home):
+    """A narrower walk on the same home is still the same channel; the first mount wins."""
+    default = _chan(home)
+    bounded = _chan(home, boundary=home / "data")
+    assert default.id() == bounded.id()
+
+
+@pytest.mark.asyncio
+async def test_a_default_template_is_used_only_without_an_own_ground(home):
+    tables = home / ".grounds"
+    tables.mkdir()
+    (tables / "desk.md").write_text("---\nname: desk\n---\n\nDESK TEMPLATE\n", encoding="utf-8")
+    desk = home / "desk"
+    desk.mkdir()
+    chan = new_ground_channel(desk, boundary=home, template="desk")
+
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command("render")
+
+    assert "DESK TEMPLATE" in out
+
+    (desk / "GROUND.md").write_text("---\nname: own\n---\n\nOWN FACE\n", encoding="utf-8")
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command("render")
+
+    assert "OWN FACE" in out
+    assert "DESK TEMPLATE" not in out
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_template_is_always_full(home):
+    tables = home / ".grounds"
+    tables.mkdir()
+    (tables / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n", encoding="utf-8")
+    desk = home / "desk"
+    desk.mkdir()
+    chan = new_ground_channel(home)
+
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command(
+            "render", kwargs={"path": "desk", "template": "lens"},
+        )
+
+    assert "LENS BODY" in out

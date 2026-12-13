@@ -90,7 +90,13 @@ class ProbeModule(bp.AbsEmanationModule):
         return channel
 
 
-class ProbeMeta(bp.EmanationMeta):
+class _DefaultMeta(bp.EmanationMeta):
+    """Test declarations are boot-loaded unless a test says otherwise."""
+
+    default_child: bool = Field(default=True)
+
+
+class ProbeMeta(_DefaultMeta):
     description: str = Field(default="a kind for tests")
     ego_instruction: str = Field(default="create an instance")
 
@@ -98,7 +104,7 @@ class ProbeMeta(bp.EmanationMeta):
         return ProbeModule(meta=self, connection=None, context=None)  # type: ignore[arg-type]
 
 
-class OtherMeta(bp.EmanationMeta):
+class OtherMeta(_DefaultMeta):
     description: str = Field(default="another kind for tests")
     ego_instruction: str = Field(default="create an instance")
 
@@ -106,7 +112,7 @@ class OtherMeta(bp.EmanationMeta):
         return ProbeModule(meta=self, connection=None, context=None)  # type: ignore[arg-type]
 
 
-class BrokenMeta(bp.EmanationMeta):
+class BrokenMeta(_DefaultMeta):
     description: str = Field(default="a declaration that cannot build")
     ego_instruction: str = Field(default="never mounted")
 
@@ -121,7 +127,7 @@ class BrokenTickModule(ProbeModule):
         raise RuntimeError("this scheduler is broken on purpose")
 
 
-class BrokenTickMeta(bp.EmanationMeta):
+class BrokenTickMeta(_DefaultMeta):
     description: str = Field(default="a kind whose scheduler fails")
     ego_instruction: str = Field(default="never mounted")
 
@@ -177,7 +183,7 @@ class HeadlessModule(ProbeModule):
         return None
 
 
-class HeadlessMeta(bp.EmanationMeta):
+class HeadlessMeta(_DefaultMeta):
     description: str = Field(default="a kind with no ego surface")
     ego_instruction: str = Field(default="")
 
@@ -192,7 +198,7 @@ class ExplodingModule(ProbeModule):
         raise RuntimeError("cannot start on purpose")
 
 
-class ExplodingMeta(bp.EmanationMeta):
+class ExplodingMeta(_DefaultMeta):
     description: str = Field(default="a kind that cannot start")
     ego_instruction: str = Field(default="never mounted")
 

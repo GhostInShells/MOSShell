@@ -2,9 +2,9 @@
 
 A kind is three objects and three places to write:
 
-1. **EmanationMeta** — the declaration: ``description`` / ``ego_instruction`` / ``autostart``,
-   and ``factory(container) -> EmanationModule``. It is exposed as a module-level instance; that
-   instance *is* the registration.
+1. **EmanationMeta** — the declaration: ``description`` / ``ego_instruction`` /
+   ``default_child``, and ``factory(container) -> EmanationModule``. It is exposed as a
+   module-level instance; that instance *is* the registration.
 2. **module** (subclass ``AbsEmanationModule``) — ``build_ego_channel`` adds this kind's own
    verbs. Admitting runs, dispatching them at a step edge, cancelling and cleaning up belong to
    the base class, which is the only place a run's task is owned.
@@ -24,9 +24,9 @@ holds only the kinds that *ship*; a ghost's own kinds live in its home and need 
 tree.
 
 There is no per-kind config store: code is the config. ``EmanationsConfig`` decides whether the
-organ mounts at all and which kinds pass its filters; ``autostart`` decides whether the manager
-starts the module with the ghost (its channel then rides the root surface) or the module waits
-for its channel to be mounted — the starter owns the lifetime either way.
+organ mounts at all and which kinds pass its filters; ``default_child`` decides what is loaded at
+boot and kept in the default child set — every loaded kind is held by the manager, and `load`
+brings a discovered kind in, `unload` closes it.
 
 Declaration sketch (a module here, or a file under the ghost home)::
 
@@ -48,7 +48,7 @@ Declaration sketch (a module here, or a file under the ghost home)::
     class ReviewEmanation(EmanationMeta):
         description: str = Field(default="A reviewer you can aim at a thread.")
         ego_instruction: str = Field(default="Create one reviewer per question.")
-        autostart: bool = False
+        default_child: bool = False
 
         def factory(self, container):
             return ReviewModule(

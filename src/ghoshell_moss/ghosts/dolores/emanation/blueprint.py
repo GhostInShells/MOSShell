@@ -41,9 +41,9 @@ to finish something finishes it between outputs, and a cancelled loop closes wha
 
 Three objects, three places to write:
 
-1. **`EmanationMeta`** — the declaration: description, ego instruction, autostart, and the
-   factory. The manager calls the factory exactly once per kind, at discovery; nothing else
-   constructs a module.
+1. **`EmanationMeta`** — the declaration: description, ego instruction, default_child, and
+   the factory. The manager calls the factory when the kind is loaded; nothing else constructs
+   a module.
 2. **module** — the kind's command surface, plus whatever the kind shares between its runs.
    Admission, dispatch, cancellation and cleanup belong to the base class: a kind that
    re-implements them is rebuilding it.
@@ -73,6 +73,7 @@ from ghoshell_container import IoCContainer
 from pydantic import BaseModel, Field
 
 from ghoshell_moss import new_prime_channel
+from ghoshell_moss.code_as_prompt import CAP
 from ghoshell_moss.contracts.configs import ConfigType
 from ghoshell_moss.core.blueprint.moment import Disposer, Observer
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
@@ -100,6 +101,7 @@ __all__ = [
     "EmanationModule",
     "EmanationNotRunningError",
     "EmanationOutput",
+    "EmanationRef",
     "EmanationSession",
     "EmanationsConfig",
     "EmanationsManager",
@@ -155,6 +157,31 @@ class EmanationInfo(BaseModel):
         return cls(kind=kind, name=name)
 
 
+class EmanationRef(BaseModel):
+    """A read-only pointer to one emanation — where its body is, and how to reach it.
+
+    A run is not the emanation: the session is disposable, the line and its desk are not. This
+    model is what a kind hands the ego when it needs the durable coordinates — the memento line
+    and its branch address, the branch directory and the workspace it opens in, the last
+    session anchor, and the account the body's message box listens on. It is data, not a
+    receipt; the kind's channel renders it on demand.
+    """
+
+    info: EmanationInfo
+    state: str = Field(default="", description="The live face: running / parked / queued / idle / archived.")
+    branch: str = Field(default="", description="Memento branch name — the line's display address.")
+    branch_index: int = Field(default=0, description="Branch ordinal within the owner; 0 = unknown.")
+    branch_id: str = Field(default="", description="Stable branch identity — opaque, for resolution.")
+    branch_dir: str = Field(default="", description="The branch's own directory (memento storage).")
+    workspace: str = Field(default="", description="The workspace/desk the body opens in.")
+    mailbox: str = Field(default="", description="The body's default message-box address.")
+    coord: str = Field(default="", description="Latest commit coordinate on the line, e.g. `3-7`.")
+    anchor: dict[str, Any] | None = Field(
+        default=None,
+        description="The last session anchor/fork point, when the line recorded one.",
+    )
+
+
 class EmanationLoopState(str, Enum):
     """What one output says about the run that produced it.
 
@@ -203,8 +230,8 @@ def _to_snake_case(name: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", head).lower()
 
 
-class EmanationMeta(BaseModel, ABC):
-    """One emanation kind's declaration.
+class EmanationMeta(CAP, BaseModel, ABC):
+    """One emanation kind's declaration — a CAP whose factory builds the kind's module.
 
     A declaration is exposed as a module-level instance in ``DOLORES_EMANATION_PACKAGE``. The
     runtime scans that package, calls :meth:`factory` on every declaration, and keys the
@@ -212,15 +239,18 @@ class EmanationMeta(BaseModel, ABC):
 
     There is no per-kind config store; the declaration is the config. A global
     :class:`EmanationsConfig` carries the system switch and the kind filters.
+
+    The class is a CAP so the ghost's code space indexes kinds beside its other capabilities:
+    the class docstring is the discovery line, ``description`` is the why/when, and
+    ``ego_instruction`` is what the kind's channel says. ``load`` imports a declaration at
+    runtime — the class identity is the hot-edit surface, not a boot-time manifest.
     """
 
-    autostart: bool = Field(
+    default_child: bool = Field(
         default=False,
         description=(
-            "Whether this module starts with the ghost, owned by the manager. Its channel is a "
-            "sustain child (always visible). A kind without autostart starts only when its "
-            "channel is first opened, and is owned by that channel; a kind that is neither "
-            "autostarted nor has a channel never starts — a declaration, not a defect."
+            "Load this kind at boot and keep its channel in the default child set. A kind "
+            "without it is listed in the notice until `load`."
         ),
     )
     description: str = Field(
@@ -371,11 +401,9 @@ LOOP = TypeVar("LOOP", bound=EmanationLoop)
 class EmanationModule(Generic[LOOP], ABC):
     """The live half of one kind: the runs it holds, and the face the ego reads.
 
-    One module per kind per process, built by the manager. **The starter is the owner**: an
-    autostarted kind is opened by the manager at boot and closed by it at shutdown, and its
-    channel only views it; a kind without ``autostart`` is opened by its channel on first mount
-    and closed by it. That keeps one lifetime per module — a ``clear`` on a manager-owned kind's
-    channel must never tear down its runs.
+    One module per loaded kind per process, built and opened by the manager. **The manager owns
+    every loaded module**: it opens on `load` and closes on `unload`, and the ego's channel only
+    views the module — a ``clear`` on that channel never tears down its runs.
 
     Entering a module is what makes it able to accept runs. ``_open`` is the shared, cheap part;
     anything expensive belongs to a run, which is where a session and a transport live.
@@ -531,7 +559,7 @@ class EmanationsConfig(ConfigType):
     )
     whitelist: list[str] | None = Field(
         default=None,
-        description="When set, only these kinds are mounted.",
+        description="When set, only these kinds are offered.",
     )
     blacklist: list[str] | None = Field(
         default=None,
@@ -542,10 +570,11 @@ class EmanationsConfig(ConfigType):
     )
     channel_instruction: str = Field(
         default=(
-            "Each child channel is one kind of emanation, and its commands create instances of "
-            "that kind — what an instance produces reaches you later as an output, never as the "
-            "command's return value. `instances` and `stop` here work across every kind. A "
-            "closed child appears only in the catalog; mount it before speaking to it."
+            "Each loaded kind is a child channel; its commands create instances of that kind, "
+            "and what an instance produces reaches you later as an output, never as the "
+            "command's return value. The notice lists every discovered kind and whether it is "
+            "loaded. `load` installs a kind from your code space; `unload` closes it. "
+            "`instances` and `stop` work across kinds."
         ),
         description="The root instruction; a kind's own instruction rides its child channel.",
     )
@@ -558,8 +587,9 @@ class EmanationsConfig(ConfigType):
 class EmanationsManager(ABC):
     """The registry — custody, not policy.
 
-    It holds the kinds, the modules it built from them, and the root channel. It never runs a
-    loop: admitting, dispatching, cancelling and cleaning up belong to the module that owns them.
+    It holds the discovered kinds, the modules loaded from them, and the root channel. It never
+    runs a loop: admitting, dispatching, cancelling and cleaning up belong to the module that
+    owns them.
     What it does own is **addressability** — ``kind/name`` resolves to a module — and the
     **edge**: the moment an ego step ends, when every module is handed the same coordinate.
 
@@ -585,11 +615,11 @@ class EmanationsManager(ABC):
 
     @abstractmethod
     def modules(self) -> dict[str, EmanationModule]:
-        """Every module this manager built, keyed by kind.
+        """Every loaded module, keyed by kind.
 
-        Built once, from ``meta.factory(container)``, when the kind registry is resolved —
-        nothing else constructs a module. Instantiated is not running: an ``autostart`` kind is
-        entered by the manager, every other kind by its channel, and the starter owns the close.
+        Built from ``meta.factory(container)`` and entered by the manager; nothing else
+        constructs or closes a module. ``default_child`` decides what is loaded at boot, not
+        what stays alive — a kind loaded by `load` is held the same way.
         """
 
     @abstractmethod
@@ -608,7 +638,44 @@ class EmanationsManager(ABC):
 
     @abstractmethod
     async def set_metas(self, *metas: EmanationMeta) -> None:
-        """Replace the kind registry — for tests or explicit embedding, not for boot."""
+        """Replace the kind registry and load its default children — tests or embedding only."""
+
+    @abstractmethod
+    async def set_meta(self, meta: EmanationMeta) -> str:
+        """Install or replace one kind at runtime — the incremental path, never a full rebuild.
+
+        The kind is built first; only then is an older module of the same kind closed and
+        swapped out, so a failed build leaves the running kind untouched. A replacement stops
+        the old module's runs; the new module is entered by the manager, and its channel is a
+        fresh object, so the root's next refresh sees the new verbs.
+
+        The receipt is the manager's: what was loaded, whether it replaced something, and how
+        many runs were stopped.
+        """
+
+    @abstractmethod
+    async def unload(self, kind: str) -> str:
+        """Close one loaded kind and drop it from the child surface — the explicit ending.
+
+        The declaration stays in the registry: the kind is still listed in the notice and
+        `load` brings it back. The module's runs are stopped; a queued or running run does not
+        survive an unload. The next boot loads it again only when ``default_child`` says so.
+        """
+
+    @abstractmethod
+    async def load_spec(self, spec: str) -> str:
+        """Load one or more declarations from a code-space spec — the `load` command's backend.
+
+        The spec grammar is the one ``on_idle`` uses for caps, minus the ``cap:`` prefix::
+
+            module                      scan the module's module-level EmanationMeta instances
+            module:Class(k=v)           instantiate a declaration class with literal kwargs
+            module:instance             use a module-level declaration instance as-is
+
+        The module is reloaded before the declaration is read, so loading is the moment a
+        changed kind takes effect. An import, build or config-filter failure is returned as a
+        receipt; the previously loaded kind of the same name stays in place.
+        """
 
     @abstractmethod
     def on_output(self, callback: Callable[[EmanationOutput], None] | None) -> None:
@@ -694,9 +761,8 @@ class EmanationsManager(ABC):
         channel = new_prime_channel(
             name="emanations",
             description=self.config.description,
-            # A child that is not autostarted must stay closed: it reaches the ego through the
-            # catalog and is mounted on demand, not as part of the boot surface.
-            gate=True,
+            # The root is one organ; its children are the loaded kinds. No gate: a loaded kind
+            # is a child the ego can speak to, and unloading it is an explicit `unload`.
             uid="dolores:emanations",
         )
         # build instruction
@@ -705,30 +771,17 @@ class EmanationsManager(ABC):
         # carries is unavailable, so nothing can be started behind a closed door.
         channel.build.available(self._organ_available)
 
-        # Autostarted kinds are mounted with the root, once — the surface the ego wakes up with.
-        # A headless kind has no channel to mount; it is still listed by `instances`.
-        sustained: set[str] = {
-            kind for kind, module in self.modules().items() if module.meta.autostart
-        }
-        if sustained:
-            channel.import_channels(
-                *(
-                    child
-                    for kind in sorted(sustained)
-                    if (child := self.modules()[kind].as_ego_channel()) is not None
-                )
-            )
-
         def _virtual_children() -> dict[str, Channel]:
             """Re-read on every refresh — this is where runtime governance lives.
 
-            A kind added through ``set_metas`` appears without rebuilding the root, a kind the
-            filter refuses never appears, and a kind that was removed is gone. The channels are
-            stable objects: each module owns its channel and hands back the same one.
+            A kind added through ``load`` or ``set_metas`` appears without rebuilding the root,
+            a kind the filter refuses never appears, and a kind that was removed is gone. Each
+            module owns its channel and hands back the same one; a reloaded module is a new
+            object with a fresh channel, so the tree replaces the old runtime.
             """
             children: dict[str, Channel] = {}
             for kind, module in self.modules().items():
-                if kind in sustained or not self.selected(module.meta):
+                if not self.selected(module.meta):
                     continue
                 child = module.as_ego_channel()
                 if child is None:
@@ -751,13 +804,22 @@ class EmanationsManager(ABC):
             states = self.kind_states()
             for kind, module in self.modules().items():
                 if module.is_running:
-                    for name, state in module.loop_states().items():
+                    loop_states = module.loop_states()
+                    if not loop_states:
+                        lines.append(f"{kind}: running (no instances)")
+                    for name, state in loop_states.items():
                         lines.append(f"{kind}/{name}: {state}")
                     continue
                 state, reason = states.get(kind, ("not started", ""))
                 lines.append(f"{kind}: {state}" + (f" — {reason}" if reason else ""))
+            for kind, meta in self.manifest().items():
+                if kind in self.modules() or not self.selected(meta):
+                    continue
+                state, reason = states.get(kind, ("not loaded", ""))
+                label = "not loaded" if state == "not loaded" else state
+                lines.append(f"{kind}: {label}" + (f" — {reason}" if reason else ""))
             if not lines:
-                return "no emanation kind is loaded"
+                return "no emanation kind is discovered"
             return "\n".join(lines)
 
         @channel.build.command()
@@ -777,6 +839,34 @@ class EmanationsManager(ABC):
             :param reason: one line recorded with each run's end.
             """
             return await self.stop_emanation_by_kind(kind, reason)
+
+        @channel.build.command(always_observe=True)
+        async def load(text__: str) -> str:
+            """Install an emanation kind from your code space — no restart.
+
+            Write the kind (a module-level `EmanationMeta`), then load it:
+
+            - `module` — scan the module's declarations;
+            - `module:Class(k=v)` — instantiate a class with literal kwargs;
+            - `module:instance` — use a module-level instance.
+
+            The module is reloaded, so loading is how an edit takes effect. Loading a loaded
+            kind replaces it; a failed load leaves the current kind in place. `unload` closes a
+            loaded kind.
+
+            The spec is the tag's own text, not an attribute.
+
+            :param text__: the load spec.
+            """
+            return await self.load_spec(text__)
+
+        @channel.build.command()
+        async def unload(kind: str) -> str:
+            """Close a loaded kind — its module stops; the declaration stays listed until `load`.
+
+            :param kind: the kind name — one child of this channel.
+            """
+            return await self.unload(kind)
 
         def _kind_fragments() -> dict[str, str]:
             # One fragment per kind that has something alive; a kind with nothing running is
@@ -803,13 +893,28 @@ class EmanationsManager(ABC):
                 fragments[kind] = ", ".join(parts)
             return fragments
 
-        channel.build.named_notices(_kind_fragments)
+        def _catalog() -> str:
+            loaded = self.modules()
+            rows = []
+            for kind, meta in self.manifest().items():
+                if not self.selected(meta):
+                    continue
+                marker = "loaded" if kind in loaded else "not loaded"
+                rows.append(f"[{kind}]: {meta.description} ([{marker}])")
+            return "\n".join(rows) if rows else "no emanation kind discovered"
+
+        def _notices() -> dict[str, str]:
+            notices = {"catalog": _catalog()}
+            notices.update(_kind_fragments())
+            return notices
+
+        channel.build.named_notices(_notices)
         self.build_emanations_channel_commands(channel)
         return channel
 
     @abstractmethod
     async def __aenter__(self) -> Self:
-        """prepare emanation manager but do not start any modules"""
+        """Open the manager, discover the kinds, and load the default children."""
         ...
 
     @abstractmethod
@@ -1492,42 +1597,17 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
     def as_ego_channel(self) -> PrimeChannel | None:
         """The kind's channel, or ``None`` — a headless kind overrides this to return ``None``.
 
-        Lifecycle: **the starter owns the module.** A kind that is already running was started
-        by the manager (``autostart``), so the channel only views it and never closes it — a
-        ``clear`` on this surface must not kill the runs behind it. A kind that is not running
-        is started here, and this channel closes it again when it goes away.
+        **The manager owns the module**: this channel is a view, and closing it never closes
+        the runs behind it. A loaded kind is already open, so the channel has no start step and
+        no close step; `unload` is the only ending.
         """
         if self._ego_channel is not None:
             return self._ego_channel
         channel = new_prime_channel(
             name=self.meta.kind(),
             description=self.meta.description,
-            # Identity belongs to the kind, not to the object: a module rebuilt at runtime hands
-            # the runtime the same channel id, so nothing downstream reads it as a new organ.
-            uid=f"emanation:{self.meta.kind()}",
         )
         channel.build.instruction(self.channel_instruction)
-
-        owned = False
-
-        async def _start() -> None:
-            nonlocal owned
-            if self.is_running:
-                # The manager owns this one; the channel is a view.
-                owned = False
-                return
-            await self.__aenter__()
-            owned = True
-
-        async def _stop() -> None:
-            nonlocal owned
-            if not owned:
-                return
-            owned = False
-            await self.__aexit__(None, None, None)
-
-        channel.build.startup(_start)
-        channel.build.close(_stop)
         channel.build.named_notices(self.loop_states)
 
         self._ego_channel = self.build_ego_channel(channel)

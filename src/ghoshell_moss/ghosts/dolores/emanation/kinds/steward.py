@@ -1251,14 +1251,13 @@ def _float(raw: str | None, default: float) -> float:
 
 
 class StewardEmanation(EmanationMeta):
-    """The steward kind's declaration — one delegate per ground field."""
+    """One delegate per ground field — a directory with a GROUND.md, held long-term."""
 
-    autostart: bool = Field(
+    default_child: bool = Field(
         default=True,
         description=(
-            "A sustain child started by the manager: the field list must be visible, and a "
-            "field's automation must run whether or not the ego has mounted the channel in this "
-            "session — so the module's lifetime cannot hang off a channel the ego may never open."
+            "Load this kind at boot and keep its channel in the default child set. A kind "
+            "without it is listed in the notice until `load`."
         ),
     )
     description: str = Field(

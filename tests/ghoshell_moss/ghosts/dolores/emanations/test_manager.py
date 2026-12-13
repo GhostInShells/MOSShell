@@ -54,7 +54,7 @@ async def test_a_kind_is_built_once_even_when_its_channel_is_read_twice():
             return ProbeModule(meta=self, connection=None, context=None)  # type: ignore[arg-type]
 
     manager = new_manager()
-    await manager.set_metas(Counting())
+    await manager.set_metas(Counting(default_child=True))
     manager.as_ego_channel()
     manager.as_ego_channel()
 
@@ -100,14 +100,15 @@ async def test_a_broken_declaration_costs_only_itself():
 
 
 @pytest.mark.asyncio
-async def test_the_root_channel_holds_autostarted_kinds_and_gates_the_rest():
+async def test_the_root_channel_lists_every_loaded_kind_as_a_child():
+    """Loaded kinds are direct children — no gate, no mount step; an unloaded kind is not there."""
     manager = new_manager()
-    await manager.set_metas(ProbeMeta(autostart=True), OtherMeta())
+    await manager.set_metas(ProbeMeta(), OtherMeta())
 
     channel = manager.as_ego_channel()
 
-    assert set(channel.children()) == {"probe"}
-    assert set(channel.virtual_children()) == {"other"}
+    assert set(channel.children()) == set()
+    assert set(channel.virtual_children()) == {"probe", "other"}
 
 
 # ── when an edge dispatches a run ─────────────────────────────────────────
@@ -227,20 +228,17 @@ async def test_a_kind_the_config_drops_disappears_on_the_next_refresh():
 
 
 @pytest.mark.asyncio
-async def test_a_kind_channel_keeps_its_identity_across_rebuilds():
+async def test_a_rebuilt_kind_gets_a_fresh_channel_identity():
     manager = new_manager()
     await manager.set_metas(ProbeMeta())
     first = manager.modules()["probe"]
-    channel = first.as_ego_channel()
-
-    assert first.as_ego_channel() is channel
-    assert channel.id() == "emanation:probe"
+    old_id = first.as_ego_channel().id()
 
     await manager.set_metas(ProbeMeta())
     rebuilt = manager.modules()["probe"]
 
     assert rebuilt is not first
-    assert rebuilt.as_ego_channel().id() == channel.id()
+    assert rebuilt.as_ego_channel().id() != old_id
 
 
 @pytest.mark.asyncio
@@ -292,10 +290,10 @@ async def test_the_lifecycle_step_edge_starts_a_queued_run():
 
 
 @pytest.mark.asyncio
-async def test_an_autostarted_module_belongs_to_the_manager_not_its_channel():
-    """The starter owns the lifetime: opening the view and closing it must leave the module up."""
+async def test_a_loaded_module_belongs_to_the_manager_not_its_channel():
+    """The manager owns every loaded module: closing the view must leave the module up."""
     manager = new_manager()
-    await manager.set_metas(ProbeMeta(autostart=True))
+    await manager.set_metas(ProbeMeta())
     await manager.__aenter__()
 
     module = manager.modules()["probe"]
@@ -311,20 +309,20 @@ async def test_an_autostarted_module_belongs_to_the_manager_not_its_channel():
 
 
 @pytest.mark.asyncio
-async def test_a_kind_without_autostart_is_started_and_closed_by_its_channel():
-    """Nothing is paid for a kind the ghost never opens — and the channel owns what it opened."""
+async def test_a_loaded_kind_is_started_by_the_manager_and_its_channel_is_only_a_view():
+    """Every loaded module runs; opening or closing its channel never changes that."""
     manager = new_manager()
     await manager.set_metas(ProbeMeta())
     await manager.__aenter__()
 
     module = manager.modules()["probe"]
-    assert not module.is_running
+    assert module.is_running
 
     channel = module.as_ego_channel()
     async with channel.bootstrap():
         assert module.is_running
 
-    assert not module.is_running
+    assert module.is_running
     await manager.__aexit__(None, None, None)
 
 
@@ -341,7 +339,7 @@ async def test_a_headless_kind_is_readable_even_though_it_has_no_channel():
     async with root.bootstrap() as runtime:
         text = await runtime.execute_command("instances")
 
-    assert "headless: not started" in text
+    assert "headless: running" in text
     await manager.__aexit__(None, None, None)
 
 
@@ -349,7 +347,7 @@ async def test_a_headless_kind_is_readable_even_though_it_has_no_channel():
 async def test_a_module_that_fails_to_start_costs_only_its_own_kind():
     """The ghost still boots; the reason is data the ego can read, not a swallowed exception."""
     manager = new_manager()
-    await manager.set_metas(ExplodingMeta(autostart=True), ProbeMeta(autostart=True))
+    await manager.set_metas(ExplodingMeta(), ProbeMeta())
     await manager.__aenter__()
 
     states = manager.kind_states()
@@ -367,16 +365,16 @@ async def test_a_module_that_fails_to_start_costs_only_its_own_kind():
 
 
 @pytest.mark.asyncio
-async def test_a_rebuild_while_running_leaves_the_new_autostart_module_open():
+async def test_a_rebuild_while_running_leaves_the_new_default_module_open():
     """Nothing else would have opened it: the manager rebuilds, so the manager must start."""
     manager = new_manager()
-    await manager.set_metas(ProbeMeta(autostart=True))
+    await manager.set_metas(ProbeMeta())
     await manager.__aenter__()
 
     first = manager.modules()["probe"]
     assert first.is_running
 
-    await manager.set_metas(ProbeMeta(autostart=True))
+    await manager.set_metas(ProbeMeta())
 
     rebuilt = manager.modules()["probe"]
     assert rebuilt is not first
@@ -397,3 +395,72 @@ async def test_a_kind_channel_points_at_its_own_source():
     assert "create an instance" in instruction  # the kind's own words come first
     assert "ProbeModule" in instruction
     assert "read that source" in instruction
+
+
+@pytest.mark.asyncio
+async def test_only_default_children_are_loaded_at_boot():
+    """Discovery is not loading: a non-default kind is listed, not built, until `load`."""
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta(), OtherMeta(default_child=False))
+    await manager.__aenter__()
+
+    assert set(manager.modules()) == {"probe"}
+    assert set(manager.manifest()) == {"probe", "other"}
+    assert set(manager.as_ego_channel().virtual_children()) == {"probe"}
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_unload_closes_a_kind_and_leaves_it_in_the_notice():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta())
+    await manager.__aenter__()
+    module = manager.modules()["probe"]
+    assert module.is_running
+
+    receipt = await manager.unload("probe")
+
+    assert "unloaded `probe`" in receipt
+    assert "probe" not in manager.modules()
+    assert not module.is_running
+    assert "probe" in manager.manifest()
+    assert manager.as_ego_channel().virtual_children() == {}
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_load_restores_an_unloaded_kind():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta())
+    await manager.__aenter__()
+    await manager.unload("probe")
+
+    receipt = await manager.set_meta(manager.manifest()["probe"])
+
+    assert "loaded `probe`" in receipt
+    assert manager.modules()["probe"].is_running
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_unload_of_a_kind_that_is_not_loaded_is_a_receipt():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta(), OtherMeta(default_child=False))
+
+    receipt = await manager.unload("other")
+
+    assert "is not loaded" in receipt
+
+
+@pytest.mark.asyncio
+async def test_the_root_notice_lists_every_kind_with_its_loaded_state():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta(), OtherMeta(default_child=False))
+
+    root = manager.as_ego_channel()
+    async with root.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        catalog = runtime.self_meta().named_notices["catalog"]
+
+    assert "[probe]: a kind for tests ([loaded])" in catalog
+    assert "[other]: another kind for tests ([not loaded])" in catalog

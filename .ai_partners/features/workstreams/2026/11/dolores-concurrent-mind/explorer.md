@@ -1,9 +1,59 @@
 ---
 name: explorer
-description: The explorer mechanism — a one-turn ego fork dispatched by name, whose answer is committed to its own memento branch
+description: The explorer emanation — a research line with a desk of its own, a pull-only pointer surface, and a message-box account
 ---
 
 # explorer
+
+> **Status:** D17 (2026-11-17) settled a one-turn, read-only ego fork. **D14 (2026-12-14)
+> replaced it with an emanation kind**, and that is what is built. The D17 design is kept
+> below as history — its invariants (a line, a commit, reproducibility) survive; its shape
+> (read-only, one turn, no desk) does not.
+
+## D14 revision — the built shape
+
+The explorer is a **kind** (`EmanationMeta` + `EmanationModule` + `EmanationLoop`) under
+`ghoshell_moss.ghosts.dolores.emanation.kinds.explorer`, with one declaration in the shipped
+openbox. The subject is a **topic**, not a directory and not a process:
+
+- **the line** — one memento branch per topic, owner `explorer`; the ask is op `task`, the
+  answer is op `explore`. The branch name is the topic slug; the description is the topic.
+- **the desk** — the workspace is `<branch dir>/ground` under the ghost home. The body reads
+  the whole project and writes only the desk; the desk is durable across every session. The
+  explorer's epoch includes the desk's field as `workspace_ground` (the same helper the ego
+  uses for the project root).
+- **the verbs** — `explore(topic, text__)` starts or feeds one run; `archive(topic)` stops
+  the live run and archives the line, leaving the desk; `meta(limit)` is the pull-only pointer
+  surface. The channel's named notice carries only live states, never the full desk list.
+- **the pointer** — `EmanationRef` (in `emanation/blueprint.py`) carries `info`, `state`,
+  `branch` / `branch_index` / `branch_id`, `branch_dir`, `workspace` (desk), `mailbox`,
+  `coord`, and the last `anchor`. The explorer module returns it from `ref(topic)` / `refs()`;
+  `meta` renders it.
+- **the message box** — the body mounts a `messagebox` channel at
+  `emanation/explorer/<name>` when the ghost has a message plane. The ghost also mounts its
+  own account (`ghost/<name>`); `MessageBoxGroup` in `ghoshell_moss.caps` fixes the address
+  convention and builds both channel shapes (ghost = manage, emanation = member).
+- **default_child** stays a declaration field; the explorer sets it to `True`. The module
+  property route was considered for "present only when an active branch exists" and rejected
+  for this slice: the boot decision is made before the module opens, and an empty explorer
+  channel is itself informative. The pull-only `meta` is the right place for the active-line
+  list.
+
+The D17 pieces that do **not** survive: read-only sandbox (the desk needs writes), one turn
+(the loop parks and takes more asks), the `ghost.beside.explorer` gate (it is an emanation
+child of `ghost.emanations`), and the `list/new/read/dispatch` verb set (`explore` / `archive`
+/ `meta` replaced it).
+
+Runtime lifecycle (D35): the manager owns every loaded kind, and a loaded kind is a direct
+child of `ghost.emanations`. `default_child` decides only what is loaded at boot; a kind that
+is not loaded is listed in the notice until `load`. A kind is a CAP — `EmanationMeta` lives in
+the ghost's cap surface — and `ghost.emanations.load("module:Class(k=v)")` imports/reloads the
+declaration at runtime. Loading an already-loaded kind replaces it: the old module's runs are
+stopped and the new module's channel is a fresh object, so the tree replaces it. `unload`
+closes a kind and leaves its declaration in the notice. The explorer is therefore developed in
+the code space and loaded, not restarted into.
+
+## D17 design (superseded, kept as history)
 
 > **Status:** design settled D17 (2026-11-17), not built. This is a construction plan, not a
 > discussion. The workstream's `FEATURE.md` is the index.

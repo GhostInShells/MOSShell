@@ -1499,13 +1499,13 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
 
 
 class WorkerEmanation(EmanationMeta):
-    """The worker kind's declaration — the one place it enters the ego's catalog."""
+    """A parallel developer bound to one directory — a project subtree or a ghost-home field."""
 
-    autostart: bool = Field(
+    default_child: bool = Field(
         default=True,
         description=(
-            "The primary organ of the emanation root: started with the ghost and visible "
-            "without an extra mount."
+            "Load this kind at boot and keep its channel in the default child set. A kind "
+            "without it is listed in the notice until `load`."
         ),
     )
     description: str = Field(

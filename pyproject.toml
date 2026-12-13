@@ -112,6 +112,7 @@ exclude = ["test_*"]
     "stubs/.gitignore",
     "stubs/.memento/ego/branches/GROUND.md",
     "stubs/.memento/ego/commits/GROUND.md",
+    "stubs/.grounds/*.md",
     "stubs/.memento/ego/hooks/on_commit.py",
     "dsh_plugin/**/*",
     "dsh_stubs/**/*.ts",

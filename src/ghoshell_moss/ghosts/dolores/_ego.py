@@ -774,9 +774,26 @@ class DoloresEgo:
             await self._ctx.refresh_memory()
         except Exception:
             self._logger.exception("cognition epoch: memory refresh failed — using the last snapshot")
+        # The workspace's field is part of the opening, not a channel the model must remember
+        # to ask for. It is rendered once per epoch and cached in the bucket, the same way the
+        # memento is: a cold read at the boundary, never a per-turn render.
+        workspace_ground: list[Message] = []
+        try:
+            from .emanation.ground import render_workspace_ground
+
+            workspace_ground = await render_workspace_ground(
+                self._ctx.project_home, self._ctx, logger=self._logger,
+            )
+        except Exception:
+            self._logger.exception(
+                "cognition epoch: workspace ground failed — opening without it",
+            )
         if outcome is not None:
             self._open_cognition_epoch(
-                thinking, memento=outcome.memento, supplement=outcome.supplement,
+                thinking,
+                memento=outcome.memento,
+                supplement=outcome.supplement,
+                workspace_ground=workspace_ground,
             )
             return
         try:
@@ -784,7 +801,12 @@ class DoloresEgo:
         except Exception:
             self._logger.exception("cognition epoch: memento view failed — opening without it")
             memento = None
-        self._open_cognition_epoch(thinking, memento=memento, supplement=[])
+        self._open_cognition_epoch(
+            thinking,
+            memento=memento,
+            supplement=[],
+            workspace_ground=workspace_ground,
+        )
 
     def _open_cognition_epoch(
             self,
@@ -792,10 +814,11 @@ class DoloresEgo:
             *,
             memento: Message | None,
             supplement: list[Message],
+            workspace_ground: list[Message] | None = None,
     ) -> None:
         """Register the epoch's buckets and open it.
 
-        Both values are captured before ``new_epoch`` because provider funcs run inside it and
+        Values are captured before ``new_epoch`` because provider funcs run inside it and
         swallow their exceptions — a closure reading mutable state would fail silently.
         """
         observer = thinking.observer
@@ -804,6 +827,12 @@ class DoloresEgo:
             "supplement",
             lambda: [Message.new(tag="supplement").with_messages(*supplement)] if supplement else [],
         )
+        if workspace_ground is not None:
+            # Capture the rendered list, never the mutable field: the bucket is one epoch's
+            # face, and the next epoch renders its own. Registering even an empty face keeps a
+            # later epoch from inheriting a stale one when the workspace's field disappears.
+            face = list(workspace_ground)
+            observer.with_epoch_context("workspace_ground", lambda: list(face))
         observer.new_epoch()
         self._epoch_opened = True
 
