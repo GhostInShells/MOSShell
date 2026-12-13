@@ -1544,7 +1544,6 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         if not any(channel.name() == "messagebox" for channel in body_channels):
             body_channels.append(new_messagebox_channel(
                 f"emanation/{self.meta.kind()}/{name}",
-                manage=self._messagebox_manage(),
             ))
 
         # Defaults from the kind first, then the call's own values: an explicit argument always
@@ -1578,13 +1577,6 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         # override this method to define more default kwargs
         return {}
 
-    def _messagebox_manage(self) -> bool:
-        """Whether the read face also gets owner-only member management; default no.
-
-        The flag is a channel/session policy, never a declaration field: every emanation has
-        the message box read face, and a kind that needs to move other accounts opts in.
-        """
-        return False
 
     # ── channel ──────────────────────────────────────────────────────────────
 

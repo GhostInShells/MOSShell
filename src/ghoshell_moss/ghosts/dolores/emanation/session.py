@@ -709,16 +709,23 @@ class DshEmanationSession(EmanationSession):
         ``gate=True`` keeps every one of them closed until the model mounts it. The catalog
         (name + description) is in the facade's notice, so the model knows what it can open.
         """
+        # The message-box read face is a direct child: its notice is the in-turn surface for
+        # new messages, and the idle hint only has to wake the run. The other organs stay
+        # gated — the body starts thin, and the model mounts what it needs.
+        visible = [channel for channel in self._channels if channel.name() == "messagebox"]
+        organs = [channel for channel in self._channels if channel.name() != "messagebox"]
         main = new_shell_main_channel(
             description=f"the body of {self._info.unique_name}",
-            gate=bool(self._channels),
+            gate=bool(organs),
         )
         inject_system_primitives(main)
         if self._main_commands is not None:
             self._main_commands(main)
-        if self._channels:
+        if visible:
+            main.import_channels(*visible)
+        if organs:
             children: dict[str, Channel] = {}
-            for channel in self._channels:
+            for channel in organs:
                 name = channel.name()
                 if name in children:
                     raise ValueError(f"duplicate channel name {name!r} in one emanation body")

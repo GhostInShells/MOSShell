@@ -637,8 +637,9 @@ class Dolores(Ghost):
             return None
         try:
             # The channel resolves the bus from the shell's IoC; this check only decides whether
-            # the organ is mounted at all. The ego is the plane's admin, so it gets `manage`.
-            return new_messagebox_channel(ghost, manage=True)
+            # the organ is mounted at all. The ego and its emanations share the same read/send
+            # face; group editing is code (`MessageBoxScript`), not a manager sub-channel.
+            return new_messagebox_channel(ghost)
         except Exception:
             # A side channel is not worth a failed boot: the ghost can still talk to its shell.
             self.logger.exception("ghost: messagebox channel unavailable")

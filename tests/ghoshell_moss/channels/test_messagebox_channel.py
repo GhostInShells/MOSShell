@@ -29,13 +29,18 @@ def bus(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_owner_channel_has_management_and_pull(bus):
+async def test_the_channel_is_the_same_read_send_face_for_the_owner(bus):
     owner = bus.account()
     room = owner.room("general")
     room.add(PEER, roles=("peer",))
-    chan = new_messagebox_channel(box=owner, manage=True)
+    chan = new_messagebox_channel(box=owner)
 
     async with chan.bootstrap() as runtime:
+        # Group editing is the code API; the channel has no manager commands.
+        assert runtime.get_command("room") is None
+        assert runtime.get_command("add") is None
+        assert runtime.get_command("remove") is None
+
         views = await runtime.execute_command("views")
         assert ROOM in views
 
@@ -50,33 +55,18 @@ async def test_owner_channel_has_management_and_pull(bus):
         members = await runtime.execute_command("members", kwargs={"room": ROOM})
         assert PEER in members
 
-        created = await runtime.execute_command("room", kwargs={"name": "second"})
-        assert "ghost/moss:second" in created
-
-        added = await runtime.execute_command(
-            "add",
-            kwargs={"room": ROOM, "account": "human/tester", "roles": "audience"},
-        )
-        assert "human/tester" in added
-
-        removed = await runtime.execute_command(
-            "remove", kwargs={"room": ROOM, "account": "human/tester"}
-        )
-        assert "removed" in removed
-
 
 @pytest.mark.asyncio
-async def test_member_channel_reads_and_keeps_its_own_rooms_without_admin(bus):
+async def test_the_channel_has_no_group_commands_for_a_member(bus):
     owner = bus.account()
     room = owner.room("general")
     room.add(PEER, roles=("peer",))
     room.send("hello")
 
     peer = bus.account(PEER)
-    chan = new_messagebox_channel(box=peer, manage=False, name="worker_inbox")
+    chan = new_messagebox_channel(box=peer, name="worker_inbox")
     async with chan.bootstrap() as runtime:
-        # The read face may open its own rooms; moving other accounts stays admin-only.
-        assert runtime.get_command("room") is not None
+        assert runtime.get_command("room") is None
         assert runtime.get_command("add") is None
         assert runtime.get_command("remove") is None
 
@@ -128,27 +118,16 @@ def test_three_tier_notice_rendering():
 
 
 @pytest.mark.asyncio
-async def test_notice_level_can_be_set_on_add_and_changed(bus):
+async def test_notice_level_can_be_set_on_add_by_code_and_changed_by_the_channel(bus):
     owner = bus.account()
     owner.room("general")
 
-    chan = new_messagebox_channel(box=owner, manage=True)
+    # Adding a member is the code API; changing your own notice is the channel's read face.
+    view = owner.room_at(ROOM).add(PEER, roles=("peer",), notice_level="state")
+    assert view.notice_level == "state"
+
+    chan = new_messagebox_channel(box=owner)
     async with chan.bootstrap() as runtime:
-        added = await runtime.execute_command(
-            "add",
-            kwargs={
-                "room": ROOM,
-                "account": PEER,
-                "roles": "peer",
-                "notice": "state",
-            },
-        )
-        assert "notice: state" in added
-
-        members = owner.room_at(ROOM).members()
-        peer_view = next(view for view in members if view.account == PEER)
-        assert peer_view.notice_level == "state"
-
         changed = await runtime.execute_command(
             "set_notice", kwargs={"room": ROOM, "level": "silent"}
         )

@@ -10,12 +10,12 @@ Example::
 
     from ghoshell_moss.channels.messagebox_channel import new_messagebox_channel
 
-    main.import_channels(new_messagebox_channel("ghost/moss", manage=True))
+    main.import_channels(new_messagebox_channel("ghost/moss"))
     body.import_channels(new_messagebox_channel("emanation/explorer/topic"))
 
-The read face is ``views`` / ``read`` / ``send`` / ``mark_read`` / ``set_notice`` / ``members``
-plus ``room``: every account may open its own room. ``manage`` adds the owner-only member
-management (``add`` / ``remove``) — the ego gets it, an emanation's read face does not.
+The read face is ``views`` / ``read`` / ``send`` / ``mark_read`` / ``set_notice`` / ``members``.
+Rooms and membership are edited with the ``MessageBoxScript`` CAP / the ``MessageBox`` code API;
+this channel has no manager commands, so the ego and every emanation see the same face.
 """
 
 from __future__ import annotations
@@ -97,7 +97,6 @@ def _render_named_notices(views: list[View]) -> dict[str, str | None]:
 def new_messagebox_channel(
     address: str = "",
     *,
-    manage: bool = False,
     name: str = "messagebox",
     description: str | None = None,
     instruction: str | None = None,
@@ -108,8 +107,8 @@ def new_messagebox_channel(
     :param address: the account address; empty = the bus's default ghost account. The handle
         is resolved from the runtime's ``MessageBus`` when the channel is first used; ``box``
         is the explicit injection for tests or callers that already hold a handle.
-    :param manage: expose the owner-only member management (`add` / `remove`). `room` is on
-        the read face: every account may open its own room.
+    Rooms and membership are edited through the `MessageBoxScript` CAP / the `MessageBox`
+    code API; this channel is the read/send face only.
     :param name: the channel name.
     :param description: override the static description.
     :param instruction: override the generated instruction.
@@ -154,15 +153,11 @@ def new_messagebox_channel(
             "`read` pulls messages after your cursor; `send` posts. An empty audience is visible "
             "to every view in the room; a non-empty audience is visible only to views holding "
             "one of those role tags. The room owner always sees all.",
-            "`room` opens a room under your own address — any account may keep its own rooms. "
             "`set_notice` changes your own three-tier notice: `state` (always in the state "
             "face), `hint` (only while unread), `silent` (only the aggregate count).",
-            "Nothing is pushed: call `read` when you want the news.",
+            "Nothing is pushed: call `read` when you want the news. Rooms and membership are "
+            "edited with the `MessageBoxScript` CAP / code API, not here.",
         ]
-        if manage:
-            lines.append(
-                "Management (owner only): `add` / `remove` change another account's view."
-            )
         return "\n\n".join(lines)
 
     @chan.build.notice
@@ -305,72 +300,5 @@ def new_messagebox_channel(
                 *(_render_view(view, show_account=True) for view in rows),
             ]
         )
-
-    @chan.build.command(name="room", always_observe=False)
-    async def room(name: str) -> str:
-        """Open (or create) a room under your address — the read face may keep its own rooms.
-
-        :param name: the room name (lowercase slug).
-        """
-        current = _box()
-        if current is None:
-            return _missing()
-        try:
-            created = current.room(name)
-        except Exception as error:
-            return f"error: {error}"
-        return f"room {created.address} · owner {created.owner}"
-
-    if manage:
-
-        @chan.build.command(name="add", always_observe=False)
-        async def add(
-            room: str,
-            account: str,
-            roles: str = "",
-            can_send: bool = True,
-            notice: str = "hint",
-        ) -> str:
-            """Owner only: add or update a member's view.
-
-            :param room: the full room address.
-            :param account: the member's account address.
-            :param roles: comma-separated role tags.
-            :param can_send: whether the member may post.
-            :param notice: `state` | `hint` | `silent` — the old three tiers.
-            """
-            current = _box()
-            if current is None:
-                return _missing()
-            try:
-                view = current.room_at(room).add(
-                    account,
-                    roles=_csv(roles),
-                    can_send=can_send,
-                    notice_level=notice,
-                )
-            except Exception as error:
-                return f"error: {error}"
-            roles_text = ", ".join(view.roles) or "-"
-            return (
-                f"added {view.account} to {view.room} · roles: {roles_text} · "
-                f"notice: {view.notice_level}"
-            )
-
-        @chan.build.command(name="remove", always_observe=False)
-        async def remove(room: str, account: str) -> str:
-            """Owner only: remove a member's view; the message log stays.
-
-            :param room: the full room address.
-            :param account: the member's account address.
-            """
-            current = _box()
-            if current is None:
-                return _missing()
-            try:
-                current.room_at(room).remove(account)
-            except Exception as error:
-                return f"error: {error}"
-            return f"removed {account} from {room}"
 
     return chan

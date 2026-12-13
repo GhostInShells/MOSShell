@@ -316,7 +316,7 @@ class ExplorerLoop(EmanationLoop):
                 f"explorer for {self._topic} — line {self._branch}, "
                 f"{self._total} commit(s), desk {self._desk}"
             ),
-            reminder=self._reminder_paragraphs(module),
+            reminder=self._reminder_paragraphs(),
             anchor=anchor,
             # The desk is both the cognitive scope and the write fence: the explorer may keep
             # files, and dsh's one root per session makes that boundary real. Reads remain
@@ -406,7 +406,7 @@ class ExplorerLoop(EmanationLoop):
                 tag="explorer_wake",
                 attributes={"reason": "messagebox"},
             ).with_content(
-                "A message-box update, not a task: mount and read the `messagebox` child; "
+                "A message-box update, not a task: read the visible `messagebox` face; "
                 "reply with `send` if it needs you. `wait_next` ends the turn; `commit` and "
                 "`reply` remain the task acts."
             )])
@@ -805,14 +805,14 @@ class ExplorerLoop(EmanationLoop):
             },
         ).with_content(text)]
 
-    def _reminder_paragraphs(self, module: "ExplorerModule") -> list[str]:
+    def _reminder_paragraphs(self) -> list[str]:
         """The explorer's own paragraphs — the frame is the transport's, written once."""
-        mailbox = MessageBoxScript.emanation_address(self._info.kind, self._info.name)
         journal = ", and `journal` (the shared temporal face)" if self._journal is not None else ""
         body = (
-            "Body: gated children; mount one before using it — `ground` (the desk's field), "
-            "`memento` (this line's history), `messagebox` (news from the ego)"
-            + f"{journal}."
+            "Body: the `messagebox` read/send face is visible; `ground` (the desk's field) and "
+            "`memento` (this line's history)"
+            + journal
+            + " are gated — mount one before using it."
         )
         paragraphs = [
             (
@@ -842,11 +842,6 @@ class ExplorerLoop(EmanationLoop):
                 "wait_next ends the turn; it does not substitute for commit or reply."
             ),
         ]
-        paragraphs.append(
-            f"Message box: `{mailbox}` — pull only. Call its `read` when you want news; a "
-            "message is not a task unless the ego says so in the line. New messages may also "
-            "wake this run while it is parked."
-        )
         paragraphs.append(
             "We may receive further tasks while this run is parked. If none comes, the run ends "
             "and this conversation is archived; the line and the desk, not this conversation, "
@@ -1277,9 +1272,6 @@ class ExplorerEmanation(EmanationMeta):
             "`explorer`). A turn ends with exactly one explicit act: `commit(title, text__)` is "
             "the deliverable; `reply(title, text__)` is a pending question the next `explore` "
             "answers. If neither is called, the loop nudges.\n"
-            "\n"
-            "The body may mount a `messagebox` child when the ghost has a message plane — "
-            "pull-only, for news from the ego, not a second task queue.\n"
             "\n"
             "The desk and the line are long-lived. Do not archive a line because one round is "
             "done; archive only when the topic is closed for good. The subject is the topic, not "

@@ -276,9 +276,10 @@ async def test_every_emanation_gets_the_messagebox_read_face(tmp_path: Path):
         workspace=desk,
     )
     main = session.build_main_channel()
-    names = {channel.name() for channel in main.virtual_children().values()}
 
-    assert "messagebox" in names
+    # The read face is a direct child (its notice is the in-turn surface); the organs stay
+    # gated, so the body starts thin.
+    assert "messagebox" in {channel.name() for channel in main.children().values()}
 
 
 # ── the loop's small promises ─────────────────────────────────────────────

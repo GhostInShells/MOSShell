@@ -105,11 +105,13 @@ class MessageBoxScript(CAP, ABC):
 
     ## Admin
 
-    Opening your own room is part of the read face. Adding/removing **other** accounts is the
-    owner-only admin surface; the ego's ``messagebox`` channel exposes it, an emanation's read
-    face does not. The flag is a policy default, not a wall: the plane is per-ghost sqlite and
-    a script in the same home can reach it directly. Do not build a security boundary here;
-    build names and roles that make the intended conversation obvious.
+    Rooms and membership are **code**, not channel commands: ``box.room``, ``room.add``,
+    ``room.remove``, roles and audience are this script surface. The ``messagebox`` channel is
+    the same read/send face for the ego and every emanation — no manager sub-channel to keep in
+    sync. The owner-only rule is still the plane's: only the room owner may add/remove views.
+    It is a policy, not a wall: the plane is per-ghost sqlite and a script in the same home can
+    reach it directly. Do not build a security boundary here; build names and roles that make
+    the intended conversation obvious.
     """
 
     def __init__(self, **config: Any) -> None:

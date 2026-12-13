@@ -569,7 +569,7 @@ class WorkerLoop(EmanationLoop):
                 tag="worker_wake",
                 attributes={"reason": "messagebox"},
             ).with_content(
-                "A message-box update, not a task: mount and read the `messagebox` child; "
+                "A message-box update, not a task: read the visible `messagebox` face; "
                 "reply with `send` if it needs you. `wait_next` ends the turn; `commit` and "
                 "`reply` remain the task acts."
             )])
