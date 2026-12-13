@@ -1,7 +1,7 @@
 ---
 created: 2026-11-30 17:18:43.056554+00:00
 format_version: 1
-summary: 十二月：应身收回契约、集成进 ghost 能空启动；月底 CAP 从「代码即计划」长成机制。
+summary: 十二月：应身收回契约、集成进 ghost 能空启动；CAP 从「代码即计划」长成机制，messagebox 从 inbox 收成 pull-only 的地址面。
 ---
 
 # 2026-12
@@ -17,3 +17,5 @@ summary: 十二月：应身收回契约、集成进 ghost 能空启动；月底 
 12-05 下午到 06 凌晨，CAP 从一句「代码即计划」长成能跑的机制：地图是空间词汇表（只放 abstract），具体知识靠扫描；验证用哈希与过期时间钉住。真跑了一次 explorer：CAP 路径 6 轮找齐，总轮数 51——大半花在「这题怎么判」上，观测本身成了负担。夜里的讨论收在一句话：散文只有提及，代码才有绑定；所以 CAP 的定位是「能被编译器和测试检查的知识」，不是更好的文档。
 
 12-07 到 08 凌晨，RSI 协议被推翻重建：从一段 ego 自觉遵守的散文，压成符号骨架（`I = F(P)`、`Ψ : M → R`、`O × μ × θ`），再重构成 delta emanation——三角色两轴，commit 做枢轴。cap 收进 `moss codex`，只留 `cap` / `eval` 两个动词。
+
+12-09 到 13，CAP 面收成「地址 + 一句话 + get-source」，MessageBox 从 v1 走到 v5：地址即身份、room = `account:name`、view 是读模型、pull-only channel；旧 inbox 删除，九座狼人杀在 playground 证明「同一条轨迹、不同认知面」。这一段的所有权也挪了一次：消息面从 mindflow 的 inbox 挪到 blueprint 的 message bus，channel 只做拉取，不做仲裁。下一步是 ego。
