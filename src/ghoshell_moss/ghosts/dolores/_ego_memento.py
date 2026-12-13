@@ -28,7 +28,6 @@ import contextlib
 import dataclasses
 import itertools
 import logging
-import shutil
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
@@ -64,7 +63,6 @@ from ghoshell_moss.ghosts.dolores.mindset.seeds import MEMENTO_CHAT_SEED
 from ghoshell_moss.memento.abcd import (
     MAIN,
     BranchAddr,
-    BranchEvent,
     BranchRef,
     BranchView,
     CommitRef,
@@ -75,7 +73,7 @@ from ghoshell_moss.memento.abcd import (
 from ghoshell_moss.memento.aio import AioBranch, AioMemento
 from ghoshell_moss.message import Message, format_zone
 
-from .mementos import DoloresMementoManager
+from .mementos import DoloresMementoManager, render_branch_ground
 
 if TYPE_CHECKING:
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection
@@ -306,24 +304,6 @@ def _unreadable_reason(exc: Exception) -> str:
     return text
 
 
-_DEFAULT_BRANCH_GROUND = """\
-# this line has no cognitive face yet
-
-Write one only when it earns its place. Until then this is a skeleton, not content — do not
-mistake it for someone's thinking.
-
-- **Why this line exists** — the direction, in a paragraph; not a task list.
-- **Where it stands** — what is done, decided, open.
-- **What it waits on** — time, a reply, a meeting; naming the wait keeps an idle line from
-  reading as a stalled one.
-- **Next** — one concrete move, if there is one.
-
-Keep it short: it is read every time the line opens, and its value is density, not coverage.
-When something stops mattering it belongs in a commit — the drawer — not in this file; a
-surface that only grows is worse than none.
-"""
-
-
 class EgoMementoManager:
     """ghost 级的 memento 旁路服务. 见模块 docstring."""
 
@@ -336,7 +316,9 @@ class EgoMementoManager:
             prompt_manager: PromptManager | None = None,
             emanation_tasks: EmanationTasks | None = None,
             mementos: DoloresMementoManager | None = None,
-            seed_ground: Path | None = None,
+            ground_dir: str | Path | None = None,
+            template: str | None = None,
+            boundary: str | Path | None = None,
             on_note_ready: Callable[[CommitNoteEvent], None] | None = None,
             on_commit: Callable[[CommitEvent], None] | None = None,
             logger: logging.Logger | None = None,
@@ -353,13 +335,13 @@ class EgoMementoManager:
         # The shared off-record caller; None builds one from the same connection/prompt manager
         # (embedded tests), so the chat path stays one implementation.
         self._emanation_tasks = emanation_tasks
-        # ``seed_ground`` is the directory a new line's ground is planted from — a ghost-home
-        # asset (§ego-branch-ground). None = no seeding; the render falls back to absence.
-        self._seed_ground = Path(seed_ground) if seed_ground is not None else None
+        # Branch ground convention: the caller gives the root under which one directory per
+        # branch lives. None = no branch ground child at all; no seed is planted.
+        self._ground_dir = Path(ground_dir) if ground_dir is not None else None
+        self._template = template
+        self._boundary = Path(boundary) if boundary is not None else None
         self._on_note_ready = on_note_ready
         self._on_commit = on_commit
-        self._grounds = None  # DefaultGroundSet over the owner's branches/, built on first use
-        self._unsubscribe = None
         self._logger = logger or get_moss_logger()
         # 旁路治理状态: 每个排过旁路的 commit → 它的切点 / 状态 / 在飞任务 (见 BypassCommit).
         self._bypass: dict[str, BypassCommit] = {}
@@ -403,8 +385,6 @@ class EgoMementoManager:
     # ── 生命周期 (由 ghost 开启/关闭; 旁路任务归它治理) ───────────────
 
     async def __aenter__(self) -> Self:
-        # The ego owns the per-branch conventions, so it is the one that plants a new line's
-        # ground. memento only announces; it does not know what a ground is.
         if self._memento.readonly:
             # Someone forgot to hold the owner's write block: every anchor and note from here on
             # is refused, and the refusal would otherwise surface deep inside a task.
@@ -412,8 +392,6 @@ class EgoMementoManager:
                 "ego memento is read-only: the write block is not held — anchors and notes "
                 "will be refused",
             )
-        if self._unsubscribe is None:
-            self._unsubscribe = self._memento.on_event(self._on_branch_event)
         self._current_branch = await self._memento.aget_branch(self.active_branch)
         return self
 
@@ -430,9 +408,6 @@ class EgoMementoManager:
         if running:
             await asyncio.gather(*(run.task for run in running), return_exceptions=True)
             self._logger.info("memento bypass: %d in-flight note run(s) dropped at shutdown", len(running))
-        if self._unsubscribe is not None:
-            self._unsubscribe()
-            self._unsubscribe = None
 
     @property
     def bypass(self) -> dict[str, BypassCommit]:
@@ -1172,84 +1147,6 @@ class EgoMementoManager:
             return None
         return ref.end_turn, await self.coord(commits[-1])
 
-    # ── branch ground (ego's convention, not memento's) ─────────────
-
-    def _on_branch_event(self, event: BranchEvent) -> None:
-        if event.kind == "created":
-            self._seed_branch_ground(event.branch)
-
-    def _seed_branch_ground(self, address: BranchAddr) -> None:
-        """Plant the seed into a new line — once, never over an existing file.
-
-        Directories are created too: a pre-made mount is structure, and structure only helps
-        if it is there before the model decides what to write into it.
-        """
-        seed = self._seed_ground
-        if seed is None or not seed.is_dir():
-            return
-        target = self._memento.root / "branches" / address.branch_id
-        try:
-            for src in seed.rglob("*"):
-                rel = src.relative_to(seed)
-                dst = target / rel
-                if src.is_dir():
-                    dst.mkdir(parents=True, exist_ok=True)
-                    continue
-                if dst.exists():
-                    continue
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-        except OSError:
-            # A failed seed must not fail the branch: the render falls back to the seed text.
-            self._logger.exception("failed to seed the ground of branch %s", address.branch_name)
-
-    def _branch_grounds(self):
-        if self._grounds is None:
-            from ghoshell_moss.ground import DefaultGroundSet
-
-            self._grounds = DefaultGroundSet(root=self._memento.root / "branches")
-        return self._grounds
-
-    def _seed_text(self) -> str:
-        seed = self._seed_ground
-        if seed is None:
-            return ""
-        path = seed / "GROUND.md"
-        try:
-            return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-        except OSError:
-            return ""
-
-    async def _render_branch_ground(self, view: BranchView) -> Message:
-        """The current line's own field, or the seed's text until it grows one.
-
-        Not a ground walk: a position without GROUND.md renders the nearest law *without its
-        body*, which is the opposite of what an absence has to say here. Existence is decided
-        first; a missing file renders the seed itself, marked ``default``.
-
-        When the file exists the renderer already returns a complete ``<ground>`` container.
-        Wrapping it in another one put two heads and two paths around a single field, and the
-        inner face's budget paid for both — the "same shape at every level" invariant means
-        *one* container, so the rendered face is carried bare. The missing-file case is the one
-        the ego builds itself: there the path is the hint to the file to create.
-        """
-        branch_dir = self._memento.root / "branches" / view.branch_id
-        path = branch_dir / "GROUND.md"
-        try:
-            if path.is_file():
-                # Positions are filesystem paths, not names under the root.
-                face = await self._branch_grounds().render(branch_dir)
-                return Message.new(tag="").with_content(face)
-            attributes = {"path": str(path), "default": "true"}
-            # A ghost home may override the default with its own seed; the built-in one means a
-            # line always opens with something to read, even in a home nobody seeded.
-            face = self._seed_text() or _DEFAULT_BRANCH_GROUND
-            return Message.new(tag="ground", attributes=attributes).with_content(face)
-        except Exception as exc:  # memory must survive a broken field
-            self._logger.exception("branch ground render failed for #%s", view.index)
-            attributes = {"path": str(path), "error": str(exc)[:200]}
-            return Message.new(tag="ground", attributes=attributes)
-
     async def _fork_point_title(self, parent: BranchView, coord: str) -> str:
         """The parent's note title at the fork point — this line's origin, immutable history."""
         try:
@@ -1276,8 +1173,10 @@ class EgoMementoManager:
         the two lists and drew every commit in full, so a 292-commit branch put
         282 of them into memory while the budget only existed in a signature.
 
-        The container nests the line's own field first: ``<memento><branch><ground/>…``.
-        Async only because the ground is (exec pins); everything else here is a cached read.
+        The container nests the line's own field first when a branch ground is configured:
+        ``<memento><branch><ground/>…``. No ground root means no ground child at all; the
+        absence is not filled with a placeholder. Async only because the ground is (exec
+        pins); everything else here is a cached read.
         """
         container = Message.new(
             tag="memento",
@@ -1292,7 +1191,16 @@ class EgoMementoManager:
                 "total": str(view.commits_total),
             },
         )
-        children: list[Message] = [await self._render_branch_ground(view)]
+        children: list[Message] = []
+        ground = await render_branch_ground(
+            view,
+            ground_dir=self._ground_dir,
+            template=self._template,
+            boundary=self._boundary,
+            logger=self._logger,
+        )
+        if ground is not None:
+            children.append(ground)
         fork = await self._render_fork(view)
         if fork is not None:
             children.append(fork)

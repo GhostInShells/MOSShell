@@ -1011,7 +1011,7 @@ class Dolores(Ghost):
                 prompt_manager=prompt_manager,
                 emanation_tasks=emanation_tasks,
                 mementos=self._container.force_fetch(DoloresMementoManager),
-                seed_ground=self._home / ".dolores/seeds/branch_ground",
+                ground_dir=_ego_memento.root / "branches",
                 on_note_ready=self._lifecycle.fire_commit_note,
                 on_commit=self._lifecycle.fire_commit,
                 logger=self.logger,

@@ -72,6 +72,9 @@ class CommitDigest:
 class MementoControl:
     """The read/write/control surface of one owner + one current branch.
 
+    ``ground_dir``/``template``/``boundary`` are the caller's branch-ground convention;
+    ``ground_dir=None`` means the rendered view has no branch ground child.
+
     The owner handle is held strongly: the manager only keeps weak references. Enter the
     control only when the caller does **not** already hold the owner's write block; reads
     never need it. A write must run inside the block.
@@ -84,7 +87,9 @@ class MementoControl:
             branch: str,
             *,
             config: MementoViewConfig | None = None,
-            seed_ground: Path | None = None,
+            ground_dir: str | Path | None = None,
+            template: str | None = None,
+            boundary: str | Path | None = None,
             read: ReadCommit | None = None,
             chat: ChatAtCommit | None = None,
             commit_anchor: CommitAnchor | None = None,
@@ -94,7 +99,9 @@ class MementoControl:
         self._memento = memento
         self._branch = _validate_branch_name(branch)
         self._config = config or MementoViewConfig()
-        self._seed_ground = Path(seed_ground) if seed_ground is not None else None
+        self._ground_dir = Path(ground_dir) if ground_dir is not None else None
+        self._template = template
+        self._boundary = Path(boundary) if boundary is not None else None
         self._read = read
         self._chat = chat
         self._commit_anchor = commit_anchor
@@ -318,7 +325,9 @@ class MementoControl:
         return await render_memento(
             memento, view,
             config=self._config,
-            seed_ground=self._seed_ground,
+            ground_dir=self._ground_dir,
+            template=self._template,
+            boundary=self._boundary,
             logger=self._logger,
         )
 

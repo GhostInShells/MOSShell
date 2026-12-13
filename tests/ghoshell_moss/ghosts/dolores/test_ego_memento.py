@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from ._support import _OfflineConnection, _dolores_meta
+from ._support import _OfflineConnection
 from ghoshell_moss.memento import AioMemento
 from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
 
@@ -891,10 +891,16 @@ class TestCommittedNotice:
 
 
 class TestBranchGround:
-    """The line's state face — nested in memory, planted from a seed, absent-safe."""
+    """The line's state face — rendered from its own file, skipped when unconfigured."""
 
     @staticmethod
-    def _manager(tmp_path: Path, *, seed_ground: Path | None = None):
+    def _manager(
+            tmp_path: Path,
+            *,
+            with_ground: bool = True,
+            template: str | None = None,
+            boundary: Path | None = None,
+    ):
         from ghoshell_moss.memento import new_local_memento
 
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig, EgoMementoManager
@@ -906,31 +912,37 @@ class TestBranchGround:
             connection=_OfflineConnection(),
             memento=memento,
             config=EgoMementoConfig(),
-            seed_ground=seed_ground,
+            ground_dir=(memento.root / "branches") if with_ground else None,
+            template=template,
+            boundary=boundary,
         )
         return manager, memento
 
-    @staticmethod
-    def _seed(tmp_path: Path) -> Path:
-        seed = tmp_path / "seed" / "branch_ground"
-        (seed / "skills").mkdir(parents=True)
-        (seed / "GROUND.md").write_text("# seed\n\nSEED-TEXT", encoding="utf-8")
-        (seed / "skills" / "GROUND.md").write_text("# skills\n", encoding="utf-8")
-        return seed
-
     @pytest.mark.asyncio
-    async def test_absent_ground_renders_the_seed_as_default(self, tmp_path: Path):
-        manager, _ = self._manager(tmp_path, seed_ground=self._seed(tmp_path))
+    async def test_absent_ground_renders_nothing(self, tmp_path: Path):
+        manager, _ = self._manager(tmp_path)
 
         text = (await manager.aview_message()).to_content_string()
 
         assert '<branch name="main"' in text
-        assert 'default="true"' in text
-        assert "SEED-TEXT" in text
+        assert "<ground" not in text
+        assert 'default="true"' not in text
 
     @pytest.mark.asyncio
-    async def test_a_written_ground_renders_itself_not_the_seed(self, tmp_path: Path):
-        manager, memento = self._manager(tmp_path, seed_ground=self._seed(tmp_path))
+    async def test_no_ground_dir_skips_even_a_written_ground(self, tmp_path: Path):
+        manager, memento = self._manager(tmp_path, with_ground=False)
+        memento.get_branch("main").path.joinpath("GROUND.md").write_text(
+            "# main\n\nHIDDEN-FIELD", encoding="utf-8"
+        )
+
+        text = (await manager.aview_message()).to_content_string()
+
+        assert "HIDDEN-FIELD" not in text
+        assert "<ground" not in text
+
+    @pytest.mark.asyncio
+    async def test_a_written_ground_renders_itself(self, tmp_path: Path):
+        manager, memento = self._manager(tmp_path)
         memento.get_branch("main").path.joinpath("GROUND.md").write_text(
             "# main\n\nMY-OWN-FIELD", encoding="utf-8"
         )
@@ -938,45 +950,36 @@ class TestBranchGround:
         text = (await manager.aview_message()).to_content_string()
 
         assert "MY-OWN-FIELD" in text
-        assert "SEED-TEXT" not in text
         assert 'default="true"' not in text
         # One field wears one container: the renderer's <ground> is not wrapped a second time.
         assert text.count("<ground ") == 1
 
     @pytest.mark.asyncio
-    async def test_a_new_line_is_planted_with_the_seed(self, tmp_path: Path):
-        manager, memento = self._manager(tmp_path, seed_ground=self._seed(tmp_path))
+    async def test_a_new_line_is_not_planted(self, tmp_path: Path):
+        manager, memento = self._manager(tmp_path)
 
         async with manager:
             branch = await manager.fork_branch("idea", "a direction")
 
         planted = memento.root / "branches" / branch.ref.branch_id
-        assert (planted / "GROUND.md").read_text(encoding="utf-8").startswith("# seed")
-        assert (planted / "skills" / "GROUND.md").is_file()
+        assert not (planted / "GROUND.md").exists()
+        text = (await manager.aview_message("idea")).to_content_string()
+        assert "<ground" not in text
 
     @pytest.mark.asyncio
-    async def test_the_shipped_seed_fits_its_own_body_on_a_deep_path(self, tmp_path: Path):
-        """The template a new line is planted with must deliver its body, not a marker.
+    async def test_template_renders_when_the_branch_has_no_ground(self, tmp_path: Path):
+        template = tmp_path / "branch-template.md"
+        template.write_text("---\nname: branch-template\n---\n\nTEMPLATE-TEXT", encoding="utf-8")
+        manager, _ = self._manager(tmp_path, template=str(template), boundary=tmp_path)
 
-        The path is deliberately deep: the head (absolute path + name + description) counts
-        against the same budget, so a 1200-char seed truncated its own body at this depth.
-        """
-        seed = _dolores_meta().stubs_dir() / ".dolores" / "seeds" / "branch_ground"
-        deep = tmp_path / ("d" * 120) / ("e" * 120)
-        deep.mkdir(parents=True)
-        manager, _ = self._manager(deep, seed_ground=seed)
+        text = (await manager.aview_message()).to_content_string()
 
-        async with manager:
-            await manager.fork_branch("idea", "a direction")
-
-        text = (await manager.aview_message("idea")).to_content_string()
-
-        assert "# Branch ground" in text
-        assert 'reason="budget"' not in text
+        assert "TEMPLATE-TEXT" in text
+        assert "<ground" in text
 
     @pytest.mark.asyncio
     async def test_fork_hint_carries_the_origin_title_and_parent_ground(self, tmp_path: Path):
-        manager, memento = self._manager(tmp_path, seed_ground=self._seed(tmp_path))
+        manager, memento = self._manager(tmp_path)
         main = memento.get_branch("main")
         anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         main.note(anchor.id, "the split\nwhy it split")

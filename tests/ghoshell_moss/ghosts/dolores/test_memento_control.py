@@ -45,8 +45,31 @@ async def test_renders_an_empty_branch_as_a_memento_container(tmp_path: Path):
     assert message is not None
     text = message.to_content_string()
     assert '<memento root="' in text
-    assert '<branch name="main" index="1" total="0">' in text
+    assert '<branch name="main" index="1" total="0"' in text
     assert "<commit" not in text
+    assert "<ground" not in text  # no ground_dir = no branch ground child
+
+
+@pytest.mark.asyncio
+async def test_ground_dir_renders_the_branch_ground(tmp_path: Path):
+    mementos = _manager(tmp_path)
+    owner = mementos.get("emanation", or_create=True)
+    control = mementos.control(
+        "emanation", "main", or_create=True, ground_dir=owner.root / "branches",
+    )
+    async with control:
+        await control.ensure_branch("main")
+    owner.get_branch("main").path.joinpath("GROUND.md").write_text(
+        "# branch\n\nCONTROL-GROUND", encoding="utf-8"
+    )
+
+    async with control:
+        message = await control.aview()
+
+    assert message is not None
+    text = message.to_content_string()
+    assert "CONTROL-GROUND" in text
+    assert "<ground" in text
 
 
 @pytest.mark.asyncio

@@ -54,7 +54,9 @@ class DoloresMementoManager(FsMementoManager):
             *,
             or_create: bool = False,
             config: MementoViewConfig | None = None,
-            seed_ground: Path | None = None,
+            ground_dir: str | Path | None = None,
+            template: str | None = None,
+            boundary: str | Path | None = None,
             read: ReadCommit | None = None,
             chat: ChatAtCommit | None = None,
             commit_anchor: CommitAnchor | None = None,
@@ -64,6 +66,8 @@ class DoloresMementoManager(FsMementoManager):
 
         ``or_create`` creates the owner directory, never a branch: a branch is a line with a
         name and a ground, and that decision belongs to the caller (``control.ensure_branch``).
+        ``ground_dir``/``template`` are the caller's branch-ground convention; None means the
+        rendered memento has no branch ground child.
         """
         memento = self.get(owner, or_create=or_create)
         return MementoControl(
@@ -71,7 +75,9 @@ class DoloresMementoManager(FsMementoManager):
             memento,
             branch,
             config=config,
-            seed_ground=seed_ground,
+            ground_dir=ground_dir,
+            template=template,
+            boundary=boundary,
             read=read,
             chat=chat,
             commit_anchor=commit_anchor,

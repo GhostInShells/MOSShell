@@ -65,6 +65,9 @@ memento 的通用机制。
 
 ## 4. seed（原 stub）
 
+> Superseded 2026-12-13: the seed copy is retired; branch ground is now rendered on demand
+> from the caller's `ground_dir`/`template`. See §9.
+
 - 目录：`.dolores/seeds/branch_ground/`（ghost home 的治理面，可改、可迭代）。`他说`
 - 新 branch 创建时整棵复制进 `branches/{branch_id}/`，含子目录；每个子目录必须带自己的
   `GROUND.md`——git 不留空目录，而且"预建一个方向"本来就该带 law。`我推`
@@ -109,3 +112,25 @@ memento 的通用机制。
 - 分支切换 / checkout（D13 已放弃）。
 - skills / memory 等挂载点的具体形态。
 - memento 通用层：除 `created` 事件外不改。
+
+## 9. 2026-12-13 — seed 拿掉，改成按需渲染
+
+branch ground 不再在 branch 创建时复制 seed。渲染改成一个显式约定：
+
+```python
+render_branch_ground(view, *, ground_dir=None, template=None, boundary=None)
+```
+
+- `ground_dir=None` → 不渲染 branch ground；memento view 里没有 `<ground>` child。
+- `ground_dir` 给定 → 自动 `mkdir -p <ground_dir>/<branch_id>/`；默认路径
+  `<ground_dir>/<branch_id>/GROUND.md`。
+- `GROUND.md` 存在 → 渲染它；不存在且 template 为空 → 什么都不渲染；不存在且
+  template 非空 → 按 template 渲染。template 必须在 boundary 内；boundary 默认
+  `ground_dir`。
+- ego 传 `ground_dir=memento.root/branches`、`template=None`；已有 branch ground
+  照常渲染，新 branch 先空着，等 ego 自己写。seed 文件
+  （`stubs/.dolores/seeds/branch_ground/GROUND.md`）删除。
+- 渲染器抽到 `ghosts/dolores/mementos/branch_ground.py`，ego 与 `MementoControl`
+  共用；branch ground 仍是 Dolores 约定，不是 memento 通用契约。
+
+home ground 与 branch ground 的治理一起留到下一轮。
