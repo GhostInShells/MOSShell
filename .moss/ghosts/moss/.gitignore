@@ -15,3 +15,5 @@
 # until he rules on what may be published.
 people/*/INTERVIEW.md
 .dolores.yml
+# process-local services (message box sqlite and friends)
+runtime/

@@ -560,6 +560,10 @@ class _Talking:
     async def archive(self) -> None:
         self.archived = True
 
+    async def wait_messagebox_hint(self, timeout: float):
+        await asyncio.sleep(timeout)
+        return None
+
 
 @pytest.mark.asyncio
 async def test_a_quiet_run_puts_its_conversation_away(tmp_path: Path):

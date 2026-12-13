@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from ghoshell_moss.caps import MessageBoxGroup
+from ghoshell_moss.caps import MessageBoxScript
 from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor, DshSessionRef
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
@@ -24,11 +24,10 @@ from ghoshell_moss.ghosts.dolores.emanation.kinds.explorer import (
     ExplorerEmanation,
     ExplorerLoop,
     ExplorerModule,
+    _MESSAGEBOX_HINT,
     topic_name,
 )
 from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager
-from ghoshell_moss.project.messagebox.bus import LocalMessageBus
-from ghoshell_moss.project.messagebox.sqlite_store import SqliteMessageStore
 
 
 def _ctx(project: Path, ghost: Path) -> DoloresContext:
@@ -47,7 +46,7 @@ def _ctx(project: Path, ghost: Path) -> DoloresContext:
     )
 
 
-def _module(tmp_path: Path, *, bus=None) -> ExplorerModule:
+def _module(tmp_path: Path, *, container=None) -> ExplorerModule:
     project = tmp_path / "project"
     ghost = project / ".moss" / "ghost"
     project.mkdir(parents=True)
@@ -59,7 +58,7 @@ def _module(tmp_path: Path, *, bus=None) -> ExplorerModule:
         mementos=DoloresMementoManager(ghost / ".memento", logger=logging.getLogger("test")),
         journal=None,
         config=ExplorerConfig(),
-        bus=bus,
+        container=container,
     )
 
 
@@ -134,7 +133,7 @@ async def test_the_pointer_lists_the_desk_line_and_mailbox(tmp_path: Path):
 
     assert "memento-history" in text
     assert str(desk) in text
-    assert MessageBoxGroup.emanation_address("explorer", branch) in text
+    assert MessageBoxScript.emanation_address("explorer", branch) in text
     assert "idle" in text
 
 
@@ -266,42 +265,20 @@ async def test_the_body_stands_in_the_desk_and_mounts_its_organs(tmp_path: Path)
 
 
 @pytest.mark.asyncio
-async def test_a_body_with_a_message_plane_mounts_its_messagebox(tmp_path: Path):
-    bus = LocalMessageBus(
-        SqliteMessageStore(tmp_path / "messagebox.db"),
-        default_account="ghost/moss",
+async def test_every_emanation_gets_the_messagebox_read_face(tmp_path: Path):
+    """The base adds the read face for every kind; the kind does not declare it."""
+    module = _module(tmp_path)
+    branch, desk = await module.ensure_line("Memento History")
+
+    session = await module.new_emanation_session(
+        name=branch,
+        description="memento history",
+        workspace=desk,
     )
-    try:
-        module = _module(tmp_path, bus=bus)
-        branch, desk = await module.ensure_line("Memento History")
-        loop = ExplorerLoop(
-            info=module.meta.new_info(branch, description="memento history"),
-            topic="memento history",
-            branch=branch,
-            desk=desk,
-            project_home=module.context.project_home,
-            ghost_home=module.context.ghost_home,
-            config=module.config,
-        )
-        seen: dict = {}
+    main = session.build_main_channel()
+    names = {channel.name() for channel in main.virtual_children().values()}
 
-        async def _capture(**kwargs):
-            seen.update(kwargs)
-            raise RuntimeError("stop before the transport")
-
-        module.new_emanation_session = _capture  # type: ignore[method-assign]
-
-        with pytest.raises(RuntimeError, match="stop before the transport"):
-            await loop.run(
-                module,
-                DshSessionAnchor(session_id="ego-session", turn=1, seq=1),
-                lambda output: None,
-            )
-
-        names = {channel.name() for channel in seen["channels"]}
-        assert names == {"ground", "memento", "messagebox"}
-    finally:
-        bus.close()
+    assert "messagebox" in names
 
 
 # ── the loop's small promises ─────────────────────────────────────────────
@@ -320,15 +297,23 @@ def test_state_notice_names_the_topic_desk_and_line(tmp_path: Path):
 
 
 class _Talking:
-    def __init__(self, *, busy: bool = False) -> None:
+    def __init__(self, *, busy: bool = False, hint=None) -> None:
         self.busy = busy
         self.archived = False
+        self.hint = hint
 
     async def is_busy(self) -> bool:
         return self.busy
 
     async def archive(self) -> None:
         self.archived = True
+
+    async def wait_messagebox_hint(self, timeout: float):
+        if self.hint is not None:
+            hint, self.hint = self.hint, None
+            return hint
+        await asyncio.sleep(timeout)
+        return None
 
 
 @pytest.mark.asyncio
@@ -351,6 +336,24 @@ async def test_a_conversation_someone_is_talking_in_is_left_alive(tmp_path: Path
     await loop._settle(session)
 
     assert session.archived is False
+
+
+@pytest.mark.asyncio
+async def test_a_messagebox_hint_wakes_the_park(tmp_path: Path):
+    from ghoshell_moss.message import Message
+
+    module = _module(tmp_path)
+    loop = _loop(module)
+    hint = Message.new(tag="messagebox_hint", attributes={"room": "ghost/moss:table"}).with_content(
+        "a message arrived"
+    )
+    session = _Talking(busy=False, hint=hint)
+
+    pair = await asyncio.wait_for(loop._park(session), timeout=2.0)
+
+    assert pair is not None
+    assert pair[0] == _MESSAGEBOX_HINT
+    assert pair[1] is hint
 
 
 @pytest.mark.asyncio

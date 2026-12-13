@@ -2,3 +2,5 @@
 .dsh/
 # 本地环境配置 (从 .env.example 复制, 不入库)
 .env
+# process-local services (message box sqlite and friends)
+runtime/

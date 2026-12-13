@@ -33,7 +33,7 @@ async def test_owner_channel_has_management_and_pull(bus):
     owner = bus.account()
     room = owner.room("general")
     room.add(PEER, roles=("peer",))
-    chan = new_messagebox_channel(owner, manage=True)
+    chan = new_messagebox_channel(box=owner, manage=True)
 
     async with chan.bootstrap() as runtime:
         views = await runtime.execute_command("views")
@@ -66,16 +66,19 @@ async def test_owner_channel_has_management_and_pull(bus):
 
 
 @pytest.mark.asyncio
-async def test_member_channel_is_pull_only(bus):
+async def test_member_channel_reads_and_keeps_its_own_rooms_without_admin(bus):
     owner = bus.account()
     room = owner.room("general")
     room.add(PEER, roles=("peer",))
     room.send("hello")
 
     peer = bus.account(PEER)
-    chan = new_messagebox_channel(peer, manage=False, name="worker_inbox")
+    chan = new_messagebox_channel(box=peer, manage=False, name="worker_inbox")
     async with chan.bootstrap() as runtime:
-        assert runtime.get_command("room") is None
+        # The read face may open its own rooms; moving other accounts stays admin-only.
+        assert runtime.get_command("room") is not None
+        assert runtime.get_command("add") is None
+        assert runtime.get_command("remove") is None
 
         read = await runtime.execute_command("read", kwargs={"room": ROOM})
         assert "hello" in read
@@ -129,7 +132,7 @@ async def test_notice_level_can_be_set_on_add_and_changed(bus):
     owner = bus.account()
     owner.room("general")
 
-    chan = new_messagebox_channel(owner, manage=True)
+    chan = new_messagebox_channel(box=owner, manage=True)
     async with chan.bootstrap() as runtime:
         added = await runtime.execute_command(
             "add",

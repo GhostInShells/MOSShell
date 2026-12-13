@@ -118,6 +118,9 @@ _PARK_PROBE = 5.0
 """How often a parked run asks whether someone is talking in it. Small enough that a human
 conversation keeps the run alive, large enough that idling costs one query every few seconds."""
 
+_MESSAGEBOX_HINT = "__messagebox_hint__"
+"""A park result marker: the pair's second item is the hint message, not a task."""
+
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _BRANCH_STEM_LIMIT = 48
 _INSTANCE_STEM_LIMIT = 48
@@ -445,6 +448,9 @@ class WorkerLoop(EmanationLoop):
                                 self._parked = False
                             if pair is None:
                                 return
+                            if pair[0] == _MESSAGEBOX_HINT:
+                                await self._messagebox_turn(session, pair[1])
+                                continue
                         self._task, self._ask_ref = pair
                 finally:
                     await self._settle(session)
@@ -513,36 +519,62 @@ class WorkerLoop(EmanationLoop):
         return f"{int(seconds // 3600)}h ago"
 
     async def _park(self, session) -> tuple | None:
-        """Wait for the next task, or for the session to fall quiet.
+        """Wait for the next task, a visible message-box update, or a quiet timeout.
 
         The timeout is not "how long the queue has been empty" — it is "how long nobody has been
         here". A human talking in this session keeps the run alive: this loop is the only thing
         that will answer them as an emanation, and expiring under them cuts the conversation. The
         inbox read is kept pending across probes, so a task that lands on a probe boundary is
         never lost.
-
-        A task is taken as soon as it lands, even if a human turn is in flight: the thread
-        belongs to the ego, and human talk in this session is a side path, not a priority that
-        reorders the loop.
         """
         getter = asyncio.ensure_future(self._inbox.get())
+        hint: asyncio.Future | None = None
         deadline = time.monotonic() + self._config.idle_timeout
         try:
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
-                await asyncio.wait({getter}, timeout=min(_PARK_PROBE, remaining))
+                if hint is None or hint.done():
+                    hint = asyncio.ensure_future(
+                        session.wait_messagebox_hint(min(_PARK_PROBE, remaining))
+                    )
+                await asyncio.wait(
+                    {getter, hint},
+                    timeout=min(_PARK_PROBE, remaining),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
                 if getter.done():
                     return getter.result()
+                if hint.done():
+                    message = hint.result()
+                    hint = None
+                    if message is not None:
+                        return (_MESSAGEBOX_HINT, message)
                 if await session.is_busy():
                     # Someone is mid-turn: the clock restarts from here, not from the park's start.
                     deadline = time.monotonic() + self._config.idle_timeout
         finally:
-            if not getter.done():
-                getter.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await getter
+            for task in (getter, hint):
+                if task is not None and not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
+
+    async def _messagebox_turn(self, session, hint) -> None:
+        """A parked run was woken by a message: read the box, answer with `send` if needed."""
+        try:
+            await session.inject([hint])
+            await session.steer([Message.new(
+                tag="worker_wake",
+                attributes={"reason": "messagebox"},
+            ).with_content(
+                "A message-box update, not a task: mount and read the `messagebox` child; "
+                "reply with `send` if it needs you. `wait_next` ends the turn; `commit` and "
+                "`reply` remain the task acts."
+            )])
+        except Exception:
+            self._logger.debug("worker: messagebox turn failed", exc_info=True)
 
     async def _settle(self, session) -> None:
         """The run's last act: put its conversation away — ``settle_session``, one doctrine."""
@@ -1091,12 +1123,14 @@ class WorkerModule(AbsEmanationModule[WorkerLoop]):
             container: Any = None,
             logger: logging.Logger | None = None,
     ) -> None:
-        super().__init__(meta=meta, connection=connection, context=context, logger=logger)
+        super().__init__(
+            meta=meta, connection=connection, context=context, logger=logger,
+            container=container,
+        )
         self._mementos = mementos
         self._journal = journal
         self._config = config or WorkerConfig()
         self._ego_state = ego_state
-        self._container = container
 
     @property
     def connection(self) -> DshConnection:

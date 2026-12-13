@@ -248,12 +248,14 @@ class _Body:
             main_channel: PrimeChannel | None = None,
             max_moments: int = 10,
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
+            parent_container: object | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
         self._name = name
         self._main_channel = main_channel
         self._max_moments = max_moments
         self._epoch_context = dict(epoch_context or {})
+        self._parent_container = parent_container
         self._logger = logger or logging.getLogger(__name__)
         self._shell: Any = None
         self._trajectory: MShellTrajectory | None = None
@@ -264,6 +266,7 @@ class _Body:
         try:
             self._shell = new_ctml_shell(
                 self._name,
+                parent_container=self._parent_container,
                 main_channel=self._main_channel,
                 experimental=False,
             )
@@ -575,6 +578,9 @@ class DshEmanationSession(EmanationSession):
             # A default face for a workspace with no GROUND.md of its own — the kind's desk.
             # A desk that writes its own GROUND.md overrides it.
             workspace_ground_template: str | None = None,
+            # The ghost's IoC container: the body shell is a child, so the in-space channels
+            # (messagebox, memento, ground) resolve the same services the ego does.
+            parent_container: object | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
         """
@@ -629,6 +635,15 @@ class DshEmanationSession(EmanationSession):
         # the async render happens before the body opens and on every compaction.
         self._workspace_ground: list[Message] = []
         self._workspace_ground_template = workspace_ground_template
+        self._parent_container = parent_container
+        # Idle message-box hint: the box's thread-safe callback sets this loop's event; the
+        # loop's park consumes it. `silent` rooms never set it.
+        self._messagebox_box: object | None = None
+        self._messagebox_dispose: Callable[[], None] | None = None
+        self._messagebox_event: asyncio.Event | None = None
+        self._messagebox_room = ""
+        self._messagebox_level = ""
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._logger = logger or logging.getLogger(__name__)
         self._stack = contextlib.AsyncExitStack()
         self._body: _Body | None = None
@@ -734,6 +749,7 @@ class DshEmanationSession(EmanationSession):
             return self
         self._running = True
         await self._stack.__aenter__()
+        self.open_messagebox()
         try:
             # The workspace's field is part of every epoch, including the first. Rendering it
             # before the body starts means the first frame already carries the place; a render
@@ -743,6 +759,7 @@ class DshEmanationSession(EmanationSession):
                 self._info.unique_name,
                 main_channel=self.build_main_channel(),
                 epoch_context=self._epoch_context,
+                parent_container=self._parent_container,
                 logger=self._logger,
             )
             await self._stack.enter_async_context(self._body)
@@ -788,6 +805,13 @@ class DshEmanationSession(EmanationSession):
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        if self._messagebox_dispose is not None:
+            with contextlib.suppress(Exception):
+                self._messagebox_dispose()
+            self._messagebox_dispose = None
+        self._messagebox_box = None
+        self._messagebox_event = None
+        self._loop = None
         if self._pump is not None:
             with contextlib.suppress(Exception):
                 await self._pump.stop()
@@ -830,6 +854,77 @@ class DshEmanationSession(EmanationSession):
             self._pump = None
         await self._connection.call(
             _ARCHIVE_ROUTE, {"sessionId": self._session_id, "thinkingToken": self._token},
+        )
+
+    def open_messagebox(self) -> None:
+        """Subscribe to this account's message-box updates for the idle hint.
+
+        Public-internal: ``__aenter__`` calls it; a test or a transport that needs the hint
+        without a dsh may call it directly. Calling it twice is harmless — the second call
+        replaces the subscription.
+        """
+        container = self._parent_container
+        if container is None:
+            return
+        try:
+            from ghoshell_moss.caps import MessageBoxScript
+            from ghoshell_moss.core.blueprint.message_bus import MessageBus
+
+            bus = container.get(MessageBus)
+            if bus is None:
+                return
+            box = bus.account(
+                MessageBoxScript.emanation_address(self._info.kind, self._info.name)
+            )
+            self._messagebox_box = box
+            self._messagebox_event = asyncio.Event()
+            self._loop = asyncio.get_running_loop()
+            self._messagebox_dispose = box.on_update(self._on_messagebox_update)
+        except Exception:
+            self._logger.debug("emanation: messagebox hint unavailable", exc_info=True)
+
+    def _on_messagebox_update(self, message: object) -> None:
+        """A box update, on the sender's thread: filter the tier and wake the loop."""
+        box = self._messagebox_box
+        loop = self._loop
+        event = self._messagebox_event
+        if box is None or loop is None or event is None:
+            return
+        try:
+            room = getattr(message, "room", "")
+            view = box.view(room)
+            if view is None or view.notice_level == "silent":
+                return
+            self._messagebox_room = room
+            self._messagebox_level = view.notice_level
+            loop.call_soon_threadsafe(event.set)
+        except Exception:
+            self._logger.debug("emanation: messagebox hint ignored", exc_info=True)
+
+    async def wait_messagebox_hint(self, timeout: float) -> Message | None:
+        """Wait for a visible message-box update; ``None`` on timeout.
+
+        The three notice levels are the filter: ``silent`` never wakes, ``hint`` and ``state``
+        do. The returned message is the hint to inject; the body reads the actual message from
+        its ``messagebox`` channel and decides how to answer.
+        """
+        event = self._messagebox_event
+        if event is None:
+            return None
+        try:
+            await asyncio.wait_for(event.wait(), timeout=max(0.0, timeout))
+        except asyncio.TimeoutError:
+            return None
+        event.clear()
+        room = self._messagebox_room or "unknown room"
+        level = self._messagebox_level or "hint"
+        return Message.new(
+            tag="messagebox_hint",
+            attributes={"room": room, "level": level},
+        ).with_content(
+            f"A new message arrived in `{room}` (notice: {level}). Read the `messagebox` "
+            "channel; if it needs you, reply with `send`. This is a message, not a task — "
+            "`wait_next` ends the turn."
         )
 
     async def is_busy(self) -> bool:

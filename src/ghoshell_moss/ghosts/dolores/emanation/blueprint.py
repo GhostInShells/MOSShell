@@ -1198,8 +1198,10 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             context: DoloresContext,
             logger: logging.Logger | None = None,
             stop_grace: float = 2.0,
+            container: IoCContainer | None = None,
     ) -> None:
         self._meta = meta
+        self._container = container
         self._logger = logger or logging.getLogger(f"moss.emanation.{meta.kind()}")
         self._running_loops: dict[_EmanationName, LOOP] = {}
         self._pending_loops: dict[_EmanationName, LOOP] = {}
@@ -1533,6 +1535,17 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         stays free of the harness implementation.
         """
         from .session import DshEmanationSession
+        from ghoshell_moss.channels.messagebox_channel import new_messagebox_channel
+
+        # Every emanation gets the read face of the message plane by convention; the kind does
+        # not decide whether it has one. The channel resolves the account from the ghost's IoC
+        # when it is used; the base's parent container is the ghost's, so the body shell sees it.
+        body_channels = list(channels or ())
+        if not any(channel.name() == "messagebox" for channel in body_channels):
+            body_channels.append(new_messagebox_channel(
+                f"emanation/{self.meta.kind()}/{name}",
+                manage=self._messagebox_manage(),
+            ))
 
         # Defaults from the kind first, then the call's own values: an explicit argument always
         # wins over the kind's blanket default.
@@ -1546,12 +1559,13 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "main_commands": main_commands,
             "anchor": anchor,
             "exclude_tools": exclude_tools,
-            "channels": list(channels) if channels else None,
+            "channels": body_channels,
             "epoch_context": epoch_context,
             "effort": effort,
             "turn_timeout": turn_timeout,
             "compact_after_turns": compact_after_turns,
             "compact_notice": compact_notice,
+            "parent_container": self._container,
             "logger": self._logger,
         }
 
@@ -1563,6 +1577,14 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
     def _emanation_session_kwargs(self) -> dict[str, Any]:
         # override this method to define more default kwargs
         return {}
+
+    def _messagebox_manage(self) -> bool:
+        """Whether the read face also gets owner-only member management; default no.
+
+        The flag is a channel/session policy, never a declaration field: every emanation has
+        the message box read face, and a kind that needs to move other accounts opts in.
+        """
+        return False
 
     # ── channel ──────────────────────────────────────────────────────────────
 

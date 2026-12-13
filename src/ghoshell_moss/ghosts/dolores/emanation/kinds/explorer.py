@@ -36,9 +36,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 
-from ghoshell_moss.caps import MessageBoxGroup
+from ghoshell_moss.caps import MessageBoxScript
 from ghoshell_moss.contracts.configs import ConfigType
-from ghoshell_moss.core.blueprint.message_bus import MessageBus
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
@@ -93,6 +92,9 @@ _READ_ROUTE = "/moss-api/ghost/dolores/read"
 
 _PARK_PROBE = 5.0
 """How often a parked run asks whether someone is talking in it."""
+
+_MESSAGEBOX_HINT = "__messagebox_hint__"
+"""A park result marker: the pair's second item is the hint message, not a task."""
 
 _TOPIC_LIMIT = 48
 """The branch/instance stem limit — long enough to read, short enough to be a name."""
@@ -351,6 +353,9 @@ class ExplorerLoop(EmanationLoop):
                                 self._parked = False
                             if pair is None:
                                 return
+                            if pair[0] == _MESSAGEBOX_HINT:
+                                await self._messagebox_turn(session, pair[1])
+                                continue
                         self._task, self._ask_ref = pair
                 finally:
                     await self._settle(session)
@@ -359,24 +364,54 @@ class ExplorerLoop(EmanationLoop):
             self._session = None
 
     async def _park(self, session: EmanationSession) -> tuple | None:
-        """Wait for the next task, or for the session to fall quiet — the worker's rule."""
+        """Wait for the next task, a visible message-box update, or a quiet timeout."""
         getter = asyncio.ensure_future(self._inbox.get())
+        hint: asyncio.Future | None = None
         deadline = time.monotonic() + self._config.idle_timeout
         try:
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
-                await asyncio.wait({getter}, timeout=min(_PARK_PROBE, remaining))
+                if hint is None or hint.done():
+                    hint = asyncio.ensure_future(
+                        session.wait_messagebox_hint(min(_PARK_PROBE, remaining))
+                    )
+                await asyncio.wait(
+                    {getter, hint},
+                    timeout=min(_PARK_PROBE, remaining),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
                 if getter.done():
                     return getter.result()
+                if hint.done():
+                    message = hint.result()
+                    hint = None
+                    if message is not None:
+                        return (_MESSAGEBOX_HINT, message)
                 if await session.is_busy():
                     deadline = time.monotonic() + self._config.idle_timeout
         finally:
-            if not getter.done():
-                getter.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await getter
+            for task in (getter, hint):
+                if task is not None and not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
+
+    async def _messagebox_turn(self, session: EmanationSession, hint) -> None:
+        """A parked run was woken by a message: read the box, answer with `send` if needed."""
+        try:
+            await session.inject([hint])
+            await session.steer([Message.new(
+                tag="explorer_wake",
+                attributes={"reason": "messagebox"},
+            ).with_content(
+                "A message-box update, not a task: mount and read the `messagebox` child; "
+                "reply with `send` if it needs you. `wait_next` ends the turn; `commit` and "
+                "`reply` remain the task acts."
+            )])
+        except Exception:
+            self._logger.debug("explorer: messagebox turn failed", exc_info=True)
 
     async def _settle(self, session: EmanationSession) -> None:
         await settle_session(session, label=f"explorer for {self._topic}")
@@ -395,7 +430,7 @@ class ExplorerLoop(EmanationLoop):
             "line": self._branch,
             "topic": self._topic,
             "scope": str(self._desk),
-            "mailbox": MessageBoxGroup.emanation_address(self._info.kind, self._info.name),
+            "mailbox": MessageBoxScript.emanation_address(self._info.kind, self._info.name),
             "commits": str(self._line_commits()),
         }
         if self._in_task and self._ask_coord:
@@ -598,7 +633,7 @@ class ExplorerLoop(EmanationLoop):
                 "topic": self._topic,
                 "coord": self._ask_coord,
                 "scope": str(self._desk),
-                "mailbox": MessageBoxGroup.emanation_address(self._info.kind, self._info.name),
+                "mailbox": MessageBoxScript.emanation_address(self._info.kind, self._info.name),
                 "commits": str(self._line_commits()),
             },
         ).with_content(self._task)
@@ -740,15 +775,6 @@ class ExplorerLoop(EmanationLoop):
                 "branch here; writing this line is the explorer's `commit` act alone."
             ),
         ))
-        mailbox = None
-        try:
-            mailbox = module.messagebox_channel(self._info.name)
-        except Exception:
-            # The desk and the line are why this body exists; a broken side channel is a
-            # missing organ, not a failed research session.
-            module.logger.exception("explorer: messagebox channel unavailable")
-        if mailbox is not None:
-            channels.append(mailbox)
         return channels
 
     # ── the words ────────────────────────────────────────────────────────────
@@ -760,7 +786,7 @@ class ExplorerLoop(EmanationLoop):
         if self._answer_coord:
             marks.append(f"answer `{self._answer_coord}`")
         committed = f"; last {', '.join(marks)}" if marks else ""
-        mailbox = MessageBoxGroup.emanation_address(self._info.kind, self._info.name)
+        mailbox = MessageBoxScript.emanation_address(self._info.kind, self._info.name)
         text = (
             f"topic: {self._topic}\n"
             f"desk: {self._desk}\n"
@@ -781,13 +807,11 @@ class ExplorerLoop(EmanationLoop):
 
     def _reminder_paragraphs(self, module: "ExplorerModule") -> list[str]:
         """The explorer's own paragraphs — the frame is the transport's, written once."""
-        mailbox = MessageBoxGroup.emanation_address(self._info.kind, self._info.name)
-        has_mailbox = module.mailbox_group is not None
+        mailbox = MessageBoxScript.emanation_address(self._info.kind, self._info.name)
         journal = ", and `journal` (the shared temporal face)" if self._journal is not None else ""
         body = (
             "Body: gated children; mount one before using it — `ground` (the desk's field), "
-            "`memento` (this line's history)"
-            + (", `messagebox` (news from the ego)" if has_mailbox else "")
+            "`memento` (this line's history), `messagebox` (news from the ego)"
             + f"{journal}."
         )
         paragraphs = [
@@ -818,11 +842,11 @@ class ExplorerLoop(EmanationLoop):
                 "wait_next ends the turn; it does not substitute for commit or reply."
             ),
         ]
-        if has_mailbox:
-            paragraphs.append(
-                f"Message box: `{mailbox}` — pull only. Call its `read` when you want news; a "
-                "message is not a task unless the ego says so in the line."
-            )
+        paragraphs.append(
+            f"Message box: `{mailbox}` — pull only. Call its `read` when you want news; a "
+            "message is not a task unless the ego says so in the line. New messages may also "
+            "wake this run while it is parked."
+        )
         paragraphs.append(
             "We may receive further tasks while this run is parked. If none comes, the run ends "
             "and this conversation is archived; the line and the desk, not this conversation, "
@@ -866,19 +890,17 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             mementos: DoloresMementoManager,
             journal: DoloresJournal | None = None,
             config: ExplorerConfig | None = None,
-            bus: MessageBus | None = None,
             ego_state: "EgoState | None" = None,
+            container: object | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
-        super().__init__(meta=meta, connection=connection, context=context, logger=logger)
+        super().__init__(
+            meta=meta, connection=connection, context=context, logger=logger,
+            container=container,
+        )
         self._mementos = mementos
         self._journal = journal
         self._config = config or ExplorerConfig()
-        self._bus = bus
-        self._group = (
-            MessageBoxGroup(bus, ghost=getattr(bus, "default_account", None))
-            if bus is not None else None
-        )
         self._ego_state = ego_state
 
     @property
@@ -904,10 +926,6 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
     @property
     def config(self) -> ExplorerConfig:
         return self._config
-
-    @property
-    def mailbox_group(self) -> MessageBoxGroup | None:
-        return self._group
 
     @property
     def ego_state(self) -> "EgoState | None":
@@ -1035,7 +1053,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
     # ── the pointer surface ──────────────────────────────────────────────────
 
     def mailbox_address(self, name: str) -> str:
-        return MessageBoxGroup.emanation_address(self.meta.kind(), name)
+        return MessageBoxScript.emanation_address(self.meta.kind(), name)
 
     def _branch_dir(self, ref) -> Path:
         """The branch's own directory — derived from the owner root and the branch id."""
@@ -1219,13 +1237,6 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             template=EXPLORER_DESK_TEMPLATE,
         )
 
-    def messagebox_channel(self, name: str) -> Channel | None:
-        """The body's message-box channel, when this ghost has a message plane."""
-        if self._group is None:
-            return None
-        return self._group.emanation_channel(self.meta.kind(), name, channel_name="messagebox")
-
-
 # ── the declaration ──────────────────────────────────────────────────────────
 
 
@@ -1279,7 +1290,6 @@ class ExplorerEmanation(EmanationMeta):
 
     def factory(self, container) -> ExplorerModule:
         from ghoshell_moss.contracts.logger import get_moss_logger
-        from ghoshell_moss.core.blueprint.message_bus import MessageBus
         from ghoshell_moss.ghosts.dolores._ego import EgoState
         from ghoshell_moss.ghosts.dolores.configs import DoloresConfigStore
 
@@ -1291,8 +1301,8 @@ class ExplorerEmanation(EmanationMeta):
             mementos=container.force_fetch(DoloresMementoManager),
             journal=container.force_fetch(DoloresJournal),
             config=store.get_or_create(ExplorerConfig()),
-            bus=container.get(MessageBus),
             ego_state=container.get(EgoState),
+            container=container,
             logger=get_moss_logger(),
         )
 

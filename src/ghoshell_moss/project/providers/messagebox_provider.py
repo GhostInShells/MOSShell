@@ -6,6 +6,7 @@ private transport detail: the bridge is registered as a Matrix lifecycle object,
 so Matrix starts and closes the subscription; the bus itself stays synchronous.
 """
 
+import contextlib
 from typing import Type
 
 from ghoshell_container import IoCContainer, Provider
@@ -55,7 +56,12 @@ class ProjectMessageBoxProvider(Provider[MessageBus]):
             default_account=default_account,
             logger=logger,
         )
-        topic_service = con.get(TopicService)
+        # A Project can run the message box without a Matrix (the debug path in
+        # MessageBoxScript.run_in_project). The topic transport is optional: when the
+        # project container has no TopicService/zenoh binding, the bus stays local-only.
+        topic_service = None
+        with contextlib.suppress(Exception):
+            topic_service = con.get(TopicService)
         if topic_service is not None:
             bridge = TopicBridge(
                 topic_service,
@@ -65,7 +71,9 @@ class ProjectMessageBoxProvider(Provider[MessageBus]):
                 logger=logger,
             )
             bus.attach_publisher(bridge.publish)
-            matrix = con.get(Matrix)
+            matrix = None
+            with contextlib.suppress(Exception):
+                matrix = con.get(Matrix)
             if matrix is not None:
                 # Sync registration: appends before the run, schedules an enter
                 # if the matrix is already running. Matrix owns the lifetime.

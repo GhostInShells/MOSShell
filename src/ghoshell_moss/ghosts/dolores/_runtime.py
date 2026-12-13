@@ -626,7 +626,7 @@ class Dolores(Ghost):
         ghost-less project, a unit test), the organ is simply absent — the same rule the
         ground channel follows.
         """
-        from ghoshell_moss.caps import MessageBoxGroup
+        from ghoshell_moss.channels.messagebox_channel import new_messagebox_channel
         from ghoshell_moss.core.blueprint.message_bus import MessageBus
 
         bus = self._container.get(MessageBus)
@@ -636,7 +636,9 @@ class Dolores(Ghost):
         if not ghost:
             return None
         try:
-            return MessageBoxGroup(bus, ghost=ghost).ghost_channel(channel_name="messagebox")
+            # The channel resolves the bus from the shell's IoC; this check only decides whether
+            # the organ is mounted at all. The ego is the plane's admin, so it gets `manage`.
+            return new_messagebox_channel(ghost, manage=True)
         except Exception:
             # A side channel is not worth a failed boot: the ghost can still talk to its shell.
             self.logger.exception("ghost: messagebox channel unavailable")

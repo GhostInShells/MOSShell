@@ -719,9 +719,13 @@ class StewardModule(AbsEmanationModule[StewardLoop]):
             mementos: DoloresMementoManager,
             journal: DoloresJournal | None = None,
             config: StewardConfig | None = None,
+            container: object | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
-        super().__init__(meta=meta, connection=connection, context=context, logger=logger)
+        super().__init__(
+            meta=meta, connection=connection, context=context, logger=logger,
+            container=container,
+        )
         self._mementos = mementos
         self._journal = journal
         self._config = config or StewardConfig()
@@ -1308,6 +1312,7 @@ class StewardEmanation(EmanationMeta):
             mementos=container.force_fetch(DoloresMementoManager),
             journal=journal if "journal" in locals() else None,
             config=store.get_or_create(StewardConfig()),
+            container=container,
             logger=get_moss_logger(),
         )
 
