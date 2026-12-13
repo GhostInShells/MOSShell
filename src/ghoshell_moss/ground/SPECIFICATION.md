@@ -41,6 +41,11 @@ A **ground** is a cognitive field bound to a directory. A directory is a
 ground **if and only if** it contains a `GROUND.md` file. There is no
 "bare-directory" ground — the marker is the boundary.
 
+The mechanism is **role-neutral**: a ghost home, a project root and a memento
+branch can each be a ground, but none of those roles is privileged by the
+format. Which face is mounted where, who shares it, and how long it lives are
+decisions of the layer that owns the root — not of `GROUND.md`.
+
 A ground carries three things:
 
 - a **convention** — the frontmatter block: identity and machine declarations
@@ -469,7 +474,7 @@ container: nesting is expressed structurally, and content is escaped
 (`&` → `&amp;`, `<` → `&lt;`) so that nothing inside can forge structure.
 
 ```xml
-<ground path="/abs/ground/root" name="Ghost Ground" description="…">
+<ground path="/abs/ground/root" name="Example Ground" description="…">
   <cwd path="/abs/ground/root/journal"/>      <!-- walk face, or full face at a non-root position -->
   <body>
     …GROUND.md body, @-references expanded in place…

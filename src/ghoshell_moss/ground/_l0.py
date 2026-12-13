@@ -114,7 +114,7 @@ def _deserialize_pins(raw: list[dict]) -> list[Pin]:
     Unknown verbs are skipped (SPEC §4.2).  A known verb with a malformed
     envelope (missing label, invalid argument value) raises a single
     GroundError listing the offending pins — loud, not silent.  GROUND.md
-    是启动即见的认知场, pin 格式错了不该被无声吞掉.
+    是目录的认知场声明, pin 格式错了不该被无声吞掉.
     """
     result: list[Pin] = []
     errors: list[str] = []

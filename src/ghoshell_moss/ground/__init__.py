@@ -1,4 +1,7 @@
-"""Ground — Ghost 的文件系统认知场.
+"""Ground — 目录即认知：一个用 GROUND.md 声明自身认知场的目录.
+
+ground 是通用机制，不预设目录的角色；ghost home / project root / memento branch
+是使用它的角色，不是抽象本身.
 
 公开契约: ``ghoshell_moss.ground.contract``.
 进程内默认实现: ``DefaultGroundSet`` (根 + 边界, 按位置渲染).

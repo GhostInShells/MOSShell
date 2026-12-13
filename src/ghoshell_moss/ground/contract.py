@@ -1,15 +1,19 @@
-"""Ground contract — Ghost 的认知场.
+"""Ground contract — 目录即认知：GROUND.md 绑定目录的认知场.
 
-Ground 一句话承诺: "在 context 表面钉住一组注视目标, 每帧重绘."
+一个目录只要含有 GROUND.md，就是一个 ground。ground 是通用机制，不预设目录的
+角色：ghost home、project root、memento branch 等都只是使用这个机制的根；角色
+决定挂载层、共享性与生命周期，不属于本抽象.
+
+Ground 一句话承诺: 把一个目录变成可渲染的认知面 — 位置决定视角，读是冷的.
 
 结构:
-1. GroundSet — 容器. open/close 多个 Ground, CTML 接触面
-2. Ground   — 一个打开的场. 绑定目录 root, 持有 pin 集, 承担 frame 渲染
-3. Pin      — 一枚注视声明. 具体子类携带 verb + typed arguments
+- GroundSet — 带边界的解析器；位置决定渲染哪个场.
+- GroundSet.render — 位置 → 自解释 XML 面 (body / pins / imports / templates).
+- Pin — 一枚注视声明；具体子类携带 verb + typed arguments.
 
-不承担: 子进程执行 / 周期性 fold / 持久记忆 — 各自由独立 contract 负责.
+不承担: 子进程执行 / 持久记忆 / 角色治理 — 各自由独立 contract 负责.
 
-SPEC: ``ghoshell_moss.ground.SPECIFICATION.md`` (draft 0.2.0).
+SPEC: ``ghoshell_moss.ground.SPECIFICATION.md``.
 """
 
 from __future__ import annotations
