@@ -67,6 +67,19 @@ async def test_render_a_subdirectory_walks(home):
 
 
 @pytest.mark.asyncio
+async def test_render_full_keeps_the_body_at_a_subdirectory(home):
+    """full=True 是 walk 的替代面: 子目录仍拿到正文, $CWD 指子目录 (SPEC §6.3.2)."""
+    (home / "data" / "inner").mkdir()
+    chan = _chan(home)
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command(
+            "render", kwargs={"path": "data/inner", "full": True}
+        )
+    assert 'body line' in out
+    assert f'<cwd path="{(home / "data" / "inner").resolve()}"/>' in out
+
+
+@pytest.mark.asyncio
 async def test_render_outside_the_home_is_an_error_face(home):
     """边界是这个 home: 越界不是一个空结果, 而是一句说清楚的话."""
     chan = _chan(home)

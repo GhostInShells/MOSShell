@@ -84,6 +84,14 @@ class TestRender:
         assert "<cwd" in out
         assert "BODY" not in out
 
+    def test_render_a_subdirectory_full_keeps_body(self, tmp_path: Path):
+        """full=True: 子目录仍渲染所属场的正文, $CWD 指子目录 (SPEC §6.3.2)."""
+        _ground(tmp_path, "---\nname: g\n---\n\nBODY\n")
+        (tmp_path / "sub").mkdir()
+        out = run(DefaultGroundSet(root=tmp_path).render(tmp_path / "sub", full=True))
+        assert f'<cwd path="{(tmp_path / "sub").resolve()}"/>' in out
+        assert "BODY" in out
+
     def test_template_by_name(self, tmp_path: Path):
         _ground(tmp_path, "---\nname: g\n---\n\nREAL BODY\n")
         tables = tmp_path / ".grounds"

@@ -52,6 +52,7 @@ class DefaultGroundSet(GroundSet):
         *,
         template: str | None = None,
         limits: RenderLimits | None = None,
+        full: bool = False,
     ) -> str:
         """渲染一个位置 (None = 场根) → 自解释 XML. 失败是结果, 不是异常."""
         target = Path(position).expanduser() if position is not None else self._root
@@ -60,4 +61,5 @@ class DefaultGroundSet(GroundSet):
             boundary=self._boundary,
             limits=limits,
             template=template,
+            full=full,
         )

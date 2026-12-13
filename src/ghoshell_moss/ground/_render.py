@@ -790,6 +790,7 @@ async def render_position(
     boundary: str | Path,
     limits: RenderLimits | None = None,
     template: str | None = None,
+    full: bool = False,
     _stack: tuple[Path, ...] = (),
     pad: int = 0,
     _content: _Content | None = None,
@@ -798,6 +799,10 @@ async def render_position(
 
     失败是结果, 不是异常: 位置无场 → status="empty"; 表不可用 / 解析失败 →
     status="error". 两种情况调用方都拿到一段可读文本.
+
+    ``full=True`` 渲染位置所属场的 field-root 全脸 (body + 全部 pins + imports),
+    而不是 walk face。``$GROUND`` 仍是场根, ``$CWD`` 是传入位置; 没有场也没有
+    template 时仍是 ``status="empty"`` —— full 不凭空造脸.
 
     ``pad`` 是这一层在父容器里的绝对缩进. 预算只记内容字符, 容器 (标签、属性、
     缩进) 不计 (SPEC §7.2), 所以缩进不影响额度, 父层按子面交付的内容字符扣一次.
@@ -844,8 +849,8 @@ async def render_position(
         return _error_face(pos, f"{type(exc).__name__}: {exc}", pad)
 
     ground_dir = ground or pos
-    walk = ground is not None and pos != ground
-    cwd = pos if walk else ground_dir
+    walk = ground is not None and pos != ground and not full
+    cwd = pos if (walk or full) else ground_dir
 
     # 预算属于场, 不属于渲染器: 场声明多少就是多少, 没声明才用默认值;
     # 调用方传进来的 limits 是硬上限, 和声明取小 —— 两条上限同时生效.
@@ -890,7 +895,7 @@ async def render_position(
     # 头是容器: 这一面的身份, 必发, 但一个字符也不占内容预算.
     parts = [head]
 
-    if walk:
+    if walk or (full and pos != ground_dir):
         emit(f'<cwd path="{_attr(str(cwd))}"/>')
 
     anchor = Anchor(ground=ground_dir, cwd=cwd)
@@ -1016,6 +1021,7 @@ async def render_and_measure(
     boundary: str | Path,
     limits: RenderLimits | None = None,
     template: str | None = None,
+    full: bool = False,
 ) -> tuple[str, int]:
     """渲染一个位置, 同时报出它交付了多少**内容**字符 — 容器不计 (SPEC §7.2).
 
@@ -1029,6 +1035,7 @@ async def render_and_measure(
         boundary=boundary,
         limits=limits,
         template=template,
+        full=full,
         _content=content,
     )
     return text, content.chars

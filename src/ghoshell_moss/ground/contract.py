@@ -354,5 +354,10 @@ class GroundSet(ABC):
         *,
         template: str | None = None,
         limits: object | None = None,
+        full: bool = False,
     ) -> str:
-        """渲染一个位置 → 自解释 XML. None = 场根."""
+        """渲染一个位置 → 自解释 XML. None = 场根.
+
+        ``full=True`` 在位置处渲染所属场的 field-root 全脸 (body + 全部 pins +
+        imports), 而不是 walk face; ``$GROUND`` 仍是场根, ``$CWD`` 是位置.
+        """

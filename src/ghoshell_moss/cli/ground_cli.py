@@ -271,6 +271,11 @@ def cmd_render(
         help="Render through a table instead of the ground's own body+pins+imports: "
              "a template name from this ground's .grounds/, or a .md file path.",
     ),
+    full: bool = typer.Option(
+        False, "--full",
+        help="Render the full field-root face at the position (body, every pin and "
+             "imports) instead of the walk face.",
+    ),
     root: Path | None = typer.Option(
         None, "--root",
         help="Boundary of the upward search (defaults to the project home).",
@@ -286,6 +291,11 @@ def cmd_render(
     walk: the directory has no GROUND.md, so the nearest GROUND.md up to the
     boundary renders it. You get a <cwd> line, no body, positional pins in full,
     and every other pin folded into <folded> at the end.
+
+    --full turns the walk face into the full field-root face at the same
+    position: body, every pin and imports, with <cwd> still naming the position.
+    $GROUND stays the ground root. With no ground and no template the result is
+    still status="empty".
 
     -t does not add a view: it replaces the whole face — body, pins and imports —
     with the table's own.
@@ -305,7 +315,9 @@ def cmd_render(
         print_error(f"not a directory: {position}")
         raise typer.Exit(code=2)
 
-    out = asyncio.run(render_position(position, boundary=boundary, template=template))
+    out = asyncio.run(
+        render_position(position, boundary=boundary, template=template, full=full)
+    )
     echo(out)
     _report_truncations(out)
     if render_status(out) in ("empty", "error"):

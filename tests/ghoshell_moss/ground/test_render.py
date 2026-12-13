@@ -320,6 +320,63 @@ class TestContentPinRender:
         assert "<body>" not in out              # walk 不重发正文
 
 
+def test_render_position_full_face_at_a_subdirectory_keeps_body(tmp_path):
+    """full face: 子目录仍渲染所属场的正文和全部 pins, $CWD 指子目录 (SPEC §6.3.2)."""
+    from ghoshell_moss.ground._render import render_position
+
+    root = tmp_path.resolve()
+    (root / "GROUND.md").write_text(
+        "---\nname: g\npins:\n"
+        "- label: here\n  verb: file\n  arguments:\n    path: $CWD/CLAUDE.md\n"
+        "- label: rootonly\n  verb: file\n  arguments:\n    path: GROUND.md\n"
+        "---\n\nROOT BODY\n"
+    )
+    (root / "CLAUDE.md").write_text("# root content\n")
+    (root / "sub").mkdir()
+    (root / "sub" / "CLAUDE.md").write_text("# sub content\n")
+
+    out = asyncio.run(render_position(root / "sub", boundary=root, full=True))
+
+    assert "ROOT BODY" in out
+    assert f'<cwd path="{(root / "sub").resolve()}"/>' in out
+    assert "# sub content" in out
+    assert 'label="rootonly"' in out
+    assert "<folded>" not in out              # 全部 pins 展开
+
+
+def test_render_position_full_template_at_a_subdirectory(tmp_path):
+    """full + template: 子目录渲染 template 的整张脸, 不再是 walk (SPEC §6.3.2)."""
+    from ghoshell_moss.ground._render import render_position
+
+    root = tmp_path.resolve()
+    (root / "GROUND.md").write_text("---\nname: root\n---\n\nROOT BODY\n")
+    tables = root / ".grounds"
+    tables.mkdir()
+    (tables / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n")
+    (root / "sub").mkdir()
+
+    walk = asyncio.run(render_position(root / "sub", boundary=root, template="lens"))
+    full = asyncio.run(
+        render_position(root / "sub", boundary=root, template="lens", full=True)
+    )
+
+    assert "LENS BODY" not in walk
+    assert "LENS BODY" in full
+    assert f'<cwd path="{(root / "sub").resolve()}"/>' in full
+    assert "ROOT BODY" not in full
+
+
+def test_render_position_full_without_ground_or_template_stays_empty(tmp_path):
+    """full 不凭空造脸: 没有 ground / template 时仍然是 status=empty."""
+    from ghoshell_moss.ground._render import render_position
+
+    (tmp_path / "sub").mkdir()
+
+    out = asyncio.run(render_position(tmp_path / "sub", boundary=tmp_path, full=True))
+
+    assert 'status="empty"' in out
+
+
 # -- frame rendering (integration) -----------------------------------------
 
 

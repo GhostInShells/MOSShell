@@ -3,7 +3,7 @@ title: Ghost Ground Governance
 status: in-progress
 priority: P1
 created: 2026-10-27
-updated: 2026-11-13
+updated: 2026-12-13
 depends: []
 milestone:
 description: >-
@@ -217,6 +217,28 @@ ghost home 不挂 channel（D12），mode home 不挂。project ground 由 chann
 全文无 `budget`；旧 SPEC 只有 pin 级 `budget`。总预算来自 D5 那句"用一个整次渲染的字节预算"，
 但 D5 讲的是**递归怎么终止**，不是"预算归谁声明"——那一步是我自己加的引申。
 
+### D16 — `full=True`：在位置上渲染 field-root 全脸（2026-12-13）
+
+emanation 的 workspace 可能是一个没有 `GROUND.md` 的子目录；它仍然需要所属场的完整
+认知面（body + 全部 pins + imports），而不是 walk 面。walk 面本来是为了"走进场内"时
+不重发正文，但这个省略不该是唯一的读取方式。
+
+决定：
+
+- `render(..., full=True)` 在请求位置渲染所属场的 **field-root 全脸**：body 照出，全部
+  pins 展开，imports 按 §6.2 递归；位置不是场根时出 `<cwd>`。
+- `$GROUND` 仍是场根，`$CWD` 是请求位置；不改变 pin 的锚语义。
+- `full` 对 template 同样生效：`template=<name> + full=True` 在子目录渲染 template
+  的整张脸，而不是被 walk 折叠。
+- 没有 ground 也没有 template 时仍是 `status="empty"`；`full` 不凭空造脸。
+- `full=False` 保持 §6.1–§6.3 的现有行为，所有老调用点零变化。
+
+落点：`_render.py` `render_position(..., full=False)`（`walk` 条件加 `and not full`，
+`cwd`/`<cwd>` 跟随 full）、`_grounds.py` + `contract.py` 的 `GroundSet.render`、
+`channels/ground_channel.py` 的 `render(path, template, full=False)`、CLI
+`moss ground render --full`、SPEC §6.3.2。测试覆盖子目录全脸、template 全脸、空位置
+以及 channel 透传。
+
 ## 5. 开放问题
 
 - ~~`law` verb 的新名字~~ 已定：`content`（D11）。
@@ -229,8 +251,9 @@ ghost home 不挂 channel（D12），mode home 不挂。project ground 由 chann
 
 | 关注点 | 现在在哪 |
 |---|---|
-| 位置解析（walk vs field-root） | `_render.py` `find_ground()` + `render_position()` |
+| 位置解析（walk / field-root / full） | `_render.py` `find_ground()` + `render_position()` |
 | 面组装（body / pins / folded / imports / templates） | `_render.py` `render_position()` 尾段 |
+| full face | `_render.py` `render_position(full=True)`；SPEC §6.3.2 |
 | 预算（父子过滤 + 缩进记账） | `_render.py` `_Budget`、`_CLOSING_RESERVE`、imports 循环 |
 | 场容器 | `_grounds.py` `DefaultGroundSet`（root/boundary/ground_at/render，63 行） |
 | channel | `channels/ground_channel.py` `new_ground_channel()`（只有 `render`） |

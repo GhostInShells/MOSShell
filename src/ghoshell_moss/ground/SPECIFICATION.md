@@ -443,6 +443,24 @@ default to `$GROUND`, §8), `exec` (`ref` is always ground-relative), and pins
 with no path argument. `always_show: true` keeps any pin expanded in the walk
 face regardless of its class — it does not change the class.
 
+#### 6.3.2 Full face at a position (`full=True`)
+
+`full=True` is the third face: it renders the resolved ground's **field-root
+face** (§6.2) at the requested position instead of the walk face.
+
+1. **header** — the ground's identity, plus `<cwd path="…"/>` when the position
+   is not the ground root
+2. **body** — the ground's body (or the template's body, §6.7)
+3. **pins** — every pin expanded, not only positional pins
+4. **imports** — rendered as in §6.2
+
+`$GROUND` remains the ground root; `$CWD` is the requested position. Default
+`full=False` keeps §6.1–§6.3 unchanged. A position with no ground and no
+template still renders `status="empty"` — `full` does not invent a face. The
+flag applies to templates too: `template=<name>` + `full=True` renders the
+table's full face at the position even when the position is inside another
+ground.
+
 ### 6.4 Reference rendering: the self-explaining container
 
 The protocol does not mandate a rendering format, but a renderer that delivers
@@ -452,7 +470,7 @@ container: nesting is expressed structurally, and content is escaped
 
 ```xml
 <ground path="/abs/ground/root" name="Ghost Ground" description="…">
-  <cwd path="/abs/ground/root/journal"/>      <!-- walk face only -->
+  <cwd path="/abs/ground/root/journal"/>      <!-- walk face, or full face at a non-root position -->
   <body>
     …GROUND.md body, @-references expanded in place…
   </body>

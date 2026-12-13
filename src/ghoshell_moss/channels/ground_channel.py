@@ -64,14 +64,16 @@ def new_ground_channel(
             "## Ground (cognitive field)\n"
             f"Rooted at `{base}`. `render` draws the face of a position: a directory with its "
             "own GROUND.md renders as itself, one without it renders through the nearest "
-            "GROUND.md up to this root — the walk face carries `<cwd>` and no body. Children "
+            "GROUND.md up to this root — the walk face carries `<cwd>` and no body. With "
+            "`full=True` the same position renders the full field-root face instead (body, every "
+            "pin and imports); `<cwd>` still names the position when it is not the ground root. Children "
             "named by `inline` are drawn inside the parent; unlisted ones are not drawn at "
             "all. There is no open/close/pin command: edit GROUND.md with your file tools, "
             "and a render is always a cold read."
         )
 
     @chan.build.command(name="render", always_observe=True)
-    async def render(path: str = "", template: str = "") -> str:
+    async def render(path: str = "", template: str = "", full: bool = False) -> str:
         """Draw the face of a position under this home.
 
         The position decides the face, and a render is a cold read — it re-reads
@@ -80,6 +82,10 @@ def new_ground_channel(
         :param path: A directory relative to this home. Empty = the home root.
         :param template: Draw through a render table instead of the ground's own:
             a template name from `<ground>/.grounds/`, or a `.md` file path.
+        :param full: Render the full field-root face at the position (body, every
+            pin and imports) instead of the walk face. ``$GROUND`` stays the ground
+            root and ``$CWD`` is the position; without a ground or a template the
+            result is still ``status="empty"``.
         """
         target = Path(path).expanduser()
         position = target if target.is_absolute() else (base / target)
@@ -88,6 +94,7 @@ def new_ground_channel(
             boundary=edge,
             template=template or None,
             limits=limits,
+            full=full,
         )
 
     return chan
