@@ -36,7 +36,6 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 
-from ghoshell_moss.caps import MessageBoxScript
 from ghoshell_moss.contracts.configs import ConfigType
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.concepts.channel import Channel
@@ -94,6 +93,11 @@ _PARK_PROBE = 5.0
 """How often a parked run asks whether someone is talking in it."""
 
 _MESSAGEBOX_HINT = "__messagebox_hint__"
+
+
+def _emanation_address(kind: str, name: str) -> str:
+    """The account address convention — `emanation/<kind>/<name>`."""
+    return f"emanation/{kind}/{name}"
 """A park result marker: the pair's second item is the hint message, not a task."""
 
 _TOPIC_LIMIT = 48
@@ -430,7 +434,7 @@ class ExplorerLoop(EmanationLoop):
             "line": self._branch,
             "topic": self._topic,
             "scope": str(self._desk),
-            "mailbox": MessageBoxScript.emanation_address(self._info.kind, self._info.name),
+            "mailbox": _emanation_address(self._info.kind, self._info.name),
             "commits": str(self._line_commits()),
         }
         if self._in_task and self._ask_coord:
@@ -633,7 +637,7 @@ class ExplorerLoop(EmanationLoop):
                 "topic": self._topic,
                 "coord": self._ask_coord,
                 "scope": str(self._desk),
-                "mailbox": MessageBoxScript.emanation_address(self._info.kind, self._info.name),
+                "mailbox": _emanation_address(self._info.kind, self._info.name),
                 "commits": str(self._line_commits()),
             },
         ).with_content(self._task)
@@ -786,7 +790,7 @@ class ExplorerLoop(EmanationLoop):
         if self._answer_coord:
             marks.append(f"answer `{self._answer_coord}`")
         committed = f"; last {', '.join(marks)}" if marks else ""
-        mailbox = MessageBoxScript.emanation_address(self._info.kind, self._info.name)
+        mailbox = _emanation_address(self._info.kind, self._info.name)
         text = (
             f"topic: {self._topic}\n"
             f"desk: {self._desk}\n"
@@ -1048,7 +1052,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
     # ── the pointer surface ──────────────────────────────────────────────────
 
     def mailbox_address(self, name: str) -> str:
-        return MessageBoxScript.emanation_address(self.meta.kind(), name)
+        return _emanation_address(self.meta.kind(), name)
 
     def _branch_dir(self, ref) -> Path:
         """The branch's own directory — derived from the owner root and the branch id."""

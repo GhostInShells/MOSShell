@@ -14,7 +14,7 @@ Example::
     body.import_channels(new_messagebox_channel("emanation/explorer/topic"))
 
 The read face is ``views`` / ``read`` / ``send`` / ``mark_read`` / ``set_notice`` / ``members``.
-Rooms and membership are edited with the ``MessageBoxScript`` CAP / the ``MessageBox`` code API;
+Rooms and membership are edited with the ``MessageBox`` code API;
 this channel has no manager commands, so the ego and every emanation see the same face.
 """
 
@@ -107,8 +107,8 @@ def new_messagebox_channel(
     :param address: the account address; empty = the bus's default ghost account. The handle
         is resolved from the runtime's ``MessageBus`` when the channel is first used; ``box``
         is the explicit injection for tests or callers that already hold a handle.
-    Rooms and membership are edited through the `MessageBoxScript` CAP / the `MessageBox`
-    code API; this channel is the read/send face only.
+    Rooms and membership are edited through the `MessageBox` code API; this channel is the
+    read/send face only.
     :param name: the channel name.
     :param description: override the static description.
     :param instruction: override the generated instruction.
@@ -156,7 +156,7 @@ def new_messagebox_channel(
             "`set_notice` changes your own three-tier notice: `state` (always in the state "
             "face), `hint` (only while unread), `silent` (only the aggregate count).",
             "Nothing is pushed: call `read` when you want the news. Rooms and membership are "
-            "edited with the `MessageBoxScript` CAP / code API, not here.",
+            "edited with the `MessageBox` code API, not here.",
         ]
         return "\n\n".join(lines)
 

@@ -538,7 +538,6 @@ class Dolores(Ghost):
                     self._home_ground_channel(),
                     self._memento_channel(),
                     self._model_channel(),
-                    self._messagebox_channel(),
                     EgoBesideChannel.factory,
                     self._emanation_channel(),
                 ) if organ is not None
@@ -617,33 +616,6 @@ class Dolores(Ghost):
         from .channels.journal_channel import build_journal_channel
 
         return build_journal_channel(self._container.force_fetch(DoloresJournal))
-
-    def _messagebox_channel(self) -> "Channel | None":
-        """The ghost's own account on the message plane — rooms, members, and news.
-
-        One account, one channel; the group is shared with every emanation so the address
-        convention is written once. When no message plane is assembled in this process (a
-        ghost-less project, a unit test), the organ is simply absent — the same rule the
-        ground channel follows.
-        """
-        from ghoshell_moss.channels.messagebox_channel import new_messagebox_channel
-        from ghoshell_moss.core.blueprint.message_bus import MessageBus
-
-        bus = self._container.get(MessageBus)
-        if bus is None:
-            return None
-        ghost = getattr(bus, "default_account", None)
-        if not ghost:
-            return None
-        try:
-            # The channel resolves the bus from the shell's IoC; this check only decides whether
-            # the organ is mounted at all. The ego and its emanations share the same read/send
-            # face; group editing is code (`MessageBoxScript`), not a manager sub-channel.
-            return new_messagebox_channel(ghost)
-        except Exception:
-            # A side channel is not worth a failed boot: the ghost can still talk to its shell.
-            self.logger.exception("ghost: messagebox channel unavailable")
-            return None
 
     def _named_notices(self) -> dict[str, str | None]:
         """The root's warm face — only what changes: the running model, the installed idle hook.

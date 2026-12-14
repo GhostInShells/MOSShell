@@ -5,11 +5,12 @@ and every ghost home that star-imports this aggregate picks it up at boot, with 
 ghost side.
 
 ``worker`` is a parallel developer bound to one directory; ``steward`` is a long-term keeper
-of one ground field. The rest are still declarations in the ghost's own home, or not built yet.
+of one ground field. The explorer kind stays in the package but is not shipped from openbox
+while its mechanism is under review. The rest are still declarations in the ghost's own home,
+or not built yet.
 """
 
-from .explorer import explorer
 from .steward import steward
 from .worker import worker
 
-__all__ = ["explorer", "steward", "worker"]
+__all__ = ["steward", "worker"]

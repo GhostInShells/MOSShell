@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from ghoshell_moss.caps import MessageBoxScript
 from ghoshell_moss.contracts.logger import get_moss_logger
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor, DshSessionRef
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
@@ -78,8 +77,9 @@ def _loop(module: ExplorerModule, topic: str = "memento history") -> ExplorerLoo
 def test_the_shipped_aggregate_exposes_the_explorer_declaration():
     from ghoshell_moss.ghosts.dolores.emanation.kinds import openbox
 
-    assert "explorer" in openbox.__all__
-    assert isinstance(openbox.explorer, ExplorerEmanation)
+    # The explorer kind is kept in the package but not shipped from openbox while its
+    # mechanism is under review.
+    assert "explorer" not in openbox.__all__
 
 
 # ── the topic address ─────────────────────────────────────────────────────
@@ -133,7 +133,7 @@ async def test_the_pointer_lists_the_desk_line_and_mailbox(tmp_path: Path):
 
     assert "memento-history" in text
     assert str(desk) in text
-    assert MessageBoxScript.emanation_address("explorer", branch) in text
+    assert f"emanation/explorer/{branch}" in text
     assert "idle" in text
 
 

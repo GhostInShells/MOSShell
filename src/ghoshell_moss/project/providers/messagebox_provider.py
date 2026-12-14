@@ -57,7 +57,7 @@ class ProjectMessageBoxProvider(Provider[MessageBus]):
             logger=logger,
         )
         # A Project can run the message box without a Matrix (the debug path in
-        # MessageBoxScript.run_in_project). The topic transport is optional: when the
+        # local debug path). The topic transport is optional: when the
         # project container has no TopicService/zenoh binding, the bus stays local-only.
         topic_service = None
         with contextlib.suppress(Exception):

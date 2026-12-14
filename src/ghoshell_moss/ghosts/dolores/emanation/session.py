@@ -874,14 +874,13 @@ class DshEmanationSession(EmanationSession):
         if container is None:
             return
         try:
-            from ghoshell_moss.caps import MessageBoxScript
             from ghoshell_moss.core.blueprint.message_bus import MessageBus
 
             bus = container.get(MessageBus)
             if bus is None:
                 return
             box = bus.account(
-                MessageBoxScript.emanation_address(self._info.kind, self._info.name)
+                f"emanation/{self._info.kind}/{self._info.name}"
             )
             self._messagebox_box = box
             self._messagebox_event = asyncio.Event()
