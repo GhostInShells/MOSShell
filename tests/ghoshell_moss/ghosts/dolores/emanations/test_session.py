@@ -41,7 +41,6 @@ def _session(**overrides) -> DshEmanationSession:
         "info": EmanationInfo(kind="probe", name="alpha"),
         "ctx": _ctx(),
         "reminder": ["you are not the ego"],
-        "workspace": Path("/tmp/project"),
         **overrides,
     }
     # The connection is only touched after __aenter__; nothing here enters.
@@ -67,7 +66,7 @@ def test_the_session_speaks_as_the_emanation_it_was_given():
 def test_the_reminder_frame_is_the_transports_and_the_body_is_the_kinds():
     """Every fact the session already holds is rendered by the session itself.
 
-    A kind supplies paragraphs; it cannot restate the address, the scope, the write fence or
+    A kind supplies paragraphs; it cannot restate the address, the cwd, the write fence or
     the fork point, because those are assembled here once for every kind.
     """
     session = _session(
@@ -78,7 +77,7 @@ def test_the_reminder_frame_is_the_transports_and_the_body_is_the_kinds():
     reminder = session.emanation_reminder
 
     assert reminder.startswith('<emanation-reminder kind="probe" name="alpha"')
-    assert 'workspace="/tmp/project"' in reminder
+    assert 'cwd="/tmp/project/work"' in reminder
     assert 'writable="/tmp/project/work"' in reminder
     assert 'fork="ego-session@42"' in reminder
     assert "`shell`" in reminder
@@ -100,22 +99,24 @@ def test_a_session_is_read_only_unless_a_writable_path_is_given():
     read_only = _session()
     writable = _session(writable=Path("/tmp/project/work"))
 
-    assert read_only.create_payload("I")["permission"] == "read-only"
-    assert "writable" not in read_only.create_payload("I")
-    assert writable.create_payload("I")["permission"] == "workspace-write"
-    assert writable.create_payload("I")["writable"] == ["/tmp/project/work"]
+    read_only_payload = read_only.create_payload("I")
+    writable_payload = writable.create_payload("I")
+    assert read_only_payload["permission"] == "read-only"
+    # A read-only session stands in the ghost's project home; writable is the cwd.
+    assert read_only_payload["project_home"] == "/tmp/project"
+    assert writable_payload["permission"] == "workspace-write"
+    assert writable_payload["project_home"] == "/tmp/project/work"
 
 
-def test_a_write_fence_may_name_several_roots_and_keeps_the_scope_separate():
-    session = _session(
-        workspace=Path("/tmp/project"),
-        writable=[Path("/tmp/project/work"), Path("/tmp/scratch")],
+def test_the_workspace_is_an_optional_attach_not_a_default():
+    ungrouped = _session(writable=Path("/tmp/project/work"))
+    attached = _session(
+        workspace=Path("/tmp/project/work"),
+        writable=Path("/tmp/project/work"),
     )
 
-    payload = session.create_payload("I")
-
-    assert payload["project_home"] == "/tmp/project"
-    assert payload["writable"] == ["/tmp/project/work", "/tmp/scratch"]
+    assert "workspace" not in ungrouped.create_payload("I")
+    assert attached.create_payload("I")["workspace"] == "/tmp/project/work"
 
 
 def test_a_create_payload_never_names_a_previous_session():

@@ -413,10 +413,9 @@ class WorkerLoop(EmanationLoop):
             description=f"worker for {self._target} — line {self._branch}, {self._total} commit(s)",
             reminder=self._reminder_paragraphs(),
             anchor=anchor,
-            # dsh 0.2.0 has one root per session: the cognitive scope and the write fence are
-            # the same directory. The read range is already wider than the box (reads are
-            # unfenced), and the project root prompt is in context; `writable` stays future-facing.
-            workspace=self._target,
+            # The target is the sandbox cwd (the one write root). No workspace attach: a worker
+            # does not own a dsh panel workspace. Reads remain unfenced, so the whole project is
+            # still visible.
             writable=self._target,
             main_commands=self._main_commands(control, output),
             channels=channels,

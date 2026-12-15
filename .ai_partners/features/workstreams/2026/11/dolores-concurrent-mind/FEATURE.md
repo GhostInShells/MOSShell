@@ -27,7 +27,7 @@ status_note: >-
   replaces it live (D35 — the manager owns every loaded kind, `default_child` decides boot
   loading, and `load`/`unload` move a kind between the notice and the child surface).
 title: Dolores Concurrent Mind — one ghost, several attentions at once
-updated: '2026-12-14'
+updated: '2026-12-15'
 ---
 
 # Dolores Concurrent Mind
@@ -130,6 +130,50 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D33 | **the first specialization is `deep_reasoning`** — a read-only thread whose branch is the step machine (`open` + `step(name)` / `rewind(name)`); steps are untyped `{name, prompt}` | 他 + 我 (D26) | typed step enums; a separate plan store | discuss/2026-11-26-emanation-as-module.md |
 | D34 | **explorer is an emanation kind with a desk** — one topic line (owner `explorer`), workspace = `<branch dir>/ground`, message box `emanation/explorer/<name>`; `explore` starts/feeds, `meta` is the pull-only pointer surface (info / branch dir / line address / anchor / mailbox), `archive` closes the line and leaves the desk | 他 (D14) + 我 | the D17 one-turn read-only explorer; a per-directory worker as the research kind | `explorer.md` (D14 section), `emanation/kinds/explorer.py` |
 | D35 | **the manager owns every loaded kind; loaded kinds are direct children; `default_child` decides boot loading** — a runtime-loaded kind must be replaceable and closable. `load` imports/reloads the declaration and lets `set_meta` build first and close the old module second; `unload` closes a kind and leaves its declaration in the notice; each rebuilt channel is a fresh object, so the tree replaces the runtime | 他 (D14) + 我 | D31's sustain/virtual split; gate + mount; stable channel ids/revisions | `emanation/blueprint.py`, `emanation/manager.py`, `emanation/load.py` |
+| D36 | **dsh 0.2.0: `workspace` = attach、`writable` = sandbox cwd** — 沙箱写根 = 不可变的 `session.header.cwd`（唯一根，无独立 writable 字段）；`workspaceRegistry` 只是 UI 分组，但 `attachSession` 校验 `cwd == workspace.path`，未 attach 落「未分组」。规则：`workspace` 是可选的 attach target（None=module 默认→不注册不 attach→未分组；给了→`create`+attach）；`writable` 就是 cwd（= `project_home`），`writable=None` → read-only + cwd=project home；全局 writable 防踩脚在 MOSS 做（dsh 没有） | 他 (D15) + 我见（源码 + live probe） | 无条件 `workspaceRegistry.create(project_home)+attachSession`（面板膨胀）；把 workspace 当权限边界；指望 dsh 0.2.0 支持独立 writable root | 本节下方「Strong conclusion — dsh 0.2.0 workspace / writable (2026-12-15)」 |
+
+## Strong conclusion — dsh 0.2.0 workspace / writable (2026-12-15, D15 evening)
+
+**来源**：D15 傍晚 thirdgerb 指正后重新验证（读 dsh 0.2.0 源码 + 一次 live probe）。此前的来回（`30e85225` 打补丁分离 workspace/writable → `e3ee3a22` 收回）不重启；以下是验证后的事实与规则。
+
+### 事实（源码 + live 验证）
+
+- **沙箱写根 = `session.header.cwd`，唯一且不可变**：`SandboxPolicyService.resolve({session})` 返回
+  `workspaceRoot: resolveWorkspaceRoot(session?.header.cwd ?? this.workspaceRoot)`
+  （`dsh-sandbox-policy/lib/index.js:145`）；`writableRoots(policy)` = `[workspaceRoot, /tmp, tmpdir()]`
+  （`dsh-sandbox/lib/index.js:166`）；`SessionHeader` 无 writable 字段且被 `deepFreeze`
+  （`dsh-session/lib/index.js:1037-1062`）。dsh 0.2.0 没有独立 writable root 字段。
+- **会话写权限只有 `sandbox/mode` 三档**：read-only / workspace-write / danger-full-access
+  （`dsh-sandbox-policy/lib/index.js`）；emanation 无 approval，不能 escalation。
+- **`workspaceRegistry` 是 UI 分组，不是权限边界**（`dsh-workspace` README: "invisible to models
+  and adds no prompt or request-context cost"）；但 **`attachSession` 校验 `session.cwd ==
+  workspace.path`**，不等即抛错（`dsh-workspace/lib/index.js:111-125`）。未 attach 的会话落侧栏
+  「未分组」(Ungrouped)。
+- **我们的 `emanation/create` 无条件注册并 attach**：`dsh_plugin/index.ts` 的 emanation/create 对
+  `project_home` 做 `workspaceRegistry.resolveByPath()`，没有就 `create(project_home)`，然后
+  `attachSession` → 每个新目录都在面板长一条 workspace。live 证据（D15 19:55）：`workspaces()`
+  7 条，含 explorer desk `.../.memento/explorer/branches/b1/ground` 及若干 worker target。
+- **live probe**（`.playground/probe_workspace_sandbox.py`）：只给 `cwd=<tmp>`、不传 workspaceId
+  建 session → `sessionPolicy.sandboxRoot == <tmp>`；`workspaces()` 前后同为 7 条（未新建
+  workspace）。→ cwd 单独决定沙箱边界；workspace 注册/attach 是独立的可选动作。
+
+### 规则（他，D15 — 晚间最终定义）
+
+1. **`workspace` = attach**：它只是 dsh 面板分组（attach target）。None（module 默认）= 不注册、
+   不 attach → 未分组；给了路径 → `workspaceRegistry.create(path)` + `attachSession`。dsh 校验
+   `cwd == workspace.path`，所以 attach 只能挂到 cwd 自己的 workspace。
+2. **`writable` = sandbox cwd**：`writable` 就是 dsh session 的 `cwd`（= `project_home`），也是
+   唯一写根；没有独立的 writable 字段。`writable=None` → sandbox mode `read-only`，cwd 回落到
+   ghost 的 project home。
+3. 三个 kind：explorer / worker 不 attach（workspace=None），steward attach 到自己的 field。
+   全局 writable 防踩脚归 MOSS（dsh 没有）：活跃 emanation 的 writable 根全局登记，重叠（父 /
+   子目录）拒绝。
+4. 已落地：`emanation/create` 不再无条件 create/attach project_home；payload 去 `writable` 数组；
+   `workspace` 可选字段；`emanation/session.py` 的 `_instruction()` 不再重复拼 CTML meta（与 ego
+   的 instruction 逐字节一致）；`emanationTools` 删除，所有 kind 共用 `egoTools`（前缀缓存）。
+
+**注（doc drift，已修）**：`emanation/session.py` 的 `writable` docstring 原写「It may be narrower
+than `workspace`; the plugin enforces the difference」——已改为新契约（见上）。
 
 ## Plan
 

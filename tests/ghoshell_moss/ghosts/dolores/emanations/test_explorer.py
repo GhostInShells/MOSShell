@@ -77,9 +77,9 @@ def _loop(module: ExplorerModule, topic: str = "memento history") -> ExplorerLoo
 def test_the_shipped_aggregate_exposes_the_explorer_declaration():
     from ghoshell_moss.ghosts.dolores.emanation.kinds import openbox
 
-    # The explorer kind is kept in the package but not shipped from openbox while its
-    # mechanism is under review.
-    assert "explorer" not in openbox.__all__
+    assert "explorer" in openbox.__all__
+    assert isinstance(openbox.explorer, ExplorerEmanation)
+    assert openbox.explorer.kind() == "explorer"
 
 
 # ── the topic address ─────────────────────────────────────────────────────
@@ -258,7 +258,9 @@ async def test_the_body_stands_in_the_desk_and_mounts_its_organs(tmp_path: Path)
             lambda output: None,
         )
 
-    assert seen["workspace"] == desk
+    # The desk is the sandbox cwd; no workspace attach (the desk is per-topic and would grow
+    # the dsh panel by one workspace per explorer).
+    assert seen.get("workspace") is None
     assert seen["writable"] == desk
     names = {channel.name() for channel in seen["channels"]}
     assert names == {"ground", "memento"}

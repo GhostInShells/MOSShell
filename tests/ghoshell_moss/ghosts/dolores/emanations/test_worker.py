@@ -458,9 +458,9 @@ async def test_a_run_works_on_the_project_and_writes_only_in_its_scope(tmp_path:
             lambda output: None,
         )
 
-    # dsh 0.2.0 has one root per session: the scope is the target, and so is the write fence.
-    # The payload keeps `writable` as a future-facing field, but it does not narrow a wider cwd.
-    assert seen["workspace"] == target
+    # The target is the sandbox cwd (dsh 0.2.0 has one root per session). No workspace attach:
+    # the worker does not own a dsh panel workspace.
+    assert seen.get("workspace") is None
     assert seen["writable"] == target
     assert callable(seen["main_commands"])
 

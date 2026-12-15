@@ -201,10 +201,10 @@ and is deleted.
   deltas; the ghost hosted through `ghost.messagebox:read/send`; role-filtered
   messages alone carried a six-seat Werewolf (51 messages, 19 model turns, 0
   fallbacks; each seat's view held only what its roles allowed — 20–28
-  messages). The playground case was deleted; a fewshot set is deferred.
+  messages). The playground case was deleted; a fewshot lives at
+  `DOLORES/message_box_scripts/fewshots/werewolf_table.py`.
 - **Not yet**: the room-as-channel (CLI lever); the `dead`-role non-trigger
-  rule; the `at`-mention trigger / mention awareness; a fewshot set under
-  `DOLORES/message_box_scripts/fewshots/`.
+  rule; the `at`-mention trigger / mention awareness.
 
 ## Acceptance (first cut)
 
@@ -226,8 +226,9 @@ and is deleted.
 6. `archive`/`unarchive` fold/unfold the archive tier; `priority` sets the
    view's impulse tier; no per-room notice; no idle wake.
 7. The messagebox channel is mounted on the `ghost` channel as the ego's organ
-   (`ghost/<name>`); the explorer is out of openbox; `MessageBoxScript` exists
-   for scripts; the ioc channel is separate.
+   (`ghost/<name>`); the explorer is back in openbox with its body messagebox
+   face direct; `MessageBoxScript` exists for scripts; the ioc channel is
+   separate.
 8. The object channel management (admin only) creates rooms, adds/removes
    views, assigns roles/aliases, sends with roles; `call`/`console(self)` with
    inspect; no jobs; timeout from the channel syntax.

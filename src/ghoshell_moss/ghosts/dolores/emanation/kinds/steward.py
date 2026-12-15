@@ -291,8 +291,8 @@ class StewardLoop(EmanationLoop):
             ),
             reminder=self.reminder_paragraphs(),
             anchor=anchor,
-            # The field is both the cognitive scope and the write fence: a steward reads the
-            # project the way its ego does, and writes only where it is responsible.
+            # The field is the sandbox cwd (the one write root) and the workspace this session is
+            # attached to — a steward is the one kind that owns a dsh panel workspace.
             workspace=self._field,
             writable=self._field,
             main_commands=self._main_commands(control, output),

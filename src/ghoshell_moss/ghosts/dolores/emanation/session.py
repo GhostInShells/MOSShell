@@ -70,8 +70,8 @@ def render_emanation_reminder(
         *,
         kind: str,
         name: str,
-        workspace: Path,
-        writable: Sequence[Path],
+        cwd: Path,
+        writable: Path | None = None,
         fork: str,
         excluded: Sequence[str],
         paragraphs: Sequence[str] = (),
@@ -79,17 +79,20 @@ def render_emanation_reminder(
     """The one frame every emanation session opens with — assembled here, never by a kind.
 
     The container and its attributes are the transport's: they are facts the session already
-    holds (its address, its cognitive scope, its write fence, its fork point, the tools it
-    refuses). A kind contributes **paragraphs only** — what its own body is, what its acts are —
-    so two kinds cannot drift into two shapes and a kind cannot redraw the frame around itself.
+    holds (its address, its cwd, its write fence, its fork point, the tools it refuses). A kind
+    contributes **paragraphs only** — what its own body is, what its acts are — so two kinds
+    cannot drift into two shapes and a kind cannot redraw the frame around itself.
+
+    ``cwd`` is where paths resolve and — when ``writable`` is set, the same directory — where
+    writes stop. A dsh 0.2.0 session has one root: the sandbox root is the cwd.
 
     Escaping is deliberately not done: the paragraphs are prose the model reads, and turning
     ``<inputs>`` into ``&lt;inputs&gt;`` would cost more than the structure buys. The container is
     read by the model, not parsed.
     """
-    attrs = [f'kind="{kind}"', f'name="{name}"', f'workspace="{workspace}"']
-    if writable:
-        attrs.append(f'writable="{", ".join(str(path) for path in writable)}"')
+    attrs = [f'kind="{kind}"', f'name="{name}"', f'cwd="{cwd}"']
+    if writable is not None:
+        attrs.append(f'writable="{writable}"')
     if fork:
         attrs.append(f'fork="{fork}"')
     lines = [f"<emanation-reminder {' '.join(attrs)}>"]
@@ -104,11 +107,10 @@ def render_emanation_reminder(
             "ego's record."
         )
     scope = (
-        f"We run in {workspace}: paths resolve against it, reads reach the whole project, and "
-        f"writes stop at {', '.join(str(path) for path in writable)}. The boundary is already "
-        "set — do not widen it."
-        if writable
-        else f"We run in {workspace}: paths resolve against it and reads reach the whole "
+        f"We run in {cwd}: paths resolve against it, reads reach the whole project, and "
+        f"writes stop at {writable}. The boundary is already set — do not widen it."
+        if writable is not None
+        else f"We run in {cwd}: paths resolve against it and reads reach the whole "
              "project. This session cannot write."
     )
     lines += ["", scope]
@@ -123,30 +125,22 @@ def render_emanation_reminder(
     return "\n".join(lines)
 
 
-def _writable_roots(writable: Path | Sequence[Path] | None) -> tuple[Path, ...]:
-    """Normalize one root / several roots / none into the transport's immutable tuple.
-
-    ``Path`` is not a ``Sequence``, but ``str`` is — check the scalar cases first so a bare
-    string is one path, not a path per character.
-    """
-    if writable is None:
-        return ()
-    if isinstance(writable, (str, Path)):
-        return (Path(writable),)
-    return tuple(Path(path) for path in writable)
-
-
-# The tools an emanation may speak. They are the ego's names with the semantics this session
-# gives them: interpret is blocking, wait_next/react close the turn. Everything else is not
-# mounted, so a call that still arrives is answered with an error rather than left hanging.
+# The skeleton tools an emanation may speak. They are the ego's names with the semantics this
+# session gives them: interpret is blocking, wait_next/react close the turn. The menu is the
+# ego's own (see the plugin's egoTools) — it is part of the request prefix, so a narrowed menu
+# would lose the shared prefix cache; a call outside this set is answered with an error rather
+# than left hanging.
 _EMANATION_TOOLS = frozenset({
     "moss_interpret",
-    "moss_observe",
+    "moss_reply_first",
     "moss_react",
+    "moss_observe",
     "moss_wait_next",
     "moss_shell_status",
     "moss_channel_facade",
     "moss_shell_clear",
+    "moss_reasoning",
+    "moss_emanation_task_response",
 })
 
 # One turn is a bounded wait: a broken plugin must surface as a timeout, not as a session that
@@ -347,11 +341,6 @@ class _Body:
     def observer(self) -> BaseMomentsObserver:
         return self._observer
 
-    def ctml_meta(self) -> str:
-        """The CTML grammar this body speaks — for callers whose base prompt does not carry it."""
-        meta = self._shell.meta_instruction()
-        return meta.strip() if meta else ""
-
     def epoch_payload(self) -> tuple[int, list[dict[str, Any]]]:
         """The current epoch as wire blocks — ``<cognition_epoch>`` (context buckets + baseline).
 
@@ -481,9 +470,17 @@ class _ToolPump:
             # Disabled, not hidden: the tool stays on the surface and answers with a refusal.
             return f"{call.name} is disabled for an emanation", False
         args = json.loads(call.arguments or "{}") if call.arguments else {}
-        if call.name == "moss_interpret":
+        if call.name in ("moss_interpret", "moss_reply_first"):
             await self._body.interpret(str(args.get("ctml", "")))
             return await self._observe(), False
+        if call.name == "moss_reasoning":
+            effort = str(args.get("effort", ""))
+            await self._emanation.set_effort(effort)
+            return {"effort": effort}, False
+        if call.name == "moss_emanation_task_response":
+            # On the ego this tool exists so the menu stays identical across off-record calls;
+            # an emanation never has a pending task request to answer on its own turn.
+            return "no pending emanation-task request in this session", False
         if call.name == "moss_react":
             await self._body.interpret(str(args.get("ctml", "")))
             return "reacted", True
@@ -549,12 +546,12 @@ class DshEmanationSession(EmanationSession):
             # scope, write fence, fork point, refused tools — so a kind never writes the
             # ``<emanation-reminder>`` container itself. See ``render_emanation_reminder``.
             reminder: Sequence[str] | None = None,
-            # The cognitive scope: cwd, relative paths, project docs. The module passes
-            # ``ctx.project_home`` unless it overrides.
-            workspace: Path,
-            # The strict write fence: one root or several. None means a read-only session. It
-            # may be narrower than ``workspace``; the plugin enforces the difference.
-            writable: Path | Sequence[Path] | None = None,
+            # The dsh workspace this session is grouped under (attach). None — the default —
+            # touches no workspace registry record: the session stays ungrouped.
+            workspace: Path | None = None,
+            # The sandbox cwd: the one root this session may write under. None means read-only,
+            # with the session cwd falling back to the ghost's project home.
+            writable: Path | None = None,
             # The body's primary verbs (e.g. reply / commit), applied to the main channel after
             # the system primitives. Not gated: they are why the body exists, not organs.
             main_commands: Callable[[PrimeChannel], None] | None = None,
@@ -588,8 +585,9 @@ class DshEmanationSession(EmanationSession):
         :param info: the identity of this session — its address and its description.
         :param ctx: the ghost's context; instruction and memory are read from it at their boundaries.
         :param reminder: the kind's own paragraphs; the session renders the frame around them.
-        :param workspace: the cognitive scope — cwd, relative paths, project docs.
-        :param writable: the strict write fence; None means read-only.
+        :param workspace: the dsh workspace to attach this session to; None keeps it ungrouped.
+        :param writable: the sandbox cwd (the one write root) — None means read-only, with the
+            cwd falling back to the ghost's project home.
         :param main_commands: a builder for the body's primary verbs, applied to the main channel.
         :param anchor: the coordinate to fork from; None starts an empty conversation.
         :param exclude_tools: inherited ego tools to refuse when called.
@@ -604,8 +602,10 @@ class DshEmanationSession(EmanationSession):
         self._connection = connection
         self._info = info
         self._ctx = ctx
-        self._workspace = Path(workspace)
-        self._writable = _writable_roots(writable)
+        self._workspace = Path(workspace) if workspace is not None else None
+        self._writable = Path(writable) if writable is not None else None
+        # The session cwd is the sandbox root; a read-only session stands in the project home.
+        self._cwd = self._writable if self._writable is not None else Path(ctx.project_home)
         self._main_commands = main_commands
         self._anchor = anchor
         self._effort = effort
@@ -617,7 +617,7 @@ class DshEmanationSession(EmanationSession):
         self._reminder = render_emanation_reminder(
             kind=info.kind,
             name=info.name,
-            workspace=self._workspace,
+            cwd=self._cwd,
             writable=self._writable,
             fork=anchor.describe() if anchor is not None else "",
             excluded=sorted(self._excluded),
@@ -744,7 +744,7 @@ class DshEmanationSession(EmanationSession):
         from .ground import render_workspace_ground
 
         self._workspace_ground = await render_workspace_ground(
-            self._workspace,
+            self._cwd,
             self._ctx,
             template=self._workspace_ground_template,
             logger=self._logger,
@@ -1129,38 +1129,40 @@ class DshEmanationSession(EmanationSession):
                 self._info.unique_name, self._effort, exc_info=True,
             )
 
+    async def set_effort(self, effort: str) -> None:
+        """Declare a new thinking depth for the rest of this session (`moss_reasoning`)."""
+        self._effort = effort
+        await self._apply_effort()
+
     # ── payloads ──────────────────────────────────────────────────────
 
     def _instruction(self) -> str:
-        base = self._ctx.instruction().strip()
-        parts = [base] if base else []
-        # The body is built in __aenter__; read its grammar only when it exists. ``create_payload``
-        # is readable before opening, and must not pretend to know the shell's meta then.
-        if self._body is not None:
-            meta = self._body.ctml_meta()
-            if meta:
-                parts.append(meta)
-        return "\n\n".join(parts)
+        """The ego's instruction, verbatim — the fork's prefix must stay byte-identical.
+
+        ``ctx.instruction()`` already carries the CTML meta grammar (it is the first section of
+        the ghost's system prompt); appending a shell's ``meta_instruction()`` here duplicated
+        17k characters and broke the shared prefix from the first section on.
+        """
+        return self._ctx.instruction()
 
     def create_payload(self, instruction: str) -> dict[str, Any]:
         """The create RPC body. Public-internal: called by ``__aenter__``, read by the tests so
         what the session will ask dsh for is checkable without a live connection."""
         payload: dict[str, Any] = {
-            # The cognitive scope, not the write fence: cwd, relative paths and project docs all
-            # start here, so an emanation reads the project the way its ego does.
-            "project_home": str(self._workspace),
+            # The session cwd is also the sandbox root: dsh 0.2.0 has one root per session, so
+            # `writable` is not a separate field — it IS project_home.
+            "project_home": str(self._cwd),
             "project_name": f"emanation:{self._info.unique_name}",
             "title": self.title,
             "instruction": instruction,
             # Approvals never: an emanation runs without a human at the turn boundary. The
             # permission mode still bounds what its tools may write.
-            "permission": "workspace-write" if self._writable else "read-only",
+            "permission": "workspace-write" if self._writable is not None else "read-only",
         }
-        if self._writable:
-            # The strict fence. The plugin narrows the session's sandbox root to the first entry
-            # — dsh 0.2.0 has no separate writable-root field — while ``project_home`` stays the
-            # scope. Extra entries are accepted for generations that support them.
-            payload["writable"] = [str(path) for path in self._writable]
+        if self._workspace is not None:
+            # Attach to this dsh workspace (created if absent). dsh validates that the session's
+            # cwd equals the workspace path, so this can only name the cwd's own workspace.
+            payload["workspace"] = str(self._workspace)
         anchor = self._anchor
         if anchor is not None:
             source: dict[str, Any] = {

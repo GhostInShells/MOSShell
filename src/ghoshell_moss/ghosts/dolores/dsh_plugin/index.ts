@@ -865,93 +865,6 @@ const egoTools = [
   }),
 ]
 
-// ── emanation tools ────────────────────────────────────────────────────
-// Same names as the ego's, slightly different semantics: an emanation has no human on the other
-// end of its turn, so `moss_interpret` is blocking and the two closing tools end the turn
-// without a record. The descriptions are separate on purpose — a tool menu that lies is where
-// drift starts.
-const emanationTools = [
-  defineTool({
-    name: 'moss_interpret',
-    description: 'Run one complete CTML unit in your own shell. Blocking: the call returns only after every command it started has finished, then you read the result as the next moment. There is no streaming here and no action survives across turns.',
-    parameters: {
-      ctml: { type: 'string', required: true, description: 'One complete CTML unit to execute.' },
-    },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    execute: async (_args, exec) => awaitToolResult('moss_interpret', String(exec.callId), exec.signal, exec.agent?.id),
-  }),
-  defineTool({
-    name: 'moss_observe',
-    description: 'Wait for your shell to go idle, then read its freshest moment. Pass interrupt=true to clear the shell before waiting.',
-    parameters: {
-      interrupt: { type: 'boolean', default: false, description: 'true clears the shell before waiting; false just waits.' },
-    },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    execute: async (_args, exec) => awaitToolResult('moss_observe', String(exec.callId), exec.signal, exec.agent?.id),
-  }),
-  defineTool({
-    name: 'moss_react',
-    description: 'Run one complete CTML unit, blocking, then close this turn without a record. Use it when the action is the whole turn.',
-    parameters: {
-      ctml: { type: 'string', required: true, description: 'One complete CTML unit to execute.' },
-    },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
-    },
-    execute: async (_args, exec) => awaitToolResult('moss_react', String(exec.callId), exec.signal, exec.agent?.id),
-  }),
-  defineTool({
-    name: 'moss_wait_next',
-    description: 'Close this turn without a record, then wait for the next input. Use it when there is nothing worth recording — no final answer, no commit.',
-    parameters: {},
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: String(value) }],
-    },
-    execute: async (_args, exec) => awaitToolResult('moss_wait_next', String(exec.callId), exec.signal, exec.agent?.id),
-  }),
-  defineTool({
-    name: 'moss_shell_status',
-    description: 'Read your shell running status now; produces no moment.',
-    parameters: {},
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: String(value) }],
-    },
-    execute: async (_args, exec) => awaitToolResult('moss_shell_status', String(exec.callId), exec.signal, exec.agent?.id),
-  }),
-  defineTool({
-    name: 'moss_channel_facade',
-    description: 'Read your channel operating surface: recursive=true (default) lists channels under the path prefix (empty = all); recursive=false reads one channel\'s full surface.',
-    parameters: {
-      channel_path: { type: 'string', required: true, description: 'The channel path (a prefix when recursive).' },
-      recursive: { type: 'boolean', default: true, description: 'true lists channels under the path prefix; false reads one channel\'s full surface.' },
-    },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: String(value) }],
-    },
-    execute: async (_args, exec) => awaitToolResult('moss_channel_facade', String(exec.callId), exec.signal, exec.agent?.id),
-  }),
-  defineTool({
-    name: 'moss_shell_clear',
-    description: 'Clear your own shell: reset every channel runtime and stop the running interpretation. The turn stays open so you can look at what the clear left behind.',
-    parameters: {},
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: String(value) }],
-    },
-    execute: async (_args, exec) => awaitToolResult('moss_shell_clear', String(exec.callId), exec.signal, exec.agent?.id),
-  }),
-]
-
 // ── 模型 + 思考档: 只读写官方那一份 selection (dsh-api-session-controller) ────────
 // 这里曾经有一份自己的 ModelSelection: 三级链 (pending → request/header → agentDefaultModel)
 // + 在 session-start 对同一个 agent 再 installModelSelection() 一次. 两个病, 一个结构:
@@ -1049,10 +962,10 @@ function apply_ego_agent(agent: Agent, ctx: Context): void {
   }), 'dolores-ego-web-surface.section()')
   // 思考档: 装官方那一条 selection 链 (幂等). 不自己持有 —— thinking/enter 只往官方写一次.
   installOfficialSelection(agent, ctx)
-  // tools 注册到 agent scope (scoped): ego 与 bypass 走原路; emanation 拿同一批名字的
-  // 应身版描述 — 语义微调 (interpret 阻塞、两个收尾工具结束 turn 而不记录), 工具菜单必须诚实.
-  const tools = kind === 'emanation' ? emanationTools : egoTools
-  for (const tool of tools) {
+  // tools 注册到 agent scope (scoped): every kind gets the same menu — the tool definitions
+  // are part of the request prefix, so a per-kind variant would break the shared prefix cache.
+  // A kind's different semantics travel in its reminder, never in the schema.
+  for (const tool of egoTools) {
     agentCtx.tools.register(tool)
   }
   // 旁路 tools: 只剥 shell 那几只 (黑名单), 其余按 dsh 默认. agent 一旦不再是主
@@ -1862,18 +1775,9 @@ function compactSurface(
         if (typeof title !== 'string' || title === '') throw new Error('title must be a non-empty string')
         if (typeof instruction !== 'string') throw new Error('instruction must be a string')
         if (typeof permission !== 'string' || permission === '') throw new Error('permission must be a non-empty string')
-        // `writable` is a future-facing field: dsh 0.2.0 has one root per session (the cwd), so
-        // a fence narrower than the cwd cannot be enforced here. The emanation runs in its
-        // scope; if a caller sends a different root, say so instead of pretending.
-        const writable = Array.isArray(body.writable)
-          ? body.writable.filter((entry: unknown): entry is string => typeof entry === 'string' && entry !== '')
-          : []
-        if (writable.length > 0 && writable[0] !== projectHome) {
-          ctx.logger.warn(
-            'dolores: emanation writable %s is not enforceable on dsh 0.2.0; running in %s',
-            writable[0], projectHome,
-          )
-        }
+        // `workspace` is the optional dsh workspace to attach this session to (a path). Absent
+        // means the session stays ungrouped; no workspace record is created for `project_home`.
+        const attachWorkspace = typeof body.workspace === 'string' && body.workspace !== '' ? body.workspace : null
         // One create, one session. A run never re-enters a previous session: its identity is
         // this run's, and a loop that ended has no identity left to hand over. Continuity lives
         // in the line (the fork seed below), not in the dsh session's lifetime.
@@ -1923,10 +1827,8 @@ function compactSurface(
             inheritedEventCount = boundary + 1
             parentSession = ref.session_id
           }
-          let workspace = await ctx.workspaceRegistry.resolveByPath(projectHome)
-          if (workspace === undefined) workspace = await ctx.workspaceRegistry.create(projectHome)
-          // Do not rename the workspace: an emanation is a session inside it, not its owner
-          // (project_name is accepted for symmetry with ego/create and used only as a label).
+          // No workspace record is created for `project_home`: grouping is a separate opt-in via
+          // `workspace` below, so a per-run cwd (an explorer desk) does not grow the dsh panel.
           const defaultSelection = ctx.agentDefaultModel.currentSelection()
           const handle = await ctx.agents.create({
             sessionId,
@@ -1955,9 +1857,16 @@ function compactSurface(
           handle.agent.session.append('sandbox/mode', { mode: permission })
           // Structural, not a UI default: an emanation has no human at the turn boundary.
           handle.agent.session.append('approval/policy', { policy: 'never' })
-          await workspace.attachSession(handle.agent.id).catch((error: unknown) => {
-            ctx.logger.warn('dolores: emanation attach workspace failed: %s', String(error))
-          })
+          if (attachWorkspace !== null) {
+            try {
+              // Create returns the existing workspace for a known directory; dsh validates that
+              // the session's cwd equals the workspace path (attach fails loudly otherwise).
+              const workspace = await ctx.workspaceRegistry.create(attachWorkspace)
+              await workspace.attachSession(handle.agent.id)
+            } catch (error) {
+              ctx.logger.warn('dolores: emanation attach workspace failed: %s', String(error))
+            }
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ sessionId: handle.agent.id, thinkingToken: token }))
         } catch (error) {

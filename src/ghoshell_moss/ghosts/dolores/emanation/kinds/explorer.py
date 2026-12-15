@@ -10,9 +10,10 @@ attention but is not a code change. It is deliberately not a worker with a diffe
   directory. The body may write there and nowhere else; it reads the whole project as usual.
   The desk is what makes exploration durable: files, drafts and the desk's own ``GROUND.md``
   survive every session, and the session's workspace ground renders that face into its epoch.
-- **a message box** — an account at ``emanation/explorer/<name>``, mounted as a gated child.
-  It is the asynchronous side channel: the ghost can leave a note while the run is parked, and
-  the run can read it without a steer. Pull only; the body calls ``read``.
+- **a message box** — an account at ``emanation/explorer/<name>``, a visible direct child of
+  the body (the ``messagebox`` read/send face; the channel's own instruction is the manual).
+  It is the asynchronous side channel: the ghost leaves a note in the account's inbox while
+  the run is parked, and the run reads it without a steer. Pull only.
 - **the same loop as every kind** — one task, an explicit ``commit`` or ``reply`` at the turn
   boundary, a park for the next task, and a session that is archived when nobody is talking in
   it. The line, not the conversation, is the memory across sessions.
@@ -322,10 +323,9 @@ class ExplorerLoop(EmanationLoop):
             ),
             reminder=self._reminder_paragraphs(),
             anchor=anchor,
-            # The desk is both the cognitive scope and the write fence: the explorer may keep
-            # files, and dsh's one root per session makes that boundary real. Reads remain
-            # unfenced, so the whole project is still visible.
-            workspace=self._desk,
+            # The desk is the sandbox cwd (the one write root). No workspace attach: the desk is
+            # a per-topic directory and registering it would grow the dsh panel by one workspace
+            # per explorer. Reads remain unfenced, so the whole project is still visible.
             writable=self._desk,
             main_commands=self._main_commands(control, output),
             channels=channels,
@@ -410,9 +410,9 @@ class ExplorerLoop(EmanationLoop):
                 tag="explorer_wake",
                 attributes={"reason": "messagebox"},
             ).with_content(
-                "A message-box update, not a task: read the visible `messagebox` face; "
-                "reply with `send` if it needs you. `wait_next` ends the turn; `commit` and "
-                "`reply` remain the task acts."
+                "A message-box update, not a task: call `read` on the visible `messagebox` "
+                "face; reply with `send` if it needs you. `wait_next` ends the turn; `commit` "
+                "and `reply` remain the task acts."
             )])
         except Exception:
             self._logger.debug("explorer: messagebox turn failed", exc_info=True)
@@ -1265,7 +1265,9 @@ class ExplorerEmanation(EmanationMeta):
             "the same topic reuses the same run, line and desk. `archive(topic)` closes the "
             "line; the desk stays. `meta(limit=12)` is the pull-only pointer surface — every "
             "line's branch, desk, mailbox and latest coordinate; the notice carries only live "
-            "states.\n"
+            "states. The mailbox is the account `emanation/explorer/<topic>`: a note sent to "
+            "that inbox wakes a parked run and is read on its `messagebox` face — a message, "
+            "not a task.\n"
             "\n"
             "The desk is your workspace: reads reach the whole project, writes stop there. It is "
             "durable — files, extracts, drafts and the desk's own `GROUND.md` survive every "
