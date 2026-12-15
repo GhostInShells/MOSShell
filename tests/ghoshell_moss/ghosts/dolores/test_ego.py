@@ -204,6 +204,17 @@ class TestDoloresEgoReasoningEffort:
 
         assert ego.model_identity == ("deepseek-official", "deepseek-flash", "high")
 
+    def test_switching_model_without_effort_drops_the_old_models_depth(self):
+        """Astra has no thinking-depth options: its route must not inherit flash's 'high'."""
+        launcher = self._Launcher()
+        ego = self._ego(launcher)
+        ego.declare_model("deepseek-official", "deepseek-flash", "high")
+
+        ego.declare_model("openai-lynn", "gpt-6.3-astra")
+
+        assert ego.model_identity == ("openai-lynn", "gpt-6.3-astra", "")
+        assert ego.default_thinking_effort is None
+
     def test_declare_model_queues_identity_notice_immediately(self):
         """声明即排 notice —— 下一帧 enter 就带上新身份, 不等 header 回传."""
         launcher = self._Launcher()

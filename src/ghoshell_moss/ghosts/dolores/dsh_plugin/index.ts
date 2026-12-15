@@ -108,7 +108,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 
 export const name = 'moss-dolores-ghost-plugin'
 
-export const inject: string[] = ['webServer', 'workspaceRegistry', 'agents', 'systemPrompt', 'attachments', 'agentPresets', 'agentDefaultModel']
+export const inject: string[] = ['webServer', 'workspaceRegistry', 'agents', 'systemPrompt', 'attachments', 'agentPresets', 'agentDefaultModel', 'permissionPresets']
 
 // 强相关路径命名空间: /moss-api/ghost/<ghost 名> — 体现 moss + ghost 类型 + dolores 实例, 不用通用 /plugin-api 弱命名.
 const DOLORES_API_ROOT = '/moss-api/ghost/dolores'
@@ -436,42 +436,291 @@ function closeThinking(seq: number): boolean {
 }
 
 /**
- * The one write path for the ego's model / thinking-depth declaration. A declaration is
- * one-shot, applied at the next turn boundary, never a pin. (Emanations do not call it: their
- * turns are driven by a plain prompt, not an enter frame.)
+ * One session's model selection, in the shape dsh stores in `model/selection` events.
+ * `reasoningEffort` is optional because a custom provider (for example openai-lynn / Astra)
+ * can expose no thinking-depth options at all.
  */
-function applyModelSelection(
+interface ModelSelectionLike {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
+interface LlmResolverLike {
+  resolveCallConfig(config: {
+    provider: string
+    model: string
+    reasoningEffort?: ReasoningEffortId
+  }): Promise<{ provider: string; model: string; reasoningEffort?: string }>
+}
+
+function getLlmResolver(ctx: Context): LlmResolverLike | undefined {
+  return ctx.get('llm') as LlmResolverLike | undefined
+}
+
+/**
+ * Validate a selection against the live model catalog and materialize its adapter defaults.
+ * A provider/model without reasoning options (Astra) must not inherit another model's effort:
+ * dsh rejects unsupported explicit efforts instead of silently clamping them.
+ */
+async function resolveModelSelection(ctx: Context, candidate: ModelSelectionLike): Promise<ModelSelectionLike> {
+  const llm = getLlmResolver(ctx)
+  if (llm === undefined) {
+    ctx.logger.warn('dolores: llm service unavailable — model selection is used without capability validation')
+    return candidate
+  }
+  const resolved = await llm.resolveCallConfig({
+    provider: candidate.provider,
+    model: candidate.model,
+    ...(candidate.reasoningEffort !== undefined && candidate.reasoningEffort !== ''
+      ? { reasoningEffort: ReasoningEffortId(candidate.reasoningEffort) }
+      : {}),
+  })
+  return {
+    provider: resolved.provider,
+    model: resolved.model,
+    ...(resolved.reasoningEffort !== undefined ? { reasoningEffort: String(resolved.reasoningEffort) } : {}),
+  }
+}
+
+function sameModelSelection(left: ModelSelectionLike, right: ModelSelectionLike): boolean {
+  return left.provider === right.provider &&
+    left.model === right.model &&
+    (left.reasoningEffort ?? '') === (right.reasoningEffort ?? '')
+}
+
+/**
+ * Resolve the selection a brand-new session starts with. No explicit route means inherit
+ * `inherited` (the ego's current selection, or the deployment default for the ego); an
+ * explicit route overrides provider/model and, when effort is omitted, the target model's
+ * default is used instead of the previous model's effort.
+ */
+async function resolveNewSessionSelection(ctx: Context, candidate: ModelSelectionLike): Promise<ModelSelectionLike> {
+  try {
+    return await resolveModelSelection(ctx, candidate)
+  } catch (error) {
+    if (candidate.reasoningEffort !== undefined && candidate.reasoningEffort !== '') {
+      // A stored kind default (for example explorer.yml's old `effort: high`) may be carried
+      // onto a model with no effort options. The model route is still valid; use its default.
+      ctx.logger.warn(
+        'dolores: effort %s is unsupported by %s/%s — using the model default instead (%s)',
+        candidate.reasoningEffort, candidate.provider, candidate.model,
+        error instanceof Error ? error.message : String(error),
+      )
+      return await resolveModelSelection(ctx, {
+        provider: candidate.provider,
+        model: candidate.model,
+      })
+    }
+    throw error
+  }
+}
+
+async function selectionForNewSession(
+  ctx: Context,
+  body: { provider?: unknown; model?: unknown; reasoning_effort?: unknown },
+  inherited: ModelSelectionLike,
+): Promise<ModelSelectionLike> {
+  const provider = typeof body.provider === 'string' ? body.provider.trim() : ''
+  const model = typeof body.model === 'string' ? body.model.trim() : ''
+  const effort = typeof body.reasoning_effort === 'string' ? body.reasoning_effort.trim() : ''
+  if ((provider !== '') !== (model !== '')) {
+    throw new Error('provider and model must be provided together')
+  }
+  if (provider !== '') {
+    return await resolveNewSessionSelection(ctx, {
+      provider,
+      model,
+      ...(effort !== '' ? { reasoningEffort: effort } : {}),
+    })
+  }
+  if (effort !== '') {
+    return await resolveNewSessionSelection(ctx, { ...inherited, reasoningEffort: effort })
+  }
+  return inherited
+}
+
+/**
+ * The one write path for a session's model / thinking-depth declaration. A declaration is
+ * applied at the next request boundary and never writes the deployment default.
+ *
+ * A provider/model switch drops the old model's effort unless the caller names one: a target
+ * model may expose no effort options (Astra), and carrying the previous effort over would make
+ * dsh reject the switch. An effort-only declaration keeps the current provider/model.
+ */
+async function applyModelSelection(
   ctx: Context,
   agent: Agent,
   body: { effort?: string; provider?: string; model?: string },
-): void {
+): Promise<{ applied: boolean; selection?: ModelSelectionLike; error?: string }> {
   const wantEffort = THINKING_DEPTHS.includes(body.effort as (typeof THINKING_DEPTHS)[number]) ? body.effort as string : ''
   const wantProvider = typeof body.provider === 'string' ? body.provider.trim() : ''
   const wantModel = typeof body.model === 'string' ? body.model.trim() : ''
   const switching = wantProvider !== '' && wantModel !== ''
-  if (wantEffort === '' && !switching) return
+  if (wantEffort === '' && !switching) return { applied: false }
+  if ((wantProvider !== '') !== (wantModel !== '')) {
+    return { applied: false, error: 'provider and model must be provided together' }
+  }
   const controller = getSessionController(ctx)
   if (controller === undefined) {
-    ctx.logger.error('dolores: sessionController 不可达 — 模型/档位声明送不出去, 界面上的选择也不会反映到这里')
-    return
+    const error = 'sessionController unavailable — model/depth declaration cannot be delivered'
+    ctx.logger.error('dolores: %s', error)
+    return { applied: false, error }
   }
-  const current = controller.agents.selectionFor(agent).current
-  const provider = switching ? wantProvider : current.provider
-  const model = switching ? wantModel : current.model
-  const effort = wantEffort !== '' ? wantEffort : current.reasoningEffort
-  if (
-    provider === current.provider &&
-    model === current.model &&
-    effort === current.reasoningEffort
-  ) {
-    return
+  const current = controller.agents.selectionFor(agent).current as ModelSelectionLike
+  let candidate: ModelSelectionLike
+  if (switching) {
+    candidate = {
+      provider: wantProvider,
+      model: wantModel,
+      ...(wantEffort !== '' ? { reasoningEffort: wantEffort } : {}),
+    }
+  } else {
+    candidate = {
+      provider: current.provider,
+      model: current.model,
+      reasoningEffort: wantEffort,
+    }
   }
-  // turn 边界生效 (下个请求重编 prompt), 不在 perStep 中途改 — 避免思考模式中途切换报错.
+  let resolved: ModelSelectionLike
+  try {
+    resolved = await resolveModelSelection(ctx, candidate)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    ctx.logger.warn('dolores: model selection rejected (%s/%s @ %s): %s', candidate.provider, candidate.model, candidate.reasoningEffort ?? 'default', message)
+    return { applied: false, error: message }
+  }
+  if (sameModelSelection(resolved, current)) return { applied: false, selection: resolved }
+  // Applies to the next prompt assembly (next step / next turn), never process-global state.
   controller.agents.selectForNextRequest(agent, {
-    provider,
-    model,
-    ...(effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) }),
+    provider: resolved.provider,
+    model: resolved.model,
+    ...(resolved.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(resolved.reasoningEffort) }),
   })
+  return { applied: true, selection: resolved }
+}
+
+/**
+ * Make a freshly created session's official selection agree with the selection creation asked
+ * for.
+ *
+ * DSH's per-session selection (`controller.agents.selectionFor(agent).current`) resolves as:
+ * live picked (a durable `model/selection` event) → the session log's last `request/header` →
+ * the deployment default. It never reads `agentOptions`. A fork's seed carries the parent's
+ * `request/header`, so a pinned provider/model/effort handed to `agents.create` is shadowed by
+ * the parent's model on the very first request. `selectForNextRequest` appends the durable
+ * `model/selection` event and sets picked — the write path the official chain honors — so the
+ * first request runs the route this creation declared. A session already resolving to the same
+ * selection is left untouched (no event, no prefix change).
+ */
+function reconcileSessionSelection(ctx: Context, agent: Agent, target: ModelSelectionLike): void {
+  const controller = getSessionController(ctx)
+  if (controller === undefined) {
+    ctx.logger.warn('dolores: sessionController unavailable — session selection cannot be reconciled')
+    return
+  }
+  const current = controller.agents.selectionFor(agent).current as ModelSelectionLike
+  if (sameModelSelection(current, target)) return
+  controller.agents.selectForNextRequest(agent, {
+    provider: target.provider,
+    model: target.model,
+    ...(target.reasoningEffort === undefined || target.reasoningEffort === ''
+      ? {}
+      : { reasoningEffort: ReasoningEffortId(target.reasoningEffort) }),
+  })
+  ctx.logger.info(
+    'dolores: pinned session selection %s/%s @ %s (resolved from %s/%s @ %s)',
+    target.provider, target.model, target.reasoningEffort ?? 'default',
+    current.provider, current.model, current.reasoningEffort ?? 'default',
+  )
+}
+
+interface PermissionPresetSpecLike {
+  sandbox: string
+  approval: string
+  name?: string
+  description?: string
+}
+
+interface PermissionPresetServiceLike {
+  presets?: Record<string, PermissionPresetSpecLike>
+  emitCatalogChanged?: () => void
+}
+
+/**
+ * Name the permission knob pairs an emanation session records.
+ *
+ * Emanation sessions always run without a human at the turn boundary: they append
+ * `sandbox/mode` (read-only or workspace-write) and `approval/policy: never`. DSH derives the
+ * composer's permission chip from its configured preset table; none of the shipped presets pair
+ * `read-only` or `workspace-write` with `never`, so the chip read "Custom" on every emanation.
+ * Registering the two pairs on the live permissionPresets service lets `derive()` resolve them
+ * and the chip name the emanation's sandbox mode instead.
+ */
+const EMANATION_PERMISSION_PRESETS: Record<string, PermissionPresetSpecLike> = {
+  'emanation-read-only': {
+    sandbox: 'read-only',
+    approval: 'never',
+    name: 'Emanation (read-only)',
+    description: 'Emanation with a read-only sandbox and no approval prompts.',
+  },
+  'emanation-workspace-write': {
+    sandbox: 'workspace-write',
+    approval: 'never',
+    name: 'Emanation (workspace-write)',
+    description: 'Emanation that writes only inside its workspace, with no approval prompts.',
+  },
+}
+
+function ensureEmanationPermissionPresets(ctx: Context): void {
+  const service = ctx.get('permissionPresets') as PermissionPresetServiceLike | undefined
+  const presets = service?.presets
+  if (presets === undefined) {
+    ctx.logger.warn(
+      'dolores: permissionPresets unavailable — emanation sessions will read "Custom" in the permission chip',
+    )
+    return
+  }
+  let changed = false
+  for (const [key, spec] of Object.entries(EMANATION_PERMISSION_PRESETS)) {
+    if (Object.hasOwn(presets, key)) continue
+    presets[key] = { ...spec }
+    changed = true
+  }
+  if (changed && typeof service?.emitCatalogChanged === 'function') {
+    service.emitCatalogChanged()
+  }
+}
+
+/**
+ * Session selection must not rewrite the deployment default. DSH's web model picker calls
+ * `session/selectModel`, which saves the selected route through `agentDefaultModel.saveSelection`
+ * in the background; that single call moves every fresh session to the last picker choice.
+ * The ego and its emanations own their routes per session, so suppress that write here and
+ * leave the deployment default to explicit configuration.
+ */
+const DEPLOYMENT_DEFAULT_GUARD = Symbol.for('moss.dolores.deployment-default-guard')
+
+function guardDeploymentDefault(ctx: Context): void {
+  const traced = ctx.get('agentDefaultModel') as Record<string | symbol, unknown> | undefined
+  // cordis returns a traceable proxy around a service; patch the underlying instance so every
+  // caller (including the session controller) resolves the guarded method.
+  const defaults = ((traced?.[Symbol.for('cordis.original')] as Record<string | symbol, unknown> | undefined) ?? traced) as {
+    saveSelection?: (next: ModelSelectionLike) => Promise<void>
+    [key: symbol]: unknown
+  } | undefined
+  if (defaults === undefined || typeof defaults.saveSelection !== 'function') {
+    ctx.logger.error('dolores: agentDefaultModel.saveSelection unavailable — global default guard not installed')
+    return
+  }
+  if (defaults[DEPLOYMENT_DEFAULT_GUARD] === true) return
+  defaults[DEPLOYMENT_DEFAULT_GUARD] = true
+  defaults.saveSelection = async (next: ModelSelectionLike): Promise<void> => {
+    ctx.logger.warn(
+      'dolores: ignored global default model write (%s/%s @ %s) — model selection is session-scoped',
+      next.provider, next.model, next.reasoningEffort ?? 'default',
+    )
+  }
 }
 
 // tool 回调桥 (approach a): 需要 MOSS 侧 round-trip 的 tool (observe 等) execute 挂 pending
@@ -703,8 +952,8 @@ interface ThinkingEnterPayload {
   effort: string
   /**
    * 本帧声明的模型 (provider/model) — 空串 = 不表态. 与 ``effort`` 同一条路: 一次性的声明,
-   * 由插件在 turn 边界写成一次 ``selectForNextRequest``. 声明换模型时, 没带 ``effort`` 就沿用
-   * 当前档位 (换脑子不顺手改思考强度, 除非 ghost 明说).
+   * 由插件在 turn 边界写成一次 ``selectForNextRequest``. 声明换模型时, 没带 ``effort`` 就让目标
+   * 模型自身能力/默认值决定 (例如 Astra 没有思考强度选项, 不能继承上一个模型的档位).
    */
   provider?: string
   model?: string
@@ -1119,7 +1368,11 @@ function installEgoAgentStart(ctx: Context, assemble: (agent: Agent) => void): v
 }
 
 export function apply(ctx: Context) {
-  // ── 0. agent preset: 程序化注册 dolores-ego (0.2.0 起替代 .agent-presets/ 目录发现) ──
+  // ── 0. deployment default model is configuration, never a session side effect ──
+  guardDeploymentDefault(ctx)
+  // ── 0a. emanation permission presets: name the knob pairs emanation sessions record ──
+  ensureEmanationPermissionPresets(ctx)
+  // ── 0b. agent preset: 程序化注册 dolores-ego (0.2.0 起替代 .agent-presets/ 目录发现) ──
   // register 同步把定义写入 registry (mount 前可见), 激活异步完成; 失败仅告警不打断 boot.
   ctx.get('agentPresets').register({
     id: DOLORES_EGO_PRESET,
@@ -1212,9 +1465,16 @@ export function apply(ctx: Context) {
         // ensureSession (只有那条路会带 agentOptions + 安装官方 selection). 少这两个字段,
         // 启动后的第一次请求直接失败: "agent ... has no provider/model".
         const defaultSelection = ctx.agentDefaultModel.currentSelection()
+        const initialSelection = await selectionForNewSession(ctx, body, defaultSelection as ModelSelectionLike)
         const handle = await ctx.agents.create({
           sessionId,
-          agentOptions: { provider: defaultSelection.provider, model: defaultSelection.model },
+          agentOptions: {
+            provider: initialSelection.provider,
+            model: initialSelection.model,
+            ...(initialSelection.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: ReasoningEffortId(initialSelection.reasoningEffort) }),
+          },
           meta: { cwd: projectHome, agentPreset: DOLORES_EGO_PRESET },
           setup: async (agentCtx: Context) => {
             await agentCtx.get('agentPresets').mount(agentCtx, DOLORES_EGO_PRESET)
@@ -1322,7 +1582,12 @@ export function apply(ctx: Context) {
         // 不用 selectModel RPC: 它会顺手 saveSelection, 也就是 ghost 声明一次就把人类的全局
         // 默认改掉 —— 那条路已在 python 侧删除, 这里也不再引入第二个写口.
         // pending 的释放由官方在 request/header 事件上自己 consume —— 这里不持有任何状态.
-        applyModelSelection(ctx, agent, body)
+        const modelResult = await applyModelSelection(ctx, agent, body)
+        if (modelResult.error !== undefined) {
+          // A rejected declaration must not break the turn: keep the current session route and
+          // let request/header reconcile the optimistic notice on the next successful request.
+          ctx.logger.warn('dolores: model declaration ignored for the current turn: %s', modelResult.error)
+        }
         // moment 三槽 (python 侧映射): context (背景) + inputs (默认投递槽) + percepts
         // (带 role 的投递槽). 三槽**同等投递**: 槽位只决定模型看到的标签, 不决定这一帧能不能
         // 送达 —— 少读任何一槽都是静默丢弃 (2026-11-16 实测: initial 帧的 percepts 全丢,
@@ -1697,14 +1962,23 @@ export function apply(ctx: Context) {
         return
       }
       try {
-        const body = await readJson(req) as { sessionId?: unknown; thinkingToken?: unknown; effort?: unknown }
+        const body = await readJson(req) as {
+          sessionId?: unknown
+          thinkingToken?: unknown
+          effort?: unknown
+          provider?: unknown
+          model?: unknown
+        }
         const record = requireEmanation(body)
         const agent = ctx.agents.get(record.id)
         if (agent === undefined) throw new Error('no live emanation session to select on')
         const effort = typeof body.effort === 'string' ? body.effort : ''
-        applyModelSelection(ctx, agent, { effort })
+        const provider = typeof body.provider === 'string' ? body.provider : ''
+        const model = typeof body.model === 'string' ? body.model : ''
+        const applied = await applyModelSelection(ctx, agent, { effort, provider, model })
+        if (applied.error !== undefined) throw new Error(applied.error)
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ ok: true }))
+        res.end(JSON.stringify({ ok: true, changed: applied.applied, selection: applied.selection ?? null }))
       } catch (error) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: String(error) }))
@@ -1877,21 +2151,19 @@ function compactSurface(
           // No workspace record is created for `project_home`: grouping is a separate opt-in via
           // `workspace` below, so a per-run cwd (an explorer desk) does not grow the dsh panel.
           // A fork inherits the ego's current selection (provider / model / effort); the payload
-          // may override the effort for this run only.
-          const inherited = egoModelSelection(ctx)
-          const wantedEffort = typeof body.reasoning_effort === 'string' && body.reasoning_effort !== ''
-            ? body.reasoning_effort
-            : undefined
-          const effort = wantedEffort !== undefined && THINKING_DEPTHS.includes(wantedEffort)
-            ? wantedEffort
-            : inherited.reasoningEffort
+          // may pin another provider/model for this session. When a model is overridden without
+          // an effort, the target model's own capability/default decides, never the old effort.
+          const inherited = egoModelSelection(ctx) as ModelSelectionLike
+          const initialSelection = await selectionForNewSession(ctx, body, inherited)
           const handle = await ctx.agents.create({
             sessionId,
             ...(seed === undefined ? {} : { seed, inheritedEventCount }),
             agentOptions: {
-              provider: inherited.provider,
-              model: inherited.model,
-              ...(effort === undefined ? {} : { reasoningEffort: effort }),
+              provider: initialSelection.provider,
+              model: initialSelection.model,
+              ...(initialSelection.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: ReasoningEffortId(initialSelection.reasoningEffort) }),
             },
             meta: {
               cwd: projectHome,
@@ -1904,6 +2176,15 @@ function compactSurface(
             },
           })
           record.handle = handle
+          // A fork seed carries the parent session's request/header, which DSH's official
+          // selection chain treats as the current selection and would use to shadow the pin
+          // passed in agentOptions. Write the resolved selection through the official write
+          // path so the first request agrees with what this creation asked for.
+          try {
+            reconcileSessionSelection(ctx, handle.agent, initialSelection)
+          } catch (error) {
+            ctx.logger.warn('dolores: emanation selection reconcile failed: %s', String(error))
+          }
           // A fork inherits the conversation, not the parent's pending work. Any queued input
           // copied with the prefix would otherwise sit in the child's inbox forever: nothing
           // in a fresh emanation claims it before its first step.

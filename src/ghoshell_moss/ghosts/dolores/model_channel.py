@@ -103,8 +103,8 @@ def _instruction_text() -> str:
         "",
         "- The `model` notice on the ghost channel says what you are running now — re-sent only",
         "  when it changes.",
-        "- `select` declares; the declaration takes effect at the next request. The write path is",
-        "  single: the human's global default is never touched.",
+        "- `select` declares; the declaration takes effect at the next request, session-scoped.",
+        "  The human's global deployment default is never touched.",
         "- Your eyes are a property of the model. A model without image input turns them off",
         "  silently, and the catalog does not report modality — do not trade sight for speed",
         "  without knowing which model you are going to.",
@@ -154,8 +154,8 @@ def new_model_channel(
 
         :param provider: provider id from `list`; never guess one.
         :param model: model id from `list`, e.g. `deepseek-flash`.
-        :param effort: depth to travel with the switch (off/low/high/max). Empty = keep the depth
-            you are on. A depth the new model does not offer is dsh's problem, not a silent drop.
+        :param effort: depth to travel with the switch (off/low/high/max). Empty = the target
+            model's own default (or none when it exposes no effort options, e.g. Astra).
         """
         try:
             receipt = organ.declare(provider, model, effort)

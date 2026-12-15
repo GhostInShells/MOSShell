@@ -557,8 +557,12 @@ class DshEmanationSession(EmanationSession):
             # the system primitives. Not gated: they are why the body exists, not organs.
             main_commands: Callable[[PrimeChannel], None] | None = None,
             anchor: DshSessionAnchor | None = None,
-            # Thinking depth for this session, when the caller needs a fixed one. Empty = inherit
-            # the ego's selection at fork time (provider, model and effort all come from it).
+            # This session's model route. Empty provider/model = inherit the ego's current
+            # selection at fork time; both must be set together to pin another model. Empty
+            # effort = the selected model's own default (or none, for a model without effort
+            # options such as a custom Astra provider).
+            provider: str = "",
+            model: str = "",
             effort: str = "",
             # Per-turn safety; the loop owns the overall task budget.
             turn_timeout: float | None = None,
@@ -596,6 +600,9 @@ class DshEmanationSession(EmanationSession):
             cwd falling back to the ghost's project home.
         :param main_commands: a builder for the body's primary verbs, applied to the main channel.
         :param anchor: the coordinate to fork from; None starts an empty conversation.
+        :param provider: model provider route to pin for this session; empty inherits the ego.
+        :param model: model id to pin for this session; empty inherits the ego.
+        :param effort: fixed thinking depth for this session; empty uses the model's default.
         :param exclude_tools: inherited ego tools to refuse when called.
         :param compact_after_turns: the fallback turn budget for an automatic compaction.
         :param compact_notice: the notice that replaces the compacted surface.
@@ -616,7 +623,11 @@ class DshEmanationSession(EmanationSession):
         self._cwd = self._writable if self._writable is not None else Path(ctx.project_home)
         self._main_commands = main_commands
         self._anchor = anchor
-        self._effort = effort
+        self._provider = (provider or "").strip()
+        self._model = (model or "").strip()
+        if (self._provider == "") != (self._model == ""):
+            raise ValueError("emanation session: provider and model must be provided together")
+        self._effort = (effort or "").strip()
         self._turn_timeout = turn_timeout
         self._excluded = frozenset(exclude_tools or ())
         # Rendered once, from data this object already holds: the frame is the transport's, the
@@ -1177,12 +1188,35 @@ class DshEmanationSession(EmanationSession):
         Uses the plugin's emanation-only selection route (``selectForNextRequest``): it takes
         effect on the next request without touching the human's global default.
         """
-        self._effort = effort
+        self._effort = (effort or "").strip()
         self._require_session()
         await self._connection.call(_SELECT_ROUTE, {
             "sessionId": self._session_id,
             "thinkingToken": self._token,
-            "effort": effort,
+            "effort": self._effort,
+        })
+
+    async def set_model(self, provider: str, model: str, effort: str = "") -> None:
+        """Pin this session's model route (and optional effort) for its next request.
+
+        The same emanation-only ``selectForNextRequest`` route is used — never the DSH
+        ``session/selectModel`` write path that also saves a deployment default. Passing an
+        empty effort lets the target model choose its own default (or no effort at all).
+        """
+        provider = (provider or "").strip()
+        model = (model or "").strip()
+        if not provider or not model:
+            raise ValueError("set_model: provider and model are both required")
+        self._provider = provider
+        self._model = model
+        self._effort = (effort or "").strip()
+        self._require_session()
+        await self._connection.call(_SELECT_ROUTE, {
+            "sessionId": self._session_id,
+            "thinkingToken": self._token,
+            "provider": self._provider,
+            "model": self._model,
+            "effort": self._effort,
         })
 
     # ── payloads ──────────────────────────────────────────────────────
@@ -1210,9 +1244,14 @@ class DshEmanationSession(EmanationSession):
             # permission mode still bounds what its tools may write.
             "permission": "workspace-write" if self._writable is not None else "read-only",
         }
+        if self._provider:
+            # An explicit per-session model route. Absent provider/model, the fork inherits the
+            # ego's selection (provider / model / effort) at create time.
+            payload["provider"] = self._provider
+            payload["model"] = self._model
         if self._effort:
-            # An explicit thinking depth for this run; absent, the fork inherits the ego's
-            # selection (provider / model / effort) at create time.
+            # Empty effort means the selected model's own default, not the previous model's
+            # depth (a custom Astra route has no effort options at all).
             payload["reasoning_effort"] = self._effort
         if self._workspace is not None:
             # Attach to this dsh workspace (created if absent). dsh validates that the session's

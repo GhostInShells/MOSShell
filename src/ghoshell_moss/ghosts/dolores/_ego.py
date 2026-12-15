@@ -664,8 +664,8 @@ class DoloresEgo:
 
         :param provider: dsh provider id, e.g. ``deepseek-official``.
         :param model: dsh model id from the catalog, e.g. ``deepseek-flash``.
-        :param effort: optional depth to travel with the switch (off/low/high/max). Empty = keep
-            whatever the new model's current selection holds.
+        :param effort: optional depth to travel with the switch (off/low/high/max). Empty = the
+            new model's own default (or no effort when that model exposes none).
         :return: a short receipt naming what was declared.
         """
         provider = (provider or "").strip()
@@ -674,9 +674,17 @@ class DoloresEgo:
             raise ValueError("declare_model: provider and model are both required")
         self.default_model = (provider, model)
         effort = (effort or "").strip()
-        if effort:
-            self.default_thinking_effort = effort
-        self._declare_identity(provider, model, effort)
+        # A model declaration owns the next frame's complete selection: an omitted effort
+        # clears any pending depth rather than leaking it onto the new model.
+        self.default_thinking_effort = effort or None
+        previous = self._model_identity
+        # Switching provider/model without naming an effort must not optimistically carry the
+        # old model's effort onto the new one (Astra exposes no effort options at all). The
+        # plugin lets the target model resolve its own default; request/header reconciles it.
+        if previous is not None and (provider, model) != (previous[0], previous[1]):
+            self._set_identity(provider, model, effort)
+        else:
+            self._declare_identity(provider, model, effort)
         return f"declared {provider}/{model}" + (f" @ {effort}" if effort else "")
 
     def declare_effort(self, effort: str) -> str:

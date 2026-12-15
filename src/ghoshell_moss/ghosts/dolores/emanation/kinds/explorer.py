@@ -207,9 +207,17 @@ class ExplorerConfig(ConfigType):
         default=300.0,
         description="How long a waiting run stays parked for the next message before it ends.",
     )
+    provider: str = Field(
+        default="",
+        description="Model provider route for the run; empty inherits the ego's selection at fork.",
+    )
+    model: str = Field(
+        default="",
+        description="Model id for the run; empty inherits the ego's selection at fork.",
+    )
     effort: str = Field(
         default="",
-        description="Thinking depth for the run; empty inherits the ego's selection at fork.",
+        description="Thinking depth for the run; empty uses the selected model's own default.",
     )
     turn_timeout: float | None = Field(
         default=None,
@@ -246,6 +254,9 @@ class ExplorerLoop(EmanationLoop):
             ghost_home: Path | None = None,
             config: ExplorerConfig | None = None,
             journal: DoloresJournal | None = None,
+            provider: str = "",
+            model: str = "",
+            effort: str = "",
     ) -> None:
         self._info = info
         self._topic = (topic or "").strip() or info.name
@@ -255,6 +266,22 @@ class ExplorerLoop(EmanationLoop):
         self._ghost_home = Path(ghost_home) if ghost_home is not None else None
         self._config = config or ExplorerConfig()
         self._journal = journal
+        explicit_provider = (provider or "").strip()
+        explicit_model = (model or "").strip()
+        if bool(explicit_provider) != bool(explicit_model):
+            raise ValueError("explorer: provider and model must be provided together")
+        if explicit_provider and explicit_model:
+            # An explicit model pin owns this run's selection: an omitted effort means the
+            # target model's default, never the kind config's stale effort (e.g. Astra has none).
+            self._provider = explicit_provider
+            self._model = explicit_model
+            self._effort = (effort or "").strip()
+        else:
+            self._provider = self._config.provider
+            self._model = self._config.model
+            self._effort = (effort or "").strip() or self._config.effort
+        if bool(self._provider) != bool(self._model):
+            raise ValueError("explorer: provider and model must be provided together")
         self._run_id = f"{info.unique_name}#{uuid.uuid4().hex[:8]}"
         self._session: EmanationSession | None = None
         self._connection: DshConnection | None = None
@@ -302,6 +329,24 @@ class ExplorerLoop(EmanationLoop):
         property stays the loop's own accessor and raises when closed.
         """
         return self._session
+
+    async def select_model(self, provider: str = "", model: str = "", effort: str = "") -> None:
+        """Apply a per-session model selection (and/or effort) to this run's next request."""
+        provider = (provider or "").strip()
+        model = (model or "").strip()
+        effort = (effort or "").strip()
+        if (provider == "") != (model == ""):
+            raise ValueError("explorer: provider and model must be provided together")
+        if provider != "":
+            self._provider = provider
+            self._model = model
+            self._effort = effort
+            if self._session is not None:
+                await self._session.set_model(provider, model, effort)
+        elif effort != "":
+            self._effort = effort
+            if self._session is not None:
+                await self._session.set_effort(effort)
 
     def state_notice(self) -> str:
         if self._closed:
@@ -377,7 +422,9 @@ class ExplorerLoop(EmanationLoop):
                 "memento": lambda: list(memento_face),
             },
             epoch_refreshers=[_refresh_memento_face],
-            effort=self._config.effort,
+            provider=self._provider,
+            model=self._model,
+            effort=self._effort,
             turn_timeout=self._config.turn_timeout,
             compact_after_turns=self._config.compact_after_turns,
             compact_notice=self._config.compact_notice,
@@ -504,6 +551,9 @@ class ExplorerLoop(EmanationLoop):
         """
         from ghoshell_moss.ghosts.dolores.emanation.session import EmanationForeignTurnError
 
+        # The fallback title/body of a final commit belongs to this turn's drained messages;
+        # never let a previous message (for example the opening direction) stand in for it.
+        self._last_message = ""
         inputs = self._turn_inputs(payload)
         if not inputs:
             return
@@ -675,12 +725,10 @@ class ExplorerLoop(EmanationLoop):
         output(self._commit_output(title, body, coord))
 
     def _wake_message(self) -> Message:
+        # Reminder only — the operational guidance lives once in the session reminder, not
+        # repeated as a concrete instruction in every wake's input.
         return Message.new(tag="explorer_wake").with_content(
-            "A message-box update — the message(s) are in the inputs above, each carrying its "
-            "sender's address. Answer with `send(room=<sender>, text__=…)` when one needs an "
-            "answer. `commit(title, text__=…)` records a span on the line whenever there is "
-            "something to keep. When you are done, end the turn with `wait_next`; the loop "
-            "waits for the next message and wakes you with it."
+            "A message-box update — new messages are in the inputs above."
         )
 
     # ── the line ─────────────────────────────────────────────────────────────
@@ -1016,7 +1064,14 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             return f"could not send the direction: {error}"
         return f"sent #{message.seq} to `{message.room}`"
 
-    async def explore(self, name: str, direction: str) -> str:
+    async def explore(
+            self,
+            name: str,
+            direction: str,
+            provider: str = "",
+            model: str = "",
+            effort: str = "",
+    ) -> str:
         """Send a direction to the line's inbox; fork a session loop when none is alive."""
         try:
             branch_name = topic_name(name)
@@ -1025,6 +1080,11 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         text = (direction or "").strip()
         if not text:
             return "[explorer] the direction must not be empty"
+        provider = (provider or "").strip()
+        model = (model or "").strip()
+        effort = (effort or "").strip()
+        if (provider == "") != (model == ""):
+            return "[explorer] provider and model must be provided together"
         line = await self._line_info(branch_name)
         if line is None:
             return (
@@ -1032,6 +1092,11 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             )
         live = self.live_for(branch_name)
         if live is not None:
+            if provider or effort:
+                try:
+                    await live.select_model(provider, model, effort)
+                except Exception as error:
+                    return f"[explorer] could not select the model for `{branch_name}`: {error}"
             sent = await self._send_direction(branch_name, text)
             where = "it will wake from its wait" if live.parked else "it will read it at its next wait"
             return (
@@ -1052,6 +1117,9 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             ghost_home=self._ctx.ghost_home,
             config=self._config,
             journal=self._journal,
+            provider=provider,
+            model=model,
+            effort=effort,
         )
         receipt = await self.add(loop)
         sent = await self._send_direction(branch_name, text)
@@ -1244,7 +1312,13 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             return await self.create(name, description)
 
         @channel.build.command()
-        async def explore(name: str, text__: str) -> str:
+        async def explore(
+                name: str,
+                text__: str,
+                provider: str = "",
+                model: str = "",
+                effort: str = "",
+        ) -> str:
             """Give a research line its next direction; fork a loop if none is alive.
 
             Each call with no live loop forks a new session loop from your next step edge;
@@ -1254,13 +1328,20 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             writes only its desk; it reads the whole project. Its answers arrive as commits
             on the line, never as this receipt.
 
+            Optional `provider` and `model` pin this run/session to a model route (both
+            together); empty inherits your current selection at fork time. `effort` empty
+            uses the selected model's own default (models without effort options need none).
+
             The direction is the tag's own text (`<explore name="...">where to go</explore>`),
             not an attribute.
 
             :param name: the line's name, as `create` named it.
             :param text__: the direction — a line or two on where this round should go.
+            :param provider: optional provider route for the explorer session.
+            :param model: optional model id for the explorer session.
+            :param effort: optional thinking depth; empty uses the model default.
             """
-            return await self.explore(name, text__)
+            return await self.explore(name, text__, provider, model, effort)
 
         @channel.build.command()
         async def archive(name: str) -> str:
@@ -1337,8 +1418,9 @@ class ExplorerEmanation(EmanationMeta):
             "desk. `explore(name, direction)` sends a direction to the line: when no loop is "
             "alive on the line it forks a session loop from your next step edge, then leaves "
             "the direction as a message in the explorer's message-box inbox; when a loop is "
-            "alive the direction is delivered to it. `archive(name)` closes the line; the desk "
-            "stays. `meta(limit=12)` is the pull-only pointer surface.\n"
+            "alive the direction is delivered to it. Optional `provider` and `model` pin this "
+            "run's model route; empty inherits your current selection. `archive(name)` closes "
+            "the line; the desk stays. `meta(limit=12)` is the pull-only pointer surface.\n"
             "\n"
             "A direction is only a direction — shared context is inherited by the fork, do not "
             "restate it. The body reads the whole project and writes only its desk. Its "

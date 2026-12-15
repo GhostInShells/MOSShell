@@ -509,6 +509,8 @@ class EmanationModule(Generic[LOOP], ABC):
             channels: Sequence[Channel] | None = None,
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
             epoch_refreshers: Sequence[Callable[[], Awaitable[None]]] | None = None,
+            provider: str = "",
+            model: str = "",
             effort: str = "",
             turn_timeout: float | None = None,
             compact_after_turns: int | None = None,
@@ -535,7 +537,9 @@ class EmanationModule(Generic[LOOP], ABC):
             the main channel: the model sees their catalog and mounts the one it needs.
         :param epoch_context: buckets re-delivered at every epoch boundary. The loop's motive
             belongs here: compaction may drop the conversation, never why the run exists.
-        :param effort: fixed thinking depth for this session; empty inherits.
+        :param provider: model provider route to pin; empty inherits the ego's selection.
+        :param model: model id to pin; empty inherits the ego's selection.
+        :param effort: fixed thinking depth for this session; empty uses the model's default.
         :param turn_timeout: safety bound for one turn; None means the transport's own default.
         :param compact_after_turns: turn-budget fallback for compaction; None disables it.
         :param compact_notice: the text that replaces the compacted surface.
@@ -1525,6 +1529,8 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             channels: Sequence[Channel] | None = None,
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
             epoch_refreshers: Sequence[Callable[[], Awaitable[None]]] | None = None,
+            provider: str = "",
+            model: str = "",
             effort: str = "",
             turn_timeout: float | None = None,
             compact_after_turns: int | None = None,
@@ -1564,6 +1570,8 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "channels": body_channels,
             "epoch_context": epoch_context,
             "epoch_refreshers": epoch_refreshers,
+            "provider": provider,
+            "model": model,
             "effort": effort,
             "turn_timeout": turn_timeout,
             "compact_after_turns": compact_after_turns,

@@ -255,9 +255,11 @@ async def test_an_empty_direction_and_a_bad_name_are_refused(tmp_path: Path):
     async with module:
         empty = await module.explore("memento history", "")
         bad = await module.explore("!!!", "research")
+        half_model = await module.explore("memento history", "research", provider="openai-lynn")
 
     assert "must not be empty" in empty
     assert "usable name" in bad
+    assert "together" in half_model
 
 
 # ── archive ──────────────────────────────────────────────────────────────
@@ -449,6 +451,36 @@ async def test_a_conversation_someone_is_talking_in_is_left_alive(tmp_path: Path
     await loop._settle(session)
 
     assert session.archived is False
+
+
+def test_explorer_wake_is_only_a_reminder(tmp_path: Path):
+    loop = _loop(_module(tmp_path))
+
+    text = loop._wake_message().to_content_string()
+
+    assert "message-box update" in text.lower()
+    for imperative in ("send(", "commit(", "wait_next"):
+        assert imperative not in text
+
+
+@pytest.mark.asyncio
+async def test_a_hint_only_turn_does_not_reuse_the_previous_message(tmp_path: Path):
+    from types import SimpleNamespace
+
+    class _Session:
+        async def inject(self, inputs):
+            self.injected = inputs
+
+        async def steer(self, messages):
+            return SimpleNamespace(turn=1)
+
+    loop = _loop(_module(tmp_path))
+    loop._last_message = "the opening direction"
+    payload = _Inbox(messages=[], others=["ghost/moss:room"], hint=None)
+
+    await loop._run_turn(_Session(), payload)
+
+    assert loop._last_message == ""
 
 
 @pytest.mark.asyncio

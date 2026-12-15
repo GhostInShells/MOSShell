@@ -136,6 +136,23 @@ def test_the_payload_carries_the_ghost_home_the_title_and_the_instruction():
     assert payload["instruction"] == "the instruction"
 
 
+def test_a_session_can_pin_its_own_model_without_an_effort():
+    session = _session(provider="openai-lynn", model="gpt-6.3-astra")
+
+    payload = session.create_payload("I")
+
+    assert payload["provider"] == "openai-lynn"
+    assert payload["model"] == "gpt-6.3-astra"
+    assert "reasoning_effort" not in payload
+
+
+def test_a_provider_without_a_model_is_refused_before_dsh_sees_it():
+    with pytest.raises(ValueError):
+        _session(provider="openai-lynn")
+    with pytest.raises(ValueError):
+        _session(model="gpt-6.3-astra")
+
+
 def test_a_fork_coordinate_becomes_the_create_source():
     session = _session(anchor=DshSessionAnchor(session_id="ego-session", turn=7, seq=42))
 
