@@ -18,10 +18,11 @@ attention but is not a code change. It is deliberately not a worker with a diffe
   boundary, a park for the next task, and a session that is archived when nobody is talking in
   it. The line, not the conversation, is the memory across sessions.
 
-The subject is the **topic** — a research line with a desk — not a worker process and not a
-project directory. ``explore(topic, task)`` starts it or feeds the run already on that topic;
-``archive(topic)`` closes the line (the desk stays); ``meta()`` is the pull-only pointer surface:
-every line's branch address, branch directory, desk, latest coordinate and message-box account.
+The subject is the **line** — a research line with a desk — not a worker process and not a
+project directory. ``create(name, description)`` opens a line; ``explore(name, direction)``
+forks a loop for it (or feeds the live one); ``archive(name)`` closes the line (the desk stays);
+``meta()`` is the pull-only pointer surface: every line's branch address, branch directory,
+desk, latest coordinate and message-box account.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import Field
 
@@ -82,10 +83,32 @@ __all__ = [
 ]
 
 EXPLORER_OWNER = "explorer"
-"""Memento owner of every explorer line. The line's name is the topic slug."""
+"""Memento owner of every explorer line. The line's name is the branch name."""
 
 EXPLORER_DESK_TEMPLATE = "explorer-desk"
 """The desk's default face — a render table under the ghost home's ``.grounds/``."""
+
+EXPLORER_DESK_GROUND = """# Explorer desk
+
+This is the desk of one research line — its ground. Edit it freely.
+
+You can edit anything here: short-lived notes and persistent artifacts both live on this
+desk, and everything you leave here stays with this line's memento — the next session
+wakes on this field as its opening face.
+
+- short-lived: scratch notes, probes — things you will not need after this round;
+- persistent: findings, extracts, drafts — things the next round should pick up.
+"""
+"""The default ``GROUND.md`` written into a fresh desk by ``create``."""
+
+
+class _Inbox(NamedTuple):
+    """What a message-box wake pulled out of the inbox, plus other hinted rooms."""
+
+    messages: list[Message]
+    others: list[str]
+    hint: Message | None = None
+
 
 _READ_ROUTE = "/moss-api/ghost/dolores/read"
 """The plugin's session-span read route. Shared with the ego's memento read; keep in sync."""
@@ -94,12 +117,12 @@ _PARK_PROBE = 5.0
 """How often a parked run asks whether someone is talking in it."""
 
 _MESSAGEBOX_HINT = "__messagebox_hint__"
+"""A park result marker: the pair's second item is the message-box payload."""
 
 
 def _emanation_address(kind: str, name: str) -> str:
     """The account address convention — `emanation/<kind>/<name>`."""
     return f"emanation/{kind}/{name}"
-"""A park result marker: the pair's second item is the hint message, not a task."""
 
 _TOPIC_LIMIT = 48
 """The branch/instance stem limit — long enough to read, short enough to be a name."""
@@ -221,7 +244,6 @@ class ExplorerLoop(EmanationLoop):
         self._ghost_home = Path(ghost_home) if ghost_home is not None else None
         self._config = config or ExplorerConfig()
         self._journal = journal
-        self._ask_ref = ask_ref
         self._multi_task = multi_task
         self._run_id = f"{info.unique_name}#{uuid.uuid4().hex[:8]}"
         self._inbox: asyncio.Queue[tuple[str, DshSessionRef | None]] = asyncio.Queue()
@@ -233,6 +255,8 @@ class ExplorerLoop(EmanationLoop):
         self._committed_turn = 0
         self._asks = 0
         self._commits = 0
+        self._task: str = ""
+        self._ask_ref: DshSessionRef | None = ask_ref
         self._pending_ref: DshSessionRef | None = None
         self._fork_anchor: DshSessionAnchor | None = None
         self._ask_coord = ""
@@ -341,9 +365,6 @@ class ExplorerLoop(EmanationLoop):
             async with session:
                 try:
                     while True:
-                        await self._one_task(session, control, output)
-                        if not self._multi_task:
-                            return
                         pair = self._take_nowait()
                         if pair is None:
                             output(self.new_output(
@@ -361,6 +382,9 @@ class ExplorerLoop(EmanationLoop):
                                 await self._messagebox_turn(session, pair[1])
                                 continue
                         self._task, self._ask_ref = pair
+                        await self._one_task(session, control, output)
+                        if not self._multi_task:
+                            return
                 finally:
                     await self._settle(session)
         finally:
@@ -368,7 +392,14 @@ class ExplorerLoop(EmanationLoop):
             self._session = None
 
     async def _park(self, session: EmanationSession) -> tuple | None:
-        """Wait for the next task, a visible message-box update, or a quiet timeout."""
+        """Wait for the next direction, a visible message, or a quiet timeout.
+
+        Idling drains the inbox by default: unread inbox messages are pulled out and carried
+        to the message-box turn as inputs, not left for a `read` call.
+        """
+        drained = self._drain_inbox(session)
+        if drained is not None and (drained.messages or drained.others):
+            return (_MESSAGEBOX_HINT, drained)
         getter = asyncio.ensure_future(self._inbox.get())
         hint: asyncio.Future | None = None
         deadline = time.monotonic() + self._config.idle_timeout
@@ -392,6 +423,10 @@ class ExplorerLoop(EmanationLoop):
                     message = hint.result()
                     hint = None
                     if message is not None:
+                        drained = self._drain_inbox(session)
+                        if drained is not None and (drained.messages or drained.others):
+                            drained = drained._replace(hint=message)
+                            return (_MESSAGEBOX_HINT, drained)
                         return (_MESSAGEBOX_HINT, message)
                 if await session.is_busy():
                     deadline = time.monotonic() + self._config.idle_timeout
@@ -402,17 +437,56 @@ class ExplorerLoop(EmanationLoop):
                     with contextlib.suppress(asyncio.CancelledError, Exception):
                         await task
 
-    async def _messagebox_turn(self, session: EmanationSession, hint) -> None:
-        """A parked run was woken by a message: read the box, answer with `send` if needed."""
+    @staticmethod
+    def _drain_inbox(session: EmanationSession) -> _Inbox | None:
+        """Pull the inbox messages and other hinted rooms out of the session, when it can."""
+        reader = getattr(session, "read_inbox", None)
+        if not callable(reader):
+            return None
         try:
-            await session.inject([hint])
+            messages, others = reader()
+        except Exception:
+            return None
+        return _Inbox(messages=list(messages), others=list(others))
+
+    async def _messagebox_turn(self, session: EmanationSession, payload) -> None:
+        """A parked run was woken by a message: the inbox messages arrive as inputs."""
+        try:
+            if isinstance(payload, _Inbox):
+                drained = payload
+            else:
+                drained = self._drain_inbox(session)
+                if drained is None or not (drained.messages or drained.others):
+                    drained = _Inbox(messages=[], others=[], hint=payload if isinstance(payload, Message) else None)
+            inputs: list[Message] = []
+            for message in drained.messages:
+                inputs.append(Message.new(
+                    tag="messagebox_message",
+                    attributes={
+                        "from": message.sender,
+                        "room": message.room,
+                        "seq": str(message.seq),
+                    },
+                ).with_content(message.body or "(empty)"))
+            if drained.others:
+                inputs.append(Message.new(
+                    tag="messagebox_hint",
+                    attributes={"rooms": ", ".join(drained.others)},
+                ).with_content(
+                    "Other rooms with unread messages: " + ", ".join(drained.others)
+                ))
+            if not inputs and drained.hint is not None:
+                inputs.append(drained.hint)
+            if not inputs:
+                return
+            await session.inject(inputs)
             await session.steer([Message.new(
                 tag="explorer_wake",
                 attributes={"reason": "messagebox"},
             ).with_content(
-                "A message-box update, not a task: call `read` on the visible `messagebox` "
-                "face; reply with `send` if it needs you. `wait_next` ends the turn; `commit` "
-                "and `reply` remain the task acts."
+                "A message-box update, not a task: the message(s) are in the inputs above; "
+                "each carries its sender's address. Reply with `send(room=<sender>, text__=…)` "
+                "if it needs an answer; `wait_next` ends the turn."
             )])
         except Exception:
             self._logger.debug("explorer: messagebox turn failed", exc_info=True)
@@ -623,18 +697,24 @@ class ExplorerLoop(EmanationLoop):
                     return
                 if attempt < self._config.max_nudges:
                     await session.inject([self._nudge_message()])
+            # The loop closes with no explicit act: check once, and fall back to an automatic
+            # commit whose note is drawn from the direction, so the ask never stays unanswered.
+            title, body = _split_first_line(self._task)
+            await self.record_commit(control, output, title or "direction", body)
+            if self._committed:
+                output(self._commit_output())
+                return
             self._emit_incomplete(output)
         finally:
             self._in_task = False
 
     def _task_message(self) -> Message:
         return Message.new(
-            tag="explorer_task",
+            tag="explorer_direction",
             attributes={
                 "from": "ego",
                 "owner": EXPLORER_OWNER,
                 "line": self._branch,
-                "topic": self._topic,
                 "coord": self._ask_coord,
                 "scope": str(self._desk),
                 "mailbox": _emanation_address(self._info.kind, self._info.name),
@@ -644,7 +724,7 @@ class ExplorerLoop(EmanationLoop):
 
     def _wake_message(self) -> Message:
         return Message.new(tag="explorer_wake").with_content(
-            "continue — the task is in the inputs above"
+            "continue — the direction is in the inputs above"
         )
 
     def _nudge_message(self) -> Message:
@@ -772,6 +852,7 @@ class ExplorerLoop(EmanationLoop):
             commit=False,
             chat=False,
             branch_admin=False,
+            latest_title=True,
             description=(
                 f"History of this research line — line `{self._branch}` of owner "
                 f"`{EXPLORER_OWNER}`, {self._total} commit(s)"
@@ -792,16 +873,17 @@ class ExplorerLoop(EmanationLoop):
         committed = f"; last {', '.join(marks)}" if marks else ""
         mailbox = _emanation_address(self._info.kind, self._info.name)
         text = (
-            f"topic: {self._topic}\n"
-            f"desk: {self._desk}\n"
-            f"line: memento `{self._branch}` (owner `{EXPLORER_OWNER}`), "
+            f"line: `{self._branch}` (owner `{EXPLORER_OWNER}`), "
             f"{self._line_commits()} commit(s){committed}\n"
+            f"about: {self._topic}\n"
+            f"desk: {self._desk}\n"
             f"mailbox: {mailbox}"
         )
         return [Message.new(
             tag="explorer_motive",
             attributes={
-                "topic": self._topic,
+                "name": self._branch,
+                "about": self._topic,
                 "path": str(self._desk),
                 "branch": self._branch,
                 "mailbox": mailbox,
@@ -821,35 +903,42 @@ class ExplorerLoop(EmanationLoop):
         paragraphs = [
             (
                 f"Line: `{self._branch}` (owner `{EXPLORER_OWNER}`); the ego reads it through "
-                "memento. Earlier rounds on this topic are on that line and on the desk, not in "
-                "this conversation."
+                "memento. The line's notice carries its name and latest commit; this round's "
+                "direction is a `task` commit on the line. Earlier rounds live on that line and "
+                "on the desk, not in this conversation."
             ),
             (
-                "Desk: the workspace you stand in. Reads reach the whole project; writes stop at "
-                "the desk. Keep material here — files, extracts, drafts — and write a `GROUND.md` "
-                "when the desk has a shape worth rendering; it becomes your next face."
+                "Desk: the ground you stand in. Reads reach the whole project; writes stop at "
+                "the desk. Keep material here — short-lived notes and persistent artifacts — "
+                "and edit its `GROUND.md` freely; it is the face your next session wakes in."
             ),
             body,
             (
-                "A task arrives as an <inputs> moment; an <explorer_wake> message only opens the "
-                "turn. Anything else in this conversation is a human speaking to us, not a task "
-                "from the ego."
+                "A direction arrives as an <inputs> message; an <explorer_wake> message only "
+                "opens the turn. Anything else in this conversation is a human speaking to us, "
+                "not a direction from the ego."
             ),
             (
-                "A task has two explicit acts; neither is the final assistant message, and a turn "
+                "A turn has two explicit acts; neither is the final assistant message, and a turn "
                 "ends with exactly one of them:\n"
                 "- `commit(title, text__)`: the deliverable — it writes this line, and its note is "
-                "what the ego receives at the turn's end. It closes the task.\n"
-                "- `reply(title, text__)`: a pending question — it does not touch the line; the task "
-                "stays open and the loop waits for the ego's answer.\n"
+                "what the ego receives at the turn's end. It closes the turn.\n"
+                "- `reply(title, text__)`: a pending question — it does not touch the line; the "
+                "round stays open and the loop waits for the ego's answer.\n"
                 "If the loop nudges us, neither was called: call the one this turn needed. "
                 "wait_next ends the turn; it does not substitute for commit or reply."
             ),
+            (
+                "A message from the ego arrives on the messagebox account as a "
+                "<messagebox_message> input carrying its sender's address; reply with "
+                "`send(room=<sender>, text__=…)` when it needs an answer. It is a message, not "
+                "a direction."
+            ),
         ]
         paragraphs.append(
-            "We may receive further tasks while this run is parked. If none comes, the run ends "
-            "and this conversation is archived; the line and the desk, not this conversation, "
-            "are the memory across rounds."
+            "We may receive further directions while this run is parked. If none comes, the run "
+            "ends and this conversation is archived; the line and the desk, not this "
+            "conversation, are the memory across rounds."
         )
         return paragraphs
 
@@ -859,11 +948,11 @@ class ExplorerLoop(EmanationLoop):
             marks.append(f"ask `{self._ask_coord}`")
         if self._answer_coord:
             marks.append(f"answer `{self._answer_coord}`")
-        where = ", ".join(marks) if marks else "no record this task"
+        where = ", ".join(marks) if marks else "no record this round"
         return (
-            f"[explorer] task done; `{self._branch}` — {where}, line "
+            f"[explorer] direction done; `{self._branch}` — {where}, line "
             f"{self._line_commits()} commit(s). Parked for up to "
-            f"{self._config.idle_timeout:g}s — call `explore` with the same topic to continue; "
+            f"{self._config.idle_timeout:g}s — call `explore` with the same name to continue; "
             "if nobody comes, this run ends and its conversation is archived."
         )
 
@@ -945,24 +1034,53 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
 
     # ── the line and its desk ────────────────────────────────────────────────
 
-    async def ensure_line(self, topic: str, description: str = "") -> tuple[str, Path]:
-        """Create the topic's line and desk when absent; return the line name and the desk."""
-        name = topic_name(topic)
+    async def create_line(self, name: str, description: str = "") -> tuple[str, Path]:
+        """Create the line and its desk when absent; write the desk's default GROUND.md."""
+        branch_name = topic_name(name)
         control = self.mementos.control(
-            EXPLORER_OWNER, name, or_create=True, logger=self._logger,
+            EXPLORER_OWNER, branch_name, or_create=True, logger=self._logger,
         )
         async with control:
             branch = await control.ensure_branch(
-                description=(description or topic).strip() or name,
+                description=(description or branch_name).strip() or branch_name,
                 metatype="explorer",
                 metadata={
                     "scope_root": EXPLORER_OWNER,
-                    "scope_key": name,
+                    "scope_key": branch_name,
                 },
             )
         desk = branch.path / "ground"
         desk.mkdir(parents=True, exist_ok=True)
+        ground = desk / "GROUND.md"
+        if not ground.is_file():
+            ground.write_text(EXPLORER_DESK_GROUND, encoding="utf-8")
         return branch.ref.name, desk
+
+    async def create(self, name: str, description: str) -> str:
+        """Create a research line — its memento branch, description and desk."""
+        try:
+            branch_name = topic_name(name)
+        except ValueError as error:
+            return f"[explorer] {error}"
+        text = (description or "").strip()
+        if not text:
+            return "[explorer] the description must not be empty"
+        try:
+            branch, desk = await self.create_line(name, text)
+        except Exception as error:
+            return f"[explorer] could not create `{branch_name}`: {error}"
+        return (
+            f"[explorer] line `{branch}`: {text}; desk `{desk}`; "
+            f"mailbox `{self.mailbox_address(branch)}`"
+        )
+
+    async def _line_info(self, branch_name: str) -> tuple[str, Path] | None:
+        """The existing line's description and desk, or None when there is no active line."""
+        memento = self._mementos.get(EXPLORER_OWNER, or_create=True)
+        branch = await memento.aget_branch(branch_name, archived=False)
+        if branch is None:
+            return None
+        return (branch.meta().description or branch_name), branch.path / "ground"
 
     # ── the ego's verbs ──────────────────────────────────────────────────────
 
@@ -979,16 +1097,16 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
                 )
         return None
 
-    async def explore(self, topic: str, task: str) -> str:
-        """Start a research line or feed the live run already on that topic."""
+    async def explore(self, name: str, direction: str) -> str:
+        """Fork a session loop for the line when none is alive, or feed the live one."""
         try:
-            name = self.validate_topic(topic)
+            branch_name = topic_name(name)
         except ValueError as error:
             return f"[explorer] {error}"
-        text = (task or "").strip()
+        text = (direction or "").strip()
         if not text:
-            return "[explorer] the research brief must not be empty"
-        live = self.live_for(name)
+            return "[explorer] the direction must not be empty"
+        live = self.live_for(branch_name)
         if live is not None:
             if not live.feed(text, ask_ref=self.task_ref()):
                 return f"[explorer] `{live.unique_name}` is closing; call `explore` again after it ends"
@@ -997,26 +1115,32 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
                 f"[explorer] fed `{live.unique_name}`; {where}; line `{live.branch}`; "
                 f"desk `{live.desk}`"
             )
-        branch, desk = await self.ensure_line(topic, description=topic)
+        line = await self._line_info(branch_name)
+        if line is None:
+            return (
+                f"[explorer] no line `{branch_name}` — call `create(name, description)` first"
+            )
+        description, desk = line
+        desk.mkdir(parents=True, exist_ok=True)
         info = self.meta.new_info(
-            name or branch,
-            description=f"explorer for {topic} — line {branch}",
+            branch_name,
+            description=f"explorer: {description} — line {branch_name}",
         )
         loop = ExplorerLoop(
             info=info,
-            topic=topic,
-            branch=branch,
+            topic=description,
+            branch=branch_name,
             desk=desk,
             project_home=self._ctx.project_home,
             ghost_home=self._ctx.ghost_home,
             config=self._config,
             journal=self._journal,
-            ask_ref=self.task_ref(),
         )
+        loop.feed(text, ask_ref=self.task_ref())
         receipt = await self.add(loop)
         return (
-            f"{receipt}; line `{branch}`; desk `{desk}`; "
-            f"mailbox `{self.mailbox_address(name)}`"
+            f"{receipt}; line `{branch_name}`; desk `{desk}`; "
+            f"mailbox `{self.mailbox_address(branch_name)}`"
         )
 
     async def archive(self, topic: str) -> str:
@@ -1150,7 +1274,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         memento = self._mementos.get(EXPLORER_OWNER, or_create=True)
         total, rows = await memento.alist_branch_catalog(limit=None)
         if not rows:
-            return "no explorer line yet — call `explore(topic, text__)` to start one"
+            return "no explorer line yet — call `create(name, description)` then `explore(name, direction)`"
         refs = await self.refs(limit=limit)
         lines = [f"explorers (owner `{EXPLORER_OWNER}`) — {total} line(s):"]
         for ref in refs:
@@ -1174,33 +1298,47 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
 
     def build_ego_channel(self, channel: PrimeChannel) -> PrimeChannel:
         @channel.build.command()
-        async def explore(topic: str, text__: str) -> str:
-            """Start a research line, or give the live one another task.
+        async def create(name: str, description: str) -> str:
+            """Create a research line — a name, a description, and its desk.
 
-            The topic is the line's name and its desk's address; the same topic reuses the same
-            run, line and desk. The body writes only its desk; it reads the whole project. Its
-            answer is a commit on the line and arrives as an output, never as this receipt.
+            A line is one long-lived research subject: `name` is its memento branch and its
+            address, `description` is its one-line label. Call `create` once, then use
+            `explore(name, direction)` for every round. The desk is `<branch>/ground`.
 
-            The task is the tag's own text (`<explore topic="...">what to research</explore>`),
-            not an attribute: a brief carries quotes, angle brackets and code, and it should not
-            have to be escaped by hand.
-
-            :param topic: one line naming the research question; spaces become a slug.
-            :param text__: what to research — written for a mind that already has your context.
+            :param name: the line's name; spaces become dashes.
+            :param description: one line on what this research line is for.
             """
-            return await self.explore(topic, text__)
+            return await self.create(name, description)
 
         @channel.build.command()
-        async def archive(topic: str) -> str:
+        async def explore(name: str, text__: str) -> str:
+            """Give a research line its next direction; fork a loop if none is alive.
+
+            Each call with no live loop forks a new session loop from your next step edge;
+            while a loop is alive the direction is fed to it. The direction is only a
+            direction — shared context is inherited from you, do not restate it. The body
+            writes only its desk; it reads the whole project. Its answer is a commit on the
+            line and arrives as an output, never as this receipt.
+
+            The direction is the tag's own text (`<explore name="...">where to go</explore>`),
+            not an attribute.
+
+            :param name: the line's name, as `create` named it.
+            :param text__: the direction — a line or two on where this round should go.
+            """
+            return await self.explore(name, text__)
+
+        @channel.build.command()
+        async def archive(name: str) -> str:
             """Close a research line — the explicit ending.
 
             The live run is stopped and the line is archived; the desk stays on disk under the
             branch directory, so the material is not lost. Nothing forces it: an idle line is
             simply history, and `meta` lists what has been touched.
 
-            :param topic: the topic, the same address `explore` takes.
+            :param name: the line's name, the same address `create` takes.
             """
-            return await self.archive(topic)
+            return await self.archive(name)
 
         @channel.build.command()
         async def meta(limit: int = 12) -> str:
@@ -1261,27 +1399,31 @@ class ExplorerEmanation(EmanationMeta):
         default=(
             "## Explorer (research with a desk)\n"
             "\n"
-            "`explore(topic, text__)` starts a research line or gives the live one another task; "
-            "the same topic reuses the same run, line and desk. `archive(topic)` closes the "
-            "line; the desk stays. `meta(limit=12)` is the pull-only pointer surface — every "
-            "line's branch, desk, mailbox and latest coordinate; the notice carries only live "
-            "states. The mailbox is the account `emanation/explorer/<topic>`: a note sent to "
-            "that inbox wakes a parked run and is read on its `messagebox` face — a message, "
-            "not a task.\n"
+            "`create(name, description)` opens a research line — its memento branch and its "
+            "desk. `explore(name, direction)` gives it a direction: when no loop is alive on "
+            "the line it forks a session loop from your next step edge; when a loop is alive "
+            "the direction is fed to it. `archive(name)` closes the line; the desk stays. "
+            "`meta(limit=12)` is the pull-only pointer surface.\n"
             "\n"
-            "The desk is your workspace: reads reach the whole project, writes stop there. It is "
-            "durable — files, extracts, drafts and the desk's own `GROUND.md` survive every "
-            "session, and the run's epoch renders that field as its opening face. Keep material "
-            "on the desk rather than in the conversation.\n"
+            "A direction is only a direction — shared context is inherited by the fork, do not "
+            "restate it. The body reads the whole project and writes only its desk. On its "
+            "`memento` channel the line's name and latest commit (the direction) are in the "
+            "notice. The mailbox account is `emanation/explorer/<name>`: a message sent to "
+            "that inbox arrives as an input when the loop idles; reply with "
+            "`send(room=<sender>)`.\n"
+            "\n"
+            "The desk is durable — its files and its `GROUND.md` survive every session, and "
+            "the run's epoch renders the desk ground as its opening face. Keep material on "
+            "the desk rather than in the conversation.\n"
             "\n"
             "The line is the research record across sessions; read it through memento (owner "
             "`explorer`). A turn ends with exactly one explicit act: `commit(title, text__)` is "
             "the deliverable; `reply(title, text__)` is a pending question the next `explore` "
-            "answers. If neither is called, the loop nudges.\n"
+            "answers. If neither is called the loop nudges, and finally commits a note drawn "
+            "from the direction.\n"
             "\n"
             "The desk and the line are long-lived. Do not archive a line because one round is "
-            "done; archive only when the topic is closed for good. The subject is the topic, not "
-            "this process: the next `explore` continues the line and the desk."
+            "done; archive only when the subject is closed for good."
         ),
         description="How to use this kind's channel.",
     )

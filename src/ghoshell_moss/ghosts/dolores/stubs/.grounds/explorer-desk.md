@@ -1,6 +1,6 @@
 ---
 name: explorer-desk
-description: A research desk — the explorer's workspace for one topic. It is long-lived: keep material across rounds.
+description: A research desk — the explorer's workspace for one research line. Edit short-lived notes and persistent artifacts here; they stay with the line's memento.
 pins:
 - label: desk
   verb: ls
@@ -13,14 +13,15 @@ pins:
 
 # Explorer desk
 
-This is the desk of one research line — a topic, a memento line, and this workspace. It is
-yours: keep extracts, drafts, notes and half-finished answers here, so the next session can
-continue from the desk instead of rebuilding the question.
+This is the desk of one research line — its ground. Edit it freely.
 
-The desk and its line are **long-lived**. Do not archive the line because one round is done;
-archive only when the topic is closed for good. The desk stays on disk after an archive.
+You can edit anything here: short-lived notes and persistent artifacts both live on this
+desk, and everything you leave here stays with this line's memento — the next session
+wakes on this field as its opening face.
 
-Write a `GROUND.md` here when the desk has a shape worth rendering — it replaces this template
-and becomes the face your next session wakes in. The body is what the ego reads; the pins can
-list the files that matter. This template is the default face, not the record: the record is
-the line's commits, and the ego reads them through memento (owner `explorer`).
+- short-lived: scratch notes, probes — things you will not need after this round;
+- persistent: findings, extracts, drafts — things the next round should pick up.
+
+Write a `GROUND.md` here when the desk has a shape worth rendering — it replaces this
+template and becomes the face your next session wakes in. The record of the research is
+the line's commits; the desk is where its material lives.

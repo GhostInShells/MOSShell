@@ -96,3 +96,27 @@ async def test_an_archived_room_does_not_wake_the_session(tmp_path: Path):
         assert await session.wait_messagebox_hint(0.1) is None
     finally:
         bus.close()
+
+
+@pytest.mark.asyncio
+async def test_read_inbox_drains_unread_inbox_messages_and_lists_other_hint_rooms(tmp_path: Path):
+    bus = LocalMessageBus(
+        SqliteMessageStore(tmp_path / "messagebox.db"), default_account="ghost/moss",
+    )
+    try:
+        session = _session(tmp_path, bus)
+        owner = bus.account()
+        owner.send(ACCOUNT, "go left")
+        room = owner.room("table")
+        room.add(ACCOUNT, notice_level="hint")
+        room.send("other news")
+
+        messages, others = session.read_inbox()
+
+        assert [message.body for message in messages] == ["go left"]
+        assert messages[0].sender == "ghost/moss"
+        assert others == ["ghost/moss:table"]
+        again, _ = session.read_inbox()
+        assert again == []
+    finally:
+        bus.close()

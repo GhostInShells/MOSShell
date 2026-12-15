@@ -86,11 +86,12 @@ def _loop(module: WorkerModule, target: Path, name: str = "probe") -> WorkerLoop
     )
 
 
-def test_the_shipped_aggregate_exposes_the_worker_declaration():
+def test_the_worker_declaration_exists_but_is_not_shipped_while_it_is_reworked():
     from ghoshell_moss.ghosts.dolores.emanation.kinds import openbox
+    from ghoshell_moss.ghosts.dolores.emanation.kinds.worker import worker
 
-    assert "worker" in openbox.__all__
-    assert isinstance(openbox.worker, WorkerEmanation)
+    assert isinstance(worker, WorkerEmanation)
+    assert "worker" not in openbox.__all__
 
 
 # ── the scope identity ────────────────────────────────────────────────────

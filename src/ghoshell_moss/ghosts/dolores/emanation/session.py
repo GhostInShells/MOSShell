@@ -639,6 +639,7 @@ class DshEmanationSession(EmanationSession):
         # Idle message-box hint: the box's thread-safe callback sets this loop's event; the
         # loop's park consumes it. `archive` rooms never set it.
         self._messagebox_box: object | None = None
+        self._messagebox_address = ""
         self._messagebox_dispose: Callable[[], None] | None = None
         self._messagebox_event: asyncio.Event | None = None
         self._messagebox_room = ""
@@ -879,9 +880,8 @@ class DshEmanationSession(EmanationSession):
             bus = container.get(MessageBus)
             if bus is None:
                 return
-            box = bus.account(
-                f"emanation/{self._info.kind}/{self._info.name}"
-            )
+            self._messagebox_address = f"emanation/{self._info.kind}/{self._info.name}"
+            box = bus.account(self._messagebox_address)
             self._messagebox_box = box
             self._messagebox_event = asyncio.Event()
             self._loop = asyncio.get_running_loop()
@@ -906,6 +906,40 @@ class DshEmanationSession(EmanationSession):
             loop.call_soon_threadsafe(event.set)
         except Exception:
             self._logger.debug("emanation: messagebox hint ignored", exc_info=True)
+
+    def read_inbox(self) -> tuple[list[Message], list[str]]:
+        """Drain this account's inbox after its cursor; list other hinted rooms with unread.
+
+        Public-internal: the emanation loop calls it when it idles or wakes on a message-box
+        hint, so the inbox messages arrive as turn inputs without a `read` call. The cursor
+        advances with the read (same read model as the `messagebox` channel).
+        """
+        box = self._messagebox_box
+        address = self._messagebox_address
+        if box is None or not address:
+            return [], []
+        from ghoshell_moss.core.blueprint.message_bus import inbox_address
+
+        messages: list[Message] = []
+        try:
+            while True:
+                page = box.read(address, limit=100)  # type: ignore[attr-defined]
+                if not page:
+                    break
+                messages.extend(page)
+                if len(page) < 100:
+                    break
+        except Exception:
+            self._logger.debug("emanation: reading the inbox failed", exc_info=True)
+        others: list[str] = []
+        try:
+            inbox = inbox_address(address)
+            for view in box.views():  # type: ignore[attr-defined]
+                if view.room != inbox and view.unread > 0 and view.notice_level == "hint":
+                    others.append(view.room)
+        except Exception:
+            self._logger.debug("emanation: listing hinted rooms failed", exc_info=True)
+        return messages, others
 
     async def wait_messagebox_hint(self, timeout: float) -> Message | None:
         """Wait for a visible message-box update; ``None`` on timeout.

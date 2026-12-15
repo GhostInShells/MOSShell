@@ -83,12 +83,13 @@ def _loop(module: StewardModule, field: Path, name: str = "probe") -> StewardLoo
 # ── the declaration ──────────────────────────────────────────────────────
 
 
-def test_the_shipped_aggregate_exposes_the_steward_declaration():
+def test_the_steward_declaration_exists_but_is_not_shipped_while_it_is_reworked():
     from ghoshell_moss.ghosts.dolores.emanation.kinds import openbox
+    from ghoshell_moss.ghosts.dolores.emanation.kinds.steward import steward
 
-    assert "steward" in openbox.__all__
-    assert isinstance(openbox.steward, StewardEmanation)
-    assert openbox.steward.kind() == "steward"
+    assert isinstance(steward, StewardEmanation)
+    assert steward.kind() == "steward"
+    assert "steward" not in openbox.__all__
 
 
 # ── the field's identity ─────────────────────────────────────────────────

@@ -461,9 +461,10 @@ class MementoControl:
             branch_admin: bool = False,
             name: str = "memento",
             description: str | None = None,
+            latest_title: bool = False,
     ) -> MutableChannel:
         """Project this control as a CTML channel; built once, then cached."""
-        flags = (cross_owner, commit, chat, branch_admin, name, description)
+        flags = (cross_owner, commit, chat, branch_admin, name, description, latest_title)
         if self._channel is not None and self._channel_flags == flags:
             return self._channel
         from ghoshell_moss.ghosts.dolores.channels.memento_channel import (
@@ -478,6 +479,7 @@ class MementoControl:
             branch_admin=branch_admin,
             name=name,
             description=description,
+            latest_title=latest_title,
         )
         self._channel_flags = flags
         return self._channel

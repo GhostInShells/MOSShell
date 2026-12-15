@@ -104,7 +104,7 @@ def test_an_empty_or_punctuation_only_topic_is_refused():
 async def test_ensure_line_creates_the_branch_and_its_desk(tmp_path: Path):
     module = _module(tmp_path)
 
-    branch, desk = await module.ensure_line("Memento History")
+    branch, desk = await module.create_line("Memento History")
 
     assert branch == "memento-history"
     assert desk.is_dir()
@@ -127,7 +127,7 @@ async def test_the_pointer_surface_is_empty_before_a_line_exists(tmp_path: Path)
 @pytest.mark.asyncio
 async def test_the_pointer_lists_the_desk_line_and_mailbox(tmp_path: Path):
     module = _module(tmp_path)
-    branch, desk = await module.ensure_line("Memento History")
+    branch, desk = await module.create_line("Memento History")
 
     text = await module.describe_explorers()
 
@@ -140,7 +140,7 @@ async def test_the_pointer_lists_the_desk_line_and_mailbox(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_one_topic_has_one_pointer(tmp_path: Path):
     module = _module(tmp_path)
-    branch, desk = await module.ensure_line("Memento History")
+    branch, desk = await module.create_line("Memento History")
 
     ref = await module.ref("Memento History")
 
@@ -158,7 +158,7 @@ async def test_one_topic_has_one_pointer(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_a_commit_on_the_line_becomes_the_pointer_coordinate(tmp_path: Path):
     module = _module(tmp_path)
-    branch, _ = await module.ensure_line("Memento History")
+    branch, _ = await module.create_line("Memento History")
     control = module.mementos.control(EXPLORER_OWNER, branch, or_create=True)
     anchor = DshSessionRef(session_id="ego-session", start_turn=0, end_turn=3)
 
@@ -179,6 +179,8 @@ async def test_explore_queues_one_run_and_a_second_call_feeds_it(tmp_path: Path)
     module = _module(tmp_path)
 
     async with module:
+        created = await module.create("memento history", "how the memento line is kept")
+        assert "line `memento-history`" in created
         first = await module.explore("memento history", "first research")
         loop = module.pending_loops()["memento-history"]
         assert "queued" in first
@@ -191,7 +193,35 @@ async def test_explore_queues_one_run_and_a_second_call_feeds_it(tmp_path: Path)
 
 
 @pytest.mark.asyncio
-async def test_an_empty_brief_and_a_bad_topic_are_refused(tmp_path: Path):
+async def test_explore_on_a_line_that_was_never_created_is_refused(tmp_path: Path):
+    module = _module(tmp_path)
+
+    async with module:
+        receipt = await module.explore("missing line", "go")
+
+    assert "no line" in receipt
+    assert "create(name, description)" in receipt
+
+
+@pytest.mark.asyncio
+async def test_create_writes_the_desks_default_ground(tmp_path: Path):
+    module = _module(tmp_path)
+
+    receipt = await module.create("Memento History", "how the memento line is kept")
+    branch, desk = await module.create_line("Memento History")
+
+    assert "memento-history" in receipt
+    ground = desk / "GROUND.md"
+    assert ground.is_file()
+    text = ground.read_text(encoding="utf-8")
+    assert "short-lived" in text
+    assert "persistent" in text
+    handle = await module.mementos.get(EXPLORER_OWNER).aget_branch(branch)
+    assert handle.meta().description == "how the memento line is kept"
+
+
+@pytest.mark.asyncio
+async def test_an_empty_direction_and_a_bad_name_are_refused(tmp_path: Path):
     module = _module(tmp_path)
 
     async with module:
@@ -217,7 +247,7 @@ async def test_archive_without_a_line_is_an_honest_receipt(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_archive_closes_the_line_and_keeps_the_desk(tmp_path: Path):
     module = _module(tmp_path)
-    branch, desk = await module.ensure_line("Memento History")
+    branch, desk = await module.create_line("Memento History")
 
     receipt = await module.archive("memento history")
 
@@ -233,7 +263,7 @@ async def test_archive_closes_the_line_and_keeps_the_desk(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_the_body_stands_in_the_desk_and_mounts_its_organs(tmp_path: Path):
     module = _module(tmp_path)
-    branch, desk = await module.ensure_line("Memento History")
+    branch, desk = await module.create_line("Memento History")
     loop = ExplorerLoop(
         info=module.meta.new_info(branch, description="memento history"),
         topic="memento history",
@@ -270,7 +300,7 @@ async def test_the_body_stands_in_the_desk_and_mounts_its_organs(tmp_path: Path)
 async def test_every_emanation_gets_the_messagebox_read_face(tmp_path: Path):
     """The base adds the read face for every kind; the kind does not declare it."""
     module = _module(tmp_path)
-    branch, desk = await module.ensure_line("Memento History")
+    branch, desk = await module.create_line("Memento History")
 
     session = await module.new_emanation_session(
         name=branch,
@@ -383,3 +413,21 @@ def test_the_explorer_desk_template_is_shipped_in_the_ghost_stubs():
     text = path.read_text(encoding="utf-8")
     assert "name: explorer-desk" in text
     assert "GROUND.md" in text
+
+
+@pytest.mark.asyncio
+async def test_the_memento_channel_notice_carries_the_line_name_and_latest_direction(tmp_path: Path):
+    module = _module(tmp_path)
+    branch, desk = await module.create_line("Memento History", "how the memento line is kept")
+    control = module.mementos.control(EXPLORER_OWNER, branch, or_create=True)
+    anchor = DshSessionRef(session_id="ego-session", start_turn=0, end_turn=2)
+    async with control:
+        await control.commit("probe the fork prefix", op="task", anchor=anchor)
+
+    chan = control.as_channel(cross_owner=True, commit=False, chat=False, latest_title=True)
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        notice = runtime.self_meta().notice
+
+    assert "memento-history" in notice
+    assert "task: probe the fork prefix" in notice

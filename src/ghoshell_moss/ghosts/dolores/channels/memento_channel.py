@@ -78,19 +78,27 @@ def _parse_date(value: str | None, field: str, tz: str | None = None) -> datetim
     return parsed.replace(tzinfo=zone)
 
 
-async def _branches_text(control: MementoControl) -> str:
+async def _branches_text(control: MementoControl, *, latest_title: bool = False) -> str:
     """notice — the bound owner's branch list; only the current branch carries stats."""
     entries = await control.list_branches()
     if not entries:
         return "[memento] no branch yet."
     current = control.current_branch
     total, latest = await control.branch_stats(current)
+    title = ""
+    if latest_title and latest:
+        try:
+            view = await control.resolve(latest)
+            if view is not None:
+                title = f" · {view.title}"
+        except Exception:
+            title = ""
     lines = ["[memento] branches:"]
     for index, ref in entries:
         about = f" — {ref.description}" if ref.description else ""
         declared = f" [{ref.status}]" if ref.status else ""
         if ref.name == current:
-            stats = f"  commits={total} latest={latest or '(empty)'}"
+            stats = f"  commits={total} latest={latest or '(empty)'}{title}"
             lines.append(f"  {ref.name} #{index}{declared}{about}{stats} <- you are here")
         else:
             lines.append(f"  {ref.name} #{index}{declared}{about}")
@@ -254,6 +262,7 @@ def build_memento_control_channel(
         branch_admin: bool = False,
         name: str = "memento",
         description: str | None = None,
+        latest_title: bool = False,
 ) -> MutableChannel:
     """Build the control's CTML surface.
 
@@ -275,7 +284,7 @@ def build_memento_control_channel(
 
     @chan.build.notice
     async def _branches_notice() -> str:
-        return await _branches_text(control)
+        return await _branches_text(control, latest_title=latest_title)
 
     # ── read commands ────────────────────────────────────────────────────────
 
