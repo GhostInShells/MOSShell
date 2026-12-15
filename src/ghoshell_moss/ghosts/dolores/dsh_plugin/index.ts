@@ -192,6 +192,7 @@ const DOLORES_EMANATION_INJECT = `${DOLORES_API_ROOT}/emanation/inject`
 const DOLORES_EMANATION_COMPACT = `${DOLORES_API_ROOT}/emanation/compact`
 const DOLORES_EMANATION_CLOSE = `${DOLORES_API_ROOT}/emanation/close`
 const DOLORES_EMANATION_ARCHIVE = `${DOLORES_API_ROOT}/emanation/archive`
+const DOLORES_EMANATION_SELECT = `${DOLORES_API_ROOT}/emanation/select`
 const HARNESS_IDENTITY_TEXT = ''
 
 // ego workspace: project_home 上的 workspace, ego session 归组用, 模块级共享.
@@ -916,6 +917,25 @@ function installOfficialSelection(agent: Agent, ctx: Context): void {
     return
   }
   controller.agents.selectionFor(agent)
+}
+
+/**
+ * The selection a fork inherits: the ego's own current one (provider / model / effort),
+ * falling back to the deployment default when the ego is not observable yet.
+ */
+function egoModelSelection(ctx: Context): { provider: string; model: string; reasoningEffort?: string } {
+  const fallback = ctx.agentDefaultModel.currentSelection()
+  if (doloresEgoSessionId === null) return fallback
+  const controller = getSessionController(ctx)
+  if (controller === undefined) return fallback
+  const ego = ctx.agents.get(doloresEgoSessionId)
+  if (ego === undefined) return fallback
+  const current = controller.agents.selectionFor(ego).current
+  if (typeof current?.provider !== 'string' || current.provider === '' ||
+      typeof current?.model !== 'string' || current.model === '') {
+    return fallback
+  }
+  return current
 }
 
 /**
@@ -1665,6 +1685,33 @@ export function apply(ctx: Context) {
   // ── read: commit 区间 → 源 log 的原始事件切片 ─────────────────────────────
   // 回原始事件而不是 surface 投影 —— transcript 要 tool/call 这类只在 log 里的记录; 折叠成文本
   // 是 MOSS 侧 render_transcript 的事 (plugin 不解析事件语义). live-or-cold, 与 seed 同一源.
+  // select: change the thinking depth of one live emanation for its next request — the
+  // non-saving write path (`selectForNextRequest`); the human's global default is untouched.
+  ctx.webServer.register({
+    kind: 'exact',
+    path: DOLORES_EMANATION_SELECT,
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'method not allowed' }))
+        return
+      }
+      try {
+        const body = await readJson(req) as { sessionId?: unknown; thinkingToken?: unknown; effort?: unknown }
+        const record = requireEmanation(body)
+        const agent = ctx.agents.get(record.id)
+        if (agent === undefined) throw new Error('no live emanation session to select on')
+        const effort = typeof body.effort === 'string' ? body.effort : ''
+        applyModelSelection(ctx, agent, { effort })
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true }))
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: String(error) }))
+      }
+    },
+  })
+
   ctx.webServer.register({
     kind: 'exact',
     path: DOLORES_READ,
@@ -1829,11 +1876,23 @@ function compactSurface(
           }
           // No workspace record is created for `project_home`: grouping is a separate opt-in via
           // `workspace` below, so a per-run cwd (an explorer desk) does not grow the dsh panel.
-          const defaultSelection = ctx.agentDefaultModel.currentSelection()
+          // A fork inherits the ego's current selection (provider / model / effort); the payload
+          // may override the effort for this run only.
+          const inherited = egoModelSelection(ctx)
+          const wantedEffort = typeof body.reasoning_effort === 'string' && body.reasoning_effort !== ''
+            ? body.reasoning_effort
+            : undefined
+          const effort = wantedEffort !== undefined && THINKING_DEPTHS.includes(wantedEffort)
+            ? wantedEffort
+            : inherited.reasoningEffort
           const handle = await ctx.agents.create({
             sessionId,
             ...(seed === undefined ? {} : { seed, inheritedEventCount }),
-            agentOptions: { provider: defaultSelection.provider, model: defaultSelection.model },
+            agentOptions: {
+              provider: inherited.provider,
+              model: inherited.model,
+              ...(effort === undefined ? {} : { reasoningEffort: effort }),
+            },
             meta: {
               cwd: projectHome,
               agentPreset: DOLORES_EGO_PRESET,

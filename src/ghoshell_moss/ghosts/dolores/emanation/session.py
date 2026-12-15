@@ -63,6 +63,7 @@ _INJECT_ROUTE = f"{_EMANATION_API}/inject"
 _COMPACT_ROUTE = f"{_EMANATION_API}/compact"
 _CLOSE_ROUTE = f"{_EMANATION_API}/close"
 _ARCHIVE_ROUTE = f"{_EMANATION_API}/archive"
+_SELECT_ROUTE = f"{_EMANATION_API}/select"
 _TOOL_RESULT_ROUTE = "/moss-api/ghost/dolores/tool-result"
 
 
@@ -556,7 +557,8 @@ class DshEmanationSession(EmanationSession):
             # the system primitives. Not gated: they are why the body exists, not organs.
             main_commands: Callable[[PrimeChannel], None] | None = None,
             anchor: DshSessionAnchor | None = None,
-            # Thinking depth for this session, when the caller needs a fixed one. Empty = inherit.
+            # Thinking depth for this session, when the caller needs a fixed one. Empty = inherit
+            # the ego's selection at fork time (provider, model and effort all come from it).
             effort: str = "",
             # Per-turn safety; the loop owns the overall task budget.
             turn_timeout: float | None = None,
@@ -788,8 +790,6 @@ class DshEmanationSession(EmanationSession):
                 logger=self._logger,
             )
             self._pump.start()
-            if self._effort:
-                await self._apply_effort()
             # The session-level frame is built here, not by the caller: instruction + memory
             # travel with the epoch, and the reminder sits between memory and the epoch.
             await self._inject_session_frame()
@@ -1146,27 +1146,19 @@ class DshEmanationSession(EmanationSession):
         await self._maybe_compact(result.turn)
         return result
 
-    async def _apply_effort(self) -> None:
-        """Pin the session's thinking depth. A failure is logged, never fatal: the thread can
-        still think at the inherited depth, and the caller sees the session come up."""
-        session = self._require_session()
-        try:
-            selection = await session.model_selection()
-            await session.select_model(
-                provider=selection.provider,
-                model=selection.model,
-                reasoning_effort=self._effort,
-            )
-        except Exception:
-            self._logger.warning(
-                "emanation session %s could not set effort %r",
-                self._info.unique_name, self._effort, exc_info=True,
-            )
-
     async def set_effort(self, effort: str) -> None:
-        """Declare a new thinking depth for the rest of this session (`moss_reasoning`)."""
+        """Declare a new thinking depth for the rest of this session (`moss_reasoning`).
+
+        Uses the plugin's emanation-only selection route (``selectForNextRequest``): it takes
+        effect on the next request without touching the human's global default.
+        """
         self._effort = effort
-        await self._apply_effort()
+        self._require_session()
+        await self._connection.call(_SELECT_ROUTE, {
+            "sessionId": self._session_id,
+            "thinkingToken": self._token,
+            "effort": effort,
+        })
 
     # ── payloads ──────────────────────────────────────────────────────
 
@@ -1193,6 +1185,10 @@ class DshEmanationSession(EmanationSession):
             # permission mode still bounds what its tools may write.
             "permission": "workspace-write" if self._writable is not None else "read-only",
         }
+        if self._effort:
+            # An explicit thinking depth for this run; absent, the fork inherits the ego's
+            # selection (provider / model / effort) at create time.
+            payload["reasoning_effort"] = self._effort
         if self._workspace is not None:
             # Attach to this dsh workspace (created if absent). dsh validates that the session's
             # cwd equals the workspace path, so this can only name the cwd's own workspace.

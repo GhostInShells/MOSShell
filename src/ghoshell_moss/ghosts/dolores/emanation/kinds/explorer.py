@@ -195,8 +195,8 @@ class ExplorerConfig(ConfigType):
         description="How many times a turn is nudged when neither commit nor reply was called.",
     )
     effort: str = Field(
-        default="high",
-        description="Thinking depth for the run; empty inherits the ego's.",
+        default="",
+        description="Thinking depth for the run; empty inherits the ego's selection at fork.",
     )
     turn_timeout: float | None = Field(
         default=None,
