@@ -538,6 +538,35 @@ class TestMementoReadSurface:
         assert 'owner="' not in (await manager.aview_message()).to_content_string()
 
     @pytest.mark.asyncio
+    async def test_cross_owner_view_states_the_other_owners_root(self, tmp_path: Path):
+        """A view rendered from another owner's line carries that owner's root, not the ego's."""
+        from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager
+        from ghoshell_moss.memento import new_local_memento
+
+        home = tmp_path / ".memento"
+        ego = new_local_memento(home / "ego", owner="ego", logger=logging.getLogger("test"))
+        other = new_local_memento(home / "other", owner="other", logger=logging.getLogger("test"))
+        ego.__enter__()
+        other.__enter__()
+        ego.create_branch("main")
+        other_branch = other.create_branch("main")
+        anchor = other_branch.commit(metatype="session", metadata={})
+        other_branch.note(anchor.id, "other-note")
+
+        manager = EgoMementoManager(
+            connection=_OfflineConnection(),
+            memento=ego,
+            config=EgoMementoConfig(),
+            mementos=DoloresMementoManager(home, logger=logging.getLogger("test")),
+        )
+        text = (await manager.aview_message(owner="other")).to_content_string()
+
+        assert f'<memento root="{other.root}"' in text
+        assert f'<memento root="{ego.root}"' not in text
+        assert 'branch name="main"' in text
+        assert "other-note" in text
+
+    @pytest.mark.asyncio
     async def test_view_message_points_at_the_forked_parent(self, tmp_path: Path):
         """The branch opening reserves the parent: one pointer, never the parent's history."""
         manager, memento = self._manager(tmp_path)

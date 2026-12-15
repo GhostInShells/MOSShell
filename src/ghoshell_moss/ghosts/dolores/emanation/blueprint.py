@@ -66,7 +66,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
-from typing import Any, Generic, Self, TypeVar
+from typing import Any, Awaitable, Generic, Self, TypeVar
 
 from ghoshell_common.helpers import generate_import_path
 from ghoshell_container import IoCContainer
@@ -508,6 +508,7 @@ class EmanationModule(Generic[LOOP], ABC):
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
+            epoch_refreshers: Sequence[Callable[[], Awaitable[None]]] | None = None,
             effort: str = "",
             turn_timeout: float | None = None,
             compact_after_turns: int | None = None,
@@ -1523,6 +1524,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
+            epoch_refreshers: Sequence[Callable[[], Awaitable[None]]] | None = None,
             effort: str = "",
             turn_timeout: float | None = None,
             compact_after_turns: int | None = None,
@@ -1561,6 +1563,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "exclude_tools": exclude_tools,
             "channels": body_channels,
             "epoch_context": epoch_context,
+            "epoch_refreshers": epoch_refreshers,
             "effort": effort,
             "turn_timeout": turn_timeout,
             "compact_after_turns": compact_after_turns,

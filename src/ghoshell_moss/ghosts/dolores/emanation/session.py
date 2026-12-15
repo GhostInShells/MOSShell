@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -574,6 +574,10 @@ class DshEmanationSession(EmanationSession):
             # Buckets re-delivered at every epoch boundary. The loop's motive lives here: a
             # compaction may drop the conversation, never why this run exists.
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
+            # Async providers that refresh an epoch bucket before every epoch opens (the
+            # session's own workspace_ground is one; a kind's rendered memento view is another).
+            # Sync epoch_context providers can only hand back what a refresher last rendered.
+            epoch_refreshers: Sequence[Callable[[], Awaitable[None]]] | None = None,
             # A default face for a workspace with no GROUND.md of its own — the kind's desk.
             # A desk that writes its own GROUND.md overrides it.
             workspace_ground_template: str | None = None,
@@ -598,6 +602,8 @@ class DshEmanationSession(EmanationSession):
         :param channels: organs exposed as gated children of the body's main channel.
         :param epoch_context: epoch buckets registered before the first frame and kept across
             every compaction.
+        :param epoch_refreshers: async refreshers run before every epoch opens — the session's
+            workspace_ground plus whatever a kind renders asynchronously.
         :param workspace_ground_template: a default face for a workspace with no GROUND.md of
             its own; a desk that writes GROUND.md overrides it.
         """
@@ -631,6 +637,7 @@ class DshEmanationSession(EmanationSession):
         self._compacting = False
         self._channels = list(channels or ())
         self._epoch_context = dict(epoch_context or {})
+        self._epoch_refreshers: list[Callable[[], Awaitable[None]]] = list(epoch_refreshers or ())
         # The workspace's field, rendered at every epoch opening. It is session-level, not a
         # kind's: every body stands somewhere, and the face of that place is the same question
         # for all of them. The provider is sync because the observer's epoch hooks are sync;
@@ -754,6 +761,23 @@ class DshEmanationSession(EmanationSession):
         )
         self._epoch_context["workspace_ground"] = lambda: list(self._workspace_ground)
 
+    async def _refresh_epoch_context(self) -> None:
+        """Refresh every async epoch bucket before an epoch opens.
+
+        The one lifecycle point: called on session open and on every compaction, right before
+        the observer snapshots the epoch. A failure keeps the previous face — a missing bucket
+        is never a failed session.
+        """
+        await self._refresh_workspace_ground()
+        for refresh in self._epoch_refreshers:
+            try:
+                await refresh()
+            except Exception:
+                self._logger.exception(
+                    "emanation: epoch refresher failed for %s — keeping the previous face",
+                    self._info.unique_name,
+                )
+
     async def __aenter__(self) -> DshEmanationSession:
         if self._running:
             return self
@@ -761,10 +785,10 @@ class DshEmanationSession(EmanationSession):
         await self._stack.__aenter__()
         self.open_messagebox()
         try:
-            # The workspace's field is part of every epoch, including the first. Rendering it
-            # before the body starts means the first frame already carries the place; a render
-            # failure is a missing bucket, never a failed session.
-            await self._refresh_workspace_ground()
+            # Every async epoch bucket is part of the first frame too: render before the body
+            # starts so the opening epoch already carries the place and whatever the kind
+            # renders; a render failure is a missing bucket, never a failed session.
+            await self._refresh_epoch_context()
             self._body = _Body(
                 self._info.unique_name,
                 main_channel=self.build_main_channel(),
@@ -1056,9 +1080,10 @@ class DshEmanationSession(EmanationSession):
                 "epoch below are the surface you keep."
             )
             await self.compact(cut_turn=turn, notice=notice)
-            # The surface is gone; the place may have changed under it. Refresh the field before
-            # the new epoch snapshots it, so a compaction cannot keep a stale workspace face.
-            await self._refresh_workspace_ground()
+            # The surface is gone; the place and the kind's rendered buckets may have changed
+            # under it. Refresh them before the new epoch snapshots them, so a compaction cannot
+            # keep a stale face.
+            await self._refresh_epoch_context()
             # A new epoch makes the emanation's own frame the latest one again.
             self._require_body().observer.new_epoch()
             await self._inject_session_frame(reason="context compacted")

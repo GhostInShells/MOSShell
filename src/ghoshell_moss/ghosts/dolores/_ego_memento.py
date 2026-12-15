@@ -962,7 +962,17 @@ class EgoMementoManager:
             until=await self._seq_before(branch, until, memento),
             titles=self._config.digest_titles,
         )
-        return await self._render_view(view)
+        # The container root belongs to the owner whose line is being read: a cross-owner
+        # view must not claim the ego's root. A cross-owner read is a read of someone else's
+        # line, so the ego's ground_dir is not rendered against it either.
+        cross_owner = owner is not None
+        return await self._render_view(
+            view,
+            memento=memento,
+            ground_dir=None if cross_owner else self._ground_dir,
+            template=None if cross_owner else self._template,
+            boundary=None if cross_owner else self._boundary,
+        )
 
     async def _seq_before(self, branch: AioBranch, coord: str | None, memento: AioMemento | None = None) -> int | None:
         """坐标 → 该 branch 上的 seq; 渲染时用它做**排他**上界.
@@ -1147,13 +1157,15 @@ class EgoMementoManager:
             return None
         return ref.end_turn, await self.coord(commits[-1])
 
-    async def _fork_point_title(self, parent: BranchView, coord: str) -> str:
+    async def _fork_point_title(
+            self, parent: BranchView, coord: str, *, memento: AioMemento | None = None,
+    ) -> str:
         """The parent's note title at the fork point — this line's origin, immutable history."""
         try:
             seq = int(coord.rsplit("-", 1)[1])
         except (IndexError, ValueError):
             return ""
-        branch = await self._memento.aget_branch_by_index(parent.index)
+        branch = await (memento or self._memento).aget_branch_by_index(parent.index)
         if branch is None:
             return ""
         commit = await branch.aget_commit(seq)
@@ -1163,7 +1175,15 @@ class EgoMementoManager:
 
     # ── 渲染 ─────────────────────────────────────────────────────
 
-    async def _render_view(self, view: BranchView) -> Message:
+    async def _render_view(
+            self,
+            view: BranchView,
+            *,
+            memento: AioMemento,
+            ground_dir: str | Path | None,
+            template: str | None,
+            boundary: str | Path | None,
+    ) -> Message:
         """Two densities, and the count says which window this is.
 
         ``latest`` is the detail window (the contract's ``n``); ``history`` is
@@ -1177,11 +1197,16 @@ class EgoMementoManager:
         ``<memento><branch><ground/>…``. No ground root means no ground child at all; the
         absence is not filled with a placeholder. Async only because the ground is (exec
         pins); everything else here is a cached read.
+
+        ``memento`` is the owner whose line is being rendered — the container states its
+        root once, and every path inside is relative to it. It is an argument rather than
+        ``self._memento`` because a cross-owner read renders another owner's line.
         """
+        root = memento.root
         container = Message.new(
             tag="memento",
             # 容器讲一次根; 里面所有 memento 路径都相对它 —— 不再让每一条锚点背绝对路径.
-            attributes={"root": str(self._memento.root)},
+            attributes={"root": str(root)},
         )
         branch = Message.new(
             tag="branch",
@@ -1194,22 +1219,22 @@ class EgoMementoManager:
         children: list[Message] = []
         ground = await render_branch_ground(
             view,
-            ground_dir=self._ground_dir,
-            template=self._template,
-            boundary=self._boundary,
+            ground_dir=ground_dir,
+            template=template,
+            boundary=boundary,
             logger=self._logger,
         )
         if ground is not None:
             children.append(ground)
-        fork = await self._render_fork(view)
+        fork = await self._render_fork(view, memento)
         if fork is not None:
             children.append(fork)
         if view.history is not None:
             children.append(self._render_digest(view))
-        children.extend(self._render_days(view.latest))
+        children.extend(self._render_days(view.latest, root))
         return container.with_messages(branch.with_messages(*children))
 
-    async def _render_fork(self, view: BranchView) -> Message | None:
+    async def _render_fork(self, view: BranchView, memento: AioMemento) -> Message | None:
         """父线在哪儿 —— 一条指针, 不是父线的副本.
 
         ``at`` 在这套 prompt 里是时间词 (``<command at="D12 18:49:30+8">``); 分叉点是
@@ -1227,14 +1252,14 @@ class EgoMementoManager:
             attributes["coord"] = view.fork_coord
             # The origin, in one line: what the parent was doing when this line split off.
             # Immutable history, so it never goes stale — unlike the parent's latest title.
-            title = await self._fork_point_title(parent, view.fork_coord)
+            title = await self._fork_point_title(parent, view.fork_coord, memento=memento)
             if title:
                 attributes["title"] = title
-        if (self._memento.root / "branches" / parent.branch_id / "GROUND.md").is_file():
+        if (memento.root / "branches" / parent.branch_id / "GROUND.md").is_file():
             attributes["ground"] = "1"
         return Message.new(tag="fork", attributes=attributes)
 
-    def _render_days(self, latest: list[CommitView]) -> list[Message]:
+    def _render_days(self, latest: list[CommitView], root: Path) -> list[Message]:
         """The detail window, grouped by the day each commit was written on.
 
         A day is the unit a reader actually folds by ("this is what that day was"), and
@@ -1249,7 +1274,7 @@ class EgoMementoManager:
             days.append(
                 Message.new(tag="day",
                             attributes={"date": f"{day.isoformat()}{stamp_zone(_local(entries[0].created))}"})
-                .with_messages(*(self._render_commit(cv) for cv in entries))
+                .with_messages(*(self._render_commit(cv, root) for cv in entries))
             )
         return days
 
@@ -1282,13 +1307,13 @@ class EgoMementoManager:
             },
         ).with_content(body)
 
-    def _render_commit(self, cv: CommitView) -> Message:
+    def _render_commit(self, cv: CommitView, root: Path) -> Message:
         attributes = {"seq": cv.coord, "at": stamp_clock(cv.created)}
         if cv.is_broken:
             attributes["error"] = "1"
         if cv.memento is not None:
             # 存在 = 这个文件在. 给出它在容器根下的相对路径, 模型直接去看, 不用再问一次.
-            attributes["memento"] = str(cv.memento_file(self._memento.root).relative_to(self._memento.root))
+            attributes["memento"] = str(cv.memento_file(root).relative_to(root))
         container = Message.new(tag="commit", attributes=attributes)
         relations = self._render_relations(cv)
         if relations:
