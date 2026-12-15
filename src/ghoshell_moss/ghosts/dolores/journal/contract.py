@@ -123,6 +123,15 @@ class JournalConfig(ConfigType):
             "carried as summaries only, newest first."
         ),
     )
+    day_details: int = Field(
+        default=3,
+        ge=1,
+        description=(
+            "how many recent closed days the view carries in full — the newest N closed days "
+            "inside the day band, oldest first; the rest are summaries only. Mirrors "
+            "`month_details`."
+        ),
+    )
     day_summaries: int = Field(
         default=15,
         ge=0,
@@ -131,7 +140,8 @@ class JournalConfig(ConfigType):
             "document, ending at the newest such day at or before `at`. A day still being "
             "written is part of the recent life — anchoring the band on the last closed day "
             "would hide every day after it. A day with no prose yet is still drawn, with its "
-            "date and status. 0 turns the band off."
+            "date and status. The newest `day_details` closed days among them are drawn in "
+            "full. 0 turns the band off."
         ),
     )
     backfill_days: int = Field(
@@ -143,7 +153,14 @@ class JournalConfig(ConfigType):
             "it did not live."
         ),
     )
-    day_chars: int = Field(default=2000, ge=0, description="the character budget of one day's body.")
+    day_chars: int = Field(
+        default=5000,
+        ge=0,
+        description=(
+            "the character hint for one day's body. A hint, not a gate: the file keeps what "
+            "was written; the rendered face clips past it and marks the truncation."
+        ),
+    )
     month_chars: int = Field(default=3000, ge=0, description="the character budget of one month's body.")
     year_chars: int = Field(default=2000, ge=0, description="the character budget of one year's body.")
     summary_chars: int = Field(
@@ -409,11 +426,12 @@ class DateView(BaseModel):
             "it — `closed` decides depth, not existence."
         ),
     )
-    last_day: Daily | None = Field(
-        default=None,
+    detail_days: list[Daily] = Field(
+        default_factory=list,
         description=(
-            "the newest closed day inside the day band; its body is drawn in full, in place. "
-            "None = no day in the band has closed yet — the band is summaries only."
+            "the newest `day_details` closed days inside the day band, oldest first; their "
+            "bodies are drawn in full, in place. Empty = no day in the band has closed yet — "
+            "the band is summaries only."
         ),
     )
     today: Daily | None = Field(
@@ -500,13 +518,15 @@ class DoloresJournal(ABC):
     async def render(self, at: date | None = None) -> str:
         """Render the view as the journal block — one text, ready to be wrapped by its caller.
 
-        Density follows position, not element type: every year is drawn as a body, truncated
+        Density follows position, not element type: every year is drawn as a body, clipped
         at its budget; the newest ``month_details`` months are drawn in full and the older
         ones as summaries; the day band carries the ``day_summaries`` most recent days that
-        have a summary, and the newest closed day inside it is drawn in full, in place.
-        ``closed`` decides depth, not existence — a day still being written is part of the
-        recent life. A row without text is not drawn; ``status`` marks only the days that
-        have not closed. Budgets never appear here — they are the writer's report, not the
+        have a document, and the newest ``day_details`` closed days inside it are drawn in
+        full (marked ``full="true"``), in place. ``closed`` decides depth, not existence — a
+        day still being written is part of the recent life. A row without text is not
+        drawn; ``status`` marks only the days that have not closed. A clipped body ends with
+        an explicit truncation marker, so the reader can tell a cut from the author's own
+        ellipsis. Budgets never appear here — they are the writer's report, not the
         reader's face.
         """
 

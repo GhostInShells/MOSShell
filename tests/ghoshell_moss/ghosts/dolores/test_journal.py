@@ -166,6 +166,7 @@ class TestJournalView:
             month_details=2,
             month_summaries=1,
             day_summaries=3,
+            day_details=1,
             year_chars=20,
             summary_chars=30,
         )
@@ -184,18 +185,17 @@ class TestJournalView:
         assert [entry.day.isoformat() for entry in view.days] == [
             "2026-11-17", "2026-11-18", "2026-11-19",
         ]
-        assert view.last_day is not None
-        assert view.last_day.day == date(2026, 11, 18)
+        assert [entry.day for entry in view.detail_days] == [date(2026, 11, 18)]
         assert view.today is not None
         assert view.today.status == "pending"
         assert view.today_anchors == ["1-784"]
 
         text = await journal.render(AT)
-        assert "YYYYYYYYYYYYYYYYYYYY…" in text
+        assert "YYYYYYYYYYYYYYYYYYYY…[truncated: showing 20 of 60 chars]" in text
         assert '<month month="2026-09">m9</month>' in text
         assert '<month month="2026-10">M10</month>' in text
         assert '<day date="2026-11-17">day 17</day>' in text
-        assert '<last_day date="2026-11-18">body 18</last_day>' in text
+        assert '<day date="2026-11-18" full="true">body 18</day>' in text
         assert '<day date="2026-11-19" status="pending">1 anchor</day>' in text
         assert "<today" not in text
 
@@ -241,13 +241,14 @@ class TestJournalView:
         assert [entry.day.isoformat() for entry in view.days] == [
             "2026-11-16", "2026-11-17", "2026-11-18",
         ]
-        assert view.last_day is not None
-        assert view.last_day.day == date(2026, 11, 17)
+        assert [entry.day for entry in view.detail_days] == [
+            date(2026, 11, 16), date(2026, 11, 17),
+        ]
         assert view.today is None
 
         text = await journal.render(AT)
         assert '<day date="2026-11-18" status="writing">day 18</day>' in text
-        assert '<last_day date="2026-11-17">body 17</last_day>' in text
+        assert '<day date="2026-11-17" full="true">body 17</day>' in text
 
     @pytest.mark.asyncio
     async def test_rows_without_text_are_not_drawn(self, tmp_path):
@@ -259,17 +260,46 @@ class TestJournalView:
 
         text = await journal.render(AT)
         assert "<month" not in text
-        assert '<last_day date="2026-11-18">body 18</last_day>' in text
+        assert '<day date="2026-11-18" full="true">body 18</day>' in text
 
     @pytest.mark.asyncio
-    async def test_closed_today_is_the_last_day_not_a_today_element(self, tmp_path):
+    async def test_closed_today_is_a_detail_day_not_a_today_element(self, tmp_path):
         journal = _journal(tmp_path)
         await journal.record_commit("1-784", datetime(2026, 11, 19, 10, tzinfo=TZ))
         _closed(journal.root, AT, summary="today head", content="today body")
 
         text = await journal.render(AT)
-        assert '<last_day date="2026-11-19">today body</last_day>' in text
+        assert '<day date="2026-11-19" full="true">today body</day>' in text
         assert "<today" not in text
+
+    @pytest.mark.asyncio
+    async def test_the_newest_three_closed_days_are_drawn_in_full(self, tmp_path):
+        journal = _journal(tmp_path, day_summaries=15)
+        root = journal.root
+        for day in range(14, 19):
+            _closed(root, date(2026, 11, day))
+        await journal.establish(AT)  # today stays pending
+
+        view = await journal.view(AT)
+        assert [entry.day for entry in view.detail_days] == [
+            date(2026, 11, 16), date(2026, 11, 17), date(2026, 11, 18),
+        ]
+
+        text = await journal.render(AT)
+        for day in (14, 15):
+            assert f'<day date="2026-11-{day}">day {day}</day>' in text
+        for day in (16, 17, 18):
+            assert f'<day date="2026-11-{day}" full="true">body {day}</day>' in text
+
+    @pytest.mark.asyncio
+    async def test_clipped_summaries_and_bodies_mark_the_truncation(self, tmp_path):
+        journal = _journal(tmp_path, day_details=1, day_chars=5, summary_chars=4)
+        _closed(journal.root, date(2026, 11, 18), summary="head18", content="a body too long")
+        _closed(journal.root, AT, summary="head19", content="a body too long")
+
+        text = await journal.render(AT)
+        assert "a bod…[truncated: showing 5 of 15 chars]" in text   # day 19 body, full row
+        assert "head…[truncated: showing 4 of 6 chars]" in text     # day 18 summary row
 
     @pytest.mark.asyncio
     async def test_empty_journal_renders_self_closing(self, tmp_path):
@@ -277,7 +307,7 @@ class TestJournalView:
 
     @pytest.mark.asyncio
     async def test_content_is_escaped(self, tmp_path):
-        journal = _journal(tmp_path)
+        journal = _journal(tmp_path, day_details=1)
         _closed(journal.root, date(2026, 11, 18), summary="a <memory> day", content="yesterday body")
         _closed(journal.root, AT, summary="today head", content="a <memory> body")
 

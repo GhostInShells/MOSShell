@@ -21,10 +21,19 @@ what happened; the journal records what the life became. It is written by the gh
 ghost, and it enters every session's context as shared cognition: waking up, this is how you
 know who you have been.
 
-It keeps Earth time, one directory per year, one per month, one per day. Each level owns a
-document — `yearly.md`, `monthly.md`, `daily.md` — and may hold whatever else the period needs,
-indexed from the main document by markdown links. Standing on any day, the trajectory reads
-downward: year, month, day.
+It keeps Earth time. Every period is a **directory**, not a file: a year (`Y2026/`), a month
+(`M12/`) and a day (`D15/`) are places that hold documents. The level's face is one document
+inside it — `yearly.md`, `monthly.md`, `daily.md` — and the directory may hold whatever else
+the period needs.
+
+A face is what enters a session's context; a side document does not. Put long or supporting
+material in a sibling markdown file, and index it from the face with a relative markdown link
+plus a one-line reason to follow it:
+
+    [audio-attention-notes.md](audio-attention-notes.md) — the audio / attention conclusions
+
+Without that index line the document is lost to the next reader; the link is the only door.
+Standing on any day, the trajectory reads downward: year, month, day.
 
 This page is the journal's top-level law — the root `AGENTS.md`; the year's and the month's
 own `AGENTS.md` sit below it.
@@ -75,7 +84,9 @@ method. Continuity that carries a model of how it continues is second-order exis
    Change them if they do not.
 6. Check the quality — this is the trajectory you leave for tomorrow's self.
 
-Worth recording comes before length. A day worth one sentence gets one sentence.
+Worth recording comes before length. A day worth one sentence gets one sentence; a day worth
+five thousand characters gets five thousand. Do not compress a lived day into a flat chronicle
+to fit a number — the limits are hints, and a true page is worth more than a short one.
 
 ## What the mechanism owns
 
@@ -86,9 +97,10 @@ Worth recording comes before length. A day worth one sentence gets one sentence.
   after a day boundary; an open day is drawn as `pending` even before it has prose. Existence is
   a calendar fact; the prose is yours.
 - The anchor log, `.commits.jsonl` — written by the mechanism, never by you.
-- The limits. The mechanism appends them at the end of this page, and the rendered face enforces
-  them by truncation; in the files they are a report, not a gate. Stay inside them by compressing,
-  not by deleting what happened.
+- The limits. The mechanism appends them at the end of this page as writing hints, not gates:
+  a file keeps what you wrote; the rendered face clips a body past its limit and marks the cut
+  (`…[truncated: showing N of M chars]`). Stay near them by compressing, not by deleting what
+  happened.
 - A summary is a head, not a second body.
 - The past is evidence. Do not rewrite a day that has closed; if you were wrong, say so in
   today's entry.

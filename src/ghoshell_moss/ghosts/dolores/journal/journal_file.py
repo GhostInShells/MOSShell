@@ -145,7 +145,7 @@ class FileJournal(DoloresJournal):
     async def view(self, at: date | None = None) -> DateView:
         day = at or self._day_of(None)
         problems: list[str] = []
-        years, months, days, last_day, today = await self._collect(day, problems)
+        years, months, days, detail_days, today = await self._collect(day, problems)
         today_anchors: list[str] = []
         if today is not None:
             today_anchors = await self._aread_coords(
@@ -157,7 +157,7 @@ class FileJournal(DoloresJournal):
             years=years,
             months=months,
             days=days,
-            last_day=last_day,
+            detail_days=detail_days,
             today=today,
             today_anchors=today_anchors,
         )
@@ -183,13 +183,14 @@ class FileJournal(DoloresJournal):
             )
             if text:
                 rows.append(self._row("month", f'month="{month.year:04d}-{month.month:02d}"', text))
-        # The band is chronological; the one deep read sits where its day sits. `closed` is
-        # the settled state and needs no mark — an open day says where it stands.
-        full_day = view.last_day.day if view.last_day is not None else None
+        # The band is chronological; the deep reads sit where their days sit, marked
+        # `full="true"`. `closed` is the settled state and needs no mark — an open day says
+        # where it stands.
+        detail_days = {entry.day for entry in view.detail_days}
         for entry in view.days:
-            if entry.day == full_day:
+            if entry.day in detail_days:
                 rows.append(self._row(
-                    "last_day", f'date="{entry.day.isoformat()}"',
+                    "day", f'date="{entry.day.isoformat()}" full="true"',
                     self._clip(entry.content or entry.summary, self._config.day_chars),
                 ))
             elif entry.summary.strip():
@@ -238,7 +239,7 @@ class FileJournal(DoloresJournal):
         problems: list[str] = []
         # Scan the same window the view draws: a broken document anywhere in it is missing
         # from the face, so it belongs in the repair path's report, not only in a log line.
-        years, months, _days, _last_day, today = await self._collect(day, problems)
+        years, months, _days, _detail_days, today = await self._collect(day, problems)
         monthly = next((entry for entry in months if entry.year == day.year and entry.month == day.month), None)
         yearly = next((entry for entry in years if entry.year == day.year), None)
         # Read the anchor log too: a day with an unreadable .commits must say so here, or the
@@ -362,6 +363,8 @@ class FileJournal(DoloresJournal):
     def _limits_text(self) -> str:
         return (
             "## Limits (generated)\n"
+            "Writing hints, not gates: the files keep what was written; the rendered face clips "
+            "a body past its limit and marks the truncation.\n"
             f"- day: {self._config.day_chars} characters\n"
             f"- month: {self._config.month_chars} characters\n"
             f"- year: {self._config.year_chars} characters\n"
@@ -372,7 +375,7 @@ class FileJournal(DoloresJournal):
 
     async def _collect(
             self, day: date, problems: list[str],
-    ) -> tuple[list[Yearly], list[Monthly], list[Daily], Daily | None, Daily | None]:
+    ) -> tuple[list[Yearly], list[Monthly], list[Daily], list[Daily], Daily | None]:
         """Load the window in one round: years, months and today concurrently."""
         years, months, today = await asyncio.gather(
             self._years(problems),
@@ -380,8 +383,9 @@ class FileJournal(DoloresJournal):
             self._aload(Daily, Daily.filepath(self._root, day), problems),
         )
         days = await self._recent_days(day, problems)
-        last_day = next((entry for entry in reversed(days) if entry.status == "closed"), None)
-        return years, months, days, last_day, today
+        closed = [entry for entry in days if entry.status == "closed"]
+        detail_days = closed[-self._config.day_details:]
+        return years, months, days, detail_days, today
 
     def _day_of(self, at: datetime | None) -> date:
         """The journal day of ``at`` (now when None) in the configured clock."""
@@ -509,10 +513,14 @@ class FileJournal(DoloresJournal):
         return f"  <{name} {attrs}>{_escape(text)}</{name}>"
 
     def _clip(self, text: str, limit: int) -> str:
-        """Cut a body or summary at its budget. A limit of 0 or less means "no cut"."""
+        """Cut a rendered body/summary at its display limit and mark the cut.
+
+        A limit of 0 or less means "no cut". The marker is explicit (char counts included) so
+        a reader can tell a rendered truncation from the author's own ellipsis.
+        """
         text = (text or "").strip()
         if limit > 0 and len(text) > limit:
-            return text[:limit].rstrip() + "…"
+            return f"{text[:limit].rstrip()}…[truncated: showing {limit} of {len(text)} chars]"
         return text
 
     def _problem(self, problems: list[str], path: Path, exc: Exception) -> None:
