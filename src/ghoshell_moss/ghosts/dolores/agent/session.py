@@ -39,6 +39,7 @@ class DoloresAgent(CAP):
 
     Subclass and declare the preset id (``preset``); the class docstring is the preset's
     description. The other fields are instantiation defaults — override them per instance.
+    ``title`` names the session on the dsh side; empty falls back to ``module.Class``.
 
     Driving is ``steer``, ``inject`` and ``cancel``:
 
@@ -70,6 +71,7 @@ class DoloresAgent(CAP):
     timeout: float | None = 600.0
     archive: bool = True
     session_id: str = ""
+    title: str = ""
 
     def __init__(
         self,
@@ -81,6 +83,7 @@ class DoloresAgent(CAP):
         timeout: float | None | object = _UNSET,
         archive: bool | None = None,
         session_id: str = "",
+        title: str | None = None,
     ) -> None:
         if in_agent_execution():
             raise AgentRecursionError(
@@ -101,6 +104,8 @@ class DoloresAgent(CAP):
             self.archive = archive
         if session_id:
             self.session_id = session_id
+        if title is not None:
+            self.title = title
         self._runtime: AgentRuntime | None = None
         self._session: DshAgentSession | None = None
         self._open_lock = asyncio.Lock()
@@ -217,7 +222,7 @@ class DoloresAgent(CAP):
                 workspace=self.workspace,
                 preset=self.preset,
                 readonly=self.readonly,
-                title=f"{type(self).__module__}.{type(self).__name__}",
+                title=self.title or f"{type(self).__module__}.{type(self).__name__}",
                 name=type(self).__name__,
                 model=self.model,
                 effort=self.effort,
