@@ -32,6 +32,7 @@ default_primitives = [
     observe,
     noop,
     loop,
+    exec,
     # experimental (功能有效但与 scope 语法重叠或 prompt 风格不成熟, 仅在 experimental=True 时注入):
     wait,
     wait_idle,
@@ -66,6 +67,7 @@ def inject_system_primitives(main: PrimeChannel, *, extended: bool = False) -> N
     main.build.add_command(new_command(clear))
     main.build.add_command(new_command(noop))
     main.build.add_command(new_command(loop))
+    main.build.add_command(new_command(exec))
     main.build.add_command(interrupt_command)  # interrupt 已经是 PyCommand
     main.build.add_command(new_command(observe))
 
