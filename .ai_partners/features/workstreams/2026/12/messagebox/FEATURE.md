@@ -3,7 +3,7 @@ title: MessageBox — account-level rooms with an information face
 status: in-progress
 priority: P1
 created: 2026-12-10
-updated: 2026-12-14
+updated: 2026-12-15
 depends: []
 milestone:
 description: >-
@@ -46,9 +46,9 @@ a default path, a hot/cold information face, and a code escape hatch.
   announcement. A named room is a shared conversation; the default inbox is the
   account's personal one.
 - **A view is membership and read model.** `(account, room) → roles, alias,
-  can_send, cursor, total, unread, notice_level`. Having a view is what "being
-  in the room" means. `notice_level` has two values: `hint` (default) and
-  `silent`; `state` was deleted.
+  can_send, cursor, total, unread, notice_level, priority`. Having a view is
+  what "being in the room" means. `notice_level` has two values: `hint`
+  (default) and `archive` (renamed from `silent`, D28); `state` was deleted.
 - **Roles are a visibility filter, not a default surface.** Empty audience =
   every view; a non-empty audience = views whose roles intersect it; the owner
   always sees all. The sender chooses the audience (roles) but does not manage
@@ -62,11 +62,11 @@ a default path, a hot/cold information face, and a code escape hatch.
   evolving common prompt / 置顶 text). Updating the announcement posts an
   **announcement system message** so members' unread/notice sees it; the room
   detail and the room channel's instruction carry the current text.
-- **Silent is an action.** `mute`/`unmute` folds a room to silent; it has no
-  per-room notice and no wake. The `rooms` named notice counts the silent
-  group.
+- **Archive is an action.** `archive`/`unarchive` folds a room into the archive
+  tier; it has no per-room notice and no wake. The `rooms` named notice counts
+  the archived group.
 - **State deleted.** Three levels was one too many: `hint` is the stable index
-  plus the unread notice; `silent` is the action/aggregate.
+  plus the unread notice; `archive` is the action/aggregate.
 
 ## The information face
 
@@ -74,16 +74,16 @@ The account-level channel presents its info face with **named notices**; hot
 data is bounded, stable data is stable, and commands return cold detail rather
 than repeating a notice.
 
-- **`rooms`** (hot): total rooms, hint-unread rooms, silent group count:
-  `N rooms · H unread · S silent`.
+- **`rooms`** (hot): total rooms, hint-unread rooms, archived group count:
+  `N rooms · H unread · A archived`.
 - **`unread`** (hot): newest 3 hint-level unread:
   `[room] · N unread · 12s`.
 - **hint index** (stable): one named notice per hint room; the tag is a short
   key/hash, not the full room name; the value is the full room address; no
   unread.
-- Silent rooms contribute only to the `rooms` count. The `unread` notice never
-  lists silent rooms. Each room's unread is still available in the cold
-  `rooms()` read.
+- Archived rooms contribute only to the `rooms` count. The `unread` notice
+  never lists archived rooms. Each room's unread is still available in the
+  cold `rooms()` read.
 - The room-as-channel (future) adds a per-room notice with the room's unread;
   the parent notices above remain the account-level face.
 
@@ -95,9 +95,9 @@ this):
 ```python
 rooms(unread: bool = False, limit: int | None = None)
 read(room, offset: int | None = None, limit: int | None = None, room_detail: bool = False)
-send(message, roles: str | None = None, at: str | None = None)
+send(room, roles: str = "", at: str = "", text__: str = "")
 mark_read(room)
-mute(room) / unmute(room)
+archive(room) / unarchive(room) / priority(room, level)
 members(room)
 ```
 
@@ -109,9 +109,12 @@ members(room)
   `unread`; otherwise it returns messages after the cursor (`offset=None`),
   advances the cursor, and `offset` explicitly backfills. `limit=None` is the
   default page.
-- `send(message, roles, at)` is the default-all send; `roles` is the filter;
-  `at` is an alias mention; the target must be visible. The room is implicit
-  in the room channel; the flat form takes `room`.
+- `send(room, roles, at, text__)` posts a message; `roles` is the
+  comma-separated audience role tags (empty = every view); `at` mentions member
+  aliases; `text__` is the body.
+- `archive`/`unarchive` move one view between `hint` and `archive`;
+  `priority(room, level)` sets that view's mindflow impulse tier (default
+  `background`).
 - `members(room)` is the cold membership/roles read. Roles are not in the
   notices.
 - The management (create rooms, add/remove views, assign roles/aliases,
@@ -170,22 +173,38 @@ and is deleted.
 | D25 | Room detail carries room/owner/description/announcement/own roles/visible members/aliases; non-owner no account; owner all; announcement updates post a system message. | account leakage; silent announcement edits |
 | D26 | Flat read face is cold/script; room-as-channel is the future interactive form on the CLI lever; the room detail is the generated instruction. | blocking the first cut on CLI infra |
 | D27 | The messagebox is an L2 domain; the L1 levers are object/module/module_eval/pexpect/runtime/CLI; ioc does not enter the account-level channel. | treating messagebox as a lever |
+| D28 | The second notice tier is `archive` (renamed from `silent`): hidden from the index and the unread reminder, messages kept; `archive`/`unarchive` channel commands. | `silent` naming; deleting rooms to hide them |
+| D29 | Each view carries a `priority` (mindflow tier name, default `background`); the nucleus takes the max among its unread hint rooms. No per-impulse priority raise in the nucleus. | nucleus-invented escalation; per-message priority |
+| D30 | The nucleus's `numb` is account-global: `attended` starts a `numb_seconds` (60s) window; unread changes inside it do not knock; a scan that sees hint unread cleared ends it early. | per-room cooldown; knock-per-message |
+| D31 | The message box alone carries the game: a plain script (a `MessageBoxScript` identity) is the table — it deals roles into one room's views (`player`, `seat:N`, `<role>`), knows no game rule, and drives each `DoloresAgent` seat from its view's cursor delta (`read` → `inject` → `steer` → the seat account's `send`); the ghost is the host through its own `ghost.messagebox` channel (`read` / `send`; audience role tags are the protocol — `ask` = turn request, `end` = close, reply scope = the ask's audience minus `ask`/`seat:*`). A six-seat Werewolf ran this way: 51 messages, 19 model turns, 0 fallbacks; seat views held 20–28 messages each, differing only by role. | a node/channel per game; a harness workflow; game rules in the table |
+| D32 | `dead` is a negative trigger role: a view whose roles include `dead` is never triggered to run, while its view still sees messages (a post-game broadcast reaches everyone). Not landed yet. | deleting a dead view; host using seat-targeted workarounds to dodge dead seats |
+| D33 | `at` (mentions; member aliases) is the call-to-speak hook: a message's mentions name who is addressed, and an account should be able to read which room mentioned it. The data exists (`Message.mentions`); the trigger/notice layer is not landed. | `at` as a separate delivery channel; address-based mentions |
 
 ## Current state
 
-- **Landed (core)**: the v5 blueprint + sqlite store + LocalMessageBus +
-  ProjectMessageBoxProvider + topic bridge + callback; the 60 messagebox tests;
-  the blueprint/project/matrix/dolores suites.
-- **Landed (channel, pre-rewrite)**: `new_messagebox_channel` read face
-  (`views/read/send/mark_read/set_notice/members`); the read face has been
-  stripped of the CAP; `MessageBoxScript` is deleted; the ego mount is removed;
-  explorer is out of openbox. The emanation base still adds the messagebox
-  channel (pending rewrite).
-- **Not yet**: the default inbox + owner read-only + sender auto-view; the
-  alias + announcement; the notice rewrite (rooms/unread/hint index; state
-  removed; silent action); the flat read face (`rooms(unread, limit)`,
-  `read(room_detail)`, `send(roles, at)`); the object-channel management; the
-  room-as-channel (CLI lever); the session hint/idle notification.
+- **Landed**: the v5 blueprint + sqlite store (schema v4) + LocalMessageBus +
+  ProjectMessageBoxProvider + topic bridge + callback; the default inbox (owner
+  view read-only, bare address resolves to it, sender view created on send);
+  view alias, room description/announcement (announcement posts a system
+  message), message mentions, view `last_at`, view `priority`; two-tier notice
+  (`hint` / `archive`); the account-level `new_messagebox_channel` — `uid` is
+  the account address, flat read face
+  (`rooms/read/send/mark_read/archive/unarchive/priority/members`), named
+  notices (`rooms` / `unread` / hint index), and the gated `admin` object
+  channel over the account's `MessageBox`; the messagebox channel is mounted on
+  the `ghost` channel as the ego's organ (address `ghost/<ghost_name>`);
+  `MessageBoxNucleus` (knock impulse, view priority, account-global numb); the
+  `MessageBoxScript` CAP (one script = one account identity; run via
+  `moss codex run`; shares the ghost's store).
+- **Proof (D15, hold-out)**: a `MessageBoxScript` table dealt a room with six
+  seat accounts and drove six `DoloresAgent` seats from their view cursor
+  deltas; the ghost hosted through `ghost.messagebox:read/send`; role-filtered
+  messages alone carried a six-seat Werewolf (51 messages, 19 model turns, 0
+  fallbacks; each seat's view held only what its roles allowed — 20–28
+  messages). The playground case was deleted; a fewshot set is deferred.
+- **Not yet**: the room-as-channel (CLI lever); the `dead`-role non-trigger
+  rule; the `at`-mention trigger / mention awareness; a fewshot set under
+  `DOLORES/message_box_scripts/fewshots/`.
 
 ## Acceptance (first cut)
 
@@ -193,19 +212,22 @@ and is deleted.
    a sender view is created on send; the owner reads; the reply goes to the
    sender's inbox; `send(room=account)` resolves the inbox.
 2. Roles filter visibility; empty = all; non-empty = intersection; owner all;
-   the default `send` has no roles; the filtered send is via the object channel;
-   roles do not appear in notices.
+   the channel `send` takes `roles` (audience) and `at` mentions; roles do not
+   appear in notices.
 3. `rooms` / `unread` / hint index named notices: totals, newest 3, one per
-   hint room with a short tag and no unread; silent only in `rooms`; state gone.
+   hint room with a short tag and no unread; archived only in `rooms`; state
+   gone.
 4. The cold `rooms(unread, limit)`, `read(room, offset, limit, room_detail)`,
    `members(room)` do not repeat the named notices; `read` advances the cursor
    only on unread reads; `offset` backfills.
 5. The room detail includes room/owner/description/announcement/own roles/
    visible members/aliases; non-owner sees no accounts; owner sees all; an
    announcement update posts a system message and appears in unread/detail.
-6. `mute`/`unmute` fold/unfold silent; no per-room notice; no idle wake.
-7. The messagebox channel is not mounted on the ego; the explorer is out of
-   openbox; the CAP is gone; the ioc channel is separate.
+6. `archive`/`unarchive` fold/unfold the archive tier; `priority` sets the
+   view's impulse tier; no per-room notice; no idle wake.
+7. The messagebox channel is mounted on the `ghost` channel as the ego's organ
+   (`ghost/<name>`); the explorer is out of openbox; `MessageBoxScript` exists
+   for scripts; the ioc channel is separate.
 8. The object channel management (admin only) creates rooms, adds/removes
    views, assigns roles/aliases, sends with roles; `call`/`console(self)` with
    inspect; no jobs; timeout from the channel syntax.
@@ -232,3 +254,11 @@ and is deleted.
    messages `at`/mentions; the default inbox row; the existing data.
 8. The idle notification: the emanation hint and the ego's `info` level knock;
    the silent/notice filter; the session hint's one-line form.
+9. `dead` role: who sets it (the host through the owner's `room.add`?), what
+   clears it, and whether the non-trigger rule lives in the driver or in the
+   message box.
+10. `at`: mention → turn trigger; per-account mention awareness (a notice field
+    or a read helper); alias uniqueness inside a room.
+11. Self-explanation: a fewshot set under
+    `DOLORES/message_box_scripts/fewshots/`; CAP docstring / channel
+    instruction cross-links to the message model.

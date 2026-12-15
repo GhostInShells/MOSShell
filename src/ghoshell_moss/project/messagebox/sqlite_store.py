@@ -20,21 +20,25 @@ from pathlib import Path
 
 from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 from ghoshell_moss.core.blueprint.message_bus import (
+    INBOX_NAME,
     AccountInfo,
     Message,
     MessageStore,
     RoomInfo,
     View,
+    inbox_address,
     make_room_address,
     parse_room_address,
     validate_address,
+    validate_alias,
     validate_notice_level,
+    validate_priority,
     validate_role,
 )
 
 __all__ = ["SqliteMessageStore", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -48,6 +52,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     address       TEXT PRIMARY KEY,
     owner         TEXT NOT NULL,
     name          TEXT NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    announcement  TEXT NOT NULL DEFAULT '',
     created_at    REAL NOT NULL,
     archived_at   REAL
 );
@@ -56,11 +62,14 @@ CREATE TABLE IF NOT EXISTS views (
     account       TEXT NOT NULL,
     room          TEXT NOT NULL,
     roles         TEXT NOT NULL DEFAULT '[]',
+    alias         TEXT NOT NULL DEFAULT '',
     can_send      INTEGER NOT NULL DEFAULT 1,
     cursor        INTEGER NOT NULL DEFAULT 0,
     total         INTEGER NOT NULL DEFAULT 0,
     unread        INTEGER NOT NULL DEFAULT 0,
     notice_level  TEXT NOT NULL DEFAULT 'hint',
+    priority      TEXT NOT NULL DEFAULT 'background',
+    last_at       REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (account, room)
 );
 
@@ -72,6 +81,7 @@ CREATE TABLE IF NOT EXISTS messages (
     room          TEXT NOT NULL,
     sender        TEXT NOT NULL,
     audience      TEXT NOT NULL DEFAULT '[]',
+    mentions      TEXT NOT NULL DEFAULT '[]',
     body          TEXT NOT NULL DEFAULT '',
     tags          TEXT NOT NULL DEFAULT '[]',
     message_type  TEXT NOT NULL DEFAULT '',
@@ -117,7 +127,7 @@ class SqliteMessageStore(MessageStore):
             raise RuntimeError(
                 f"messagebox schema v{version} is newer than this code (v{SCHEMA_VERSION})"
             )
-        if version < SCHEMA_VERSION:
+        if version < 2:
             # v1 was the uncommitted group/cursor prototype; it was never
             # released, so the upgrade is a drop-and-recreate.
             self._conn.executescript(
@@ -125,8 +135,39 @@ class SqliteMessageStore(MessageStore):
                 "DROP TABLE IF EXISTS groups;"
                 "DROP TABLE IF EXISTS cursors;"
             )
+        elif version < 4:
+            if version < 3:
+                # v2 -> v3: room description/announcement, view alias/last_at, message
+                # mentions, and notice levels folded into hint.
+                self._add_column("rooms", "description", "TEXT NOT NULL DEFAULT ''")
+                self._add_column("rooms", "announcement", "TEXT NOT NULL DEFAULT ''")
+                self._add_column("views", "alias", "TEXT NOT NULL DEFAULT ''")
+                self._add_column("views", "last_at", "REAL NOT NULL DEFAULT 0")
+                self._add_column("messages", "mentions", "TEXT NOT NULL DEFAULT '[]'")
+                self._conn.execute(
+                    "UPDATE views SET notice_level = 'hint' "
+                    "WHERE notice_level NOT IN ('hint', 'silent')"
+                )
+            # v3 -> v4: the second notice tier is `archive` (was `silent`), and each
+            # view carries its own impulse priority.
+            self._add_column("views", "priority", "TEXT NOT NULL DEFAULT 'background'")
+            self._conn.execute(
+                "UPDATE views SET notice_level = 'archive' WHERE notice_level = 'silent'"
+            )
         self._conn.executescript(_SCHEMA)
         self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        if version < 3:
+            # Every account that predates the inbox design gets one now.
+            rows = self._conn.execute("SELECT address FROM accounts").fetchall()
+            for row in rows:
+                self._ensure_inbox(row["address"])
+
+    def _add_column(self, table: str, column: str, ddl: str) -> None:
+        columns = {
+            row[1] for row in self._conn.execute(f"PRAGMA table_info({table})")
+        }
+        if column not in columns:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
     # -- row mappers --------------------------------------------------------
 
@@ -145,6 +186,8 @@ class SqliteMessageStore(MessageStore):
             address=row["address"],
             owner=row["owner"],
             name=row["name"],
+            description=row["description"] or "",
+            announcement=row["announcement"] or "",
             created_at=row["created_at"],
             archived_at=row["archived_at"],
         )
@@ -155,11 +198,14 @@ class SqliteMessageStore(MessageStore):
             account=row["account"],
             room=row["room"],
             roles=tuple(json.loads(row["roles"] or "[]")),
+            alias=row["alias"] or "",
             can_send=bool(row["can_send"]),
             cursor=int(row["cursor"]),
             total=int(row["total"]),
             unread=int(row["unread"]),
             notice_level=row["notice_level"],
+            priority=row["priority"] or "background",
+            last_at=float(row["last_at"] or 0),
         )
 
     @staticmethod
@@ -170,6 +216,7 @@ class SqliteMessageStore(MessageStore):
             room=row["room"],
             sender=row["sender"],
             audience=tuple(json.loads(row["audience"] or "[]")),
+            mentions=tuple(json.loads(row["mentions"] or "[]")),
             body=row["body"],
             tags=tuple(json.loads(row["tags"] or "[]")),
             message_type=row["message_type"],
@@ -191,7 +238,24 @@ class SqliteMessageStore(MessageStore):
             ).fetchone()
             if row is None:  # pragma: no cover - insert-or-select can only miss on corruption
                 raise RuntimeError(f"messagebox: account {address!r} vanished after insert")
+            self._ensure_inbox(address)
             return self._row_to_account(row)
+
+    def _ensure_inbox(self, address: str) -> None:
+        """Create the account's default inbox room and its read-only owner view."""
+        inbox = inbox_address(address)
+        self._conn.execute(
+            "INSERT OR IGNORE INTO rooms (address, owner, name, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (inbox, address, INBOX_NAME, _now()),
+        )
+        # The inbox is read-only for its owner: other accounts write into it.
+        self._conn.execute(
+            "INSERT OR IGNORE INTO views "
+            "(account, room, roles, alias, can_send, cursor, total, unread, notice_level, last_at) "
+            "VALUES (?, ?, ?, '', 0, 0, 0, 0, 'hint', 0)",
+            (address, inbox, json.dumps(["owner"])),
+        )
 
     def get_account(self, address: str) -> AccountInfo | None:
         address = validate_address(address)
@@ -218,11 +282,12 @@ class SqliteMessageStore(MessageStore):
             ).fetchone()
             if row is None:  # pragma: no cover
                 raise RuntimeError(f"messagebox: room {address!r} vanished after insert")
-            # The owner always has a view; otherwise ownership would be blind.
+            # The owner always has a view; otherwise ownership would be blind. An existing
+            # inbox view (created read-only by ensure_account) is left untouched.
             self._conn.execute(
                 "INSERT OR IGNORE INTO views "
-                "(account, room, roles, can_send, cursor, total, unread, notice_level) "
-                "VALUES (?, ?, ?, 1, 0, 0, 0, 'state')",
+                "(account, room, roles, alias, can_send, cursor, total, unread, notice_level, last_at) "
+                "VALUES (?, ?, ?, '', 1, 0, 0, 0, 'hint', 0)",
                 (owner, address, json.dumps(["owner"])),
             )
             return self._row_to_room(row)
@@ -235,6 +300,34 @@ class SqliteMessageStore(MessageStore):
             ).fetchone()
             return self._row_to_room(row) if row is not None else None
 
+    def update_room(
+        self,
+        address: str,
+        *,
+        description: str | None = None,
+        announcement: str | None = None,
+    ) -> RoomInfo:
+        parse_room_address(address)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM rooms WHERE address = ?", (address,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"messagebox: room {address!r} does not exist")
+            info = self._row_to_room(row)
+            new_description = info.description if description is None else str(description)
+            new_announcement = info.announcement if announcement is None else str(announcement)
+            self._conn.execute(
+                "UPDATE rooms SET description = ?, announcement = ? WHERE address = ?",
+                (new_description, new_announcement, address),
+            )
+            updated = self._conn.execute(
+                "SELECT * FROM rooms WHERE address = ?", (address,)
+            ).fetchone()
+            if updated is None:  # pragma: no cover
+                raise RuntimeError(f"messagebox: room {address!r} vanished after update")
+            return self._row_to_room(updated)
+
     # -- views --------------------------------------------------------------
 
     def add_view(
@@ -242,31 +335,39 @@ class SqliteMessageStore(MessageStore):
         account: str,
         room: str,
         roles=tuple(),
+        alias: str = "",
         can_send: bool = True,
         notice_level: str = "hint",
+        priority: str = "background",
     ) -> View:
         account = validate_address(account)
         parse_room_address(room)
         roles = tuple(validate_role(role) for role in roles)
+        alias = validate_alias(alias) if str(alias or "").strip() else ""
         notice_level = validate_notice_level(notice_level)
+        priority = validate_priority(priority)
         with self._lock:
             if self.get_room(room) is None:
                 raise ValueError(f"messagebox: room {room!r} does not exist")
             self.ensure_account(account)
             self._conn.execute(
                 "INSERT INTO views "
-                "(account, room, roles, can_send, cursor, total, unread, notice_level) "
-                "VALUES (?, ?, ?, ?, 0, 0, 0, ?) "
+                "(account, room, roles, alias, can_send, cursor, total, unread, notice_level, priority, last_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, 0) "
                 "ON CONFLICT(account, room) DO UPDATE SET "
                 "roles = excluded.roles, "
+                "alias = excluded.alias, "
                 "can_send = excluded.can_send, "
-                "notice_level = excluded.notice_level",
+                "notice_level = excluded.notice_level, "
+                "priority = excluded.priority",
                 (
                     account,
                     room,
                     json.dumps(list(roles), ensure_ascii=False),
+                    alias,
                     1 if can_send else 0,
                     notice_level,
+                    priority,
                 ),
             )
             view = self.get_view(account, room)
@@ -315,17 +416,26 @@ class SqliteMessageStore(MessageStore):
             room_info = self.get_room(message.room)
             if room_info is None:
                 raise ValueError(f"messagebox: room {message.room!r} does not exist")
+            # Idempotency check before INSERT: SQLite's AUTOINCREMENT allocates a seq
+            # before the constraint is checked, so an ignored duplicate would burn one
+            # and leave a gap in the room's sequence.
+            existing = self._conn.execute(
+                "SELECT * FROM messages WHERE msg_id = ?", (message.msg_id,)
+            ).fetchone()
+            if existing is not None:
+                return self._row_to_message(existing)
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 cursor = self._conn.execute(
                     "INSERT OR IGNORE INTO messages "
-                    "(msg_id, room, sender, audience, body, tags, message_type, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(msg_id, room, sender, audience, mentions, body, tags, message_type, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         message.msg_id,
                         message.room,
                         message.sender,
                         json.dumps(list(message.audience), ensure_ascii=False),
+                        json.dumps(list(message.mentions), ensure_ascii=False),
                         message.body,
                         json.dumps(list(message.tags), ensure_ascii=False),
                         message.message_type,
@@ -359,9 +469,9 @@ class SqliteMessageStore(MessageStore):
                         continue
                     unread = 0 if view.account == message.sender else 1
                     self._conn.execute(
-                        "UPDATE views SET total = total + 1, unread = unread + ? "
+                        "UPDATE views SET total = total + 1, unread = unread + ?, last_at = ? "
                         "WHERE account = ? AND room = ?",
-                        (unread, view.account, message.room),
+                        (unread, message.created_at, view.account, message.room),
                     )
                 self._conn.execute("COMMIT")
                 return message.model_copy(update={"seq": seq})

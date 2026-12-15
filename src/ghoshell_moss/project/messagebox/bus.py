@@ -14,12 +14,16 @@ from typing import Sequence
 
 from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 from ghoshell_moss.core.blueprint.message_bus import (
+    ANNOUNCEMENT_MESSAGE_TYPE,
+    INBOX_NAME,
     Message,
     MessageBox,
     MessageBus,
     MessageStore,
     Room,
+    RoomInfo,
     View,
+    resolve_room_address,
     validate_address,
 )
 
@@ -158,26 +162,50 @@ class LocalMessageBus(MessageBus):
         body: str,
         *,
         audience: Sequence[str] = (),
+        mentions: Sequence[str] = (),
         tags: Sequence[str] = (),
         message_type: str = "",
     ) -> Message:
+        room = resolve_room_address(room)
         view = self._store.get_view(sender, room)
         if view is None:
-            raise PermissionError(
-                f"messagebox: account {sender!r} has no view in room {room!r}"
-            )
+            info = self._store.get_room(room)
+            if info is None:
+                raise ValueError(f"messagebox: room {room!r} does not exist")
+            if info.name == INBOX_NAME:
+                # An inbox is open to every sender; a sender view records the write.
+                view = self._store.add_view(sender, room, notice_level="hint")
+            else:
+                raise PermissionError(
+                    f"messagebox: account {sender!r} has no view in room {room!r}"
+                )
         if not view.can_send:
             raise PermissionError(
                 f"messagebox: account {sender!r} is read-only in room {room!r}"
             )
+        if mentions:
+            aliases = {
+                member.alias for member in self._store.room_views(room) if member.alias
+            }
+            unknown = [mention for mention in mentions if mention not in aliases]
+            if unknown:
+                raise ValueError(
+                    f"messagebox: unknown mention(s) in room {room!r}: "
+                    + ", ".join(unknown)
+                )
         message = Message(
             room=room,
             sender=sender,
             body=body,
             audience=tuple(audience),
+            mentions=tuple(mentions),
             tags=tuple(tags),
             message_type=message_type,
         )
+        return self._append(message)
+
+    def _append(self, message: Message) -> Message:
+        """Store one message and broadcast its hint — the shared write path."""
         stored = self._store.append(message)
         self.dispatch(stored)
         if self._publish is not None:
@@ -220,6 +248,7 @@ class SqliteMessageBox(MessageBox):
         return SqliteRoom(self._bus, info, self._info.address)
 
     def room_at(self, address: str) -> Room:
+        address = resolve_room_address(address)
         info = self._bus.store.get_room(address)
         if info is None:
             raise ValueError(f"messagebox: room {address!r} does not exist")
@@ -229,28 +258,37 @@ class SqliteMessageBox(MessageBox):
         return self._bus.store.list_views(self._info.address)
 
     def view(self, room: str) -> View | None:
-        return self._bus.store.get_view(self._info.address, room)
+        return self._bus.store.get_view(self._info.address, resolve_room_address(room))
 
-    def read(self, room: str, limit: int = 10) -> list[Message]:
+    def read(self, room: str, limit: int = 10, offset: int | None = None) -> list[Message]:
+        room = resolve_room_address(room)
         view = self.view(room)
         if view is None:
             raise PermissionError(
                 f"messagebox: account {self._info.address!r} has no view in room {room!r}"
             )
+        if offset is not None:
+            return self._bus.store.fetch(
+                self._info.address, room, int(offset), limit,
+            )
         messages = self._bus.store.fetch(self._info.address, room, view.cursor, limit)
         if messages:
+            # Only messages from other senders count toward unread: a page may contain
+            # this account's own messages, which never raised unread in the first place.
+            read = sum(1 for m in messages if m.sender != self._info.address)
             self._bus.store.advance(
                 self._info.address,
                 room,
                 messages[-1].seq,
-                read=len(messages),
+                read=read,
             )
         return messages
 
     def mark_read(self, room: str) -> View:
-        return self._bus.store.mark_read(self._info.address, room)
+        return self._bus.store.mark_read(self._info.address, resolve_room_address(room))
 
     def set_notice(self, room: str, level: str) -> View:
+        room = resolve_room_address(room)
         view = self._bus.store.get_view(self._info.address, room)
         if view is None:
             raise PermissionError(
@@ -260,8 +298,27 @@ class SqliteMessageBox(MessageBox):
             self._info.address,
             room,
             roles=view.roles,
+            alias=view.alias,
             can_send=view.can_send,
             notice_level=level,
+            priority=view.priority,
+        )
+
+    def set_priority(self, room: str, priority: str) -> View:
+        room = resolve_room_address(room)
+        view = self._bus.store.get_view(self._info.address, room)
+        if view is None:
+            raise PermissionError(
+                f"messagebox: account {self._info.address!r} has no view in room {room!r}"
+            )
+        return self._bus.store.add_view(
+            self._info.address,
+            room,
+            roles=view.roles,
+            alias=view.alias,
+            can_send=view.can_send,
+            notice_level=view.notice_level,
+            priority=priority,
         )
 
     def on_update(self, callback: Callable[[Message], None]) -> Callable[[], None]:
@@ -273,6 +330,7 @@ class SqliteMessageBox(MessageBox):
         body: str,
         *,
         audience: Sequence[str] = (),
+        mentions: Sequence[str] = (),
         tags: Sequence[str] = (),
         message_type: str = "",
     ) -> Message:
@@ -281,6 +339,7 @@ class SqliteMessageBox(MessageBox):
             room,
             body,
             audience=audience,
+            mentions=mentions,
             tags=tags,
             message_type=message_type,
         )
@@ -306,31 +365,66 @@ class SqliteRoom(Room):
     def name(self) -> str:
         return self._info.name
 
+    @property
+    def description(self) -> str:
+        return self._info.description
+
+    @property
+    def announcement(self) -> str:
+        return self._info.announcement
+
     def _check_owner(self) -> None:
         if self._info.owner != self._sender:
             raise PermissionError(
                 f"messagebox: only the room owner may manage {self._info.address!r}"
             )
 
+    def set_description(self, text: str) -> RoomInfo:
+        self._check_owner()
+        self._info = self._bus.store.update_room(self._info.address, description=text)
+        return self._info
+
+    def set_announcement(self, text: str) -> RoomInfo:
+        self._check_owner()
+        self._info = self._bus.store.update_room(self._info.address, announcement=text)
+        self._bus._append(Message(
+            room=self._info.address,
+            sender=self._info.owner,
+            body=text,
+            message_type=ANNOUNCEMENT_MESSAGE_TYPE,
+        ))
+        return self._info
+
     def add(
         self,
         account: str,
         *,
         roles: Sequence[str] = (),
+        alias: str | None = None,
         can_send: bool = True,
         notice_level: str = "hint",
+        priority: str | None = None,
     ) -> View:
         self._check_owner()
+        existing = self._bus.store.get_view(account, self._info.address)
+        if alias is None:
+            alias = existing.alias if existing is not None else ""
+        if priority is None:
+            priority = existing.priority if existing is not None else "background"
         return self._bus.store.add_view(
             account,
             self._info.address,
             roles=roles,
+            alias=alias,
             can_send=can_send,
             notice_level=notice_level,
+            priority=priority,
         )
 
     def remove(self, account: str) -> None:
         self._check_owner()
+        if account == self._info.owner:
+            raise PermissionError("messagebox: the owner's own view cannot be removed")
         self._bus.store.remove_view(account, self._info.address)
 
     def members(self) -> list[View]:
@@ -348,6 +442,7 @@ class SqliteRoom(Room):
         body: str,
         *,
         audience: Sequence[str] = (),
+        mentions: Sequence[str] = (),
         tags: Sequence[str] = (),
         message_type: str = "",
     ) -> Message:
@@ -356,6 +451,7 @@ class SqliteRoom(Room):
             self._info.address,
             body,
             audience=audience,
+            mentions=mentions,
             tags=tags,
             message_type=message_type,
         )

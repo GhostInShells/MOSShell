@@ -131,6 +131,21 @@ class TestReadState:
         assert view.unread == 0
         assert view.cursor == 2
 
+    def test_reading_own_messages_does_not_consume_other_senders_unread(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("seat-3",))
+        worker = bus.account(WORKER)
+        worker.room_at(room.address).send("mine")
+        room.send("one")
+        room.send("two")
+
+        assert worker.view(room.address).unread == 2
+        page = worker.read(room.address, limit=2)
+        assert [m.body for m in page] == ["mine", "one"]
+        view = worker.view(room.address)
+        assert (view.cursor, view.unread) == (2, 1)
+
 
 class TestUpdateCallbacks:
     def test_fires_for_a_visible_message(self, bus):
@@ -182,3 +197,113 @@ class TestUpdateCallbacks:
         room.send("hello")
 
         assert received == []
+
+
+class TestInbox:
+    def test_account_creation_creates_a_read_only_inbox(self, bus):
+        owner = bus.account()
+        view = owner.view(f"{OWNER}:inbox")
+        assert view is not None
+        assert view.can_send is False
+
+    def test_a_bare_address_is_the_inbox_and_a_sender_view_is_created(self, bus):
+        owner = bus.account()
+        worker = bus.account(WORKER)
+        sent = worker.send(OWNER, "hello")
+        assert sent.room == f"{OWNER}:inbox"
+        assert worker.view(f"{OWNER}:inbox") is not None
+        assert [m.body for m in owner.read(OWNER)] == ["hello"]
+
+    def test_the_owner_cannot_send_to_its_own_inbox(self, bus):
+        owner = bus.account()
+        with pytest.raises(PermissionError):
+            owner.send(OWNER, "to myself")
+
+    def test_the_owner_replies_to_the_sender_inbox(self, bus):
+        owner = bus.account()
+        worker = bus.account(WORKER)
+        worker.send(OWNER, "question")
+        owner.read(OWNER)
+        owner.send(WORKER, "answer")
+        assert [m.body for m in worker.read(WORKER)] == ["answer"]
+
+
+class TestManagement:
+    def test_alias_and_mentions(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("peer",), alias="worker")
+        room.send("hi", mentions=("worker",))
+
+        worker = bus.account(WORKER)
+        assert worker.read(room.address)[0].mentions == ("worker",)
+        assert worker.view(room.address).alias == "worker"
+        with pytest.raises(ValueError):
+            room.send("hi", mentions=("nobody",))
+
+    def test_announcement_update_posts_a_system_message(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("peer",))
+        room.set_announcement("night two begins")
+
+        assert room.announcement == "night two begins"
+        worker = bus.account(WORKER)
+        message = worker.read(room.address)[-1]
+        assert message.body == "night two begins"
+        assert message.message_type == "system/announcement"
+
+    def test_description_is_owner_written(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.set_description("strategy talk")
+        assert room.description == "strategy talk"
+
+        worker = bus.account(WORKER)
+        with pytest.raises(PermissionError):
+            worker.room_at(room.address).set_description("nope")
+
+    def test_the_owners_own_view_cannot_be_removed(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        with pytest.raises(PermissionError):
+            room.remove(OWNER)
+
+    def test_read_offset_backfills_without_moving_the_cursor(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("peer",))
+        room.send("one")
+        room.send("two")
+
+        worker = bus.account(WORKER)
+        assert [m.body for m in worker.read(room.address, offset=0)] == ["one", "two"]
+        assert worker.view(room.address).cursor == 0
+        assert [m.body for m in worker.read(room.address)] == ["one", "two"]
+        assert worker.view(room.address).cursor == 2
+
+
+class TestViewProjection:
+    def test_priority_defaults_to_background_and_can_be_set(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        assert owner.view(room.address).priority == "background"
+
+        view = owner.set_priority(room.address, "notice")
+        assert view.priority == "notice"
+        assert view.notice_level == "hint"
+
+    def test_set_notice_preserves_priority(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        owner.set_priority(room.address, "info")
+
+        view = owner.set_notice(room.address, "archive")
+        assert view.notice_level == "archive"
+        assert view.priority == "info"
+
+    def test_room_add_carries_priority_and_keeps_it_when_omitted(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        assert room.add(WORKER, priority="warning").priority == "warning"
+        assert room.add(WORKER, roles=("peer",)).priority == "warning"

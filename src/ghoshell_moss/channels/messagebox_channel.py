@@ -1,10 +1,24 @@
-"""A pull-only message box channel over one account's views | system-management | beta
+"""A pull-only message box channel for one account's views | system-management | beta
 
-The channel is the **read face** of the per-ghost message plane. The plane itself is one
-sqlite store behind ``MessageBus``; this channel resolves an account handle from the runtime's
-IoC when it is first used, so the same channel definition serves the ego, every emanation, and
-any script that has a channel context. If no ``MessageBus`` is registered, the channel says so
-and does nothing else — mounting is a composition-root decision, not a boot crash.
+The channel is one **account's** face on the message plane: its ``uid`` is the account
+address, and every channel instance reads, marks, archives and sends as that account. The
+plane itself is one sqlite store behind ``MessageBus``; the account handle is resolved
+from the runtime's IoC when it is first used, so the same channel definition serves the
+ego, every emanation, and any script that has a channel context. If no ``MessageBus`` is
+registered, the channel says so and does nothing else — mounting is a composition-root
+decision, not a boot crash.
+
+The command face is the flat read surface plus the simple room actions: ``rooms`` /
+``read`` / ``send`` / ``mark_read`` / ``archive`` / ``unarchive`` / ``priority`` /
+``members``. The warm face
+is three named notices: ``rooms`` (the aggregate), ``unread`` (the newest three
+hint-level unread rooms), and one short-keyed hint-index entry per hint room whose value
+is the full room address.
+
+Account and room management — creating rooms, adding or removing views, assigning roles
+and aliases, the description and announcement, a send with roles — is the **gated object
+channel** ``admin`` hanging below this channel: ``mount_child("admin")`` opens it, and its
+``call(self)`` code is written against the ``MessageBox`` interface.
 
 Example::
 
@@ -12,23 +26,24 @@ Example::
 
     main.import_channels(new_messagebox_channel("ghost/moss"))
     body.import_channels(new_messagebox_channel("emanation/explorer/topic"))
-
-The read face is ``views`` / ``read`` / ``send`` / ``mark_read`` / ``set_notice`` / ``members``.
-Rooms and membership are edited with the ``MessageBox`` code API;
-this channel has no manager commands, so the ego and every emanation see the same face.
 """
 
 from __future__ import annotations
 
+import hashlib
+import time
+from collections.abc import Callable
 from datetime import datetime
 
-from ghoshell_moss.core.blueprint.channel_builder import MutableChannel, new_channel
+from ghoshell_moss.channels.object_channel import new_object_channel
 from ghoshell_moss.core.blueprint.message_bus import (
     Message,
     MessageBox,
     MessageBus,
     View,
+    resolve_room_address,
 )
+from ghoshell_moss.core.blueprint.states_channel import PrimeChannel, new_prime_channel
 
 __all__ = ["new_messagebox_channel"]
 
@@ -41,57 +56,122 @@ def _stamp(value: float) -> str:
     return datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M")
 
 
+def _age(seconds: float) -> str:
+    total = max(0, int(seconds))
+    if total < 60:
+        return f"{total}s"
+    if total < 3600:
+        return f"{total // 60}m"
+    if total < 86400:
+        return f"{total // 3600}h"
+    return f"{total // 86400}d"
+
+
+def _notice_name(room: str) -> str:
+    """A short stable key for one room's hint-index entry — a tag token, not the address."""
+    return "room_" + hashlib.sha1(room.encode("utf-8")).hexdigest()[:8]
+
+
 def _render_view(view: View, *, show_account: bool = False) -> str:
     roles = ", ".join(view.roles) or "-"
     writable = "send" if view.can_send else "read-only"
     who = f"{view.account} · " if show_account else ""
+    alias = f" · alias: {view.alias}" if view.alias else ""
     return (
-        f"{who}{view.room} · roles: {roles} · unread {view.unread}/{view.total} · "
-        f"{writable} · notice: {view.notice_level}"
+        f"{who}{view.room} · roles: {roles}{alias} · unread {view.unread}/{view.total} · "
+        f"{writable} · notice: {view.notice_level} · priority: {view.priority}"
     )
 
 
+def _render_member(view: View, *, viewer: str, owner: str) -> str:
+    roles = ", ".join(view.roles) or "-"
+    alias = view.alias or "-"
+    if viewer == owner:
+        writable = "send" if view.can_send else "read-only"
+        return f"{view.account} · alias: {alias} · roles: {roles} · {writable}"
+    return f"{alias} · roles: {roles}"
+
+
 def _render_message(message: Message) -> str:
-    audience = f" · audience: {', '.join(message.audience)}" if message.audience else ""
-    head = f"#{message.seq} · {message.sender} · {_stamp(message.created_at)}{audience}"
+    bits = [f"#{message.seq}", message.sender, _stamp(message.created_at)]
+    if message.audience:
+        bits.append(f"roles: {', '.join(message.audience)}")
+    if message.mentions:
+        bits.append(f"at: {', '.join(message.mentions)}")
+    if message.message_type:
+        bits.append(message.message_type)
     body = message.body or "(empty)"
-    return "\n".join([head, *("  " + line for line in body.splitlines())])
+    return "\n".join([" · ".join(bits), *("  " + line for line in body.splitlines())])
 
 
-def _notice_name(room: str) -> str:
-    """A named-notice key is an XML tag token: no whitespace, `<`, `>` or `/`."""
-    return room.replace("/", ".").replace(":", "-").replace(" ", "_")
+def _render_named_notices(views: list[View], *, now: float | None = None) -> dict[str, str | None]:
+    """The named-notice face: ``rooms`` (aggregate), ``unread`` (newest 3), hint index.
 
-
-def _render_notice(address: str, views: list[View]) -> str:
-    """The unnamed warm notice: the aggregate, plus tier-2 hints.
-
-    Tier 1 (`state`) lives in named notices; tier 2 (`hint`) speaks here only
-    while the room has unread messages; tier 3 (`silent`) only contributes to
-    the aggregate count.
+    ``hint`` rooms appear in the stable index (short key -> full room address, no unread)
+    and are eligible for the ``unread`` notice. ``archive`` rooms are hidden from the
+    index and the unread notice; only the aggregate counts them.
     """
-    if not views:
-        return f"[messagebox] {address} · no views"
-    unread = sum(view.unread for view in views)
-    lines = [f"[messagebox] {address} · {len(views)} view(s) · {unread} unread"]
-    for view in views:
-        if view.notice_level == "hint" and view.unread > 0:
-            roles = ", ".join(view.roles) or "-"
-            lines.append(f"  hint: {view.room} · {view.unread} unread · roles: {roles}")
+    hint = [view for view in views if view.notice_level == "hint"]
+    unread = [view for view in hint if view.unread > 0]
+    archived = [view for view in views if view.notice_level == "archive"]
+    notices: dict[str, str | None] = {
+        "rooms": f"{len(views)} rooms · {len(unread)} unread · {len(archived)} archived",
+    }
+    stamp = time.time() if now is None else now
+    newest = sorted(unread, key=lambda view: view.last_at, reverse=True)[:3]
+    if newest:
+        notices["unread"] = "\n".join(
+            f"[{view.room}] · {view.unread} unread · {_age(stamp - view.last_at)}"
+            for view in newest
+        )
+    else:
+        notices["unread"] = "none"
+    for view in hint:
+        notices[_notice_name(view.room)] = view.room
+    return notices
+
+
+def _render_room_detail(box: MessageBox, room: str) -> str:
+    view = box.view(room)
+    if view is None:
+        return f"{room}: no view"
+    handle = box.room_at(view.room)
+    lines = [
+        f"room: {handle.address}",
+        f"owner: {handle.owner}",
+        f"description: {handle.description or '(none)'}",
+        f"announcement: {handle.announcement or '(none)'}",
+        f"roles: {', '.join(view.roles) or '-'}",
+        f"unread: {view.unread}/{view.total}",
+        f"notice: {view.notice_level}",
+        f"priority: {view.priority}",
+        f"can_send: {view.can_send}",
+        "members:",
+    ]
+    for member in handle.members():
+        lines.append("  " + _render_member(member, viewer=box.address, owner=handle.owner))
     return "\n".join(lines)
 
 
-def _render_named_notices(views: list[View]) -> dict[str, str | None]:
-    """Tier-1 rooms as persistent named fragments; every other tier is cleared."""
-    notices: dict[str, str | None] = {}
-    for view in views:
-        key = _notice_name(view.room)
-        if view.notice_level != "state":
-            notices[key] = None
-            continue
-        roles = ", ".join(view.roles) or "-"
-        notices[key] = f"{view.unread}/{view.total} · roles: {roles}"
-    return notices
+class _LazyBox:
+    """The account handle resolved at use time — the bus may be registered after the channel.
+
+    The gated ``admin`` object channel binds this proxy as ``self``; attribute access on it
+    is forwarded to the live ``MessageBox`` handle of this channel's account.
+    """
+
+    def __init__(self, resolve: Callable[[], MessageBox | None]):
+        self._resolve = resolve
+
+    def __getattr__(self, item: str):
+        if item.startswith("__") and item.endswith("__"):
+            raise AttributeError(item)
+        box = self._resolve()
+        if box is None:
+            raise RuntimeError(
+                "message box is not mounted: no MessageBus is registered in this runtime"
+            )
+        return getattr(box, item)
 
 
 def new_messagebox_channel(
@@ -101,24 +181,26 @@ def new_messagebox_channel(
     description: str | None = None,
     instruction: str | None = None,
     box: MessageBox | None = None,
-) -> MutableChannel:
-    """Build a pull-only message box channel for one account.
+) -> PrimeChannel:
+    """Build the message box channel for one account.
 
-    :param address: the account address; empty = the bus's default ghost account. The handle
-        is resolved from the runtime's ``MessageBus`` when the channel is first used; ``box``
-        is the explicit injection for tests or callers that already hold a handle.
-    Rooms and membership are edited through the `MessageBox` code API; this channel is the
-    read/send face only.
+    :param address: the account address; empty = the bus's default ghost account. The
+        handle is resolved from the runtime's ``MessageBus`` when the channel is first
+        used; ``box`` is the explicit injection for tests or callers that already hold a
+        handle. The channel's ``uid`` is the account address.
     :param name: the channel name.
     :param description: override the static description.
     :param instruction: override the generated instruction.
-    :param box: an explicit account handle; when given, ``address`` is ignored.
+    :param box: an explicit account handle; when given, its address is used when
+        ``address`` is empty.
     """
     if description is None:
         description = (
-            "MessageBox — a pull-only room plane: views, cursors, and role-tagged messages."
+            "MessageBox — a pull-only room plane for one account: views, cursors, and "
+            "role-tagged messages."
         )
-    chan = new_channel(name=name, description=description)
+    uid = address or (box.address if box is not None else "")
+    chan = new_prime_channel(name=name, description=description, gate=True, uid=uid)
 
     def _box() -> MessageBox | None:
         if box is not None:
@@ -148,24 +230,26 @@ def new_messagebox_channel(
             return "## MessageBox\nNot mounted in this runtime: no MessageBus is registered."
         lines = [
             "## MessageBox (pull-only)",
-            f"Your address is `{current.address}`. A room is `owner:name`; `views` lists the "
-            "rooms you belong to, with your roles and unread/total.",
-            "`read` pulls messages after your cursor; `send` posts. An empty audience is visible "
-            "to every view in the room; a non-empty audience is visible only to views holding "
-            "one of those role tags. The room owner always sees all.",
-            "`set_notice` changes your own three-tier notice: `state` (always in the state "
-            "face), `hint` (only while unread), `silent` (only the aggregate count).",
-            "Nothing is pushed: call `read` when you want the news. Rooms and membership are "
-            "edited with the `MessageBox` code API, not here.",
+            f"Your address is `{current.address}`. A room is `owner:name`; a bare account "
+            "address means that account's inbox. `rooms` lists the rooms you have views in "
+            "(roles, unread/total, writability); `read` pulls messages after your cursor "
+            "(or backfills from `offset`, or returns the room detail with `room_detail=True`); "
+            "`send` posts to a room; `mark_read` clears one room's unread; `archive`/`unarchive` "
+            "hide a room from the notice and the unread reminder or bring it back; `priority` "
+            "sets how strongly a room's unread reminder may challenge attention (default "
+            "`background`); `members` lists who is in a room.",
+            "Nothing is pushed: call `read` when you want the news. The warm notices carry the "
+            "aggregate (`rooms`), the newest three hint-level unread rooms (`unread`) and one "
+            "hint-index key per hint room (its value is the full room address).",
+            "`send` with an empty `roles` is visible to every view in the room; a non-empty "
+            "`roles` is visible only to views holding one of those role tags (the owner always "
+            "sees all). `at` mentions member aliases.",
+            "Management — create rooms, add/remove views, roles and aliases, description and "
+            "announcement, a send with roles — is the gated `admin` object channel: "
+            "`mount_child(\"admin\")`, then write `call(self)` against the `MessageBox` "
+            "interface.",
         ]
         return "\n\n".join(lines)
-
-    @chan.build.notice
-    def _notice() -> str:
-        current = _box()
-        if current is None:
-            return ""
-        return _render_notice(current.address, current.views())
 
     @chan.build.named_notices
     def _named_notices() -> dict[str, str | None]:
@@ -174,13 +258,21 @@ def new_messagebox_channel(
             return {}
         return _render_named_notices(current.views())
 
-    @chan.build.command(name="views", always_observe=True)
-    async def views() -> str:
-        """List every room you have a view in — roles, unread/total, writability."""
+    @chan.build.command(name="rooms", always_observe=True)
+    async def rooms(unread: bool = False, limit: int | None = None) -> str:
+        """List the rooms you have views in — roles, unread/total, writability.
+
+        :param unread: only rooms with unread messages.
+        :param limit: at most how many rooms to list.
+        """
         current = _box()
         if current is None:
             return _missing()
         rows = current.views()
+        if unread:
+            rows = [view for view in rows if view.unread > 0]
+        if limit is not None:
+            rows = rows[: max(0, limit)]
         if not rows:
             return f"{current.address}: no views"
         return "\n".join(
@@ -191,20 +283,39 @@ def new_messagebox_channel(
         )
 
     @chan.build.command(name="read", always_observe=True)
-    async def read(room: str, limit: int = 10) -> str:
-        """Read visible messages after your cursor and advance it.
+    async def read(
+        room: str,
+        offset: int | None = None,
+        limit: int | None = None,
+        room_detail: bool = False,
+    ) -> str:
+        """Read a room's visible messages, or its detail.
 
-        :param room: the full room address, e.g. `ghost/moss:general`.
+        :param room: the full room address (`owner:name`), or a bare account address for its inbox.
+        :param offset: backfill messages with seq > offset and leave the cursor untouched.
         :param limit: at most how many messages to take.
+        :param room_detail: return the room detail (description, announcement, roles,
+            members, unread) instead of messages.
         """
         current = _box()
         if current is None:
             return _missing()
+        if room_detail:
+            try:
+                return _render_room_detail(current, room)
+            except Exception as error:
+                return f"error: {error}"
         try:
-            messages = current.read(room, limit=limit)
+            messages = current.read(
+                room,
+                limit=limit if limit is not None else 10,
+                offset=offset,
+            )
         except Exception as error:
             return f"error: {error}"
         if not messages:
+            if offset is not None:
+                return f"{room}: no messages after #{offset}"
             return f"{room}: nothing unread"
         return "\n".join(
             [f"{room} · {len(messages)} message(s):", *(_render_message(m) for m in messages)]
@@ -213,17 +324,16 @@ def new_messagebox_channel(
     @chan.build.command(name="send", always_observe=False)
     async def send(
         room: str,
-        audience: str = "",
-        tags: str = "",
-        message_type: str = "",
+        roles: str = "",
+        at: str = "",
         text__: str = "",
     ) -> str:
         """Post one message to a room you are a member of.
 
-        :param room: the full room address.
-        :param audience: comma-separated role tags; empty = every view in the room.
-        :param tags: comma-separated classification tags.
-        :param message_type: serialization convention; empty = text.
+        :param room: the full room address (`owner:name`), or a bare account address for
+            that account's inbox.
+        :param roles: comma-separated role tags; empty = every view in the room.
+        :param at: comma-separated member aliases to mention.
         :param text__: the message body (the tag's own text).
         """
         current = _box()
@@ -233,72 +343,115 @@ def new_messagebox_channel(
             message = current.send(
                 room,
                 text__,
-                audience=_csv(audience),
-                tags=_csv(tags),
-                message_type=message_type,
+                audience=_csv(roles),
+                mentions=_csv(at),
             )
         except Exception as error:
             return f"error: {error}"
-        scope = f"audience: {', '.join(message.audience)}" if message.audience else "all views"
+        scope = f"roles: {', '.join(message.audience)}" if message.audience else "all views"
+        if message.mentions:
+            scope += f" · at: {', '.join(message.mentions)}"
         return f"sent #{message.seq} to {message.room} · {scope}"
 
     @chan.build.command(name="mark_read", always_observe=False)
-    async def mark_read(room: str = "") -> str:
-        """Mark one room (or every view) read.
+    async def mark_read(room: str) -> str:
+        """Mark one room read.
 
-        :param room: a full room address; empty means every view.
+        :param room: the full room address, or a bare account address for its inbox.
         """
         current = _box()
         if current is None:
             return _missing()
         try:
-            if room:
-                view = current.mark_read(room)
-                return f"marked {view.room} read ({view.total} total)"
-            rows = current.views()
-            for view in rows:
-                current.mark_read(view.room)
-            return f"marked {len(rows)} view(s) read"
+            view = current.mark_read(room)
         except Exception as error:
             return f"error: {error}"
+        return f"marked {view.room} read ({view.total} total)"
 
-    @chan.build.command(name="set_notice", always_observe=False)
-    async def set_notice(room: str, level: str = "hint") -> str:
-        """Change your own notice level in one room: state | hint | silent.
+    @chan.build.command(name="archive", always_observe=False)
+    async def archive(room: str) -> str:
+        """Archive one room — hide it from the notice index and the unread reminder.
 
-        :param room: the full room address.
-        :param level: `state` = always in the state face; `hint` = only while
-            the room has unread messages; `silent` = only the aggregate count.
+        Its messages stay; `unarchive` brings it back.
+
+        :param room: the full room address, or a bare account address for its inbox.
         """
         current = _box()
         if current is None:
             return _missing()
         try:
-            view = current.set_notice(room, level)
+            view = current.set_notice(room, "archive")
         except Exception as error:
             return f"error: {error}"
         return f"{view.room} · notice: {view.notice_level}"
+
+    @chan.build.command(name="unarchive", always_observe=False)
+    async def unarchive(room: str) -> str:
+        """Bring one archived room back to the hint index and the unread reminder.
+
+        :param room: the full room address, or a bare account address for its inbox.
+        """
+        current = _box()
+        if current is None:
+            return _missing()
+        try:
+            view = current.set_notice(room, "hint")
+        except Exception as error:
+            return f"error: {error}"
+        return f"{view.room} · notice: {view.notice_level}"
+
+    @chan.build.command(name="priority", always_observe=False)
+    async def priority(room: str, level: str) -> str:
+        """Set this account's impulse priority for one room's unread reminder.
+
+        :param room: the full room address, or a bare account address for its inbox.
+        :param level: background | info | notice | warning | error | critical | fatal
+        """
+        current = _box()
+        if current is None:
+            return _missing()
+        try:
+            view = current.set_priority(room, level)
+        except Exception as error:
+            return f"error: {error}"
+        return f"{view.room} · priority: {view.priority}"
 
     @chan.build.command(name="members", always_observe=True)
     async def members(room: str) -> str:
         """List the views in one room — who is in it and which roles they hold.
 
-        :param room: the full room address.
+        A non-owner sees aliases only; the owner sees accounts and aliases.
+
+        :param room: the full room address, or a bare account address for its inbox.
         """
         current = _box()
         if current is None:
             return _missing()
         try:
-            rows = current.room_at(room).members()
+            handle = current.room_at(resolve_room_address(room))
+            rows = handle.members()
         except Exception as error:
             return f"error: {error}"
         if not rows:
             return f"{room}: no members"
         return "\n".join(
             [
-                f"{room} · {len(rows)} member(s):",
-                *(_render_view(view, show_account=True) for view in rows),
+                f"{handle.address} · {len(rows)} member(s):",
+                *(
+                    _render_member(view, viewer=current.address, owner=handle.owner)
+                    for view in rows
+                ),
             ]
         )
+
+    # The gated management object channel: `self` is this account's MessageBox handle.
+    admin = new_object_channel(
+        "admin",
+        "MessageBox account management — create rooms, add/remove views, roles and "
+        "aliases, description and announcement, filtered send (owner only).",
+        _LazyBox(_box),
+        interface_cls=MessageBox,
+    )
+    chan.build.virtual_children(lambda: {"admin": admin})
 
     return chan

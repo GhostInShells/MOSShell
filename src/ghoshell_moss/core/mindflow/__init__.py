@@ -15,6 +15,7 @@ Module index:
   aside_nucleus        — AsideNucleus, notice-without-interrupt channel (aside mode + priority-extraction buffer)
   interrupt_nucleus    — InterruptNucleus, interrupt channel (interrupt primitive + reverse suppress)
   listener_nucleus     — ListenerNucleus, listener signal → barge-in/deliver impulse mapping
+  messagebox_nucleus   — MessageBoxNucleus, knock-style pull reminder for unread rooms
 """
 
 from ghoshell_moss.core.blueprint.mindflow import *
@@ -48,6 +49,9 @@ from ghoshell_moss.core.mindflow.cell_event_nucleus import (
 from ghoshell_moss.core.mindflow.listener_nucleus import (
     ListenerNucleus, ListenerNucleusMeta,
     ListenerSignal,
+)
+from ghoshell_moss.core.mindflow.messagebox_nucleus import (
+    MessageBoxNucleus, MessageBoxNucleusMeta,
 )
 from ghoshell_moss.core.mindflow.mind_delivery_nucleus import (
     MindDeliveryNucleus, MindDeliveryNucleusMeta,

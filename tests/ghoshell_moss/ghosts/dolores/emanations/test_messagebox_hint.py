@@ -1,7 +1,7 @@
-"""The idle message-box hint — the three notice tiers decide whether a parked run wakes.
+"""The idle message-box hint — the notice level decides whether a parked run wakes.
 
 The session subscribes to its own account's box; the callback runs on the sender's thread and
-sets the loop's event. `silent` never wakes; `hint` and `state` do. The test opens the hint
+sets the loop's event. `archive` never wakes; `hint` does. The test opens the hint
 subscription without a dsh, then drives a real local bus.
 """
 
@@ -81,7 +81,7 @@ async def test_a_hint_room_wakes_the_session(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_a_silent_room_does_not_wake_the_session(tmp_path: Path):
+async def test_an_archived_room_does_not_wake_the_session(tmp_path: Path):
     bus = LocalMessageBus(
         SqliteMessageStore(tmp_path / "messagebox.db"), default_account="ghost/moss",
     )
@@ -89,7 +89,7 @@ async def test_a_silent_room_does_not_wake_the_session(tmp_path: Path):
         session = _session(tmp_path, bus)
         owner = bus.account()
         room = owner.room("table")
-        room.add(ACCOUNT, notice_level="silent")
+        room.add(ACCOUNT, notice_level="archive")
 
         room.send("for the record")
 

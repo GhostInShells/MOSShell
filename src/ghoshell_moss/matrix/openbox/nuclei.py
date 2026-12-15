@@ -1,6 +1,6 @@
 # Openbox nucleus manifest — canonical default mindflow perception nuclei.
 #
-# Shipped baseline: 10 NucleusMeta instances covering the full perception surface.
+# Shipped baseline: 11 NucleusMeta instances covering the full perception surface.
 # Matrix scans via isinstance(obj, NucleusMeta) and registers each factory
 # into the Mindflow runtime.
 #
@@ -14,6 +14,7 @@ from ghoshell_moss.core.mindflow import (
     InterruptNucleusMeta,
     KnockNucleusMeta,
     ListenerNucleusMeta,
+    MessageBoxNucleusMeta,
     MindDeliveryNucleusMeta,
     NotifyNucleusMeta,
 )
@@ -27,6 +28,7 @@ __all__ = [
     'interrupt_nucleus',
     'knock_nucleus',
     'listener_nucleus',
+    'messagebox_nucleus',
     'mind_delivery_nucleus',
     'notify_nucleus',
     'scheduler_nucleus',
@@ -54,6 +56,9 @@ aside_nucleus = AsideNucleusMeta()
 cell_event_nucleus = CellEventNucleusMeta()
 
 listener_nucleus = ListenerNucleusMeta()
+
+# messagebox — knock-style pull reminder for the account's hint-level unread rooms
+messagebox_nucleus = MessageBoxNucleusMeta()
 
 # mind_delivery — beside-path results buffered until the next turn
 mind_delivery_nucleus = MindDeliveryNucleusMeta()

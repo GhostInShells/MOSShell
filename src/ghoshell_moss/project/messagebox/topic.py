@@ -33,6 +33,7 @@ class _MessageTopic(TopicModel):
     room: str
     sender: str
     audience: list[str] = Field(default_factory=list)
+    mentions: list[str] = Field(default_factory=list)
     body: str = ""
     tags: list[str] = Field(default_factory=list)
     message_type: str = ""
@@ -53,6 +54,7 @@ class _MessageTopic(TopicModel):
             room=message.room,
             sender=message.sender,
             audience=list(message.audience),
+            mentions=list(message.mentions),
             body=message.body,
             tags=list(message.tags),
             message_type=message.message_type,
@@ -65,6 +67,7 @@ class _MessageTopic(TopicModel):
             room=self.room,
             sender=self.sender,
             audience=tuple(self.audience),
+            mentions=tuple(self.mentions),
             body=self.body,
             tags=tuple(self.tags),
             message_type=self.message_type,

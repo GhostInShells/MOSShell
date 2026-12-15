@@ -46,6 +46,13 @@ class TestAccounts:
     def test_get_account_returns_none_for_unknown(self, store):
         assert store.get_account("ghost/nobody") is None
 
+    def test_creating_an_account_creates_its_read_only_inbox(self, store):
+        store.ensure_account(OWNER)
+        assert store.get_room(f"{OWNER}:inbox") is not None
+        view = store.get_view(OWNER, f"{OWNER}:inbox")
+        assert view.can_send is False
+        assert view.notice_level == "hint"
+
 
 class TestRooms:
     def test_owner_gets_an_owner_view(self, store):
@@ -53,7 +60,7 @@ class TestRooms:
         assert room.address == ROOM
         view = store.get_view(OWNER, ROOM)
         assert view.roles == ("owner",)
-        assert view.notice_level == "state"
+        assert view.notice_level == "hint"
         assert view.can_send is True
 
     def test_ensure_room_is_idempotent(self, store):
@@ -61,6 +68,13 @@ class TestRooms:
         second = store.ensure_room(OWNER, "general")
         assert second.address == first.address
         assert len(store.room_views(ROOM)) == 1
+
+    def test_update_room_changes_description_and_announcement(self, store):
+        store.ensure_room(OWNER, "general")
+        updated = store.update_room(ROOM, description="the table")
+        assert (updated.description, updated.announcement) == ("the table", "")
+        updated = store.update_room(ROOM, announcement="listen up")
+        assert (updated.description, updated.announcement) == ("the table", "listen up")
 
 
 class TestViews:
@@ -80,6 +94,11 @@ class TestViews:
         with pytest.raises(PermissionError):
             store.fetch(MEMBER, ROOM, 0, 10)
 
+    def test_alias_round_trips_on_the_view(self, store):
+        store.ensure_room(OWNER, "general")
+        store.add_view(MEMBER, ROOM, alias="worker")
+        assert store.get_view(MEMBER, ROOM).alias == "worker"
+
 
 class TestMessages:
     def test_assigns_contiguous_sequence(self, store):
@@ -95,6 +114,26 @@ class TestMessages:
         second = store.append(message)
         assert first.seq == second.seq
         assert len(store.fetch(OWNER, ROOM, 0, 10)) == 1
+
+    def test_a_duplicate_msg_id_does_not_leave_a_sequence_gap(self, store):
+        store.ensure_room(OWNER, "general")
+        duplicate = _message("one", msg_id="fixed-id")
+        store.append(duplicate)
+        store.append(duplicate)
+        next_message = store.append(_message("two"))
+        assert next_message.seq == 2
+
+    def test_mentions_round_trip(self, store):
+        store.ensure_room(OWNER, "general")
+        store.add_view(MEMBER, ROOM, alias="worker")
+        store.append(Message(room=ROOM, sender=OWNER, body="hi", mentions=("worker",)))
+        assert store.fetch(MEMBER, ROOM, 0, 10)[0].mentions == ("worker",)
+
+    def test_last_at_tracks_the_newest_message(self, store):
+        store.ensure_room(OWNER, "general")
+        store.add_view(MEMBER, ROOM)
+        stored = store.append(_message("one"))
+        assert store.get_view(MEMBER, ROOM).last_at == stored.created_at
 
     def test_public_message_is_visible_to_every_view(self, store):
         store.ensure_room(OWNER, "general")
@@ -193,3 +232,61 @@ class TestDurability:
         finally:
             first.close()
             second.close()
+
+
+class TestMigration:
+    def test_v2_schema_keeps_its_data_and_gains_the_v3_fields(self, tmp_path):
+        import sqlite3
+
+        path = tmp_path / "messagebox.db"
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            """
+            CREATE TABLE accounts (
+                address TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL, archived_at REAL
+            );
+            CREATE TABLE rooms (
+                address TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
+                created_at REAL NOT NULL, archived_at REAL
+            );
+            CREATE TABLE views (
+                account TEXT NOT NULL, room TEXT NOT NULL, roles TEXT NOT NULL DEFAULT '[]',
+                can_send INTEGER NOT NULL DEFAULT 1, cursor INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0,
+                notice_level TEXT NOT NULL DEFAULT 'hint', PRIMARY KEY (account, room)
+            );
+            CREATE TABLE messages (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, msg_id TEXT NOT NULL UNIQUE,
+                room TEXT NOT NULL, sender TEXT NOT NULL, audience TEXT NOT NULL DEFAULT '[]',
+                body TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+                message_type TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL
+            );
+            INSERT INTO accounts (address, created_at) VALUES ('ghost/moss', 1.0);
+            INSERT INTO rooms (address, owner, name, created_at)
+                VALUES ('ghost/moss:general', 'ghost/moss', 'general', 1.0);
+            INSERT INTO views (account, room, roles, can_send, notice_level)
+                VALUES ('ghost/moss', 'ghost/moss:general', '["owner"]', 1, 'state');
+            INSERT INTO views (account, room, roles, can_send, notice_level)
+                VALUES ('ghost/other', 'ghost/moss:general', '[]', 1, 'silent');
+            INSERT INTO messages (msg_id, room, sender, body, created_at)
+                VALUES ('m1', 'ghost/moss:general', 'ghost/moss', 'old', 1.0);
+            PRAGMA user_version=2;
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = SqliteMessageStore(path)
+        try:
+            view = migrated.get_view(OWNER, ROOM)
+            assert view.notice_level == "hint"
+            assert view.alias == ""
+            assert view.priority == "background"
+            assert migrated.get_view("ghost/other", ROOM).notice_level == "archive"
+            assert migrated.get_room(ROOM).description == ""
+            assert migrated.get_room(f"{OWNER}:inbox") is not None
+            assert migrated.fetch(OWNER, ROOM, 0, 10)[0].body == "old"
+            assert migrated.fetch(OWNER, ROOM, 0, 10)[0].mentions == ()
+        finally:
+            migrated.close()

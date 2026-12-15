@@ -96,13 +96,16 @@ class Host(IHost):
         adapter, network = resolve_matrix_adapter(
             self._env, self._project, cell=cell,
         )
-        return MatrixImpl(
+        matrix = MatrixImpl(
             env=self._env,
             project=self._project,
             runtime_info=runtime_info,
             adapter=adapter,
             network=network,
         )
+        # The host-side composition root also seals its Matrix: `Matrix.discover()` must
+        # see the Matrix this process is running, not only the ones `Matrix.new` built.
+        return Matrix.seal(matrix)
 
     def export_cli(self, cell: 'Cell') -> None:
         """Seed ``<workspace>/bin`` for this cell and put it first on ``PATH``.

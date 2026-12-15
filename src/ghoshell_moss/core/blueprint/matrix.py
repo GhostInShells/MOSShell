@@ -18,6 +18,7 @@ from abc import ABC, abstractmethod
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
+    from ghoshell_moss.core.blueprint.message_bus import MessageBox
 
 from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.core.blueprint.session import Session
@@ -202,6 +203,7 @@ class Matrix(Facade):
             cls,
             *,
             env: Environment | None = None,
+            bootstrap: bool = True,
     ) -> Self:
         """
         Get the Matrix instance of the current process.
@@ -217,11 +219,12 @@ class Matrix(Facade):
         global _instance
         if _instance is not None:
             return _instance
+        if not bootstrap:
+            raise RuntimeError(f"Matrix instance is not initialized in process yet.")
         env = env or Environment.discover()
         project = create_project(env)
         project.bootstrap()
-        _instance = create_matrix(env, project)
-        return _instance
+        return cls.seal(create_matrix(env, project))
 
     @classmethod
     def new(
@@ -252,8 +255,24 @@ class Matrix(Facade):
         runtime_info = CellRuntimeInfo.from_cell(cell)
         project = create_project(env)
         project.bootstrap()
-        _instance = create_matrix(env, project, runtime_info)
-        return _instance
+        return cls.seal(create_matrix(env, project, runtime_info))
+
+    @classmethod
+    def seal(cls, instance: 'Matrix') -> 'Matrix':
+        """Register ``instance`` as this process's Matrix — the one ``discover()`` returns.
+
+        Every composition root that builds a Matrix seals it here (``Matrix.new``,
+        ``Matrix.discover(bootstrap=True)``, ``Host.new_matrix``); the matching release is
+        ``MatrixImpl``'s exit → ``reset_discover_instance``. Sealing over a different live
+        instance is a bug: one process has one cell identity and one Matrix.
+        """
+        global _instance
+        if _instance is not None and _instance is not instance:
+            raise RuntimeError(
+                "Another Matrix is already sealed in this process: %s" % _instance.this
+            )
+        _instance = instance
+        return instance
 
     @classmethod
     def reset_discover_instance(cls, instance: 'Matrix') -> None:

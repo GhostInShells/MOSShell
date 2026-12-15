@@ -1,12 +1,12 @@
-"""The message box channel — pull surface and management variants."""
+"""The message box channel — one account's read face, notices, and gated admin."""
 
 from __future__ import annotations
 
 import pytest
 
 from ghoshell_moss.channels.messagebox_channel import (
+    _notice_name,
     _render_named_notices,
-    _render_notice,
     new_messagebox_channel,
 )
 from ghoshell_moss.core.blueprint.message_bus import View
@@ -29,20 +29,44 @@ def bus(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_the_channel_is_the_same_read_send_face_for_the_owner(bus):
+async def test_the_channel_uid_is_the_account_address(bus):
     owner = bus.account()
-    room = owner.room("general")
-    room.add(PEER, roles=("peer",))
-    chan = new_messagebox_channel(box=owner)
+    assert new_messagebox_channel(OWNER, box=owner).id() == OWNER
+    assert new_messagebox_channel(box=owner).id() == OWNER
+
+
+@pytest.mark.asyncio
+async def test_the_command_face_is_the_read_face_and_the_admin_is_gated(bus):
+    owner = bus.account()
+    owner.room("general")
+    chan = new_messagebox_channel(OWNER, box=owner)
 
     async with chan.bootstrap() as runtime:
-        # Group editing is the code API; the channel has no manager commands.
-        assert runtime.get_command("room") is None
-        assert runtime.get_command("add") is None
-        assert runtime.get_command("remove") is None
+        await runtime.refresh_metas()
+        names = set(runtime.own_commands().keys())
+        assert {
+            "rooms", "read", "send", "mark_read", "archive", "unarchive", "priority", "members",
+        } <= names
+        assert "views" not in names
+        assert "set_notice" not in names
 
-        views = await runtime.execute_command("views")
-        assert ROOM in views
+        # The management object channel is declared but closed until mounted.
+        catalog = runtime.self_meta().named_notices["gated_children"]
+        assert "admin (closed)" in catalog
+        assert "admin" not in runtime.virtual_sub_channels()
+        assert "mount_child" in names
+
+
+@pytest.mark.asyncio
+async def test_rooms_read_send_mark_read_and_members(bus):
+    owner = bus.account()
+    room = owner.room("general")
+    room.add(PEER, roles=("peer",), alias="worker")
+    chan = new_messagebox_channel(OWNER, box=owner)
+
+    async with chan.bootstrap() as runtime:
+        rooms = await runtime.execute_command("rooms")
+        assert ROOM in rooms
 
         sent = await runtime.execute_command(
             "send", kwargs={"room": ROOM, "text__": "hello"}
@@ -53,83 +77,127 @@ async def test_the_channel_is_the_same_read_send_face_for_the_owner(bus):
         assert "hello" in read
 
         members = await runtime.execute_command("members", kwargs={"room": ROOM})
-        assert PEER in members
+        assert "worker" in members and PEER in members
+
+        marked = await runtime.execute_command("mark_read", kwargs={"room": ROOM})
+        assert "marked" in marked
 
 
 @pytest.mark.asyncio
-async def test_the_channel_has_no_group_commands_for_a_member(bus):
+async def test_archive_and_unarchive_switch_the_notice_level(bus):
+    owner = bus.account()
+    owner.room("general")
+    chan = new_messagebox_channel(OWNER, box=owner)
+
+    async with chan.bootstrap() as runtime:
+        archived = await runtime.execute_command("archive", kwargs={"room": ROOM})
+        assert "archive" in archived
+        assert owner.view(ROOM).notice_level == "archive"
+
+        unarchived = await runtime.execute_command("unarchive", kwargs={"room": ROOM})
+        assert "hint" in unarchived
+        assert owner.view(ROOM).notice_level == "hint"
+
+
+@pytest.mark.asyncio
+async def test_priority_command_sets_the_room_projection_priority(bus):
+    owner = bus.account()
+    owner.room("general")
+    chan = new_messagebox_channel(OWNER, box=owner)
+
+    async with chan.bootstrap() as runtime:
+        result = await runtime.execute_command(
+            "priority", kwargs={"room": ROOM, "level": "notice"}
+        )
+        assert "priority: notice" in result
+        assert owner.view(ROOM).priority == "notice"
+
+
+@pytest.mark.asyncio
+async def test_read_offset_backfills_and_room_detail_reads_the_room(bus):
     owner = bus.account()
     room = owner.room("general")
-    room.add(PEER, roles=("peer",))
-    room.send("hello")
+    room.set_description("the table")
+    room.add(PEER, roles=("peer",), alias="worker")
+    room.send("one")
+    room.send("two")
+    room.set_announcement("night two")
+    chan = new_messagebox_channel(OWNER, box=owner)
 
-    peer = bus.account(PEER)
-    chan = new_messagebox_channel(box=peer, name="worker_inbox")
     async with chan.bootstrap() as runtime:
-        assert runtime.get_command("room") is None
-        assert runtime.get_command("add") is None
-        assert runtime.get_command("remove") is None
-
-        read = await runtime.execute_command("read", kwargs={"room": ROOM})
-        assert "hello" in read
-
-        sent = await runtime.execute_command(
-            "send", kwargs={"room": ROOM, "text__": "hi"}
+        back = await runtime.execute_command(
+            "read", kwargs={"room": ROOM, "offset": 0, "limit": 1}
         )
-        assert "sent" in sent
+        assert "one" in back and "two" not in back
+        assert owner.view(ROOM).cursor == 0
+
+        detail = await runtime.execute_command(
+            "read", kwargs={"room": ROOM, "room_detail": True}
+        )
+        assert "the table" in detail
+        assert "night two" in detail
+        assert "worker" in detail
+
+
+@pytest.mark.asyncio
+async def test_the_gated_admin_object_channel_manages_the_account(bus):
+    owner = bus.account()
+    owner.room("general")
+    chan = new_messagebox_channel(OWNER, box=owner)
+
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        mounted = await runtime.mount_child("admin")
+        assert "mounted" in mounted
+        admin = runtime.virtual_sub_channels()["admin"]
+        async with admin.bootstrap() as admin_runtime:
+            code = (
+                "async def call(self):\n"
+                "    room = self.room('managed')\n"
+                "    room.add('emanation/worker-1', roles=('peer',), alias='worker')\n"
+                "    room.set_description('made from admin')\n"
+                "    return 'done'\n"
+            )
+            result = await admin_runtime.execute_command("call", kwargs={"text__": code})
+        assert result == "done"
+
+    assert owner.view("ghost/moss:managed") is not None
+    assert owner.room_at("ghost/moss:managed").description == "made from admin"
+    assert owner.view("ghost/moss:managed").notice_level == "hint"
 
 
 def _view(
     account: str,
     room: str,
     *,
-    roles: tuple[str, ...] = (),
     unread: int = 0,
     total: int = 3,
     level: str = "hint",
+    last_at: float = 0.0,
 ) -> View:
     return View(
         account=account,
         room=room,
-        roles=roles,
         unread=unread,
         total=total,
         notice_level=level,
+        last_at=last_at,
     )
 
 
-def test_three_tier_notice_rendering():
+def test_two_tier_named_notices():
     views = [
-        _view("ghost/moss", "ghost/moss:state-room", level="state"),
-        _view("ghost/moss", "ghost/moss:hint-room", unread=2, level="hint"),
-        _view("ghost/moss", "ghost/moss:silent-room", unread=5, level="silent"),
+        _view("ghost/moss", "ghost/moss:open", unread=2, last_at=100.0),
+        _view("ghost/moss", "ghost/moss:read", unread=0),
+        _view("ghost/moss", "ghost/moss:quiet", unread=5, level="archive", last_at=200.0),
     ]
 
-    notice = _render_notice("ghost/moss", views)
-    assert "7 unread" in notice
-    assert "hint-room" in notice
-    assert "state-room" not in notice  # tier 1 lives in named notices
-    assert "silent-room" not in notice  # tier 3 only contributes to the count
+    named = _render_named_notices(views, now=112.0)
+    assert named["rooms"] == "3 rooms · 1 unread · 1 archived"
+    assert "[ghost/moss:open] · 2 unread · 12s" in named["unread"]
+    assert "quiet" not in named["unread"]
 
-    named = _render_named_notices(views)
-    assert named["ghost.moss-state-room"].startswith("0/3")
-    assert named["ghost.moss-hint-room"] is None
-    assert named["ghost.moss-silent-room"] is None
-
-
-@pytest.mark.asyncio
-async def test_notice_level_can_be_set_on_add_by_code_and_changed_by_the_channel(bus):
-    owner = bus.account()
-    owner.room("general")
-
-    # Adding a member is the code API; changing your own notice is the channel's read face.
-    view = owner.room_at(ROOM).add(PEER, roles=("peer",), notice_level="state")
-    assert view.notice_level == "state"
-
-    chan = new_messagebox_channel(box=owner)
-    async with chan.bootstrap() as runtime:
-        changed = await runtime.execute_command(
-            "set_notice", kwargs={"room": ROOM, "level": "silent"}
-        )
-        assert "silent" in changed
-        assert owner.view(ROOM).notice_level == "silent"
+    # The hint index pairs each hint room with a short key whose value is the full address.
+    assert named[_notice_name("ghost/moss:open")] == "ghost/moss:open"
+    assert named[_notice_name("ghost/moss:read")] == "ghost/moss:read"
+    assert _notice_name("ghost/moss:quiet") not in named

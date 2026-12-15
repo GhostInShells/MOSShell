@@ -538,6 +538,7 @@ class Dolores(Ghost):
                     self._home_ground_channel(),
                     self._memento_channel(),
                     self._model_channel(),
+                    self._messagebox_channel(),
                     EgoBesideChannel.factory,
                     self._emanation_channel(),
                 ) if organ is not None
@@ -616,6 +617,19 @@ class Dolores(Ghost):
         from .channels.journal_channel import build_journal_channel
 
         return build_journal_channel(self._container.force_fetch(DoloresJournal))
+
+    def _messagebox_channel(self) -> "Channel | None":
+        """The ego's message-box read face — the ghost's own account, uid = its address.
+
+        Mounted as an ordinary organ: its warm notices (rooms / unread / hint index) belong
+        on the state face. The management object channel inside it is gated.
+        """
+        from ghoshell_moss.channels.messagebox_channel import new_messagebox_channel
+
+        env = self._matrix.env
+        if env.no_ghost:
+            return None
+        return new_messagebox_channel(f"ghost/{env.ghost_name}")
 
     def _named_notices(self) -> dict[str, str | None]:
         """The root's warm face — only what changes: the running model, the installed idle hook.

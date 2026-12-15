@@ -7,8 +7,10 @@ import pytest
 from ghoshell_moss.core.blueprint.message_bus import (
     Message,
     View,
+    inbox_address,
     make_room_address,
     parse_room_address,
+    resolve_room_address,
     validate_address,
     validate_role,
 )
@@ -60,11 +62,17 @@ class TestRoomAddress:
         with pytest.raises(ValueError):
             make_room_address("ghost/moss", "a/b")
 
+    def test_a_bare_account_address_resolves_to_its_inbox(self):
+        assert inbox_address("ghost/moss") == "ghost/moss:inbox"
+        assert resolve_room_address("ghost/moss") == "ghost/moss:inbox"
+        assert resolve_room_address("ghost/moss:general") == "ghost/moss:general"
+
 
 class TestModels:
     def test_message_defaults_to_everyone(self):
         message = Message(room="ghost/moss:general", sender="ghost/moss", body="hi")
         assert message.audience == ()
+        assert message.mentions == ()
         assert message.tags == ()
         assert message.seq == 0
 
@@ -80,6 +88,21 @@ class TestModels:
     def test_view_rejects_unknown_notice_level(self):
         with pytest.raises(ValueError):
             View(account="ghost/moss", room="ghost/moss:general", notice_level="loud")
+
+    def test_notice_level_is_two_tier(self):
+        View(account="ghost/moss", room="ghost/moss:general", notice_level="hint")
+        View(account="ghost/moss", room="ghost/moss:general", notice_level="archive")
+        with pytest.raises(ValueError):
+            View(account="ghost/moss", room="ghost/moss:general", notice_level="state")
+
+    def test_priority_defaults_to_background(self):
+        view = View(account="ghost/moss", room="ghost/moss:general")
+        assert view.priority == "background"
+
+    def test_priority_accepts_priority_names_only(self):
+        View(account="ghost/moss", room="ghost/moss:general", priority="notice")
+        with pytest.raises(ValueError):
+            View(account="ghost/moss", room="ghost/moss:general", priority="loud")
 
     @pytest.mark.parametrize("role", ["seat-3", "host", "reviewer", "phase:night"])
     def test_roles_are_tags_not_addresses(self, role):

@@ -637,7 +637,7 @@ class DshEmanationSession(EmanationSession):
         self._workspace_ground_template = workspace_ground_template
         self._parent_container = parent_container
         # Idle message-box hint: the box's thread-safe callback sets this loop's event; the
-        # loop's park consumes it. `silent` rooms never set it.
+        # loop's park consumes it. `archive` rooms never set it.
         self._messagebox_box: object | None = None
         self._messagebox_dispose: Callable[[], None] | None = None
         self._messagebox_event: asyncio.Event | None = None
@@ -899,7 +899,7 @@ class DshEmanationSession(EmanationSession):
         try:
             room = getattr(message, "room", "")
             view = box.view(room)
-            if view is None or view.notice_level == "silent":
+            if view is None or view.notice_level == "archive":
                 return
             self._messagebox_room = room
             self._messagebox_level = view.notice_level
@@ -910,9 +910,9 @@ class DshEmanationSession(EmanationSession):
     async def wait_messagebox_hint(self, timeout: float) -> Message | None:
         """Wait for a visible message-box update; ``None`` on timeout.
 
-        The three notice levels are the filter: ``silent`` never wakes, ``hint`` and ``state``
-        do. The returned message is the hint to inject; the body reads the actual message from
-        its ``messagebox`` channel and decides how to answer.
+        The notice level is the filter: ``archive`` never wakes, ``hint`` does. The returned
+        message is the hint to inject; the body reads the actual message from its
+        ``messagebox`` channel and decides how to answer.
         """
         event = self._messagebox_event
         if event is None:
