@@ -149,13 +149,15 @@ def new_zenoh_channel(
         :param timeout: optional timeout in seconds for the call.
         """
         try:
-            tokens = await _with_timeout(
+            replies = await _with_timeout(
                 asyncio.to_thread(session.liveliness().get, key, timeout=timeout),
                 timeout,
             )
         except Exception:
             return False
-        return bool(tokens)
+        # zenoh's `get()` returns a Handler, not a list: bool(handler) is always True,
+        # so the replies must be consumed to know whether any token actually matched.
+        return any(True for _ in replies)
 
     return channel
 

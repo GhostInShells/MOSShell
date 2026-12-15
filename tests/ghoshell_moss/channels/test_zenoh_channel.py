@@ -39,6 +39,19 @@ class FakeReply:
         self.err = err
 
 
+class FakeHandler:
+    """A zenoh Handler-like reply iterator: truthy even when empty, like the real one."""
+
+    def __init__(self, items: list[object]) -> None:
+        self._items = list(items)
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __bool__(self) -> bool:
+        return True
+
+
 class FakeLiveliness:
     def __init__(self, owner: "FakeSession") -> None:
         self._owner = owner
@@ -47,7 +60,7 @@ class FakeLiveliness:
         self._owner.liveness_gets.append((key, timeout))
         if self._owner.delay:
             time.sleep(self._owner.delay)
-        return list(self._owner.liveness_tokens)
+        return FakeHandler(self._owner.liveness_tokens)
 
 
 class FakeSession:

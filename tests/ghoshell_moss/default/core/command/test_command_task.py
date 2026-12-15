@@ -364,3 +364,35 @@ async def test_stopped_is_notifiable_without_observe():
     msgs = tr.as_messages()
     assert len(msgs) > 0
     assert "stopped at" in msgs[0].to_content_string()
+
+
+@pytest.mark.asyncio
+async def test_task_fail_on_raw_exception_carries_type_and_location_hint():
+    """UNKNOWN_ERROR is the critical class for unpreprocessed errors: the message must
+    name the exception type and its deepest frame so the model knows what raised it."""
+
+    async def foo() -> int:
+        return 123
+
+    task = BaseCommandTask.from_command(PyCommand(foo))
+    try:
+        raise IndexError("list index out of range")
+    except IndexError as exc:
+        task.fail(exc)
+
+    assert task.errcode == CommandErrorCode.UNKNOWN_ERROR
+    assert "IndexError" in task.errmsg
+    assert "list index out of range" in task.errmsg
+    assert "at test_command_task.py:" in task.errmsg
+    assert "in test_task_fail_on_raw_exception_carries_type_and_location_hint" in task.errmsg
+
+
+def test_command_error_from_error_hints_an_unprocessed_exception():
+    try:
+        raise IndexError("list index out of range")
+    except IndexError as exc:
+        err = CommandError.from_error(exc)
+
+    assert err.code == CommandErrorCode.UNKNOWN_ERROR
+    assert err.message.startswith("IndexError: list index out of range")
+    assert "in test_command_error_from_error_hints_an_unprocessed_exception" in err.message

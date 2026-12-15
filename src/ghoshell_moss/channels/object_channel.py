@@ -2,8 +2,9 @@
 
 The channel exposes one precise command, `call`: the code you write becomes
 `async def call(self) -> str` (or a sync `def call(self) -> str`; it runs in a worker
-thread), with the object bound to `self`. The object's interface source is the channel
-instruction; `inspect` is available; imports and `print` are not.
+thread), with the object bound to `self`. The channel instruction names the interface's
+import path (the model reads its source from there when it needs it); `inspect` is
+available; imports and `print` are not.
 
 An object may also implement the duck-typed `ChannelLikeObject` (`__notice__` /
 `__named_notice__`); the adapter looks those names up with `getattr`, so the object can
@@ -80,26 +81,11 @@ async def call(text__: str) -> str:
     pass
 
 
-def _interface_source(interface: type) -> str:
-    try:
-        return inspect.getsource(interface)
-    except (OSError, TypeError):
-        return ""
-
-
 def _instruction(adapter: "ObjectControlAdapter") -> str:
-    lines = [
-        "Operate the live object by writing its `call(self)` in the `call` command: "
-        "`self` is the object, `inspect` is available, imports and `print` are not.",
-        f"Interface: {adapter.interface}",
-    ]
-    if adapter.source:
-        lines.append(adapter.source)
-    lines.append(
-        "The object may implement the duck-typed `ChannelLikeObject` "
-        "(`__notice__` / `__named_notice__`); its warm state is this channel's notice."
-    )
-    return "\n".join(lines)
+    # Only the interface's import path: how to write `call(self)` already lives on the
+    # `call` command's own interface, and the source is one read away (ioc:read /
+    # introspect:get-source). Inlining either only added weight to the facade.
+    return f"Interface: {adapter.interface}"
 
 
 def _restricted_builtins() -> dict[str, Any]:
@@ -142,15 +128,10 @@ class ObjectControlAdapter:
         self._obj = obj
         self._interface = interface if interface is not None else type(obj)
         self._interface_path = generate_import_path(self._interface)
-        self._source = _interface_source(self._interface)
 
     @property
     def interface(self) -> str:
         return self._interface_path
-
-    @property
-    def source(self) -> str:
-        return self._source
 
     async def execute(self, text__: str) -> str:
         if not text__ or not text__.strip():
@@ -216,8 +197,8 @@ def new_object_channel(
     :param name: channel name.
     :param description: channel description.
     :param obj: the live object bound to `self`.
-    :param interface_cls: the interface class whose source is the instruction; defaults to
-        `type(obj)`.
+    :param interface_cls: the interface class whose import path is the instruction; defaults
+        to `type(obj)`.
     """
     channel = new_channel(name=name, description=description)
     adapter = ObjectControlAdapter(obj, interface=interface_cls)

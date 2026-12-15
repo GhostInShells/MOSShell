@@ -4,5 +4,6 @@
 """
 
 from DOLORES.caps.model_func import Clothing, DetectPeople, Person
+from DOLORES.caps.runtime_func import CheckComponents
 
-__all__ = ["DetectPeople", "Person", "Clothing"]
+__all__ = ["DetectPeople", "Person", "Clothing", "CheckComponents"]

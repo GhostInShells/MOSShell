@@ -37,6 +37,11 @@ class UnboundService:
     """A class this test container never binds."""
 
 
+class BlankDocService:
+    """
+    """
+
+
 class CounterProvider(Provider[CounterService]):
     def __init__(self, singleton: bool = True) -> None:
         self._singleton = singleton
@@ -67,6 +72,32 @@ async def test_list_lists_the_host_container_contracts_with_docstrings():
 
     assert generate_import_path(CounterService) in listed
     assert "A host service" in listed
+
+
+@pytest.mark.asyncio
+async def test_list_survives_a_whitespace_only_docstring():
+    import inspect
+
+    doc = inspect.getdoc(BlankDocService)
+    assert doc and not doc.strip()  # getdoc returns a truthy blank line, not None
+
+    container = _container()
+    container.set(BlankDocService, BlankDocService())
+    async with new_ioc_channel(container).bootstrap() as runtime:
+        listed = await runtime.execute_command("list")
+
+    assert generate_import_path(BlankDocService) in listed
+    assert generate_import_path(BlankDocService) + " —" not in listed
+
+
+@pytest.mark.asyncio
+async def test_list_stringifies_a_non_type_contract():
+    container = _container()
+    container.set("alias:counter", CounterService())
+    async with new_ioc_channel(container).bootstrap() as runtime:
+        listed = await runtime.execute_command("list")
+
+    assert "alias:counter" in listed
 
 
 @pytest.mark.asyncio
@@ -126,7 +157,7 @@ async def test_contract_opens_a_virtual_child_and_call_uses_the_service_as_self(
 
 
 @pytest.mark.asyncio
-async def test_contract_child_instruction_is_the_contract_source():
+async def test_contract_child_instruction_only_names_the_contract_import_path():
     container = _container()
     chan = new_ioc_channel(container)
     async with chan.bootstrap() as runtime:
@@ -142,8 +173,8 @@ async def test_contract_child_instruction_is_the_contract_source():
     async with child.bootstrap() as child_runtime:
         await child_runtime.refresh_metas()
         meta = child_runtime.self_meta()
-    assert "class CounterService" in meta.instruction
-    assert "def add" in meta.instruction
+    assert f"Interface: {generate_import_path(CounterService)}" in meta.instruction
+    assert "class CounterService" not in meta.instruction
 
 
 @pytest.mark.asyncio

@@ -1,8 +1,9 @@
 """The object channel — one precise `call` command over a live object.
 
-The tests pin the channel's contract: the object is `self`, the interface source is the
-instruction, `inspect` is available, imports/print are not, sync `call` runs in a worker
-thread, and the duck-typed ChannelLikeObject feeds notice/named notice with getattr.
+The tests pin the channel's contract: the object is `self`, the instruction names the
+interface's import path (not its source), `inspect` is available, imports/print are not,
+sync `call` runs in a worker thread, and the duck-typed ChannelLikeObject feeds
+notice/named notice with getattr.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import asyncio
 import threading
 
 import pytest
+from ghoshell_common.helpers import generate_import_path
 
 from ghoshell_moss.channels.object_channel import (
     ChannelLikeObject,
@@ -57,7 +59,7 @@ def _chan(obj, **kw):
 
 
 @pytest.mark.asyncio
-async def test_the_channel_exposes_exactly_one_call_command_with_the_interface_source():
+async def test_the_channel_exposes_exactly_one_call_command_with_the_interface_import_path():
     chan = _chan(Counter())
     async with chan.bootstrap() as runtime:
         await runtime.refresh_metas()
@@ -67,8 +69,10 @@ async def test_the_channel_exposes_exactly_one_call_command_with_the_interface_s
     command = next(command for command in meta.commands if command.name == "call")
     assert "self" in command.interface
     assert "async def call" in command.interface
-    assert "class Counter" in meta.instruction
-    assert "Interface:" in meta.instruction
+    assert f"Interface: {generate_import_path(Counter)}" in meta.instruction
+    assert "class Counter" not in meta.instruction
+    # the usage text lives on the `call` command's interface only — not repeated here.
+    assert "async def call" not in meta.instruction
 
 
 @pytest.mark.asyncio
@@ -129,14 +133,14 @@ async def test_duck_typed_channel_like_object_feeds_notice_and_named_notice():
 
 
 @pytest.mark.asyncio
-async def test_interface_cls_source_overrides_the_object_class_source():
+async def test_interface_cls_sets_the_interface_import_path_not_the_object_class_path():
     async with _chan(Counter(), interface_cls=CounterAPI).bootstrap() as runtime:
         await runtime.refresh_metas()
         meta = runtime.self_meta()
 
-    assert "CounterAPI" in meta.instruction
-    assert "class CounterAPI" in meta.instruction
-    assert "add_async" in meta.instruction
+    assert f"Interface: {generate_import_path(CounterAPI)}" in meta.instruction
+    assert "class CounterAPI" not in meta.instruction
+    assert "add_async" not in meta.instruction
 
 
 @pytest.mark.asyncio

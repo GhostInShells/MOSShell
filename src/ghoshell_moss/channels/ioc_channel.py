@@ -3,9 +3,9 @@
 The channel is a parent over the host container: `list()` lists the bound contracts as
 import paths (with the type's docstring when it is a type); `read(contract)` reads a
 contract's source by its import path; `contract(name, description, contract)` opens one
-as a virtual child object channel named `name` (its instruction is the contract's source;
-its `call` code runs with the service as `self`); `remove(name)` closes the view. The
-service instance is owned by the container; removing the child does not close it.
+as a virtual child object channel named `name` (its instruction names the contract's
+import path; its `call` code runs with the service as `self`); `remove(name)` closes the
+view. The service instance is owned by the container; removing the child does not close it.
 
 Example:
     from ghoshell_moss import new_shell_main_channel
@@ -50,7 +50,7 @@ def _instruction() -> str:
         "`list()` lists the host container's bound contracts: import path + docstring when "
         "the contract is a type. `read(contract)` reads a contract's source by its import "
         "path. `contract(name, description, contract)` opens one as a virtual child object "
-        "channel named `name`; the child's instruction is the contract's source and its "
+        "channel named `name`; the child's instruction names the contract's import path and its "
         "`call` code runs with the service as `self`. `remove(name)` closes the view. The "
         "service instance is owned by the container; removing the child does not close it."
     )
@@ -77,9 +77,16 @@ def new_ioc_channel(
         """List the host container's bound contracts: import path + docstring (type only)."""
         rows: list[str] = []
         for contract in container.contracts():
+            if not isinstance(contract, type):
+                rows.append(str(contract))
+                continue
             path = generate_import_path(contract)
-            doc = inspect.getdoc(contract) if isinstance(contract, type) else None
-            summary = (doc or "").strip().splitlines()[0] if doc else ""
+            doc = inspect.getdoc(contract)
+            summary = ""
+            if doc:
+                lines = doc.strip().splitlines()
+                if lines:
+                    summary = lines[0]
             rows.append(f"{path} — {summary}" if summary else path)
         rows = sorted(rows)
         if not rows:

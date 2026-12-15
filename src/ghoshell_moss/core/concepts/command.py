@@ -40,7 +40,12 @@ from pydantic import BaseModel, Field, TypeAdapter, AwareDatetime
 from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
 from typing_extensions import Self
 
-from ghoshell_moss.core.concepts.errors import CommandError, CommandErrorCode, InterpretError
+from ghoshell_moss.core.concepts.errors import (
+    CommandError,
+    CommandErrorCode,
+    InterpretError,
+    unprocessed_error_hint,
+)
 from ghoshell_moss.core.helpers.asyncio_utils import ThreadSafeEvent, ThreadSafeFuture
 from ghoshell_moss.core.helpers.func import parse_function_interface
 from ghoshell_moss.contracts import get_moss_logger
@@ -1615,8 +1620,7 @@ class BaseCommandTask(Generic[RESULT], CommandTask[RESULT]):
                 errmsg = "timeout"
             elif isinstance(error, Exception):
                 errcode = CommandErrorCode.UNKNOWN_ERROR.value
-                # 忽略回调.
-                errmsg = str(error)
+                errmsg = unprocessed_error_hint(error)
             else:
                 errcode = 0
                 errmsg = ""

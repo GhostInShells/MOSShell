@@ -9,7 +9,30 @@ from typing_extensions import Self
 
 __all__ = [
     "CommandError", "CommandErrorCode", "FatalError", "InterpretError", 'PausedError',
+    "unprocessed_error_hint",
 ]
+
+
+def unprocessed_error_hint(error: Exception) -> str:
+    """Describe an unpreprocessed exception with a source-location hint.
+
+    A raw exception has no CommandError wrapper, so the model only sees its text —
+    ``list index out of range`` says nothing about what raised it. Append the exception
+    type and the deepest traceback frame (``file:line in function``) so the failure
+    carries the hint to the cause.
+    """
+    name = type(error).__name__
+    message = str(error)
+    text = f"{name}: {message}" if message else name
+    tb = error.__traceback__
+    if tb is not None:
+        import traceback
+        frames = traceback.extract_tb(tb)
+        if frames:
+            last = frames[-1]
+            filename = last.filename.rsplit("/", 1)[-1]
+            text += f" (at {filename}:{last.lineno} in {last.name})"
+    return text
 
 
 class FatalError(Exception):
@@ -61,8 +84,7 @@ class CommandError(Exception):
             errmsg = ""
         elif isinstance(err, Exception):
             errcode = CommandErrorCode.UNKNOWN_ERROR.value
-            # 忽略回调.
-            errmsg = str(err)
+            errmsg = unprocessed_error_hint(err)
         else:
             errcode = CommandErrorCode.UNKNOWN_ERROR.value
             errmsg = str(err)
