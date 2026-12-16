@@ -5,5 +5,6 @@ mindset capabilities grows here, and the manifest stays one line.
 """
 
 from .idle import WhenMindflowIdle
+from .routine import Routine
 
-__all__ = ["WhenMindflowIdle"]
+__all__ = ["Routine", "WhenMindflowIdle"]

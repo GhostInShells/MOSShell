@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from ._meta import DoloresMeta
     from .emanation.blueprint import EmanationsManager
     from .mindset.ego_lifecycle import StepEndEvent
+    from .mindset.routine import RoutinesManager
     from .model_channel import ModelOrgan
 
 __all__ = ["Dolores"]
@@ -321,6 +322,9 @@ class Dolores(Ghost):
         # emanation runtime — a ghost-level service: created and entered here, before the
         # channel tree is built, so kind channels and the mindflow nucleus share one instance.
         self._emanation_runtime: EmanationsManager | None = None
+        # routines: runtime-mounted lifecycle behaviours. Built lazily when the routines
+        # channel is first asked for (the lifecycle exists by then); closed before the stack.
+        self._routines: RoutinesManager | None = None
         # The step-end listener that feeds the registry; released when this runtime closes.
         self._step_end_discard: Callable[[], None] | None = None
         # opening-context cache — rendered async by the ego at every epoch boundary through
@@ -541,6 +545,7 @@ class Dolores(Ghost):
                     self._messagebox_channel(),
                     EgoBesideChannel.factory,
                     self._emanation_channel(),
+                    self._routines_channel(),
                 ) if organ is not None
             ))
             # The journal's read face belongs in memory; its channel is a debug surface, so it
@@ -797,6 +802,18 @@ class Dolores(Ghost):
         if manager is None or not manager.enabled:
             return None
         return manager.as_ego_channel()
+
+    def _routines_channel(self) -> "Channel | None":
+        """The routines organ: runtime-mounted lifecycle routines and their named notices."""
+        if self._lifecycle is None:
+            return None
+        from .mindset.routine import RoutinesManager, build_routines_channel
+
+        if self._routines is None:
+            self._routines = RoutinesManager(
+                container=self._container, lifecycle=self._lifecycle, logger=self.logger,
+            )
+        return build_routines_channel(self._routines)
 
     # def _emanation_channel(self) -> "Channel | None":
     #     """Assemble the emanation root from discovered, enabled kinds.
@@ -1117,6 +1134,12 @@ class Dolores(Ghost):
             if self._step_end_discard is not None:
                 self._step_end_discard()
                 self._step_end_discard = None
+            # Unmount runtime routines before the lifecycle and shell unwind; a broken
+            # routine must not prevent the rest of the teardown.
+            if self._routines is not None:
+                with contextlib.suppress(Exception):
+                    await self._routines.close()
+                self._routines = None
             # agentic class sessions are owned by this loop: archive them before dsh exits.
             from .agent import close_agent_class_runtime
 
