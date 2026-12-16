@@ -721,8 +721,16 @@ function sliceSession(sessionId, events, header, boundary) {
     )
   }
   const seed = buildForkSeed(events, boundary)
-  // Not a fork: every seeded event belongs to this session, so the inherited prefix is empty.
-  return Session.create(sessionId, seed, header, SessionLogOffset(0))
+  // Not a fork: every seeded event belongs to this session — but dsh's snapshot constructor
+  // still enforces the seeded-lineage invariant for a header that came from a seeded session
+  // (an emanation forked from its source). Such a header must carry its exact inherited cut,
+  // and `buildForkSeed` has just appended that inherited marker at `boundary + 1`: the replay
+  // inherits the whole slice through that marker. An unseeded header (the ego's own session)
+  // keeps the empty cut.
+  const inheritedEventCount = header?.isSeeded === true
+    ? SessionLogOffset(boundary + 1)
+    : SessionLogOffset(0)
+  return Session.create(sessionId, seed, header, inheritedEventCount)
 }
 
 /**
