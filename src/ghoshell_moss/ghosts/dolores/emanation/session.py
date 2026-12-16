@@ -39,6 +39,7 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
     DshRunResult,
     DshSession,
     DshSessionAnchor,
+    RequestHeader,
     SessionEvent,
     ToolCallEvent,
     model_from_event,
@@ -628,6 +629,17 @@ class DshEmanationSession(EmanationSession):
         if (self._provider == "") != (self._model == ""):
             raise ValueError("emanation session: provider and model must be provided together")
         self._effort = (effort or "").strip()
+        # The model identity behind the `model` named notice: what the session declares / pinned
+        # at create until the first request/header arrives, then what it actually requested with.
+        # Memory only — the notice is read on every meta refresh, so it must never do I/O.
+        if self._provider and self._model:
+            self._model_identity: tuple[str, str, str] | None = (
+                self._provider, self._model, self._effort,
+            )
+        elif self._effort:
+            self._model_identity = ("", "", self._effort)
+        else:
+            self._model_identity = None
         self._turn_timeout = turn_timeout
         self._excluded = frozenset(exclude_tools or ())
         # Rendered once, from data this object already holds: the frame is the transport's, the
@@ -720,6 +732,15 @@ class DshEmanationSession(EmanationSession):
     def thinking_token(self) -> str | None:
         return self._token
 
+    @property
+    def model_identity(self) -> tuple[str, str, str] | None:
+        """(provider, model, effort) — the declared/pinned value or the last request/header.
+
+        The source of the `model` named notice on this body's main channel, shared with the ego's
+        root. In memory only: meta refresh reads it on every call, so it must never touch I/O.
+        """
+        return self._model_identity
+
     # ── lifecycle ─────────────────────────────────────────────────────
 
     def build_main_channel(self) -> PrimeChannel:
@@ -740,6 +761,12 @@ class DshEmanationSession(EmanationSession):
             gate=bool(organs),
         )
         inject_system_primitives(main)
+        # The `model` named notice — the same sentence the ego's root carries (one shared
+        # formatter), so a body always knows which brain and thinking depth it is running on.
+        # It changes on effort-only switches too, where DSH itself sends no model-changed line.
+        from ghoshell_moss.ghosts.dolores.model_channel import identity_text
+
+        main.build.named_notices(lambda: {"model": identity_text(self._model_identity)})
         if self._main_commands is not None:
             self._main_commands(main)
         if visible:
@@ -815,6 +842,10 @@ class DshEmanationSession(EmanationSession):
             self._token = result.get("thinkingToken")
             self._session = self._connection.attach_session(self._session_id, self._logger)
             await self._stack.enter_async_context(self._session)
+            # Model identity: ``request/header`` is the observed truth (provider / model / effort)
+            # — the same source the ego's notice reads, and the one that reconciles a pin or a
+            # ``moss_reasoning`` declaration once the next request lands.
+            self._session.on_session_event("request/header", self.observe_request_header)
             self._pump = _ToolPump(
                 connection=self._connection,
                 session=self._session,
@@ -1182,13 +1213,34 @@ class DshEmanationSession(EmanationSession):
         await self._maybe_compact(result.turn)
         return result
 
+    async def observe_request_header(self, event: SessionEvent) -> None:
+        """request/header 回调 — 用真实请求配置校准模型身份, 供 main channel 的 ``model`` notice 读.
+
+        Public-internal: the session event subscription calls it; readable by tests without a
+        live dsh.
+        """
+        header = model_from_event(RequestHeader, event)
+        if header is None:
+            return
+        config = header.header.config
+        self._set_model_identity(config.provider, config.model, config.reasoningEffort or "")
+
+    def _set_model_identity(self, provider: str, model: str, effort: str) -> None:
+        """The single mutation point for the notice's identity — declaration and observation alike."""
+        observed = (provider or "", model or "", effort or "")
+        if observed != self._model_identity:
+            self._model_identity = observed
+
     async def set_effort(self, effort: str) -> None:
         """Declare a new thinking depth for the rest of this session (`moss_reasoning`).
 
         Uses the plugin's emanation-only selection route (``selectForNextRequest``): it takes
-        effect on the next request without touching the human's global default.
+        effect on the next request without touching the human's global default. The declaration
+        moves the notice immediately; ``request/header`` later reconciles it.
         """
         self._effort = (effort or "").strip()
+        current = self._model_identity or ("", "", "")
+        self._set_model_identity(current[0], current[1], self._effort)
         self._require_session()
         await self._connection.call(_SELECT_ROUTE, {
             "sessionId": self._session_id,
@@ -1210,6 +1262,7 @@ class DshEmanationSession(EmanationSession):
         self._provider = provider
         self._model = model
         self._effort = (effort or "").strip()
+        self._set_model_identity(self._provider, self._model, self._effort)
         self._require_session()
         await self._connection.call(_SELECT_ROUTE, {
             "sessionId": self._session_id,

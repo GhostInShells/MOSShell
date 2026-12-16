@@ -205,3 +205,54 @@ async def test_nothing_acts_before_the_session_is_open():
         await session.cancel()
     with pytest.raises(RuntimeError):
         await session.state()
+
+
+# ── the model named notice on the body's main channel ─────────────────────
+
+
+async def _model_notice(session: DshEmanationSession) -> str:
+    main = session.build_main_channel()
+    return (await main.build.get_named_notices())["model"]
+
+
+def _header_event(*, provider: str, model: str, effort: str = ""):
+    from ghoshell_moss.deepseek_harness.v0_2_0 import event_from_dict
+
+    config = {"provider": provider, "model": model}
+    if effort:
+        config["reasoningEffort"] = effort
+    return event_from_dict({
+        "type": "request/header", "seq": 10,
+        "data": {"header": {"config": config}, "reason": "change"},
+    })
+
+
+@pytest.mark.asyncio
+async def test_the_main_channel_carries_the_model_notice_from_the_created_pin():
+    session = _session(provider="deepseek-official", model="deepseek-flash", effort="high")
+
+    assert await _model_notice(session) == "deepseek-official/deepseek-flash · thinking high"
+
+
+@pytest.mark.asyncio
+async def test_an_effort_only_pin_reports_the_route_as_unobserved_until_the_first_request():
+    session = _session(effort="max")
+
+    assert await _model_notice(session) == "route not observed yet · thinking max"
+
+
+@pytest.mark.asyncio
+async def test_an_inherited_route_is_reconciled_from_the_request_header():
+    session = _session()
+    assert await _model_notice(session) == "not observed yet (no request from this session)"
+
+    await session.observe_request_header(
+        _header_event(provider="deepseek-official", model="deepseek-flash", effort="high")
+    )
+    assert await _model_notice(session) == "deepseek-official/deepseek-flash · thinking high"
+
+    # Effort-only changes reconcile too — the case where DSH sends no model-changed line.
+    await session.observe_request_header(
+        _header_event(provider="deepseek-official", model="deepseek-flash", effort="max")
+    )
+    assert await _model_notice(session) == "deepseek-official/deepseek-flash · thinking max"

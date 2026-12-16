@@ -51,13 +51,22 @@ class ModelOrgan:
 def identity_text(identity: "tuple[str, str, str] | None") -> str:
     """温 notice 的一句话: 我实际在跑哪个模型、哪一档. 没观测过就如实说没有.
 
-    不带标签前缀 —— 它整体就是 named fragment ``model`` 的内容.
+    不带标签前缀 —— 它整体就是 named fragment ``model`` 的内容. The ego and every emanation
+    share this sentence: one ``model`` named notice on each session's root surface.
+
+    A partial identity is legal: an emanation may pin an effort only (inheriting the route until
+    its first request/header). Do not print a slash with an empty route — say what is known.
     """
     if identity is None:
         return "not observed yet (no request from this session)"
     provider, model, effort = identity
-    line = f"{provider}/{model}"
-    return line + (f" · thinking {effort}" if effort else " · thinking (model default)")
+    if provider and model:
+        line = f"{provider}/{model}"
+        depth = f" · thinking {effort}" if effort else " · thinking (model default)"
+        return line + depth
+    if effort:
+        return f"route not observed yet · thinking {effort}"
+    return "route not observed yet"
 
 
 def _catalog_text(catalog: Any) -> str:

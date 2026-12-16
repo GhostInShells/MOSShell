@@ -30,7 +30,10 @@ Example::
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
+import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -153,19 +156,86 @@ def _render_room_detail(box: MessageBox, room: str) -> str:
     return "\n".join(lines)
 
 
+def _render_read_state(view: View) -> str:
+    """The post-read view state, in the warm notice's vocabulary.
+
+    ``read`` clears the unread counter at the moment it returns the messages. The receipt
+    carries the updated state itself — unread/total and the newest message's timestamp — so
+    the reader learns "unread is now zero" (or "N unread remain") from the answer it just got,
+    instead of waiting a frame for the notice to catch up.
+    """
+    last = _stamp(view.last_at) if view.last_at else "-"
+    return f"unread {view.unread}/{view.total} · last {last}"
+
+
+class _ViewSnapshot:
+    """The channel's read model of its own account views — notices read it, never the store.
+
+    Meta refresh can run many times per turn (every interpreter call, every observe) while
+    ``MessageBox.views()`` is SQLite behind a lock. Rendering the named notice from a fresh
+    query on every call turned the read path into I/O. So the two rhythms are separate:
+
+    - ``invalidate()`` — the box's ``on_update`` callback (a message from another account),
+      every mutating command of this channel, and the admin object channel set it dirty;
+    - ``needs_refresh()`` — also due after a short TTL, catching view changes that never raised
+      an event (e.g. administration from another process);
+    - ``update(views)`` — the async ``refresh_meta`` hook stores the fresh snapshot;
+    - ``notices()`` — the named-notice callback only renders from memory.
+    """
+
+    def __init__(self, *, ttl: float = 2.0) -> None:
+        self._ttl = max(0.0, float(ttl))
+        self._lock = threading.Lock()
+        self._views: list[View] | None = None
+        self._dirty = True
+        self._refreshed_at = 0.0
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._dirty = True
+
+    def needs_refresh(self) -> bool:
+        with self._lock:
+            if self._views is None or self._dirty:
+                return True
+            return (time.monotonic() - self._refreshed_at) >= self._ttl
+
+    def update(self, views: list[View]) -> None:
+        with self._lock:
+            self._views = list(views)
+            self._dirty = False
+            self._refreshed_at = time.monotonic()
+
+    def notices(self, *, now: float | None = None) -> dict[str, str | None] | None:
+        with self._lock:
+            views = self._views
+        if views is None:
+            return None
+        return _render_named_notices(views, now=now)
+
+
 class _LazyBox:
     """The account handle resolved at use time — the bus may be registered after the channel.
 
     The gated ``admin`` object channel binds this proxy as ``self``; attribute access on it
-    is forwarded to the live ``MessageBox`` handle of this channel's account.
+    is forwarded to the live ``MessageBox`` handle of this channel's account. Every access
+    also invalidates the notice snapshot: the management code runs arbitrary mutating verbs
+    through this proxy and raises no event for the view changes it makes.
     """
 
-    def __init__(self, resolve: Callable[[], MessageBox | None]):
+    def __init__(
+        self,
+        resolve: Callable[[], MessageBox | None],
+        on_access: Callable[[], None] | None = None,
+    ):
         self._resolve = resolve
+        self._on_access = on_access
 
     def __getattr__(self, item: str):
         if item.startswith("__") and item.endswith("__"):
             raise AttributeError(item)
+        if self._on_access is not None:
+            self._on_access()
         box = self._resolve()
         if box is None:
             raise RuntimeError(
@@ -181,6 +251,7 @@ def new_messagebox_channel(
     description: str | None = None,
     instruction: str | None = None,
     box: MessageBox | None = None,
+    notice_ttl: float = 2.0,
 ) -> PrimeChannel:
     """Build the message box channel for one account.
 
@@ -193,6 +264,8 @@ def new_messagebox_channel(
     :param instruction: override the generated instruction.
     :param box: an explicit account handle; when given, its address is used when
         ``address`` is empty.
+    :param notice_ttl: how long the notice snapshot may serve without a fresh store read
+        (its update rhythm is independent of the meta-refresh read rhythm).
     """
     if description is None:
         description = (
@@ -201,10 +274,18 @@ def new_messagebox_channel(
         )
     uid = address or (box.address if box is not None else "")
     chan = new_prime_channel(name=name, description=description, gate=True, uid=uid)
+    cache = _ViewSnapshot(ttl=notice_ttl)
+
+    # The resolved handle is cached for one runtime bracket: resolving it (``bus.account``)
+    # touches the store, and the instruction/notice paths are evaluated on every meta refresh.
+    # ``close`` drops it so a later runtime resolves against whatever bus it actually holds.
+    _resolved: list[MessageBox | None] = [None]
 
     def _box() -> MessageBox | None:
         if box is not None:
             return box
+        if _resolved[0] is not None:
+            return _resolved[0]
         try:
             from ghoshell_moss.core.blueprint.channel_builder import CommandUtil
 
@@ -214,12 +295,63 @@ def new_messagebox_channel(
         if bus is None:
             return None
         try:
-            return bus.account(address or None)
+            handle = bus.account(address or None)
         except Exception:
             return None
+        _resolved[0] = handle
+        return handle
 
     def _missing() -> str:
         return "message box is not mounted: no MessageBus is registered in this runtime"
+
+    _disposers: list[Callable[[], None]] = []
+    _listening = False
+    _listen_lock = threading.Lock()
+
+    def _listen(current: MessageBox) -> None:
+        """Subscribe to this account's message updates — the event marks the snapshot dirty."""
+        nonlocal _listening
+        with _listen_lock:
+            if _listening:
+                return
+            try:
+                _disposers.append(current.on_update(lambda _message: cache.invalidate()))
+                _listening = True
+            except Exception:
+                return
+
+    @chan.build.startup
+    async def _watch_updates() -> None:
+        current = _box()
+        if current is not None:
+            _listen(current)
+
+    @chan.build.close
+    async def _stop_watch() -> None:
+        nonlocal _listening
+        with _listen_lock:
+            while _disposers:
+                dispose = _disposers.pop()
+                with contextlib.suppress(Exception):
+                    dispose()
+            _listening = False
+        if box is None:
+            _resolved[0] = None
+
+    @chan.build.refresh_meta
+    async def _refresh_views() -> None:
+        """The update rhythm: refresh the snapshot off the read path, only when due."""
+        if not cache.needs_refresh():
+            return
+        current = _box()
+        if current is None:
+            return
+        _listen(current)
+        try:
+            views = await asyncio.to_thread(current.views)
+        except Exception:
+            return
+        cache.update(views)
 
     @chan.build.instruction
     async def _instruction() -> str:
@@ -253,10 +385,9 @@ def new_messagebox_channel(
 
     @chan.build.named_notices
     def _named_notices() -> dict[str, str | None]:
-        current = _box()
-        if current is None:
-            return {}
-        return _render_named_notices(current.views())
+        # Memory only: the snapshot is refreshed by ``refresh_meta`` on its own rhythm.
+        rendered = cache.notices()
+        return rendered if rendered is not None else {}
 
     @chan.build.command(name="rooms", always_observe=True)
     async def rooms(unread: bool = False, limit: int | None = None) -> str:
@@ -313,12 +444,23 @@ def new_messagebox_channel(
             )
         except Exception as error:
             return f"error: {error}"
-        if not messages:
-            if offset is not None:
+        if offset is not None:
+            # Backfill leaves the cursor untouched — there is no view change to report.
+            if not messages:
                 return f"{room}: no messages after #{offset}"
-            return f"{room}: nothing unread"
+            return "\n".join(
+                [f"{room} · {len(messages)} message(s):", *(_render_message(m) for m in messages)]
+            )
+        cache.invalidate()
+        view = current.view(resolve_room_address(room))
+        state = f" · {_render_read_state(view)}" if view is not None else ""
+        if not messages:
+            return f"{room}: nothing unread{state}"
         return "\n".join(
-            [f"{room} · {len(messages)} message(s):", *(_render_message(m) for m in messages)]
+            [
+                f"{room} · {len(messages)} message(s){state}:",
+                *(_render_message(m) for m in messages),
+            ]
         )
 
     @chan.build.command(name="send", always_observe=False)
@@ -348,6 +490,7 @@ def new_messagebox_channel(
             )
         except Exception as error:
             return f"error: {error}"
+        cache.invalidate()
         scope = f"roles: {', '.join(message.audience)}" if message.audience else "all views"
         if message.mentions:
             scope += f" · at: {', '.join(message.mentions)}"
@@ -366,7 +509,8 @@ def new_messagebox_channel(
             view = current.mark_read(room)
         except Exception as error:
             return f"error: {error}"
-        return f"marked {view.room} read ({view.total} total)"
+        cache.invalidate()
+        return f"marked {view.room} read · {_render_read_state(view)}"
 
     @chan.build.command(name="archive", always_observe=False)
     async def archive(room: str) -> str:
@@ -383,6 +527,7 @@ def new_messagebox_channel(
             view = current.set_notice(room, "archive")
         except Exception as error:
             return f"error: {error}"
+        cache.invalidate()
         return f"{view.room} · notice: {view.notice_level}"
 
     @chan.build.command(name="unarchive", always_observe=False)
@@ -398,6 +543,7 @@ def new_messagebox_channel(
             view = current.set_notice(room, "hint")
         except Exception as error:
             return f"error: {error}"
+        cache.invalidate()
         return f"{view.room} · notice: {view.notice_level}"
 
     @chan.build.command(name="priority", always_observe=False)
@@ -414,6 +560,7 @@ def new_messagebox_channel(
             view = current.set_priority(room, level)
         except Exception as error:
             return f"error: {error}"
+        cache.invalidate()
         return f"{view.room} · priority: {view.priority}"
 
     @chan.build.command(name="members", always_observe=True)
@@ -449,7 +596,7 @@ def new_messagebox_channel(
         "admin",
         "MessageBox account management — create rooms, add/remove views, roles and "
         "aliases, description and announcement, filtered send (owner only).",
-        _LazyBox(_box),
+        _LazyBox(_box, cache.invalidate),
         interface_cls=MessageBox,
     )
     chan.build.virtual_children(lambda: {"admin": admin})

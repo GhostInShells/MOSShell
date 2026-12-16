@@ -166,6 +166,80 @@ async def test_the_gated_admin_object_channel_manages_the_account(bus):
     assert owner.view("ghost/moss:managed").notice_level == "hint"
 
 
+@pytest.mark.asyncio
+async def test_read_receipt_reports_the_post_read_state(bus):
+    """The receipt itself carries the updated view — unread cleared / remaining, last stamp."""
+    owner = bus.account()
+    room = owner.room("general")
+    room.add(PEER, roles=("peer",), alias="worker")
+    peer = bus.account(PEER)
+    peer.send(ROOM, "one")
+    peer.send(ROOM, "two")
+    chan = new_messagebox_channel(OWNER, box=owner)
+
+    async with chan.bootstrap() as runtime:
+        partial = await runtime.execute_command(
+            "read", kwargs={"room": ROOM, "limit": 1}
+        )
+        assert "one" in partial
+        assert "two" not in partial
+        assert "unread 1/2" in partial
+        assert "last " in partial
+
+        rest = await runtime.execute_command("read", kwargs={"room": ROOM})
+        assert "two" in rest
+        assert "unread 0/2" in rest
+
+        empty = await runtime.execute_command("read", kwargs={"room": ROOM})
+        assert "nothing unread" in empty
+        assert "unread 0/2" in empty
+
+
+class _CountingBox:
+    """A MessageBox proxy that counts ``views()`` — the store read the notice cache must spare."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.view_reads = 0
+
+    def __getattr__(self, item):
+        return getattr(self._inner, item)
+
+    def views(self):
+        self.view_reads += 1
+        return self._inner.views()
+
+
+@pytest.mark.asyncio
+async def test_the_notice_snapshot_is_refreshed_on_its_own_rhythm(bus):
+    owner = bus.account()
+    room = owner.room("general")
+    room.add(PEER, roles=("peer",), alias="worker")
+    counted = _CountingBox(owner)
+    chan = new_messagebox_channel(OWNER, box=counted, notice_ttl=60.0)
+
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        assert counted.view_reads == 1
+        assert runtime.self_meta().named_notices["unread"] == "none"
+
+        # A meta refresh with nothing changed reads the snapshot, not the store.
+        await runtime.refresh_metas()
+        assert counted.view_reads == 1
+
+        # A message from another account invalidates the snapshot through the box update callback.
+        bus.account(PEER).send(ROOM, "hello")
+        await runtime.refresh_metas()
+        assert counted.view_reads == 2
+        assert "[ghost/moss:general]" in runtime.self_meta().named_notices["unread"]
+
+        # The channel's own write invalidates too — the sender is not woken by its own message.
+        sent = await runtime.execute_command("send", kwargs={"room": ROOM, "text__": "hi"})
+        assert "sent" in sent
+        await runtime.refresh_metas()
+        assert counted.view_reads == 3
+
+
 def _view(
     account: str,
     room: str,
