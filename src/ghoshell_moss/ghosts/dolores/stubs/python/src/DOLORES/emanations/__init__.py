@@ -5,5 +5,6 @@ own kinds as sibling modules, or import them below.
 """
 
 from ghoshell_moss.ghosts.dolores.emanation.kinds.explorer import explorer
+from ghoshell_moss.ghosts.dolores.emanation.kinds.work import work
 
-__all__ = ["explorer"]
+__all__ = ["explorer", "work"]

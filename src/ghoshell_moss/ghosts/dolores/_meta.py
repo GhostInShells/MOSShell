@@ -152,6 +152,7 @@ class DoloresMeta(GhostMeta):
 
         from .configs import DoloresConfigStoreProvider
         from .emanation.task import EmanationTasksProvider
+        from .emanation.workspace import WorkspaceArbiterProvider
         from .journal.provider import JournalProvider
         from .mementos import FsDoloresMementosProvider
         from .mindset.journal_module import EgoLifecycleRegistryProvider, JournalModuleProvider
@@ -162,6 +163,7 @@ class DoloresMeta(GhostMeta):
             DoloresConfigStoreProvider(),
             PromptManagerProvider(),
             EmanationTasksProvider(),
+            WorkspaceArbiterProvider(),
             SchedulerRecallerProvider(),
             JournalProvider(),
             FsDoloresMementosProvider(),
