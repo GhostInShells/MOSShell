@@ -151,7 +151,7 @@ def _manager(monkeypatch, events, cls_out=None):
         return Demo
 
     monkeypatch.setattr(routine_module, "load_routine_class", _fake_loader)
-    manager = RoutinesManager(container, lifecycle)
+    manager = RoutinesManager(container, lifecycle, defaults=())
     return manager, lifecycle, container
 
 

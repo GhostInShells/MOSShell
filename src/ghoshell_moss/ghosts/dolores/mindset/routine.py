@@ -54,15 +54,19 @@ import ast
 import asyncio
 import contextlib
 import importlib
+import logging
 import re
 import sys
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ghoshell_common.helpers import import_from_path
+from pydantic import Field
 
 from ghoshell_moss.code_as_prompt import CAP
+from ghoshell_moss.contracts.configs import ConfigType
 from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel, new_prime_channel
 
@@ -72,13 +76,20 @@ if TYPE_CHECKING:
     from .ego_lifecycle import EgoLifecycle
 
 __all__ = [
+    "DEFAULT_ROUTINE_SPECS",
     "Routine",
     "RoutineSpec",
+    "RoutinesConfig",
     "RoutinesManager",
     "build_routines_channel",
     "load_routine_class",
     "parse_routine_spec",
 ]
+
+DEFAULT_ROUTINE_SPECS: tuple[str, ...] = (
+    "ghoshell_moss.ghosts.dolores.mindset.routines.journal:JournalRoutine",
+)
+"""The routines mounted when ``ghost.routines`` starts — the default boot set."""
 
 
 class Routine(CAP, ABC):
@@ -108,6 +119,25 @@ class Routine(CAP, ABC):
     def description(self) -> str:
         """One line for ``list`` — what this routine is for."""
         return ""
+
+
+class RoutinesConfig(ConfigType):
+    """The ghost's default routines — the load specs mounted when ``ghost.routines`` starts.
+
+    An empty ``defaults`` list disables the boot mount (nothing is loaded automatically).
+    """
+
+    defaults: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_ROUTINE_SPECS),
+        description=(
+            "Routine load specs (`module:Class(k=v)`) mounted once at ghost.routines startup; "
+            "empty turns the default mount off."
+        ),
+    )
+
+    @classmethod
+    def conf_name(cls) -> str:
+        return "routines"
 
 
 # ── the spec ─────────────────────────────────────────────────────────────────
@@ -213,10 +243,16 @@ class RoutinesManager:
             lifecycle: EgoLifecycle,
             *,
             logger: LoggerItf | None = None,
+            defaults: Sequence[str] | None = None,
     ) -> None:
         self._container = container
         self._lifecycle = lifecycle
         self._logger = logger or get_moss_logger()
+        self._defaults: tuple[str, ...] | None = (
+            None if defaults is None
+            else tuple(str(spec).strip() for spec in defaults if str(spec).strip())
+        )
+        self._defaults_started = False
         self._routines: dict[str, Routine] = {}
         self._lock = asyncio.Lock()
         self._closed = False
@@ -225,6 +261,54 @@ class RoutinesManager:
     def routines(self) -> dict[str, Routine]:
         """A snapshot of mounted routines, keyed by their name (the class name)."""
         return dict(self._routines)
+
+    @property
+    def defaults(self) -> tuple[str, ...]:
+        """The load specs that ``start_defaults`` will mount (resolved lazily when configured)."""
+        if self._defaults is None:
+            self._defaults = self._resolve_defaults()
+        return self._defaults
+
+    def _resolve_defaults(self) -> tuple[str, ...]:
+        """Read ``RoutinesConfig`` from the ghost's config store when it is bound."""
+        getter = getattr(self._container, "get", None)
+        if not callable(getter):
+            return DEFAULT_ROUTINE_SPECS
+        try:
+            from ghoshell_moss.ghosts.dolores.configs import DoloresConfigStore
+
+            store = getter(DoloresConfigStore)
+        except Exception:
+            store = None
+        if store is None:
+            return DEFAULT_ROUTINE_SPECS
+        try:
+            config = store.get_or_create(RoutinesConfig())
+            return tuple(str(spec) for spec in config.defaults)
+        except Exception:
+            self._logger.exception("routines: cannot read RoutinesConfig; using built-in defaults")
+            return DEFAULT_ROUTINE_SPECS
+
+    async def start_defaults(self) -> str:
+        """Mount the configured defaults once — idempotent across startup paths.
+
+        The channel's startup lifecycle calls this; the flag makes sure a second startup
+        (or a manual call) never mounts the defaults twice. A failed default costs only itself.
+        """
+        async with self._lock:
+            if self._defaults_started or self._closed:
+                return ""
+            self._defaults_started = True
+            specs = self._defaults
+        if specs is None:
+            specs = self._resolve_defaults()
+            self._defaults = specs
+        receipts: list[str] = []
+        for spec in specs:
+            receipt = await self.load_spec(spec)
+            if receipt:
+                receipts.append(receipt)
+        return "; ".join(receipts)
 
     def notices(self) -> dict[str, str | None]:
         """Named-notice fragments, one per mounted routine — the default warm state."""
@@ -330,9 +414,11 @@ _ROUTINES_INSTRUCTION = (
     "and loading a mounted class's name replaces it; a failed load keeps the old mount). "
     "`unload` releases a routine by name; `list` shows the mounted routines and their notices. "
     "Each routine's `notice()` appears here as a named notice. Mounted routines are in-process "
-    "only — a restart does not re-mount them.\n"
-    "Reference sample: `ghoshell_moss.ghosts.dolores.mindset.routines.messagebox_wake:"
-    "MessageboxWake`."
+    "only — a restart does not re-mount them (configured defaults from `RoutinesConfig` mount "
+    "once when this channel starts).\n"
+    "Reference samples: `ghoshell_moss.ghosts.dolores.mindset.routines.messagebox_wake:"
+    "MessageboxWake`; the default boot routine is "
+    "`ghoshell_moss.ghosts.dolores.mindset.routines.journal:JournalRoutine`."
 )
 
 
@@ -349,6 +435,17 @@ def build_routines_channel(
     channel = new_prime_channel(name=name, description=desc, gate=False)
     channel.build.instruction(_ROUTINES_INSTRUCTION)
     channel.build.named_notices(manager.notices)
+
+    async def _start_defaults() -> None:
+        """Channel startup: mount the configured default routines once."""
+        try:
+            receipt = await manager.start_defaults()
+            if receipt:
+                logging.getLogger("moss.routines").info("routines: %s", receipt)
+        except Exception:
+            logging.getLogger("moss.routines").exception("routines: default mount failed")
+
+    channel.build.startup(_start_defaults)
 
     @channel.build.command(name="load", always_observe=True)
     async def load(text__: str) -> str:
