@@ -27,14 +27,11 @@ every line's branch address, branch directory, desk, latest coordinate and messa
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
-import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 
@@ -62,9 +59,10 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationRef,
     EmanationSession,
     settle_session,
+    _Inbox,
 )
 from ghoshell_moss.ghosts.dolores.emanation.scope import slug
-from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks, PROMPT_CACHE_TTL_SECONDS
+from ghoshell_moss.ghosts.dolores.emanation.task import PROMPT_CACHE_TTL_SECONDS
 from ghoshell_moss.ghosts.dolores.journal.contract import DoloresJournal
 from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager, MementoControl
 from ghoshell_moss.ghosts.dolores.mementos.anchor import CommitAnchor
@@ -107,19 +105,8 @@ wakes on this field as its opening face.
 """The default ``GROUND.md`` written into a fresh desk by ``create``."""
 
 
-class _Inbox(NamedTuple):
-    """What a message-box wake pulled out of the inbox, plus other hinted rooms."""
-
-    messages: list[Message]
-    others: list[str]
-    hint: Message | None = None
-
-
 _READ_ROUTE = "/moss-api/ghost/dolores/read"
 """The plugin's session-span read route. Shared with the ego's memento read; keep in sync."""
-
-_PARK_PROBE = 5.0
-"""How often a parked run asks whether someone is talking in it."""
 
 
 def _emanation_address(kind: str, name: str) -> str:
@@ -272,13 +259,11 @@ class ExplorerLoop(EmanationLoop):
         self._project_home = Path(project_home)
         self._ghost_home = Path(ghost_home) if ghost_home is not None else None
         self._config = config or ExplorerConfig()
-        self._ttl = float(self._config.idle_timeout if ttl is None else ttl)
-        if self._ttl <= 0:
-            raise ValueError("explorer: ttl must be positive")
-        self._warm_interval = float(warm_interval)
-        self._park_deadline: float | None = None
-        self._tasks: EmanationTasks | None = None
         self._logger = logging.getLogger("moss.emanation.explorer")
+        super().__init__(
+            ttl=self._config.idle_timeout if ttl is None else ttl,
+            warm_interval=warm_interval,
+        )
         self._journal = journal
         explicit_provider = (provider or "").strip()
         explicit_model = (model or "").strip()
@@ -336,11 +321,6 @@ class ExplorerLoop(EmanationLoop):
     def parked(self) -> bool:
         return self._parked
 
-    @property
-    def ttl(self) -> float:
-        """The wait TTL in seconds — public-internal: the channel notice and tests read it."""
-        return self._ttl
-
     def running_session(self) -> EmanationSession | None:
         """Public-internal: the live transport while this run holds it open, else None.
 
@@ -366,15 +346,6 @@ class ExplorerLoop(EmanationLoop):
             self._effort = effort
             if self._session is not None:
                 await self._session.set_effort(effort)
-
-    def set_ttl(self, ttl: float) -> None:
-        """Set the wait TTL (seconds); when already parked, the current deadline moves with it."""
-        value = float(ttl)
-        if value <= 0:
-            raise ValueError("explorer: ttl must be positive")
-        self._ttl = value
-        if self._parked:
-            self._park_deadline = time.monotonic() + value
 
     def state_notice(self) -> str:
         if self._closed:
@@ -460,8 +431,7 @@ class ExplorerLoop(EmanationLoop):
         )
         self._session = session
         self._connection = module.connection
-        if self._connection is not None and self._tasks is None:
-            self._tasks = EmanationTasks(self._connection, logger=self._logger)
+        self._bind_tasks(self._connection, logger=self._logger)
         try:
             async with session:
                 try:
@@ -490,83 +460,6 @@ class ExplorerLoop(EmanationLoop):
         finally:
             self._closed = True
             self._session = None
-
-    async def _park(self, session: EmanationSession) -> _Inbox | Message | None:
-        """Wait for the next message — a visible message-box update, or a quiet timeout.
-
-        Idling drains the inbox first: unread inbox messages are pulled out and carried to the
-        turn as inputs, not left for a `read` call.
-        """
-        drained = self._drain_inbox(session)
-        if drained is not None and (drained.messages or drained.others):
-            return drained
-        hint: asyncio.Future | None = None
-        now = time.monotonic()
-        self._park_deadline = now + self._ttl
-        next_warm = now + self._warm_interval if self._warm_interval > 0 else float("inf")
-        try:
-            while True:
-                now = time.monotonic()
-                remaining = (self._park_deadline or now) - now
-                if remaining <= 0:
-                    return None
-                if now >= next_warm:
-                    # The provider's prefix cache is about to go cold: one ping keeps the next
-                    # real turn on the same warm family. A ping is not activity — no reset.
-                    await self._warm(session)
-                    next_warm = time.monotonic() + self._warm_interval
-                    continue
-                timeout = min(_PARK_PROBE, remaining, max(0.0, next_warm - now))
-                if hint is None or hint.done():
-                    hint = asyncio.ensure_future(
-                        session.wait_messagebox_hint(timeout)
-                    )
-                await asyncio.wait({hint}, timeout=timeout)
-                if hint.done():
-                    message = hint.result()
-                    hint = None
-                    if message is not None:
-                        drained = self._drain_inbox(session)
-                        if drained is None:
-                            return message
-                        if drained.messages or drained.others:
-                            return drained._replace(hint=message)
-                        # A stale hint: nothing is unread anymore — keep waiting.
-                if await session.is_busy():
-                    now = time.monotonic()
-                    self._park_deadline = now + self._ttl
-                    if self._warm_interval > 0:
-                        next_warm = now + self._warm_interval
-        finally:
-            self._park_deadline = None
-            if hint is not None and not hint.done():
-                hint.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await hint
-
-    async def _warm(self, session: EmanationSession) -> None:
-        """One off-record ping over the provider's prefix-cache window; failures are logged."""
-        if self._tasks is None:
-            return
-        try:
-            anchor = await session.to_anchor()
-            await self._tasks.ping(anchor)
-        except Exception:
-            self._logger.info(
-                "explorer: warm ping failed for %s", self.unique_name, exc_info=True,
-            )
-
-    @staticmethod
-    def _drain_inbox(session: EmanationSession) -> _Inbox | None:
-        """Pull the inbox messages and other hinted rooms out of the session, when it can."""
-        reader = getattr(session, "read_inbox", None)
-        if not callable(reader):
-            return None
-        try:
-            messages, others = reader()
-        except Exception:
-            return None
-        return _Inbox(messages=list(messages), others=list(others))
 
     def _turn_inputs(self, payload: _Inbox | Message) -> list[Message]:
         """Turn one message-box wake into the inputs the next step reads."""

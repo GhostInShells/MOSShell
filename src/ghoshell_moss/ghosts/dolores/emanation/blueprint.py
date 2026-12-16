@@ -62,11 +62,12 @@ import contextlib
 import inspect
 import logging
 import re
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
-from typing import Any, Awaitable, Generic, Self, TypeVar
+from typing import Any, Awaitable, Generic, NamedTuple, Self, TypeVar
 
 from ghoshell_common.helpers import generate_import_path
 from ghoshell_container import IoCContainer
@@ -88,6 +89,7 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
 )
 from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_PREFIX
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
+from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks, PROMPT_CACHE_TTL_SECONDS
 from ghoshell_moss.message import Message
 
 __all__ = [
@@ -285,6 +287,21 @@ class EmanationAlreadyRunningError(AttributeError):
     """An instance with this name is already running under the module."""
 
 
+DEFAULT_LOOP_TTL = 300.0
+"""Default wait TTL (seconds) of a parked emanation loop — the ceiling before the run ends."""
+
+_PARK_PROBE = 5.0
+"""Longest single wait between checks of the parked loop's clock and message-box hint."""
+
+
+class _Inbox(NamedTuple):
+    """What a message-box wake pulled out of the inbox, plus other hinted rooms."""
+
+    messages: list[Message]
+    others: list[str]
+    hint: Message | None = None
+
+
 class EmanationLoop(ABC):
     """One run of one kind.
 
@@ -302,7 +319,137 @@ class EmanationLoop(ABC):
 
     A kind exposes whatever commands the ego needs through its channel
     (``module.build_ego_channel``); the abstract surface here is only what the module must call.
+
+    ## Waiting TTL — every kind's waiting state
+
+    A loop that waits for its next input is a *parked* run: its session stays open, and only a
+    message-box wake or the wait ceiling ends the wait. That ceiling is the **TTL**, and it is
+    a protocol point every kind that parks must implement the same way:
+
+    - ``ttl`` — the current ceiling in seconds. A kind config chooses the default; the module
+      or a caller may extend it with ``set_ttl`` (an active wait's deadline moves with it).
+      Activity — a message, a busy session — restarts the clock.
+    - **warm ping** — a parked session's provider prefix cache cools after about 4.5 minutes
+      (``PROMPT_CACHE_TTL_SECONDS``). A wait that outlasts that window pings the session once
+      per window through ``EmanationTasks.ping`` so the next real turn still hits the warm
+      cache family. A ping is not activity and never resets the TTL.
+    - the shared ``_park`` implementation below owns the clock, the message-box wake race and
+      the warm window. A kind with a waiting state calls it instead of writing its own.
+
+    ``EmanationLoop.__init__`` wires the TTL fields; a subclass calls
+    ``super().__init__(ttl=..., warm_interval=...)`` with its config default and attaches its
+    connection once it has one through ``_bind_tasks``.
     """
+
+    def __init__(
+            self,
+            *,
+            ttl: float = DEFAULT_LOOP_TTL,
+            warm_interval: float = PROMPT_CACHE_TTL_SECONDS,
+    ) -> None:
+        value = float(ttl)
+        if value <= 0:
+            raise ValueError("emanation loop ttl must be positive")
+        self._ttl = value
+        self._warm_interval = float(warm_interval)
+        self._park_deadline: float | None = None
+        self._tasks: EmanationTasks | None = None
+
+    @property
+    def ttl(self) -> float:
+        """The wait TTL in seconds — public-internal: notices, module callers and tests read it."""
+        return self._ttl
+
+    def set_ttl(self, ttl: float) -> None:
+        """Set the wait TTL; when a wait is active, its deadline moves with the new value."""
+        value = float(ttl)
+        if value <= 0:
+            raise ValueError("emanation loop ttl must be positive")
+        self._ttl = value
+        if self._park_deadline is not None:
+            self._park_deadline = time.monotonic() + value
+
+    def _bind_tasks(self, connection: Any, *, logger: logging.Logger | None = None) -> None:
+        """Give the waiting state its off-record caller (the warm ping's transport)."""
+        if connection is not None and self._tasks is None:
+            self._tasks = EmanationTasks(connection, logger=logger)
+
+    async def _warm(self, session: EmanationSession) -> None:
+        """One off-record ping over the provider's prefix-cache window; failures are logged."""
+        if self._tasks is None:
+            return
+        try:
+            anchor = await session.to_anchor()
+            await self._tasks.ping(anchor)
+        except Exception:
+            log = getattr(self, "_logger", None) or logging.getLogger("moss.emanation")
+            log.info(
+                "%s: warm ping failed for %s", self.info.kind, self.unique_name, exc_info=True,
+            )
+
+    @staticmethod
+    def _drain_inbox(session: EmanationSession) -> _Inbox | None:
+        """Pull the inbox messages and other hinted rooms out of the session, when it can."""
+        reader = getattr(session, "read_inbox", None)
+        if not callable(reader):
+            return None
+        try:
+            messages, others = reader()
+        except Exception:
+            return None
+        return _Inbox(messages=list(messages), others=list(others))
+
+    async def _park(self, session: EmanationSession) -> _Inbox | Message | None:
+        """Wait for the next message — a visible message-box update, or a quiet TTL expiry.
+
+        Idling drains the inbox first: unread inbox messages are pulled out and carried to the
+        turn as inputs, not left for a `read` call. A wait that outlasts the provider's prefix
+        cache window sends one warm ping per window; it does not count as activity.
+        """
+        drained = self._drain_inbox(session)
+        if drained is not None and (drained.messages or drained.others):
+            return drained
+        hint: asyncio.Future | None = None
+        now = time.monotonic()
+        self._park_deadline = now + self._ttl
+        next_warm = now + self._warm_interval if self._warm_interval > 0 else float("inf")
+        try:
+            while True:
+                now = time.monotonic()
+                remaining = (self._park_deadline or now) - now
+                if remaining <= 0:
+                    return None
+                if now >= next_warm:
+                    # The provider's prefix cache is about to go cold: one ping keeps the next
+                    # real turn on the same warm family. A ping is not activity — no reset.
+                    await self._warm(session)
+                    next_warm = time.monotonic() + self._warm_interval
+                    continue
+                timeout = min(_PARK_PROBE, remaining, max(0.0, next_warm - now))
+                if hint is None or hint.done():
+                    hint = asyncio.ensure_future(session.wait_messagebox_hint(timeout))
+                await asyncio.wait({hint}, timeout=timeout)
+                if hint.done():
+                    message = hint.result()
+                    hint = None
+                    if message is not None:
+                        drained = self._drain_inbox(session)
+                        if drained is None:
+                            return message
+                        if drained.messages or drained.others:
+                            return drained._replace(hint=message)
+                        # A stale hint: nothing is unread anymore — keep waiting.
+                if await session.is_busy():
+                    now = time.monotonic()
+                    self._park_deadline = now + self._ttl
+                    if self._warm_interval > 0:
+                        next_warm = now + self._warm_interval
+        finally:
+            self._park_deadline = None
+            if hint is not None and not hint.done():
+                hint.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await hint
 
     @property
     @abstractmethod

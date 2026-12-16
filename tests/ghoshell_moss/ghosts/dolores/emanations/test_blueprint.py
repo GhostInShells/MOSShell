@@ -32,6 +32,7 @@ class _ProbeLoop(bp.EmanationLoop):
 
     def __init__(self, name: str = "alpha", *, kind: str = "probe") -> None:
         self._info = bp.EmanationInfo(kind=kind, name=name, description="a probe")
+        super().__init__()
 
     @property
     def id(self) -> str:
@@ -152,6 +153,14 @@ def test_a_loop_owes_exactly_these_members():
     assert bp.EmanationLoop.__abstractmethods__ == frozenset(
         {"id", "info", "validate_against", "session", "state_notice", "run"}
     )
+
+
+def test_a_loop_owns_its_wait_ttl_and_can_extend_it():
+    loop = _ProbeLoop()
+    loop.set_ttl(900)
+    assert loop.ttl == 900
+    with pytest.raises(ValueError, match="positive"):
+        loop.set_ttl(0)
 
 
 def test_a_loop_waits_for_the_next_step_unless_it_says_otherwise():
