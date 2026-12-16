@@ -90,12 +90,11 @@ def _loop(module: ExplorerModule, topic: str = "memento history") -> ExplorerLoo
     )
 
 
-def test_the_shipped_aggregate_exposes_the_explorer_declaration():
-    from ghoshell_moss.ghosts.dolores.emanation.kinds import openbox
+def test_explorer_is_the_shipped_declaration():
+    from ghoshell_moss.ghosts.dolores.emanation.kinds.explorer import explorer
 
-    assert "explorer" in openbox.__all__
-    assert isinstance(openbox.explorer, ExplorerEmanation)
-    assert openbox.explorer.kind() == "explorer"
+    assert isinstance(explorer, ExplorerEmanation)
+    assert explorer.kind() == "explorer"
 
 
 # ── the topic address ─────────────────────────────────────────────────────
@@ -187,6 +186,41 @@ async def test_a_commit_on_the_line_becomes_the_pointer_coordinate(tmp_path: Pat
     text = await module.describe_explorers()
     assert "last 1-1" in text
     assert "fork ego-sess/t3" in text
+
+
+@pytest.mark.asyncio
+async def test_create_records_the_lines_anchor_in_branch_metadata(tmp_path: Path):
+    module = _module(tmp_path)
+    async with module:
+        receipt = await module.create("stage3 review", "review the code", anchor="")
+        assert "line `stage3-review`" in receipt
+        control = module.mementos.control(EXPLORER_OWNER, "stage3-review", or_create=True)
+        meta = await control.branch_meta()
+
+    assert meta.metadata["anchor"] == ""
+
+
+@pytest.mark.asyncio
+async def test_create_accepts_an_owner_coord_anchor_and_refuses_a_missing_one(tmp_path: Path):
+    module = _module(tmp_path)
+    async with module:
+        ego_control = module.mementos.control("ego", "main", or_create=True)
+        async with ego_control:
+            await ego_control.ensure_branch("main")
+            await ego_control.commit(
+                "the stage3 opening",
+                anchor=DshSessionRef(session_id="e1", start_turn=0, end_turn=2, end_seq=5),
+            )
+        ok = await module.create("from history", "uses an anchor", anchor="ego/1-1")
+        assert "line `from-history`" in ok
+        control = module.mementos.control(EXPLORER_OWNER, "from-history", or_create=True)
+        meta = await control.branch_meta()
+        assert meta.metadata["anchor"] == "ego/1-1"
+
+        missing = await module.create("nowhere", "bad anchor", anchor="ego/9-9")
+        assert "does not resolve" in missing
+
+    assert await module.ref("nowhere") is None
 
 
 # ── create or feed ────────────────────────────────────────────────────────

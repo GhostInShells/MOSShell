@@ -49,6 +49,6 @@ review = ReviewEmanation()
   waits in the catalog to be mounted on demand.
 - The address is `<kind>/<name>`: the channel is named after the kind, an instance after the
   name the ego gave it.
-- The shipped set lives in `ghoshell_moss.ghosts.dolores.emanation.kinds.openbox`; the ghost's
-  `openbox.py` star-imports it, so this package is the extension point.
+- The shipped kinds live in `ghoshell_moss.ghosts.dolores.emanation.kinds`; this package's
+  `__init__.py` re-exports them and is scanned itself, so this package is the extension point.
 - Module-level code runs at scan time. Keep it side-effect free — a declaration, not a boot.

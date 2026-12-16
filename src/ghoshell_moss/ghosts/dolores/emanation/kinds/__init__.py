@@ -18,10 +18,10 @@ The manager scans ``DOLORES.emanations`` **one level deep** and takes every modu
 ``EmanationMeta`` instance it finds. An absent package is the ordinary empty state, and a broken
 module costs only its own declarations.
 
-The ghost home's ``openbox.py`` star-imports this package's :mod:`openbox` aggregate, so a kind
-declared here reaches every ghost without a change on the ghost side. This package therefore
-holds only the kinds that *ship*; a ghost's own kinds live in its home and need not touch this
-tree.
+A shipped kind is re-exported by the ghost home's ``DOLORES.emanations`` package (its
+``__init__.py`` imports it), so a kind declared here reaches every ghost without a change on
+the ghost side. This package therefore holds only the kinds that *ship*; a ghost's own kinds
+live in its home and need not touch this tree.
 
 There is no per-kind config store: code is the config. ``EmanationsConfig`` decides whether the
 organ mounts at all and which kinds pass its filters; ``default_child`` decides what is loaded at

@@ -221,9 +221,9 @@ class CommitRef(BaseModel):
     """One commit anchor — one row of ``commits.jsonl``. **An anchor, no message.**
 
     Carries no moment. ``metadata`` holds "the keys sufficient to restore one session";
-    the concrete convention is defined by the consumer (e.g. ``{'ref': ..., 'prev_turn':
-    ...}``) and memento only gets/sets it, never parses it. This commit's message lives
-    in the corresponding Note — the single source of truth.
+    the concrete convention is defined by the consumer (e.g. the ghost's standard
+    ``{'ref': <session span>}`` addition) and memento only gets/sets it, never parses it.
+    This commit's message lives in the corresponding Note — the single source of truth.
 
     ``seq`` is the in-branch commit ordinal (1-based), frozen at commit time — the
     second half of the coordinate.

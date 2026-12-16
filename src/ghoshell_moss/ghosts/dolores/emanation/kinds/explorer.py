@@ -66,6 +66,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
 from ghoshell_moss.ghosts.dolores.emanation.scope import slug
 from ghoshell_moss.ghosts.dolores.journal.contract import DoloresJournal
 from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager, MementoControl
+from ghoshell_moss.ghosts.dolores.mementos.anchor import CommitAnchor
 from ghoshell_moss.message import Message
 
 if TYPE_CHECKING:
@@ -84,6 +85,9 @@ __all__ = [
 
 EXPLORER_OWNER = "explorer"
 """Memento owner of every explorer line. The line's name is the branch name."""
+
+_ANCHOR_META_KEY = "anchor"
+"""Branch-metadata key holding the line's fork anchor: `owner/coord`, `""`, or absent."""
 
 EXPLORER_DESK_TEMPLATE = "explorer-desk"
 """The desk's default face — a render table under the ghost home's ``.grounds/``."""
@@ -389,9 +393,10 @@ class ExplorerLoop(EmanationLoop):
     ) -> None:
         if not isinstance(module, ExplorerModule):
             raise TypeError("an explorer loop runs only in an explorer module")
-        self._fork_anchor = anchor
         self._desk.mkdir(parents=True, exist_ok=True)
         control = await self._open_line(module)
+        anchor = await self._line_anchor(control, anchor, logger=module.logger)
+        self._fork_anchor = anchor
         channels = self._channels(module, control)
         # The line's own memento face — the epoch face a rebuilt session wakes into. Scope is
         # this owner and this line only; the desk's ground rides separately as workspace_ground,
@@ -766,6 +771,46 @@ class ExplorerLoop(EmanationLoop):
         self._total, self._latest = await control.branch_stats()
         return control
 
+    async def _line_anchor(
+            self,
+            control: MementoControl,
+            fallback: DshSessionAnchor | None,
+            *,
+            logger: logging.Logger | None = None,
+    ) -> DshSessionAnchor | None:
+        """The line's own fork anchor, when `create` recorded one.
+
+        Three-valued, as stored in the branch metadata: absent (``None``) keeps the default —
+        fork from the ego at the next step edge; ``""`` starts a fresh session and lets the new
+        session be its own anchor; ``owner/coord`` resolves to that memento commit's session
+        anchor.
+        """
+        log = logger or logging.getLogger(__name__)
+        try:
+            metadata = (await control.branch_meta()).metadata or {}
+        except Exception:
+            return fallback
+        raw = metadata.get(_ANCHOR_META_KEY)
+        if raw is None:
+            return fallback
+        if raw == "":
+            return None
+        view = await control.resolve_anchor(raw) if isinstance(raw, str) else None
+        if view is None:
+            log.warning(
+                "explorer %s: line anchor %r does not resolve — falling back to the ego edge",
+                self.unique_name, raw,
+            )
+            return fallback
+        anchor = CommitAnchor.of(view)
+        if anchor is None:
+            log.warning(
+                "explorer %s: line anchor %r carries no session anchor — falling back to the ego edge",
+                self.unique_name, raw,
+            )
+            return fallback
+        return anchor.session_anchor()
+
     def _scope_metadata(self) -> dict[str, str]:
         return {
             "workspace": str(self._desk),
@@ -774,7 +819,7 @@ class ExplorerLoop(EmanationLoop):
         }
 
     def _replay_metadata(self) -> dict[str, Any]:
-        metadata: dict[str, Any] = {
+        return {
             "emanation": {
                 "kind": self._info.kind,
                 "name": self._info.name,
@@ -783,17 +828,14 @@ class ExplorerLoop(EmanationLoop):
             "topic": self._topic,
             "commits": self._line_commits(),
         }
-        if self._fork_anchor is not None:
-            metadata["fork"] = self._fork_anchor.model_dump(mode="json")
-        return metadata
 
     @staticmethod
     def _read_commit(connection: DshConnection) -> Callable[[Any], Awaitable[str]]:
         async def _read(view) -> str:
-            raw = (view.ref.metadata or {}).get("ref")
-            if not raw:
-                raise RuntimeError(f"commit {view.coord} carries no session ref")
-            ref = DshSessionRef.model_validate(raw)
+            anchor = CommitAnchor.of(view)
+            if anchor is None:
+                raise RuntimeError(f"commit {view.coord} carries no session anchor")
+            ref = anchor.ref
             payload = await connection.call(
                 _READ_ROUTE, {"ref": ref.model_dump(mode="json")},
             )
@@ -989,19 +1031,24 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
 
     # ── the line and its desk ────────────────────────────────────────────────
 
-    async def create_line(self, name: str, description: str = "") -> tuple[str, Path]:
+    async def create_line(
+            self, name: str, description: str = "", anchor: str | None = None,
+    ) -> tuple[str, Path]:
         """Create the line and its desk when absent; write the desk's default GROUND.md."""
         branch_name = topic_name(name)
         control = self.mementos.control(
             EXPLORER_OWNER, branch_name, or_create=True, logger=self._logger,
         )
+        metadata: dict[str, Any] = {
+            "scope_root": EXPLORER_OWNER,
+            "scope_key": branch_name,
+        }
+        if anchor is not None:
+            metadata[_ANCHOR_META_KEY] = anchor
         branch = await control.ensure_branch(
             description=(description or branch_name).strip() or branch_name,
             metatype="explorer",
-            metadata={
-                "scope_root": EXPLORER_OWNER,
-                "scope_key": branch_name,
-            },
+            metadata=metadata,
         )
         desk = branch.path / "ground"
         desk.mkdir(parents=True, exist_ok=True)
@@ -1010,7 +1057,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             ground.write_text(EXPLORER_DESK_GROUND, encoding="utf-8")
         return branch.ref.name, desk
 
-    async def create(self, name: str, description: str) -> str:
+    async def create(self, name: str, description: str, anchor: str | None = None) -> str:
         """Create a research line — its memento branch, description and desk."""
         try:
             branch_name = topic_name(name)
@@ -1019,8 +1066,20 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         text = (description or "").strip()
         if not text:
             return "[explorer] the description must not be empty"
+        if anchor is not None and anchor != "":
+            control = self.mementos.control(
+                EXPLORER_OWNER, branch_name, or_create=True, logger=self._logger,
+            )
+            try:
+                view = await control.resolve_anchor(anchor)
+            except FileNotFoundError as error:
+                return f"[explorer] anchor `{anchor}` does not resolve: {error}"
+            if view is None:
+                return f"[explorer] anchor `{anchor}` does not resolve to a memento commit"
+            if CommitAnchor.of(view) is None:
+                return f"[explorer] commit `{anchor}` carries no session anchor"
         try:
-            branch, desk = await self.create_line(name, text)
+            branch, desk = await self.create_line(name, text, anchor=anchor)
         except Exception as error:
             return f"[explorer] could not create `{branch_name}`: {error}"
         return (
@@ -1180,12 +1239,11 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         commits = await branch.acommits() if branch is not None else []
         last = commits[-1] if commits else None
         coord = f"{index}-{last.seq}" if last is not None else ""
-        anchor: dict[str, Any] | None = None
+        anchor: DshSessionAnchor | None = None
         if last is not None:
-            payload = last.metadata or {}
-            raw = payload.get("fork") or payload.get("ref")
-            if isinstance(raw, dict):
-                anchor = raw
+            commit_anchor = CommitAnchor.of(last)
+            if commit_anchor is not None:
+                anchor = commit_anchor.session_anchor()
         live = self._running_loops.get(ref.name)
         queued = self._pending_loops.get(ref.name)
         if isinstance(live, ExplorerLoop):
@@ -1263,9 +1321,9 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         lines = [f"explorers (owner `{EXPLORER_OWNER}`) — {total} line(s):"]
         for ref in refs:
             anchor = ""
-            if ref.anchor:
-                session = str(ref.anchor.get("session_id") or "")[:8]
-                turn = ref.anchor.get("turn") or ref.anchor.get("end_turn") or ""
+            if ref.anchor is not None:
+                session = ref.anchor.session_id[:8]
+                turn = ref.anchor.turn if ref.anchor.turn is not None else ""
                 if session:
                     anchor = f" · fork {session}/t{turn}"
             last = f" · last {ref.coord}" if ref.coord else ""
@@ -1299,17 +1357,24 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         channel.build.named_notices(_notices)
 
         @channel.build.command()
-        async def create(name: str, description: str) -> str:
+        async def create(name: str, description: str, anchor: str | None = None) -> str:
             """Create a research line — a name, a description, and its desk.
 
             A line is one long-lived research subject: `name` is its memento branch and its
             address, `description` is its one-line label. Call `create` once, then use
             `explore(name, direction)` for every round. The desk is `<branch>/ground`.
 
+            `anchor` names where the line's sessions fork from — the same anchor coordinate
+            the memento channel accepts:
+            - `owner/coord` (e.g. `ego/1-518`): fork from that memento commit's session;
+            - `""`: start a fresh session — the new session itself is the anchor;
+            - omitted: fork from your next step edge (the default).
+
             :param name: the line's name; spaces become dashes.
             :param description: one line on what this research line is for.
+            :param anchor: optional fork anchor — `owner/coord`, `""`, or omitted.
             """
-            return await self.create(name, description)
+            return await self.create(name, description, anchor)
 
         @channel.build.command()
         async def explore(
@@ -1414,13 +1479,16 @@ class ExplorerEmanation(EmanationMeta):
         default=(
             "## Explorer (research with a desk)\n"
             "\n"
-            "`create(name, description)` opens a research line — its memento branch and its "
-            "desk. `explore(name, direction)` sends a direction to the line: when no loop is "
-            "alive on the line it forks a session loop from your next step edge, then leaves "
-            "the direction as a message in the explorer's message-box inbox; when a loop is "
-            "alive the direction is delivered to it. Optional `provider` and `model` pin this "
-            "run's model route; empty inherits your current selection. `archive(name)` closes "
-            "the line; the desk stays. `meta(limit=12)` is the pull-only pointer surface.\n"
+            "`create(name, description, anchor=None)` opens a research line — its memento "
+            "branch and its desk. `anchor` is the line's fork source: `owner/coord` (a "
+            "memento anchor of any owner), `\"\"` for a fresh session (the new session is its "
+            "own anchor), or omitted to fork from your next step edge. `explore(name, "
+            "direction)` sends a direction to the line: when no loop is alive on the line it "
+            "forks a session loop, then leaves the direction as a message in the explorer's "
+            "message-box inbox; when a loop is alive the direction is delivered to it. "
+            "Optional `provider` and `model` pin this run's model route; empty inherits your "
+            "current selection. `archive(name)` closes the line; the desk stays. "
+            "`meta(limit=12)` is the pull-only pointer surface.\n"
             "\n"
             "A direction is only a direction — shared context is inherited by the fork, do not "
             "restate it. The body reads the whole project and writes only its desk. To leave "

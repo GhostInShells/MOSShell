@@ -39,7 +39,9 @@ def _instruction_text() -> str:
         "",
         "The trajectory forks into branches, and branches carry confluents — references received",
         "from other lines. Locate a place by its coordinate `{branch}-{seq}`, e.g. `1-27`; an",
-        "anchor may own a directory for the mementos tied to that moment.",
+        "anchor coordinate names the owner too — `{owner}/{coord}`, e.g. `ego/1-27` — and the",
+        "`chat` command takes such an anchor. An anchor may own a directory for the mementos",
+        "tied to that moment.",
         "",
         "Recall by walking the topology: branch → anchor → its content, its conversation, or its",
         "directory.",
@@ -205,16 +207,16 @@ async def _owners(control: MementoControl) -> str:
 
 async def _start_chat(
         control: MementoControl,
-        coord: str,
+        anchor: str,
         prompt: str,
         owner: str | None,
         running: set[object],
 ) -> str:
-    view = await control.resolve(coord, owner=owner)
+    view = await control.resolve_anchor(anchor, owner=owner)
     if view is None:
-        return f"[memento] no commit at `{coord}`"
+        return f"[memento] no commit at `{anchor}`"
     if view.is_broken:
-        return f"[memento] `{coord}` has no context to talk to; read it instead"
+        return f"[memento] `{anchor}` has no context to talk to; read it instead"
 
     logger = CommandUtil.logger()
 
@@ -225,32 +227,32 @@ async def _start_chat(
         outcome = "aborted"
         try:
             try:
-                text = await control.chat(coord, prompt, owner=owner)
+                text = await control.chat(anchor, prompt, owner=owner)
             except asyncio.CancelledError:
                 outcome = "cancelled"
                 raise
             except Exception as exc:
                 outcome = f"failed: {exc}"
                 return new_mind_delivery_signal(
-                    f"[memento] chat with {coord} failed: {exc}",
+                    f"[memento] chat with {anchor} failed: {exc}",
                     kind="memento.chat",
-                    description=f"chat with {coord} failed",
+                    description=f"chat with {anchor} failed",
                 )
             outcome = "ok"
             return new_mind_delivery_signal(
                 text,
                 kind="memento.chat",
-                description=f"answer from {coord}",
+                description=f"answer from {anchor}",
             )
         finally:
             running.discard(token)
             logger.info(
                 "[memento] chat with %s finished: %s in %.1fs, %d still running",
-                coord, outcome, time.monotonic() - started_at, len(running),
+                anchor, outcome, time.monotonic() - started_at, len(running),
             )
 
     await CommandUtil.create_signal_task(closure=_answer)
-    return f"[memento] asking {coord} — the answer will arrive as a signal"
+    return f"[memento] asking {anchor} — the answer will arrive as a signal"
 
 
 def build_memento_control_channel(
@@ -426,25 +428,26 @@ def build_memento_control_channel(
         if cross_owner:
 
             @chan.build.command(name="chat", always_observe=True)
-            async def chat(coord: str, prompt: str, owner: str | None = None) -> str:
+            async def chat(anchor: str, prompt: str, owner: str | None = None) -> str:
                 """Talk one round with the context of a memento anchor — the answer arrives later.
 
-                :param coord: commit coordinate, e.g. `1-27`.
+                :param anchor: an anchor coordinate — `{owner}/{coord}` (e.g. `ego/1-27`,
+                    `explorer/9-3`), or a bare `{branch}-{seq}` on the owner below.
                 :param prompt: what you want to ask.
-                :param owner: another memento owner to read; None = your own trajectory.
+                :param owner: the owner for a bare `anchor`; None = your own trajectory.
                 """
-                return await _start_chat(control, coord, prompt, owner, running_chats)
+                return await _start_chat(control, anchor, prompt, owner, running_chats)
 
         else:
 
             @chan.build.command(name="chat", always_observe=True)
-            async def chat(coord: str, prompt: str) -> str:
+            async def chat(anchor: str, prompt: str) -> str:
                 """Talk one round with the context of a memento anchor — the answer arrives later.
 
-                :param coord: commit coordinate, e.g. `1-27`.
+                :param anchor: an anchor coordinate — `{owner}/{coord}` or `{branch}-{seq}`.
                 :param prompt: what you want to ask.
                 """
-                return await _start_chat(control, coord, prompt, None, running_chats)
+                return await _start_chat(control, anchor, prompt, None, running_chats)
 
     # ── commit ───────────────────────────────────────────────────────────────
 

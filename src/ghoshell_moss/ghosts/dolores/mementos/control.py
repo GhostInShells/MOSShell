@@ -22,6 +22,7 @@ from ghoshell_moss.memento.abcd import BranchMeta, BranchRef, CommitMessage, Com
 from ghoshell_moss.memento.aio import AioBranch, AioMemento
 from ghoshell_moss.message import Message
 
+from .anchor import CommitAnchor, parse_anchor
 from .view import MementoViewConfig, render_memento
 
 if TYPE_CHECKING:
@@ -31,16 +32,11 @@ if TYPE_CHECKING:
 
 __all__ = ["CommitDigest", "MementoControl"]
 
-# The metadata convention the ego's commits use; the emanation side adopts the same one so a
-# coordinate is readable by the same code regardless of who wrote it.
-_REF_KEY = "ref"
-_PREV_TURN_KEY = "prev_turn"
-
 _FORBIDDEN_BRANCH_NAMES = {".", ".."}
 
 ReadCommit = Callable[[CommitView], Awaitable[str]]
 ChatAtCommit = Callable[[CommitView, str], Awaitable[str]]
-CommitAnchor = Callable[[], Awaitable[DshSessionRef | None]]
+CommitAnchorHook = Callable[[], Awaitable[DshSessionRef | None]]
 
 
 def _validate_branch_name(name: str, *, reserved: set[str] | None = None) -> str:
@@ -92,7 +88,7 @@ class MementoControl:
             boundary: str | Path | None = None,
             read: ReadCommit | None = None,
             chat: ChatAtCommit | None = None,
-            commit_anchor: CommitAnchor | None = None,
+            commit_anchor: CommitAnchorHook | None = None,
             logger: logging.Logger | None = None,
     ) -> None:
         self._mementos = mementos
@@ -304,6 +300,14 @@ class MementoControl:
     async def resolve(self, coord: str, *, owner: str | None = None) -> CommitView | None:
         return await self._scoped(owner).aresolve_commit(coord)
 
+    async def resolve_anchor(self, anchor: str, *, owner: str | None = None) -> CommitView | None:
+        """Anchor coordinate (``owner/coord`` or bare ``coord``) → CommitView; bad/missing → None."""
+        try:
+            parsed_owner, coord = parse_anchor(anchor)
+        except ValueError:
+            return None
+        return await self.resolve(coord, owner=parsed_owner or owner)
+
     async def aview(
             self,
             name: str | None = None,
@@ -355,9 +359,11 @@ class MementoControl:
             raise RuntimeError("no memento read source is bound")
         return await self._read(view)
 
-    async def chat(self, coord: str, prompt: str, *, owner: str | None = None) -> str:
-        """Ask the self at a commit one off-record question through the injected caller."""
-        view = await self._require_commit(coord, owner=owner)
+    async def chat(self, anchor: str, prompt: str, *, owner: str | None = None) -> str:
+        """Ask the self at an anchor one off-record question through the injected caller."""
+        view = await self.resolve_anchor(anchor, owner=owner)
+        if view is None:
+            raise KeyError(f"memento commit {anchor} not found")
         if view.is_broken:
             raise ValueError(f"commit {view.coord} has no context to talk to; read it instead")
         if self._chat is None:
@@ -407,8 +413,7 @@ class MementoControl:
         message = self._message(note, op)
         target = await self._branch_handle(branch)
         payload = dict(metadata or {})
-        payload[_REF_KEY] = anchor.model_dump(mode="json")
-        payload[_PREV_TURN_KEY] = anchor.start_turn
+        CommitAnchor(ref=anchor).put(payload)
         return await target.acommit(
             message=message,
             metatype="session",

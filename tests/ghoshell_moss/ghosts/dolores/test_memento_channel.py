@@ -594,3 +594,31 @@ class TestMementoOwnerScope:
 
         with pytest.raises(LookupError):
             await manager.list_branches(owner="ghost")
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_owner_is_a_hint_not_a_command_error(self, tmp_path):
+        from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager
+
+        mementos = DoloresMementoManager(tmp_path / ".memento")
+        manager, _own = TestMementoChannel._manager(tmp_path, mementos=mementos)
+        from ghoshell_moss.ghosts.dolores.memento_channel import build_memento_channel
+
+        chan = build_memento_channel(manager)
+        async with chan.bootstrap() as runtime:
+            read = await runtime.execute_command("read", kwargs={"coord": "1-1", "owner": "nobody"})
+            chat = await runtime.execute_command(
+                "chat", kwargs={"anchor": "nobody/1-1", "prompt": "hi"},
+            )
+            dir_ = await runtime.execute_command(
+                "memento_dir", kwargs={"coord": "1-1", "owner": "nobody"},
+            )
+            view = await runtime.execute_command("view", kwargs={"owner": "nobody"})
+            branches = await runtime.execute_command("branches", kwargs={"owner": "nobody"})
+            history = await runtime.execute_command("history", kwargs={"owner": "nobody"})
+            search = await runtime.execute_command(
+                "search", kwargs={"pattern": "x", "owner": "nobody"},
+            )
+
+        for receipt in (read, chat, dir_, view, branches, history, search):
+            assert receipt.startswith("[memento]")
+            assert "nobody" in receipt

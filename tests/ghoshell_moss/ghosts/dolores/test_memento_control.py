@@ -100,7 +100,7 @@ async def test_caller_metadata_is_kept_and_the_coordinate_keys_win(tmp_path: Pat
         ref = await control.commit(
             "note",
             metadata={
-                "fork": {"session_id": "ego", "seq": 3},
+                "custom": {"x": 1},
                 "task": "the ask",
                 "ref": {"session_id": "forged"},  # reserved: the control's own ref wins
             },
@@ -109,9 +109,9 @@ async def test_caller_metadata_is_kept_and_the_coordinate_keys_win(tmp_path: Pat
 
     assert view is not None
     assert view.ref.metadata["task"] == "the ask"
-    assert view.ref.metadata["fork"]["seq"] == 3
+    assert view.ref.metadata["custom"] == {"x": 1}
     assert view.ref.metadata["ref"]["session_id"] == "s1"
-    assert view.ref.metadata["prev_turn"] == 0
+    assert "prev_turn" not in view.ref.metadata
 
 
 @pytest.mark.asyncio
@@ -137,7 +137,6 @@ async def test_an_explicit_anchor_overrides_the_bound_hook(tmp_path: Path):
     assert hook_called is False
     assert view is not None
     assert view.ref.metadata["ref"]["session_id"] == "ego-session"
-    assert view.ref.metadata["prev_turn"] == 2
     assert view.note is not None
     assert "the ask" in (view.note.message or "")
 

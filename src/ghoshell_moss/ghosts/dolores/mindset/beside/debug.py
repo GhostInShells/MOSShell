@@ -29,8 +29,9 @@ from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, MutableCha
 from ghoshell_moss.core.blueprint.mindflow import Signal
 from ghoshell_moss.core.codex.sandbox import SANDBOX_BUILTINS, Sandbox
 from ghoshell_moss.core.mindflow.mind_delivery_nucleus import new_mind_delivery_signal
-from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor, DshSessionRef
+from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
 from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks
+from ghoshell_moss.ghosts.dolores.mementos.anchor import CommitAnchor
 from ghoshell_moss.memento import Memento
 
 __all__ = ["build_debug_channel", "load_debug_model"]
@@ -38,9 +39,6 @@ __all__ = ["build_debug_channel", "load_debug_model"]
 #: Imports a source-defined test model may use. Everything else is refused by the sandbox's
 #: ``__import__``, so a debug model cannot reach the filesystem, the network, or subprocesses.
 _ALLOWED_IMPORTS = frozenset({"pydantic", "enum", "typing", "datetime", "uuid"})
-
-#: The metadata key a commit uses to carry its session reference (``_ego_memento._REF_KEY``).
-_SESSION_REF_KEY = "ref"
 
 
 def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
@@ -85,16 +83,10 @@ def load_debug_model(ref: str, *, source: bool) -> tuple[type[BaseModel], Sandbo
     return cls, box
 
 
-def _anchor_of(raw: dict) -> DshSessionAnchor:
-    """Fold a commit's stored session ref into an anchor.
-
-    Ego commits store turns only — ``start_seq``/``end_seq`` stay null — and that is the shape
-    the note path reads every day. ``DshSessionRef.to_anchor`` refuses a turn-only ref on
-    purpose (``seq=None`` in an anchor means "session start"), so the fold goes through
-    ``DshSessionAnchor.from_ref``: its ``turn`` field is the fallback for a caller that only
-    ever recorded turns.
-    """
-    return DshSessionAnchor.from_ref(DshSessionRef.model_validate(raw), at="end")
+def _anchor_of(view) -> DshSessionAnchor | None:
+    """Fold a commit's standard anchor addition into a point anchor."""
+    anchor = CommitAnchor.of(view)
+    return anchor.session_anchor() if anchor is not None else None
 
 
 def build_debug_channel(
@@ -143,10 +135,9 @@ def build_debug_channel(
         view = memento.resolve_commit(coord)
         if view is None:
             return f"error: no commit at `{coord}`"
-        raw = view.ref.metadata.get(_SESSION_REF_KEY)
-        if not isinstance(raw, dict):
-            return f"error: commit `{coord}` carries no session reference in metadata"
-        anchor = _anchor_of(raw)
+        anchor = _anchor_of(view)
+        if anchor is None:
+            return f"error: commit `{coord}` carries no session anchor in metadata"
 
         box: Sandbox | None = None
         try:

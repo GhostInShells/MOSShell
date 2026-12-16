@@ -1,1 +1,9 @@
-"""The ghost's own emanation kinds — scanned by the runtime at boot."""
+"""The ghost's own emanation kinds — scanned by the runtime at boot.
+
+The package root is scanned too, so a declaration re-exported here is already found; add your
+own kinds as sibling modules, or import them below.
+"""
+
+from ghoshell_moss.ghosts.dolores.emanation.kinds.explorer import explorer
+
+__all__ = ["explorer"]

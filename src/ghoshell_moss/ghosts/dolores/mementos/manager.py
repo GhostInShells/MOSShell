@@ -19,7 +19,7 @@ from ghoshell_moss.contracts import LoggerItf
 from ghoshell_moss.core.blueprint.ghost import GhostHome
 from ghoshell_moss.memento import AioMemento, FsMementoManager
 
-from .control import ChatAtCommit, CommitAnchor, MementoControl, ReadCommit
+from .control import ChatAtCommit, CommitAnchorHook, MementoControl, ReadCommit
 from .view import MementoViewConfig
 
 __all__ = [
@@ -59,7 +59,7 @@ class DoloresMementoManager(FsMementoManager):
             boundary: str | Path | None = None,
             read: ReadCommit | None = None,
             chat: ChatAtCommit | None = None,
-            commit_anchor: CommitAnchor | None = None,
+            commit_anchor: CommitAnchorHook | None = None,
             logger=None,
     ) -> MementoControl:
         """Open one owner and bind a control to one of its lines.

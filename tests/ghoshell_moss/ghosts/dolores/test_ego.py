@@ -728,7 +728,7 @@ class TestDoloresEgoCommit:
         # 每 turn 一锚点, 区间半开平铺: (0,1] (1,2] (2,3] —— 下界逐字抄上一个的 end_turn.
         assert [m["ref"]["start_turn"] for m in metas] == [0, 1, 2]
         assert [m["ref"]["end_turn"] for m in metas] == [1, 2, 3]
-        assert [m["prev_turn"] for m in metas] == [0, 1, 2]
+        assert [m["ref"].get("end_seq") for m in metas] == [1, 2, 3]
         assert {m["ref"]["session_id"] for m in metas} == {"s1"}
 
     @pytest.mark.asyncio

@@ -71,7 +71,9 @@ def _instruction_text() -> str:
         "",
         "The trajectory forks into branches, and branches carry confluents — references received",
         "from other lines. Locate a place by its coordinate `{branch}-{seq}`, e.g. `1-27`; an",
-        "anchor may own a directory for the mementos tied to that moment.",
+        "anchor coordinate names the owner too — `{owner}/{coord}`, e.g. `ego/1-27` — and the",
+        "`chat` command takes such an anchor. An anchor may own a directory for the mementos",
+        "tied to that moment.",
         "",
         "Recall by walking the topology: branch → anchor → its content, its conversation, or its",
         "directory.",
@@ -147,6 +149,11 @@ def _match_line(message: str, pattern: str) -> str:
         if regex.search(line):
             return line.strip()[:240]
     return ""
+
+
+def _owner_missing(error: FileNotFoundError) -> str:
+    """A named owner that does not exist is a coordinate miss, not a command error."""
+    return f"[memento] {error}"
 
 
 # The two anchors a checkout writes. Their description lives here once: the command's own doc
@@ -278,17 +285,20 @@ def build_memento_channel(
         :param coord: cursor — render *before* this commit; the commit itself is excluded.
         :param owner: another memento owner; None = your own trajectory.
         """
-        if coord:
-            hit = await manager.resolve(coord, owner=owner)
-            if hit is None:
-                return f"[memento] no commit at `{coord}`"
-            index = await manager.branch_index(branch, owner=owner)
-            if index is not None and hit.branch_index != index:
-                return (
-                    f"[memento] `{coord}` lives on branch #{hit.branch_index}; "
-                    "a cursor only scrolls the line it belongs to"
-                )
-        message = await manager.aview_message(branch, n=limit, until=coord, owner=owner)
+        try:
+            if coord:
+                hit = await manager.resolve(coord, owner=owner)
+                if hit is None:
+                    return f"[memento] no commit at `{coord}`"
+                index = await manager.branch_index(branch, owner=owner)
+                if index is not None and hit.branch_index != index:
+                    return (
+                        f"[memento] `{coord}` lives on branch #{hit.branch_index}; "
+                        "a cursor only scrolls the line it belongs to"
+                    )
+            message = await manager.aview_message(branch, n=limit, until=coord, owner=owner)
+        except FileNotFoundError as error:
+            return _owner_missing(error)
         if message is None:
             return f"[memento] no branch `{branch}`"
         return message.to_content_string()
@@ -350,7 +360,10 @@ def build_memento_channel(
         :param limit: rows in this page, 20 by default.
         :param owner: another memento owner; None = your own trajectory.
         """
-        total, page = await manager.branch_catalog(offset, limit, owner=owner)
+        try:
+            total, page = await manager.branch_catalog(offset, limit, owner=owner)
+        except FileNotFoundError as error:
+            return _owner_missing(error)
         if not page:
             return f"[memento] no branches at offset {offset} (total {total})"
         current = manager.active_branch if owner is None else ""
@@ -372,6 +385,8 @@ def build_memento_channel(
         """
         try:
             text = await manager.read(coord, owner=owner)
+        except FileNotFoundError as error:
+            return _owner_missing(error)
         except KeyError:
             return f"[memento] no commit at `{coord}`"
         return text or f"[memento] nothing was said in that span ({coord})"
@@ -399,7 +414,10 @@ def build_memento_channel(
             end = _parse_date(until_date, "until_date", tz)
         except ValueError as error:
             return f"[memento] {error}"
-        digests = await manager.list_commits(branch, from_date=start, until_date=end, owner=owner)
+        try:
+            digests = await manager.list_commits(branch, from_date=start, until_date=end, owner=owner)
+        except FileNotFoundError as error:
+            return _owner_missing(error)
         if not digests:
             line = branch or (manager.active_branch if owner is None else MAIN)
             return f"[memento] no commits in {line} for that range"
@@ -429,6 +447,8 @@ def build_memento_channel(
         """
         try:
             hits = await manager.search(pattern, name=branch, limit=limit, owner=owner)
+        except FileNotFoundError as error:
+            return _owner_missing(error)
         except ValueError as error:
             return f"[memento] {error}"
         if not hits:
@@ -444,21 +464,26 @@ def build_memento_channel(
         return "\n".join(lines)
 
     @chan.build.command(name="chat", always_observe=True)
-    async def chat_off_record(coord: str, prompt: str, owner: str | None = None) -> str:
+    async def chat_off_record(anchor: str, prompt: str, owner: str | None = None) -> str:
         """Talk one round with the context of a memento anchor — the answer arrives later.
 
         Returns a receipt at once; the answer arrives as a delivery. Slow: read the span
         first when you only need to recall it.
 
-        :param coord: commit coordinate, e.g. `1-27`.
+        :param anchor: an anchor coordinate — `{owner}/{coord}` (e.g. `ego/1-27`, or any
+            other owner's anchor like `explorer/9-3`), or a bare `{branch}-{seq}` on the
+            owner given below.
         :param prompt: what you want to ask.
-        :param owner: another memento owner; None = your own trajectory.
+        :param owner: the owner for a bare `coord`; None = your own trajectory.
         """
-        view = await manager.resolve(coord, owner=owner)
+        try:
+            view = await manager.resolve_anchor(anchor, owner=owner)
+        except FileNotFoundError as error:
+            return _owner_missing(error)
         if view is None:
-            return f"[memento] no commit at `{coord}`"
+            return f"[memento] no commit at `{anchor}`"
         if view.is_broken:
-            return f"[memento] `{coord}` has no context to talk to; read it instead"
+            return f"[memento] `{anchor}` has no context to talk to; read it instead"
 
         logger = CommandUtil.logger()
 
@@ -473,7 +498,7 @@ def build_memento_channel(
             outcome = "aborted"
             try:
                 try:
-                    text = await manager.chat(coord, prompt, owner=owner)
+                    text = await manager.chat(anchor, prompt, owner=owner)
                 except asyncio.CancelledError:
                     # Cancellation is not a failure, but it must not look like success in
                     # the trail either: the token is removed and the reason is recorded.
@@ -482,15 +507,15 @@ def build_memento_channel(
                 except Exception as exc:  # noqa: BLE001
                     outcome = f"failed: {exc}"
                     return new_mind_delivery_signal(
-                        f"[memento] chat with {coord} failed: {exc}",
+                        f"[memento] chat with {anchor} failed: {exc}",
                         kind="memento.chat",
-                        description=f"chat with {coord} failed",
+                        description=f"chat with {anchor} failed",
                     )
                 outcome = "ok"
                 return new_mind_delivery_signal(
                     text,
                     kind="memento.chat",
-                    description=f"answer from {coord}",
+                    description=f"answer from {anchor}",
                 )
             finally:
                 # One line per finished task: which span, how it ended, how long it held,
@@ -499,11 +524,11 @@ def build_memento_channel(
                 running_chats.discard(token)
                 logger.info(
                     "[memento] chat with %s finished: %s in %.1fs, %d still running",
-                    coord, outcome, time.monotonic() - started_at, len(running_chats),
+                    anchor, outcome, time.monotonic() - started_at, len(running_chats),
                 )
 
         await CommandUtil.create_signal_task(closure=_answer)
-        return f"[memento] asking {coord} — the answer will arrive as a signal"
+        return f"[memento] asking {anchor} — the answer will arrive as a signal"
 
     if commit_anchor is not None:
 
@@ -542,6 +567,8 @@ def build_memento_channel(
         """
         try:
             path = await manager.memento_dir(coord, owner=owner)
+        except FileNotFoundError as error:
+            return _owner_missing(error)
         except KeyError:
             return f"[memento] no commit at `{coord}`"
         return path

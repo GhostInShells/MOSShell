@@ -147,6 +147,7 @@ async def run_checkout(
         session_id: str,
         start_turn: int,
         end_turn: int,
+        end_seq: int | None = None,
 ) -> CheckoutOutcome:
     """Everything a line switch must do *before* identity moves — a function of the manager alone.
 
@@ -175,6 +176,7 @@ async def run_checkout(
         session_id=session_id,
         start_turn=start_turn,
         end_turn=end_turn,
+        end_seq=end_seq,
         branch=request.name,
         message=CommitMessage(
             op="arrive",
@@ -190,6 +192,7 @@ async def run_checkout(
         session_id=session_id,
         start_turn=start_turn,
         end_turn=end_turn,
+        end_seq=end_seq,
         branch=source,
         message=CommitMessage(
             op="depart",
@@ -412,6 +415,9 @@ class DoloresEgo:
         # commit 运行时状态 (ego 持有; manager 不托管). 增长用**增量**记账: 首条 usage 只建立
         # 基线 (seed 不计入), 之后每步累加窗口增量; commit 后归零 —— 这就是"提交后预算重算".
         self._last_turn: int = 0
+        # 最后一个已完成 turn 的 turn/end 事件 seq —— 让 commit 里的 DshSessionRef 带 end_seq,
+        # 这样它折叠成点 anchor 无需靠 turn 猜 (见 mementos.anchor.CommitAnchor).
+        self._last_turn_seq: int | None = None
         self._window_size: int = 0  # 最近一次调用的 prompt 大小 (绝对窗口; compact 读它)
         self._last_window: int | None = None  # 上一次观测到的窗口; None = 尚未观测 (seed 作基线)
         self._growth: int = 0  # 自上次 commit 以来的新增 token
@@ -966,7 +972,11 @@ class DoloresEgo:
         turn_end = model_from_event(TurnEnd, event)
         if turn_end is None:
             return
+        previous_turn = self._last_turn
         self._last_turn = max(self._last_turn, turn_end.turn)
+        seq = getattr(turn_end.meta, "seq", 0) or 0
+        if seq and turn_end.turn >= previous_turn:
+            self._last_turn_seq = seq
         self._state.turn = self._last_turn
         self._state.turn_in_flight = None
         if self._pending_checkout is not None:
@@ -1032,6 +1042,7 @@ class DoloresEgo:
             session_id=self._ego_session_id,
             start_turn=await self._session_start_turn(),
             end_turn=self._last_turn,
+            end_seq=self._last_turn_seq,
             message=message,
         )
         if anchor is None:
@@ -1058,6 +1069,7 @@ class DoloresEgo:
             session_id=self._ego_session_id,
             start_turn=await self._session_start_turn(),
             end_turn=self._last_turn,
+            end_seq=self._last_turn_seq,
         )
         if outcome.surface is None:
             self._logger.warning(

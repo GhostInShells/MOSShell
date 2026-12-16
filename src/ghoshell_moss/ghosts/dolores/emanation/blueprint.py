@@ -176,7 +176,7 @@ class EmanationRef(BaseModel):
     workspace: str = Field(default="", description="The workspace/desk the body opens in.")
     mailbox: str = Field(default="", description="The body's default message-box address.")
     coord: str = Field(default="", description="Latest commit coordinate on the line, e.g. `3-7`.")
-    anchor: dict[str, Any] | None = Field(
+    anchor: DshSessionAnchor | None = Field(
         default=None,
         description="The last session anchor/fork point, when the line recorded one.",
     )
@@ -581,7 +581,9 @@ class EmanationsConfig(ConfigType):
             "loaded. `load` installs a kind from your code space; `unload` closes it. "
             "`instances` lists every instance as `kind/name` and `stop` stops one; "
             "`send(kind/name, text__)` leaves a message in that emanation's inbox "
-            "(`emanation/kind/name:inbox`), and answers come back the same way."
+            "(`emanation/kind/name:inbox`), and answers come back the same way. "
+            "A create verb may take an `anchor` — an `owner/coord` memento anchor to fork "
+            "from (`\"\"` starts a fresh session; omitted forks from your next step edge)."
         ),
         description="The root instruction; a kind's own instruction rides its child channel.",
     )

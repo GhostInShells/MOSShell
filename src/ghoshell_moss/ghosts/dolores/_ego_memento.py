@@ -2,8 +2,9 @@
 
 职责边界 (决策落点):
 
-- **锚点**: ``commit()`` 组 ``DshSessionRef`` + 写 memento. metadata = ``{ref, prev_turn}``,
-  memento 只存不解析. 区间取「已完成的 turn」(追认): 签发时 turn/end 已知, usage 齐整.
+- **锚点**: ``commit()`` 组 ``DshSessionRef`` + 写 memento. metadata 里的锚点是
+  :class:`.mementos.anchor.CommitAnchor` 这一个标准 addition (key ``ref``); memento 只存不解析.
+  区间取「已完成的 turn」(追认): 签发时 turn/end 已知, usage 齐整.
 - **view / 切点**: ``aview_message()`` 给 ghost 的 memories; ``compact_cut_turn()`` 给 compact 的
   安全切点 (SCS = tip commit 的 start_turn).
 - **阈值**: ``evaluate()`` 是纯算法. **窗口状态 (window_base / warned) 在 ego**, 不在这里 ——
@@ -74,6 +75,7 @@ from ghoshell_moss.memento.aio import AioBranch, AioMemento
 from ghoshell_moss.message import Message, format_zone
 
 from .mementos import DoloresMementoManager, render_branch_ground
+from .mementos.anchor import CommitAnchor, parse_anchor
 
 if TYPE_CHECKING:
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection
@@ -84,10 +86,6 @@ __all__ = [
     "SourceUnreadableError",
     "validate_branch_name",
 ]
-
-# metadata 约定 (memento 只存不解析).
-_REF_KEY = "ref"
-_PREV_TURN_KEY = "prev_turn"
 
 # read 路由: 收 {ref} 回 {events}, 源 log 的 turn 区间原始切片 (live-or-cold).
 _READ_ROUTE = "/moss-api/ghost/dolores/read"
@@ -434,6 +432,7 @@ class EgoMementoManager:
             session_id: str,
             start_turn: int,
             end_turn: int,
+            end_seq: int | None = None,
             message: str = "",
             branch: str | None = None,
     ) -> CommitRef | None:
@@ -442,7 +441,7 @@ class EgoMementoManager:
         下界开意味着 turn ``start_turn`` 归**上一个** commit (它就是上一个的 ``end_turn``), 本段不重复
         覆盖它; 于是相邻 commit 严丝合缝 (``(0,1] (1,2]``), 新区间逐字抄旧的 ``end_turn`` 即可, 不需要 +1.
         ``start_turn == end_turn`` = 空区间 (没有新追认的 turn) → **不落锚点, 返回 None**.
-        ``metadata.prev_turn`` 即 ``start_turn``.
+        ``end_seq`` 是 turn/end 在源 session log 里的位置 —— 有它, 锚点才能变成点 anchor 而不靠猜.
         ``message`` 非空时顺便种子一条 note (便捷); 默认只落锚点 —— authoritative message 归 sidecar.
         ``branch`` 写在指定的线上而不是当前线 —— checkout 的两半必须在身份移动之前各就各位,
         到达那一半还住在别的线里。
@@ -450,12 +449,16 @@ class EgoMementoManager:
         """
         if start_turn == end_turn:
             return None
-        ref = DshSessionRef(session_id=session_id, start_turn=start_turn, end_turn=end_turn)
+        ref = DshSessionRef(
+            session_id=session_id, start_turn=start_turn, end_turn=end_turn, end_seq=end_seq,
+        )
+        metadata: dict = {}
+        CommitAnchor(ref=ref).put(metadata)
         target = await self._branch(branch)
         commit = await target.acommit(
             message=message,
             metatype="session",
-            metadata={_REF_KEY: ref.model_dump(mode="json"), _PREV_TURN_KEY: start_turn},
+            metadata=metadata,
         )
         # The anchor is durable now: hand the fact to the lifecycle. The callback is
         # synchronous (the bus spawns listeners), so a slow journal append never holds
@@ -809,24 +812,28 @@ class EgoMementoManager:
             ).with_content(text)
         ]
 
-    async def chat(self, coord: str, prompt: str, *, owner: str | None = None) -> str:
-        """和某条 commit **所属的上下文**对话一轮 (chat off record).
+    async def chat(self, anchor: str, prompt: str, *, owner: str | None = None) -> str:
+        """和某个 anchor **所属的上下文**对话一轮 (chat off record).
 
-        坏 commit 直接失败 —— 占位 message 不是真摘要, 拿它当上下文没有意义.
-        处境说明与问题走共享的 ``EmanationTasks.chat``: ``<emanation-reminder>`` 容器,
-        instruction 是 ``memento.chat`` asset, question 是动态输入; 容器属性 ``at`` 是
-        被问的那一刻, ``coord`` 是被问的那一段 —— 分身的视界止于锚点, 不给它这两件,
-        它的「现在」就停在最后一条它见过的帧上.
+        ``anchor`` is an anchor coordinate — ``owner/coord`` (any owner) or a bare ``coord``
+        on ``owner`` (default: the ego's own line). 坏 commit 直接失败 —— 占位 message 不是
+        真摘要, 拿它当上下文没有意义. 处境说明与问题走共享的 ``EmanationTasks.chat``:
+        ``<emanation-reminder>`` 容器, instruction 是 ``memento.chat`` asset, question 是
+        动态输入; 容器属性 ``at`` 是被问的那一刻, ``coord`` 是被问的那一段 —— 分身的视界
+        止于锚点, 不给它这两件, 它的「现在」就停在最后一条它见过的帧上.
         """
-        view = await self._require_commit(coord, owner=owner)
+        view = await self._require_anchor(anchor, owner=owner)
         if view.is_broken:
             raise BrokenCommitError(f"commit {view.coord} has no context to talk to; read it instead")
-        ref = self._ref_of_view(view)
-        anchor = DshSessionAnchor(session_id=ref.session_id, seq=ref.end_seq, turn=ref.end_turn)
+        commit_anchor = CommitAnchor.of(view)
+        if commit_anchor is None:
+            raise RuntimeError(f"commit {view.coord} carries no session anchor")
+        ref = commit_anchor.ref
+        point_anchor = commit_anchor.session_anchor()
         try:
             return await self._emanation().chat(
                 prompt,
-                anchor=anchor,
+                anchor=point_anchor,
                 task_key=DefaultPrompterKeys.MEMENTO_CHAT,
                 position=emanation_position(coord=view.coord),
                 seed=MEMENTO_CHAT_SEED,
@@ -871,10 +878,10 @@ class EgoMementoManager:
         return view
 
     def _ref_of_view(self, view: CommitView) -> DshSessionRef:
-        ref = self._ref_of(view.ref)
-        if ref is None:
-            raise RuntimeError(f"commit {view.coord} carries no session ref")
-        return ref
+        anchor = CommitAnchor.of(view)
+        if anchor is None:
+            raise RuntimeError(f"commit {view.coord} carries no session anchor")
+        return anchor.ref
 
     # ── notice 构造 (ego 排队列, 在 thinking-enter 注入) ──────────────
 
@@ -1120,6 +1127,20 @@ class EgoMementoManager:
     async def resolve(self, coord: str, *, owner: str | None = None) -> CommitView | None:
         """坐标 (如 ``1-27``) → CommitView; 格式错 / 不存在返回 None. read / chat 的入口."""
         return await self._scoped(owner).aresolve_commit(coord)
+
+    async def resolve_anchor(self, anchor: str, *, owner: str | None = None) -> CommitView | None:
+        """Anchor 坐标 (``owner/coord`` 或裸 ``coord``) → CommitView; 格式错 / 不存在返回 None."""
+        try:
+            parsed_owner, coord = parse_anchor(anchor)
+        except ValueError:
+            return None
+        return await self.resolve(coord, owner=parsed_owner or owner)
+
+    async def _require_anchor(self, anchor: str, *, owner: str | None = None) -> CommitView:
+        view = await self.resolve_anchor(anchor, owner=owner)
+        if view is None:
+            raise KeyError(f"memento commit {anchor} not found")
+        return view
 
     async def compact_cut_turn(self) -> int | None:
         """安全 compact 位点 (SCS): 倒数第二个 commit 的 end_turn, 即 tip commit 的 start_turn.
@@ -1369,8 +1390,8 @@ class EgoMementoManager:
         return branch
 
     def _ref_of(self, commit: CommitRef) -> DshSessionRef | None:
-        raw = commit.metadata.get(_REF_KEY)
-        return DshSessionRef(**raw) if raw else None
+        anchor = CommitAnchor.of(commit)
+        return anchor.ref if anchor is not None else None
 
     async def _find_commit(self, commit_id: str) -> CommitRef | None:
         branch = await self._branch()
