@@ -229,7 +229,7 @@ def test_the_manager_keeps_its_verbs_concrete(member: str):
 
 def test_a_session_owes_exactly_these_members():
     assert bp.EmanationSession.__abstractmethods__ == frozenset({
-        "info", "anchor", "session_id", "thinking_token", "ctx", "emanation_reminder",
+        "info", "anchor", "session_id", "thinking_token", "ctx", "session_position",
         "excluded_tools", "shell", "observer", "session", "steer", "inject", "is_running",
         "compact", "to_anchor", "archive", "is_busy",
         "__aenter__", "__aexit__",

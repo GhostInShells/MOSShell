@@ -354,8 +354,8 @@ interface EmanationInjectPayload {
     percepts?: MomentContentPart[]
     moment_id?: string
   }
+  position?: MomentContentPart[]
   memory?: MomentContentPart[]
-  reminder?: MomentContentPart[]
   epoch?: MomentContentPart[]
   epochIndex?: number | null
   notices?: string[]
@@ -386,16 +386,18 @@ async function queueEmanationFrame(
 ): Promise<void> {
   const moment = body.moment
   const memory = await durableMomentContent(ctx, body.memory ?? [])
-  const reminder = await durableMomentContent(ctx, body.reminder ?? [])
+  const position = await durableMomentContent(ctx, body.position ?? [])
   const epoch = await durableMomentContent(ctx, body.epoch ?? [])
   const context = await durableMomentContent(ctx, moment?.context ?? [])
   const inputs = await durableMomentContent(ctx, moment?.inputs ?? [])
   const percepts = await durableMomentContent(ctx, moment?.percepts ?? [])
   const epochIndex = typeof body.epochIndex === 'number' ? body.epochIndex : undefined
   let epochBlocks = epoch
+  let positionBlocks = position
   if (epochIndex !== undefined) {
     if (record.epochIndex !== null && epochIndex <= record.epochIndex) {
       epochBlocks = []
+      positionBlocks = []
     } else {
       record.epochIndex = epochIndex
     }
@@ -403,7 +405,7 @@ async function queueEmanationFrame(
   const notices = Array.isArray(body.notices)
     ? body.notices.filter((notice): notice is string => typeof notice === 'string' && notice !== '')
     : []
-  const messages = buildMomentFrame(memory, reminder, epochBlocks, context, notices)
+  const messages = buildMomentFrame(positionBlocks, memory, epochBlocks, context, notices)
   if (inputs.length > 0) {
     messages.push(createUserMessage({
       content: inputs,
@@ -895,32 +897,35 @@ function acceptEpochIndex(index: number): boolean {
   return true
 }
 
-/** 一帧 epoch 内容 — memory 在 epoch 之前, 两者共用同一个幂等键. */
+/** 一帧 epoch 内容 — position 在最前, memory 次之, epoch 最后, 三者共用同一个幂等键. */
 interface EpochFrame {
+  position: ContentBlock[]
   memory: ContentBlock[]
   epoch: ContentBlock[]
 }
 
-/** 解析本帧的 memory + epoch: 迟到/重复的 epochIndex 整帧丢弃, 只对真正携带内容的帧调用. */
+/** 解析本帧的 position + memory + epoch: 迟到/重复的 epochIndex 整帧丢弃, 只对真正携带内容的帧调用. */
 async function resolveEpochFrame(ctx: Context, body: ThinkingEnterPayload): Promise<EpochFrame | undefined> {
+  const hasPosition = Array.isArray(body.position) && body.position.length > 0
   const hasMemory = Array.isArray(body.memory) && body.memory.length > 0
   const hasEpoch = Array.isArray(body.epoch) && body.epoch.length > 0
-  if (!hasMemory && !hasEpoch) return undefined
+  if (!hasPosition && !hasMemory && !hasEpoch) return undefined
   // 先干活再认领: durable 若失败 (以后 epoch 混入非文本附件), 不能先把 index 推进再丢内容 ——
   // 那样 python 侧会以为是送达了, 同 index 重发却被丢弃, 静默丢失.
+  const position = hasPosition ? await durableMomentContent(ctx, body.position!) : []
   const memory = hasMemory ? await durableMomentContent(ctx, body.memory!) : []
   const epoch = hasEpoch ? await durableMomentContent(ctx, body.epoch!) : []
   const index = typeof body.epochIndex === 'number' ? body.epochIndex : undefined
   if (index !== undefined && !acceptEpochIndex(index)) return undefined
-  // 溢出兜底只看这一处: memory + epoch 的文本块合起来是模型失去历史时仍该看到的头部.
+  // 溢出兜底只看这一处: position + memory + epoch 的文本块合起来是模型失去历史时仍该看到的头部.
   const texts: string[] = []
-  for (const block of [...memory, ...epoch]) {
+  for (const block of [...position, ...memory, ...epoch]) {
     if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') {
       texts.push(block.text)
     }
   }
   if (texts.length > 0) cachedMemory = texts
-  return { memory, epoch }
+  return { position, memory, epoch }
 }
 
 /** thinking/enter 入参 (点 3). 阻塞执行完: handler 完成注入 + 开锁才返回. */
@@ -935,6 +940,8 @@ interface ThinkingEnterPayload {
     percepts?: MomentContentPart[]
     moment_id?: string
   }
+  /** <session-position> content blocks — epoch opening 的第一块, 在 memory 之前. */
+  position?: MomentContentPart[]
   /** <memory> 容器 content blocks — 与 epoch 同帧、在 epoch 之前 (journal 等共享面). */
   memory?: MomentContentPart[]
   /** epoch 变更时才携带 (python 侧比较 epoch.id): <epoch> 容器 content blocks (inject, 稳定背景). */
@@ -1233,7 +1240,7 @@ function apply_ego_agent(agent: Agent, ctx: Context): void {
   installOfficialSelection(agent, ctx)
   // tools 注册到 agent scope (scoped): every kind gets the same menu — the tool definitions
   // are part of the request prefix, so a per-kind variant would break the shared prefix cache.
-  // A kind's different semantics travel in its reminder, never in the schema.
+  // A kind's different semantics travel in its session position, never in the schema.
   for (const tool of egoTools) {
     agentCtx.tools.register(tool)
   }
@@ -1604,7 +1611,13 @@ export function apply(ctx: Context) {
         if (body.effort === 'none') {
           const opening = await resolveEpochFrame(ctx, body)
           const frame = [
-            ...buildMomentFrame(opening?.memory ?? [], [], opening?.epoch ?? [], context, notices),
+            ...buildMomentFrame(
+              opening?.position ?? [],
+              opening?.memory ?? [],
+              opening?.epoch ?? [],
+              context,
+              notices,
+            ),
             ...perceptFrame(percepts),
           ]
           if (frame.length > 0) {
@@ -1620,7 +1633,13 @@ export function apply(ctx: Context) {
         // 若在 openThinking 后又 await, 续体可能在 push 落地前就 fold pendingMoments (丢帧).
         const opening = await resolveEpochFrame(ctx, body)
         const frame = [
-          ...buildMomentFrame(opening?.memory ?? [], [], opening?.epoch ?? [], context, notices),
+          ...buildMomentFrame(
+            opening?.position ?? [],
+            opening?.memory ?? [],
+            opening?.epoch ?? [],
+            context,
+            notices,
+          ),
           ...perceptFrame(percepts),
         ]
         if (frame.length > 0) {
@@ -2615,9 +2634,8 @@ async function queueMomentPayload(ctx: Context, moment: unknown): Promise<void> 
 }
 
 /**
- * Enter 缓冲 — 组装 moment 帧消息 (按注入顺序): memory <容器> 在前, reminder 紧随其后,
- * epoch <容器> 再后, context <容器> 坐落其上. reminder 是切换分身位置的一次性锚点: 它必须
- * 100% 是 epoch 刷新前的上一条, 所以不能塞进 notices (notices 在 epoch 之后).
+ * Enter 缓冲 — 组装 moment 帧消息 (按注入顺序): session-position 在最前, memory 次之,
+ * epoch <容器> 再后, context <容器> 坐落其上, notices 在 epoch 之后.
  * 只做组装, 不 inbox inject; 由 pre-step 挂载点插到本步历史最前.
  *
  * 决策 (dsh 0.2.0 跟踪): moment 保持 user/message, 不用 developer/message. 依据:
@@ -2631,24 +2649,24 @@ async function queueMomentPayload(ctx: Context, moment: unknown): Promise<void> 
  * 若将来想要"注入上下文 ≠ 用户回合"的语义区隔, 作为独立改动动注入通道, 不在这里混入.
  */
 function buildMomentFrame(
+  position: ContentBlock[],
   memory: ContentBlock[],
-  reminder: ContentBlock[],
   epoch: ContentBlock[],
   context: ContentBlock[],
   notices: string[] = [],
 ): UserMessage[] {
   const messages: UserMessage[] = []
-  // memory 在前, reminder 居中, epoch 在后 —— 顺序是 python 侧的交付契约, 不是展示偏好.
+  // session-position 在最前, memory 次之, epoch 再后 —— 顺序是 python 侧的交付契约, 不是展示偏好.
+  if (position.length > 0) {
+    messages.push(createUserMessage({
+      content: position,
+      source: { kind: `${name}:position` },
+    }))
+  }
   if (memory.length > 0) {
     messages.push(createUserMessage({
       content: memory,
       source: { kind: `${name}:memory` },
-    }))
-  }
-  if (reminder.length > 0) {
-    messages.push(createUserMessage({
-      content: reminder,
-      source: { kind: `${name}:reminder` },
     }))
   }
   if (epoch.length > 0) {

@@ -90,6 +90,7 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
 from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_PREFIX
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks, PROMPT_CACHE_TTL_SECONDS
+from ghoshell_moss.ghosts.dolores.position import SessionPosition
 from ghoshell_moss.message import Message
 
 __all__ = [
@@ -647,7 +648,7 @@ class EmanationModule(Generic[LOOP], ABC):
             *,
             name: str,
             description: str,
-            reminder: Sequence[str] | None = None,
+            position_paragraphs: Sequence[str] | None = None,
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | None = None,
@@ -671,8 +672,9 @@ class EmanationModule(Generic[LOOP], ABC):
 
         :param name: unique within its kind.
         :param description: the human-facing line that rides the run's info.
-        :param reminder: the kind's own paragraphs. The session renders the
-            ``<emanation-reminder>`` frame around them; a kind never writes it.
+        :param position_paragraphs: the kind's own paragraphs for the session position. The
+            session builds the ``SessionPosition`` and renders the ``<session-position>``
+            container; a kind never writes the frame around it.
         :param workspace: the cognitive scope — the session's cwd, relative paths, project docs.
         :param writable: the strict write fence: one root or several. None means read-only.
             It may narrow ``workspace`` (the plugin enforces it); it never widens it silently.
@@ -1125,8 +1127,8 @@ class EmanationSession(ABC):
 
     The ghost forks itself. The prefix is byte-identical to the ego's (instruction plus memory),
     so the cache still hits; the conversation is cut at a coordinate and continues here, in
-    parallel. What makes this a *different* mind rather than a copy is the reminder and the body:
-    the model is told it is not the ego, and it holds its own shell.
+    parallel. What makes this a *different* mind rather than a copy is the session position and
+    the body: where the session stands, and the shell it holds.
 
     ## What it adds on top of a dsh session
 
@@ -1140,7 +1142,7 @@ class EmanationSession(ABC):
 
     1. the prefix from ``DoloresContext`` — identical to the ego's;
     2. optionally, everything the parent session had up to the fork coordinate;
-    3. an epoch frame, rebuilt after every compaction, from the emanation reminder, whatever the
+    3. an epoch frame, rebuilt after every compaction, from the session position, whatever the
        loop registered as its own epoch content, and the shell's baseline facade;
     4. compaction drops 2 and 3 and recomposes 1 and 3. Continuity across a compaction is the
        loop's business: anything that must survive belongs in an epoch context.
@@ -1216,11 +1218,12 @@ class EmanationSession(ABC):
 
     @property
     @abstractmethod
-    def emanation_reminder(self) -> str:
-        """What tells the model it is not the ego: who it is now, and what it was sent to do.
+    def session_position(self) -> SessionPosition:
+        """Where this session stands — the structured position carried by its epoch frames.
 
-        It sits above any epoch, so a model reading its own context finds the break point where
-        its identity switched — and can tell inheritance from confusion.
+        The position is the first block of the epoch opening frame (ahead of memory): a reading
+        of role and coordinates, not an identity statement. It is re-delivered on every epoch
+        rebuild; the latest one in the record is authoritative.
         """
         ...
 
@@ -1713,7 +1716,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             *,
             name: str,
             description: str,
-            reminder: Sequence[str] | None = None,
+            position_paragraphs: Sequence[str] | None = None,
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | None = None,
@@ -1753,7 +1756,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             **self._emanation_session_kwargs(),
             "info": self.meta.new_info(name, description=description),
             "ctx": self._ctx,
-            "reminder": reminder,
+            "position_paragraphs": position_paragraphs,
             # The module's default is None: no workspace attach unless the kind asks for one.
             "workspace": workspace,
             "writable": writable,

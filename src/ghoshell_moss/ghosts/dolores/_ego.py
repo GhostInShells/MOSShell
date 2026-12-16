@@ -17,7 +17,7 @@ transport that only receives content blocks):
 - context (echoes/dynamic/executing) → <moment>, injected as background;
 - inputs (default-slot deliveries + optional <hint>) → <inputs>, steered to drive a turn;
 - percepts (role-classified deliveries, one inner tag per role) → <percepts>, its own message;
-- epoch (on epoch change) → <memory> + <cognition_epoch> (memento + supplement + baseline), injected as background.
+- epoch (on epoch change) → <session-position> + <memory> + <cognition_epoch> (memento + supplement + baseline), injected as background.
 """
 
 from __future__ import annotations
@@ -63,6 +63,7 @@ from ._ego_memento import (
 from ._prompts import dolores_model_notice
 from .constants import ALIVE_EGO_SESSION_PREFIX, ARCHIVED_EGO_SESSION_PREFIX
 from .context import DoloresContext
+from .position import SessionPosition
 from .mindset.ego_lifecycle import StepEndEvent, ThinkingExitEvent, ThinkingStartEvent
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 from .nucleus import new_dolores_ego_signal
@@ -130,12 +131,13 @@ class CompactOutcome:
 
 @dataclasses.dataclass(frozen=True)
 class EpochOpening:
-    """One epoch frame's two content groups — memory first, then the epoch container.
+    """One epoch frame's three content groups — position, then memory, then the epoch container.
 
     They travel as separate user messages so the 1:1 ordering is visible to the model (and
     to the overflow-cache extractor), while sharing one ``epochIndex`` for dedup.
     """
 
+    position: list[dict]
     memory: list[dict]
     epoch: list[dict]
 
@@ -401,6 +403,15 @@ class DoloresEgo:
         self._moment_epoch_index: int = -1
         # whether the current ego session has opened its cognition epoch; reset at session create.
         self._epoch_opened: bool = False
+        # The ego's position in the ghost's topology — the structured reading carried as the
+        # first block of every epoch opening frame (ahead of memory and the epoch container).
+        self._position = SessionPosition(
+            role="ego",
+            ghost=ctx.name,
+            name="ego",
+            cwd=str(ctx.project_home),
+            mailbox=f"ghost/{ctx.name}",
+        )
         # 待采用的思考档声明: startup 的 boot 声明 (或 moss_reasoning 的现场声明) 放这里,
         # 由下一个**真正带上它**的思考帧下发, 采用即置回 None —— 没被采用的声明不会凭空蒸发.
         # 声明只被消费一次, 但档位本身不会一轮即丢: plugin 把它写进 request/header 的持久配置,
@@ -532,9 +543,9 @@ class DoloresEgo:
         """Create the ego session — instruction only; memory rides the first epoch frame.
 
         The session payload carries the ghost's live ``instruction()``. It carries **no memory
-        seed**: ``<memory>`` and ``<cognition_epoch>`` are delivered together on the first
-        pre-step by the epoch slot, so there is exactly one delivery path and no boot-time
-        duplicate. A re-entrant session reads the same two Ghost interfaces at creation and
+        seed**: ``<session-position>``, ``<memory>`` and ``<cognition_epoch>`` are delivered
+        together on the first pre-step by the epoch slot, so there is exactly one delivery
+        path and no boot-time duplicate. A re-entrant session reads the same two Ghost interfaces at creation and
         gets the current face rather than a copy captured when this object was built.
 
         Returns the ego session id.
@@ -1461,6 +1472,7 @@ class DoloresEgo:
         opening = self._epoch_payload(thinking)
         payload = {
             "moment": self._moment_payload(moment, moment_ref),
+            "position": opening.position if opening is not None else None,
             "memory": opening.memory if opening is not None else None,
             "epoch": opening.epoch if opening is not None else None,
             # epoch 幂等键: plugin 据此丢弃迟到/重复的 epoch 帧 (epochIndex <= 已见到的最大 index).
@@ -1600,14 +1612,26 @@ class DoloresEgo:
             }
         return content
 
-    def _epoch_payload(self, thinking: "Thinking") -> EpochOpening | None:
-        """epoch slot — memory + <cognition_epoch> content blocks, only on epoch change.
+    def _position_blocks(self) -> list[dict]:
+        """The ego's session position as wire blocks — first group of the epoch opening."""
+        return [
+            self._content_payload(content)
+            for content in self._position.as_message().as_contents(with_meta=True)
+        ]
 
-        The frame carries memory first, then one ``<cognition_epoch index=N>`` container:
-        the context buckets' messages (each carries its own tag, buckets sorted by key),
-        then the ``<baseline>`` block. Memory is the ghost's
-        shared long-term face (journal today); the epoch is this cognition span's opening. Both
-        are rebuilt on every epoch change, so a compact replaces the previous pair instead of
+    @property
+    def session_position(self) -> SessionPosition:
+        """The ego's position in the ghost's topology — structured, shared with emanations."""
+        return self._position
+
+    def _epoch_payload(self, thinking: "Thinking") -> EpochOpening | None:
+        """epoch slot — position + memory + <cognition_epoch> content blocks, on epoch change.
+
+        The frame carries the session position first, then memory, then one
+        ``<cognition_epoch index=N>`` container: the context buckets' messages (each carries its
+        own tag, buckets sorted by key), then the ``<baseline>`` block. Memory is the ghost's
+        shared long-term face (journal today); the epoch is this cognition span's opening. All
+        are rebuilt on every epoch change, so a compact replaces the previous set instead of
         appending a second copy. The plugin is a dumb transport — it only receives content
         blocks, it does not parse structure. Returns on the first frame and on every epoch
         change; None when unchanged.
@@ -1636,12 +1660,13 @@ class DoloresEgo:
             for message in self._epoch_memory()
             for content in message.as_contents(with_meta=True)
         ]
+        position_blocks = self._position_blocks()
         if not children:
-            # An empty epoch container must not suppress the memory half of the frame.
-            return EpochOpening(memory=memory_blocks, epoch=[]) if memory_blocks else None
+            # An empty epoch container must not suppress the rest of the opening frame.
+            return EpochOpening(position=position_blocks, memory=memory_blocks, epoch=[])
         container = Message.new(tag="cognition_epoch", attributes={"index": str(epoch.index)}).with_messages(*children)
         epoch_blocks = [
             self._content_payload(content)
             for content in container.as_contents(with_meta=True)
         ]
-        return EpochOpening(memory=memory_blocks, epoch=epoch_blocks)
+        return EpochOpening(position=position_blocks, memory=memory_blocks, epoch=epoch_blocks)

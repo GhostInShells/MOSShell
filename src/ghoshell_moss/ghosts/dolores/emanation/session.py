@@ -45,6 +45,7 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
     model_from_event,
 )
 from ghoshell_moss.ghosts.dolores import DoloresContext
+from ghoshell_moss.ghosts.dolores.position import SessionPosition
 from ghoshell_moss.message import Message
 
 from .blueprint import EmanationInfo, EmanationSession
@@ -66,65 +67,6 @@ _CLOSE_ROUTE = f"{_EMANATION_API}/close"
 _ARCHIVE_ROUTE = f"{_EMANATION_API}/archive"
 _SELECT_ROUTE = f"{_EMANATION_API}/select"
 _TOOL_RESULT_ROUTE = "/moss-api/ghost/dolores/tool-result"
-
-
-def render_emanation_reminder(
-        *,
-        kind: str,
-        name: str,
-        cwd: Path,
-        writable: Path | None = None,
-        fork: str,
-        excluded: Sequence[str],
-        paragraphs: Sequence[str] = (),
-) -> str:
-    """The one frame every emanation session opens with — assembled here, never by a kind.
-
-    The container and its attributes are the transport's: they are facts the session already
-    holds (its address, its cwd, its write fence, its fork point, the tools it refuses). A kind
-    contributes **paragraphs only** — what its own body is, what its acts are — so two kinds
-    cannot drift into two shapes and a kind cannot redraw the frame around itself.
-
-    ``cwd`` is where paths resolve and — when ``writable`` is set, the same directory — where
-    writes stop. A dsh 0.2.0 session has one root: the sandbox root is the cwd.
-
-    Escaping is deliberately not done: the paragraphs are prose the model reads, and turning
-    ``<inputs>`` into ``&lt;inputs&gt;`` would cost more than the structure buys. The container is
-    read by the model, not parsed.
-    """
-    attrs = [f'kind="{kind}"', f'name="{name}"', f'cwd="{cwd}"']
-    if writable is not None:
-        attrs.append(f'writable="{writable}"')
-    if fork:
-        attrs.append(f'fork="{fork}"')
-    lines = [f"<emanation-reminder {' '.join(attrs)}>"]
-    if fork:
-        lines += [
-            "THIS SESSION is one of us: forked from the ego session above at that step edge.",
-            "The record above is ours — we are reading our own prefix, nothing was misdelivered.",
-        ]
-    else:
-        lines.append(
-            "THIS SESSION is an emanation: it starts from an empty conversation, not from the "
-            "ego's record."
-        )
-    scope = (
-        f"We run in {cwd}: paths resolve against it, reads reach the whole project, and "
-        f"writes stop at {writable}. The boundary is already set — do not widen it."
-        if writable is not None
-        else f"We run in {cwd}: paths resolve against it and reads reach the whole "
-             "project. This session cannot write."
-    )
-    lines += ["", scope]
-    if excluded:
-        names = ", ".join(f"`{tool}`" for tool in excluded)
-        lines += ["", f"Disabled tools: {names} — they stay on the menu; a call returns a refusal."]
-    for paragraph in paragraphs:
-        text = paragraph.strip()
-        if text:
-            lines += ["", text]
-    lines.append("</emanation-reminder>")
-    return "\n".join(lines)
 
 
 # The skeleton tools an emanation may speak. They are the ego's names with the semantics this
@@ -544,10 +486,10 @@ class DshEmanationSession(EmanationSession):
             # The ghost's own context. The instruction is read when the session is created and the
             # memory at every epoch boundary, so the run always sees the current face.
             ctx: DoloresContext,
-            # The body's own paragraphs. The session renders the frame around them — address,
-            # scope, write fence, fork point, refused tools — so a kind never writes the
-            # ``<emanation-reminder>`` container itself. See ``render_emanation_reminder``.
-            reminder: Sequence[str] | None = None,
+            # The body's own paragraphs — the kind's part of the session position. The session
+            # builds the ``SessionPosition`` (role, coordinates, scope, tools) and renders the
+            # ``<session-position>`` container; a kind never writes the frame around itself.
+            position_paragraphs: Sequence[str] | None = None,
             # The dsh workspace this session is grouped under (attach). None — the default —
             # touches no workspace registry record: the session stays ungrouped.
             workspace: Path | None = None,
@@ -595,7 +537,7 @@ class DshEmanationSession(EmanationSession):
         :param connection: the connection this emanation lives on.
         :param info: the identity of this session — its address and its description.
         :param ctx: the ghost's context; instruction and memory are read from it at their boundaries.
-        :param reminder: the kind's own paragraphs; the session renders the frame around them.
+        :param position_paragraphs: the kind's own paragraphs for the session position.
         :param workspace: the dsh workspace to attach this session to; None keeps it ungrouped.
         :param writable: the sandbox cwd (the one write root) — None means read-only, with the
             cwd falling back to the ghost's project home.
@@ -642,17 +584,21 @@ class DshEmanationSession(EmanationSession):
             self._model_identity = None
         self._turn_timeout = turn_timeout
         self._excluded = frozenset(exclude_tools or ())
-        # Rendered once, from data this object already holds: the frame is the transport's, the
-        # paragraphs are the kind's. Topologically it is the message right before the epoch
-        # refresh: memory → reminder → epoch.
-        self._reminder = render_emanation_reminder(
+        # The session position is built once from data this object already holds: the protocol
+        # owns the container and the coordinates, the kind owns only its paragraphs. It is the
+        # first block of the epoch opening frame (before memory) and is re-delivered verbatim on
+        # every epoch rebuild.
+        self._position = SessionPosition(
+            role="emanation",
+            ghost=ctx.name,
+            name=info.unique_name,
             kind=info.kind,
-            name=info.name,
-            cwd=self._cwd,
-            writable=self._writable,
+            cwd=str(self._cwd),
+            writable=str(self._writable) if self._writable is not None else "",
+            mailbox=f"emanation/{info.kind}/{info.name}",
             fork=anchor.describe() if anchor is not None else "",
             excluded=sorted(self._excluded),
-            paragraphs=list(reminder or ()),
+            paragraphs=list(position_paragraphs or ()),
         )
         self._compact_after_turns = compact_after_turns
         self._compact_notice = compact_notice
@@ -702,8 +648,9 @@ class DshEmanationSession(EmanationSession):
         return self._anchor
 
     @property
-    def emanation_reminder(self) -> str:
-        return self._reminder
+    def session_position(self) -> SessionPosition:
+        """Where this session stands — the structured position carried by its epoch frames."""
+        return self._position
 
     def excluded_tools(self) -> list[str]:
         return sorted(self._excluded)
@@ -856,8 +803,8 @@ class DshEmanationSession(EmanationSession):
                 logger=self._logger,
             )
             self._pump.start()
-            # The session-level frame is built here, not by the caller: instruction + memory
-            # travel with the epoch, and the reminder sits between memory and the epoch.
+            # The session-level frame is built here, not by the caller: the session position
+            # opens the frame, ahead of memory and the epoch.
             await self._inject_session_frame()
         except BaseException:
             self._running = False
@@ -1057,7 +1004,7 @@ class DshEmanationSession(EmanationSession):
         """Queue messages at the session's pre-step — the public input surface.
 
         No moment protocol leaks here: the session builds the frame from the messages. The
-        session-level frame (memory + reminder + epoch) is the session's own concern; the
+        session-level frame (position + memory + epoch) is the session's own concern; the
         caller only hands it the input that should reach the next step.
         """
         self._require_session()
@@ -1068,17 +1015,16 @@ class DshEmanationSession(EmanationSession):
         await self._inject_frame(moment=moment, moment_id=moment_id)
 
     async def _inject_session_frame(self, *, reason: str = "") -> None:
-        """Build and queue the session-level frame: memory → reminder → epoch.
+        """Build and queue the session-level frame: position → memory → epoch.
 
         Called only by the session itself: once when the session opens (including a fork) and
-        once after each compaction rebuild. The reminder is not an epoch bucket — it is the
-        one message that splits the context before the epoch refresh.
+        once after each compaction rebuild. The session position is the first block of the
+        opening, ahead of memory, and travels with the same epoch index.
         """
         epoch_index, epoch = self._require_body().epoch_payload()
-        reminder = [{"type": "text", "text": self._reminder}] if self._reminder else None
         await self._inject_frame(
             memory=self._memory_snapshot(),
-            reminder=reminder,
+            position=_message_blocks(self._position.as_message()),
             epoch=epoch,
             epoch_index=epoch_index,
             notices=[reason] if reason else None,
@@ -1153,7 +1099,7 @@ class DshEmanationSession(EmanationSession):
             *,
             moment_id: str = "",
             memory: list[Message] | None = None,
-            reminder: list[dict[str, Any]] | None = None,
+            position: list[dict[str, Any]] | None = None,
             epoch: list[dict[str, Any]] | None = None,
             epoch_index: int | None = None,
             notices: list[str] | None = None,
@@ -1167,7 +1113,7 @@ class DshEmanationSession(EmanationSession):
             "thinkingToken": self._token,
             "moment": _moment_payload(moment, moment_id) if moment is not None else None,
             "memory": _flatten(memory),
-            "reminder": reminder or None,
+            "position": position or None,
             "epoch": epoch or None,
             "epochIndex": epoch_index,
             "notices": [notice for notice in (notices or []) if notice],

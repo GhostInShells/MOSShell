@@ -343,7 +343,7 @@ class WorkLoop(EmanationLoop):
                 f"work for {self._task} — line {self._task}, {self._total} commit(s), "
                 f"workspace {self._workspace}"
             ),
-            reminder=self._reminder_paragraphs(),
+            position_paragraphs=self._position_paragraphs(),
             anchor=anchor,
             writable=self._workspace,
             main_commands=self._main_commands(control, output),
@@ -739,7 +739,7 @@ class WorkLoop(EmanationLoop):
             },
         ).with_content(text)]
 
-    def _reminder_paragraphs(self) -> list[str]:
+    def _position_paragraphs(self) -> list[str]:
         body = (
             "Body: the `messagebox` read/send face is visible; `ground` (the workspace's field) "
             "and `memento` (the task line's history channel) are gated — mount one before "

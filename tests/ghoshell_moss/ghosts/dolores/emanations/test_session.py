@@ -40,7 +40,7 @@ def _session(**overrides) -> DshEmanationSession:
     kwargs = {
         "info": EmanationInfo(kind="probe", name="alpha"),
         "ctx": _ctx(),
-        "reminder": ["you are not the ego"],
+        "position_paragraphs": ["you are not the ego"],
         **overrides,
     }
     # The connection is only touched after __aenter__; nothing here enters.
@@ -57,13 +57,16 @@ def test_the_session_speaks_as_the_emanation_it_was_given():
     assert session.title == f"{NIRMANAKAYA_SESSION_PREFIX} probe/alpha"
     assert session.info.unique_name == "probe/alpha"
     assert session.ctx is ctx
-    assert "<emanation-reminder" in session.emanation_reminder
-    assert "you are not the ego" in session.emanation_reminder
+    position = session.session_position
+    assert position.role == "emanation"
+    assert position.ghost == "moss"
+    assert position.name == "probe/alpha"
+    assert position.paragraphs == ["you are not the ego"]
     assert session.anchor is not None
     assert session.anchor.seq == 3
 
 
-def test_the_reminder_frame_is_the_transports_and_the_body_is_the_kinds():
+def test_the_position_frame_is_the_protocols_and_the_body_is_the_kinds():
     """Every fact the session already holds is rendered by the session itself.
 
     A kind supplies paragraphs; it cannot restate the address, the cwd, the write fence or
@@ -74,22 +77,31 @@ def test_the_reminder_frame_is_the_transports_and_the_body_is_the_kinds():
         writable=Path("/tmp/project/work"),
         exclude_tools=["shell"],
     )
-    reminder = session.emanation_reminder
+    position = session.session_position
+    text = position.render()
 
-    assert reminder.startswith('<emanation-reminder kind="probe" name="alpha"')
-    assert 'cwd="/tmp/project/work"' in reminder
-    assert 'writable="/tmp/project/work"' in reminder
-    assert 'fork="ego-session@42"' in reminder
-    assert "`shell`" in reminder
-    assert "you are not the ego" in reminder
-    assert reminder.endswith("</emanation-reminder>")
+    assert text.startswith('<session-position role="emanation" ghost="moss"')
+    assert 'kind="probe"' in text
+    assert 'name="probe/alpha"' in text
+    assert 'cwd="/tmp/project/work"' in text
+    assert 'writable="/tmp/project/work"' in text
+    assert 'mailbox="emanation/probe/alpha"' in text
+    assert 'fork="ego-session@42"' in text
+    assert 'excluded="shell"' in text
+    assert "`shell`" in text
+    assert "you are not the ego" in text
+    assert "misdelivered" not in text
+    assert "one of us" not in text
+    assert text.endswith("</session-position>")
 
 
 def test_a_read_only_session_says_so_and_an_unforked_one_says_that():
     read_only = _session()
-    assert "cannot write" in read_only.emanation_reminder
-    assert "starts from an empty conversation" in read_only.emanation_reminder
-    assert "fork=" not in read_only.emanation_reminder
+    text = read_only.session_position.render()
+    assert "cannot write" in text
+    assert read_only.session_position.fork == ""
+    assert "fork=" not in text
+    assert "starts from an empty conversation" not in text
 
 
 # ── what it asks dsh for ──────────────────────────────────────────────────

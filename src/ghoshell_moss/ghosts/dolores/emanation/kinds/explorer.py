@@ -409,7 +409,7 @@ class ExplorerLoop(EmanationLoop):
                 f"explorer for {self._topic} — line {self._branch}, "
                 f"{self._total} commit(s), desk {self._desk}"
             ),
-            reminder=self._reminder_paragraphs(),
+            position_paragraphs=self._position_paragraphs(),
             anchor=anchor,
             # The desk is the sandbox cwd (the one write root). No workspace attach: the desk is
             # a per-topic directory and registering it would grow the dsh panel by one workspace
@@ -833,8 +833,8 @@ class ExplorerLoop(EmanationLoop):
             },
         ).with_content(text)]
 
-    def _reminder_paragraphs(self) -> list[str]:
-        """The explorer's own paragraphs — the frame is the transport's, written once."""
+    def _position_paragraphs(self) -> list[str]:
+        """The explorer's own paragraphs in the session position — the container is the protocol's."""
         journal = ", and `journal` (the shared temporal face)" if self._journal is not None else ""
         body = (
             "Body: the `messagebox` read/send face is visible; `ground` (the desk's field), "

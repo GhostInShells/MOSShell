@@ -391,8 +391,16 @@ class TestDoloresEpochPayload:
         )
         opening = self._ego()._epoch_payload(self._thinking(epoch))
         assert opening is not None
+        position = "".join(c["text"] for c in opening.position if c.get("type") == "text")
+        assert "<session-position" in position
+        assert 'role="ego"' in position
+        assert 'ghost="dolores"' in position
         assert opening.memory == []
-        text = "".join(c["text"] for c in [*opening.memory, *opening.epoch] if c.get("type") == "text")
+        text = "".join(
+            c["text"]
+            for c in [*opening.position, *opening.memory, *opening.epoch]
+            if c.get("type") == "text"
+        )
         assert "<cognition_epoch" in text
         assert 'index="1"' in text
         assert "<memento>" in text
@@ -409,8 +417,11 @@ class TestDoloresEpochPayload:
 
         ego = self._ego()
         epoch = Epoch(id="e1", index=1, context={}, baseline={})
-        assert ego._epoch_payload(self._thinking(epoch)) is None  # 空 epoch → 不注入
-        # 已记录的 epoch 再次进入 → None (不变更).
+        opening = ego._epoch_payload(self._thinking(epoch))
+        assert opening is not None and opening.epoch == []
+        assert opening.position, "the position is the first part of an epoch opening"
+        # Already-delivered epoch → None (unchanged).
+        ego._moment_epoch = "e1"
         epoch2 = Epoch(id="e1", index=1, context={}, baseline={})
         assert ego._epoch_payload(self._thinking(epoch2)) is None
 
