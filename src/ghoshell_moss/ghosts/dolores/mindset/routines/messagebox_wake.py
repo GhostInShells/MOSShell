@@ -203,21 +203,21 @@ class MessageboxWake(Routine):
         )
         if len(hint) > 3:
             rooms += f", +{len(hint) - 3} more"
-        message = Message.new(
-            tag="messagebox",
-            attributes={"rooms": str(len(hint)), "unread": str(total)},
-            timestamp=True,
-        ).with_content(
-            f"The message box has {total} unread message(s): {rooms}. "
-            "Read them through the `messagebox` channel (`rooms` then `read`)."
-        )
+        # One address per message, nothing else: the channel notice carries the rest.
+        messages = [
+            Message.new(
+                tag="messagebox",
+                attributes={
+                    "room": str(getattr(v, "room", "?")),
+                    "unread": str(getattr(v, "unread", 0)),
+                },
+                timestamp=True,
+            )
+            for v in hint
+        ]
         signal = new_knock_signal(
-            message,
+            *messages,
             priority=self._priority,
             description=f"messagebox wake: {total} unread in {len(hint)} room(s): {rooms}",
-            hint=(
-                "The message box is pull-only. This is a reminder to pull, not the message "
-                "itself: open the `messagebox` channel and `read` the rooms."
-            ),
         )
         matrix.send_signal_to_ghost(signal)

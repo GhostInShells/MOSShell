@@ -1,9 +1,10 @@
 """MessageBoxNucleus unit tests — knock-style pull reminder for one account.
 
 Coverage:
-- observe: hint+ unread builds a default-mode impulse with only room/unread (never
-  message bodies), archive/zero-unread ignored, priority from the view projection
-- suppress drops the pending impulse and the next observe knocks again
+- observe: hint+ unread builds a default-mode impulse with only room/unread per message
+  (no prose body, no hint), archive/zero-unread ignored, priority from the view projection
+- suppress drops the pending impulse, and the same unread state does not knock again;
+  a new message changes the fingerprint and knocks
 - attended clears the impulse, blocks a second knock for the same unread state, and
   starts the account-global numb window; a changed state knocks again once it ends
 - lifecycle: on_update wakes the loop, the scan fires one impulse, dispose on exit
@@ -123,11 +124,15 @@ def test_observe_builds_background_pull_reminder():
     assert impulse.mode == ""
     assert impulse.logos == ""
     assert impulse.thinking_effort == ""
-    # Pull-awareness only: one messagebox container, no message body.
+    # Pull-awareness only: one messagebox container per room, address as `room`,
+    # no prose body and no repeated hint.
     assert len(impulse.messages) == 1
     message = impulse.messages[0]
     assert message.meta.tag == MESSAGEBOX_TAG
+    assert message.meta.attributes["room"] == ROOM
     assert message.meta.attributes["unread"] == "2"
+    assert message.contents == []
+    assert impulse.hint == ""
     assert ROOM in impulse.description and "2 unread" in impulse.description
     assert nuc.status() == "1 hint room(s), 2 unread"
 
@@ -176,15 +181,19 @@ def test_observe_collapses_multiple_rooms_into_one_impulse():
     assert impulse is not None
     assert "5 unread" in impulse.description
     assert "2 room(s)" in impulse.description
-    # newest room first
+    # newest room first — in the description and in the messages
     assert impulse.description.index("inbox") < impulse.description.index("team")
+    assert [m.meta.attributes["room"] for m in impulse.messages] == [
+        "ghost/moss:inbox", "ghost/moss:team",
+    ]
+    assert [m.meta.attributes["unread"] for m in impulse.messages] == ["1", "4"]
 
 
 # ============================================================
 # arbitration — knock semantics
 # ============================================================
 
-def test_suppress_drops_cache_and_next_observe_knocks_again():
+def test_suppress_drops_cache_and_same_state_does_not_knock_again():
     box = _FakeBox([_view(unread=1)])
     nuc, fired = _collect()
 
@@ -194,8 +203,15 @@ def test_suppress_drops_cache_and_next_observe_knocks_again():
     nuc.suppress(first, first)
     assert nuc.peek() is None
 
+    # The lost knock is not repeated by later scans for the same unread state.
+    assert nuc.observe(box.views()) is None
+    assert len(fired) == 1
+
+    # A new message changes the fingerprint: knock again.
+    box.set_views([_view(unread=2)])
     second = nuc.observe(box.views())
-    assert second is not None and second is not first
+    assert second is not None
+    assert second is not first
     assert len(fired) == 2
 
 

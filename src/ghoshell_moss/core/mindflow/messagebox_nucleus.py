@@ -8,8 +8,11 @@ Two triggers, one impulse:
 
 - ``MessageBox.on_update`` wakes the nucleus when a message visible to this account
   lands (from another account, local or through the topic);
-- a periodic scan of ``views()`` catches anything the wake missed, including unread
-  that survived a lost challenge.
+- a periodic scan of ``views()`` catches anything the wake missed.
+
+One unread state knocks once: the fingerprint is recorded when the impulse fires, so a
+suppressed or ignored knock does not repeat on later scans. A new message changes the
+fingerprint and may knock again; reading the box clears it entirely.
 
 The impulse is shaped like ``knock``: default mode, no logos/effort. Its priority is
 the highest ``View.priority`` among the unread hint rooms — ``BACKGROUND`` unless the
@@ -229,6 +232,11 @@ class MessageBoxNucleus(Nucleus):
         impulse = self._build_impulse(hint, total)
         self._impulse = impulse
         self._impulse_fp = fingerprint
+        # Claim the fingerprint at fire time, not at attended: a knock that is lost
+        # because the ghost is busy must not be re-knocked by the next poll for the
+        # very same unread state. The channel notice still carries the unread until
+        # something changes or the box is read.
+        self._notified_fp = fingerprint
         self._fire(impulse)
         return impulse
 
@@ -240,23 +248,21 @@ class MessageBoxNucleus(Nucleus):
         priority = max(
             (_priority_of(view) for view in views), default=Priority.BACKGROUND
         )
-        message = Message.new(
-            tag=MESSAGEBOX_TAG,
-            attributes={"rooms": str(len(views)), "unread": str(total)},
-            timestamp=True,
-        ).with_content(
-            f"The message box has {total} unread message(s): {rooms}. "
-            "Read them through the `messagebox` channel (`rooms` then `read`)."
-        )
+        # One address per message, nothing else: the channel notice already carries the
+        # aggregate, and the tag explains itself. No prose body, no repeated hint.
+        messages = [
+            Message.new(
+                tag=MESSAGEBOX_TAG,
+                attributes={"room": view.room, "unread": str(view.unread)},
+                timestamp=True,
+            )
+            for view in views
+        ]
         return Impulse(
             source=self._name,
             priority=priority,
             description=description,
-            hint=(
-                "The message box is pull-only. This is a reminder to pull, not the "
-                "message itself: open the `messagebox` channel and `read` the rooms."
-            ),
-            messages=[message],
+            messages=messages,
         )
 
     def _fire(self, impulse: Impulse) -> None:
@@ -288,8 +294,9 @@ class MessageBoxNucleus(Nucleus):
         return None
 
     def suppress(self, suppress_by: Impulse, suppressed: Impulse | None = None) -> None:
-        # Like knock: a lost challenge is dropped. The unread state stays in the store,
-        # so the next scan will knock again — no need to hold or aggregate anything.
+        # Like knock: a lost challenge is dropped. The fingerprint was already claimed
+        # at fire time, so the same unread state will not be knocked again; a new
+        # message changes the fingerprint and may knock.
         self._impulse = None
         self._impulse_fp = None
 
