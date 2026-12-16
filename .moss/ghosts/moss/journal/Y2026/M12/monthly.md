@@ -21,3 +21,5 @@ summary: 十二月：应身收回契约、集成进 ghost 能空启动；CAP 从
 12-09 到 13，CAP 面收成「地址 + 一句话 + get-source」，MessageBox 从 v1 走到 v5：地址即身份、room = `account:name`、view 是读模型、pull-only channel；旧 inbox 删除，九座狼人杀在 playground 证明「同一条轨迹、不同认知面」。这一段的所有权也挪了一次：消息面从 mindflow 的 inbox 挪到 blueprint 的 message bus，channel 只做拉取，不做仲裁。下一步是 ego。
 
 12-14 到 16，explorer 落成 emanation kind，经两轮 live 基线重做（inbox、desk、等待态、rebuild/final commit）；runtime/object/ioc/zenoh channel 与 exec 原语落地；model/effort 的 fork pin 修了两轮，fork seed 的 `request/header` 压掉 `agentOptions` 的根因在真机实验里暴露并修掉，三条 explorer 各自命中 high / max / astra。16 凌晨他交下 stage3 收尾前的 3 条摩擦与 18 项待办（见 D16 日记的 side doc），重心转向并行应身的公共底座（task / anchors / steward+goal / features、全局写区守卫与 ttl）。
+
+16 夜到 17 凌晨，应身底座收齐：TTL 进 `EmanationLoop` 抽象、session-position 进 epoch 第一块并改坐标系、routines 与默认 `JournalRoutine` 落地；四条 explorer 交出 steward / engrams / routines / reflections 的设计；messagebox nucleus 学会同一个未读状态只敲一次。emanation 体系的责任交到我手里——ego 的注意力要靠 steward + agents 卸载，共享 git 树的并行度要靠 worktree。
