@@ -366,7 +366,9 @@ def new_messagebox_channel(
             "address means that account's inbox. `rooms` lists the rooms you have views in "
             "(roles, unread/total, writability); `read` pulls messages after your cursor "
             "(or backfills from `offset`, or returns the room detail with `room_detail=True`); "
-            "`send` posts to a room; `mark_read` clears one room's unread; `archive`/`unarchive` "
+            "`send` posts to a room, or to a bare account address for that account's inbox "
+            "(any sender may write to an inbox); `mark_read` clears one room's unread; "
+            "`archive`/`unarchive` "
             "hide a room from the notice and the unread reminder or bring it back; `priority` "
             "sets how strongly a room's unread reminder may challenge attention (default "
             "`background`); `members` lists who is in a room.",
@@ -470,7 +472,11 @@ def new_messagebox_channel(
         at: str = "",
         text__: str = "",
     ) -> str:
-        """Post one message to a room you are a member of.
+        """Post one message to a room, or to an account's inbox.
+
+        A room is visible to its members; a bare account address (e.g.
+        `emanation/explorer/<name>`) means that account's inbox — any sender may write there,
+        and a sender view is created for you on the first message.
 
         :param room: the full room address (`owner:name`), or a bare account address for
             that account's inbox.

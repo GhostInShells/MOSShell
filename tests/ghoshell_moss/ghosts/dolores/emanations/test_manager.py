@@ -464,3 +464,47 @@ async def test_the_root_notice_lists_every_kind_with_its_loaded_state():
 
     assert "[probe]: a kind for tests ([loaded])" in catalog
     assert "[other]: another kind for tests ([not loaded])" in catalog
+
+
+@pytest.mark.asyncio
+async def test_send_lands_a_message_in_the_emanations_inbox(tmp_path):
+    """The root sugar: `send(kind/name, text__)` is the one way to message any emanation."""
+    from ghoshell_container import Container
+
+    from ghoshell_moss.core.blueprint.message_bus import MessageBus
+    from ghoshell_moss.ghosts.dolores.emanation.manager import LocalEmanationsManager
+    from ghoshell_moss.project.messagebox.bus import LocalMessageBus
+    from ghoshell_moss.project.messagebox.sqlite_store import SqliteMessageStore
+
+    bus = LocalMessageBus(
+        SqliteMessageStore(tmp_path / "messagebox.db"),
+        default_account="ghost/moss",
+    )
+    container = Container()
+    container.set(MessageBus, bus)
+    manager = LocalEmanationsManager(container, config=bp.EmanationsConfig())
+    await manager.set_metas(ProbeMeta())
+    root = manager.as_ego_channel()
+    try:
+        async with root.bootstrap(container) as runtime:
+            receipt = await runtime.execute_command(
+                "send", kwargs={"target": "probe/alpha", "text__": "hello there"}
+            )
+            assert "sent #" in receipt
+            assert "emanation/probe/alpha:inbox" in receipt
+
+            box = bus.account("emanation/probe/alpha")
+            messages = box.read("emanation/probe/alpha", limit=10)
+            assert [message.body for message in messages] == ["hello there"]
+            assert messages[0].sender == "ghost/moss"
+
+            bad = await runtime.execute_command(
+                "send", kwargs={"target": "not-a-target", "text__": "x"}
+            )
+            assert "kind/name" in bad
+            unknown = await runtime.execute_command(
+                "send", kwargs={"target": "nope/x", "text__": "x"}
+            )
+            assert "no loaded kind" in unknown
+    finally:
+        bus.close()

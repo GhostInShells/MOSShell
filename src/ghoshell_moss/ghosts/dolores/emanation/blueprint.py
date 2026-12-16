@@ -579,7 +579,9 @@ class EmanationsConfig(ConfigType):
             "and what an instance produces reaches you later as an output, never as the "
             "command's return value. The notice lists every discovered kind and whether it is "
             "loaded. `load` installs a kind from your code space; `unload` closes it. "
-            "`instances` and `stop` work across kinds."
+            "`instances` lists every instance as `kind/name` and `stop` stops one; "
+            "`send(kind/name, text__)` leaves a message in that emanation's inbox "
+            "(`emanation/kind/name:inbox`), and answers come back the same way."
         ),
         description="The root instruction; a kind's own instruction rides its child channel.",
     )
@@ -872,6 +874,48 @@ class EmanationsManager(ABC):
             :param kind: the kind name — one child of this channel.
             """
             return await self.unload(kind)
+
+        @channel.build.command(always_observe=False)
+        async def send(target: str, text__: str = "") -> str:
+            """Send a message to one emanation — it lands in `emanation/kind/name:inbox`.
+
+            `target` is `kind/name`, the same address `instances` prints (e.g.
+            `explorer/stage3-review`). The message goes to that emanation's own message-box
+            inbox: a waiting run wakes on it, a running one reads it at its next wait, and its
+            answers and questions come back through the same inbox.
+
+            :param target: the emanation address without the `emanation/` prefix:
+                `kind/name`.
+            :param text__: the message body (the tag's own text).
+            """
+            raw = (target or "").strip().strip("/").removeprefix("emanation/")
+            parts = raw.split("/")
+            if len(parts) != 2 or not parts[0] or not parts[1]:
+                return (
+                    f"[emanations] `send` wants `kind/name` (as `instances` prints it), "
+                    f"got {target!r}"
+                )
+            kind, name = parts
+            if kind not in self.modules():
+                loaded = ", ".join(sorted(self.modules())) or "none"
+                return f"[emanations] no loaded kind `{kind}` (loaded: {loaded})"
+            address = f"emanation/{kind}/{name}"
+            from ghoshell_moss.core.blueprint.channel_builder import CommandUtil
+            from ghoshell_moss.core.blueprint.message_bus import MessageBus
+
+            try:
+                bus = CommandUtil.get_contract(MessageBus)
+            except Exception:
+                bus = None
+            if bus is None:
+                return "[emanations] no message bus is mounted — the message was not sent"
+            try:
+                bus.account(address)
+                sender = bus.account(None)
+                message = sender.send(address, text__ or "")
+            except Exception as error:
+                return f"[emanations] could not send to `{address}`: {error}"
+            return f"sent #{message.seq} to `{message.room}`"
 
         def _kind_fragments() -> dict[str, str]:
             # One fragment per kind that has something alive; a kind with nothing running is
