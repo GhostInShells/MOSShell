@@ -560,6 +560,63 @@ async def test_unread_inbox_messages_are_returned_by_the_park(tmp_path: Path):
     assert [m.body for m in payload.messages] == ["go"]
 
 
+@pytest.mark.asyncio
+async def test_a_quiet_park_pings_once_per_warm_window(tmp_path: Path):
+    from types import SimpleNamespace
+
+    module = _module(tmp_path)
+    config = ExplorerConfig(idle_timeout=0.2)
+    loop = ExplorerLoop(
+        info=module.meta.new_info("memento-history", description="t"),
+        topic="t",
+        branch="memento-history",
+        desk=tmp_path / "desk",
+        project_home=module.context.project_home,
+        ghost_home=module.context.ghost_home,
+        config=config,
+        warm_interval=0.05,
+    )
+    session = _Talking(busy=False)
+
+    async def to_anchor():
+        return SimpleNamespace(session_id="s-1", seq=3)
+
+    session.to_anchor = to_anchor
+
+    class _Tasks:
+        def __init__(self):
+            self.pings = []
+
+        async def ping(self, anchor):
+            self.pings.append(anchor)
+
+    tasks = _Tasks()
+    loop._tasks = tasks
+
+    payload = await asyncio.wait_for(loop._park(session), timeout=2.0)
+
+    assert payload is None, "the TTL expires after the pings"
+    assert len(tasks.pings) >= 2, "one ping per warm window while parked"
+
+
+@pytest.mark.asyncio
+async def test_explore_can_extend_the_ttl_and_the_parked_deadline(tmp_path: Path):
+    bus = _bus(tmp_path)
+    module = _module(tmp_path, bus=bus)
+    try:
+        async with module:
+            await module.create("memento history", "how the memento line is kept")
+            await module.explore("memento history", "go", ttl=900)
+            loop = module.live_for("memento-history")
+            assert loop is not None
+            assert loop.ttl == 900
+
+            await module.explore("memento history", "again", ttl=1800)
+            assert loop.ttl == 1800
+    finally:
+        bus.close()
+
+
 def test_the_explorer_desk_template_is_shipped_in_the_ghost_stubs():
     """The desk's default face travels with the ghost's seed, so a fresh home has it."""
     from pathlib import Path

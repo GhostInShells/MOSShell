@@ -48,12 +48,20 @@ __all__ = [
     "EmanationTaskError",
     "EmanationTasks",
     "EmanationTasksProvider",
+    "PROMPT_CACHE_TTL_SECONDS",
     "TOOL_NAME",
     "emanation_position",
     "log_emanation_usage",
 ]
 
 TOOL_NAME = "moss_emanation_task_response"
+
+PROMPT_CACHE_TTL_SECONDS = 270.0
+"""Provider prefix-cache window measured earlier: about 4.5 minutes of quiet before it cools.
+
+A session parked longer than this sends one minimal off-record ping per window so the next
+real turn still hits a warm prefix; it is a warming floor, never a deadline.
+"""
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -241,6 +249,32 @@ class EmanationTasks:
                 f"chat with {where} answered with a tool call instead of prose: {asked}"
             )
         raise EmanationChatError(f"chat with {where} returned no text")
+
+    async def ping(
+            self,
+            anchor: DshSessionAnchor,
+            *,
+            timeout: float | None = None,
+    ) -> str:
+        """One minimal off-record round (``ping``) at ``anchor`` — warm the session's prefix cache.
+
+        No prompt asset, no tool call: the session's own request header (model, effort, tool
+        menu) answers, so the call stays inside the same prefix family the next real turn will
+        use. The reply is not an answer to anything; a provider that answered has renewed the
+        cache. Nothing enters the record.
+        """
+        async with self._attach(anchor.session_id) as session:
+            reply = await session.chat_off_record(
+                [[ContentBlock(type="text", text="ping")]],
+                anchor=anchor,
+                max_tokens=32,
+                timeout=timeout if timeout is not None else self._timeout,
+            )
+        if getattr(reply, "usage", None) is not None:
+            log_emanation_usage(
+                self._logger, kind="ping", subject=anchor.session_id, usage=reply.usage,
+            )
+        return reply.text
 
     # ── the four things this module owns ──
 

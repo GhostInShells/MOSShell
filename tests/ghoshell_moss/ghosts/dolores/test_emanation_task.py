@@ -194,3 +194,22 @@ async def test_chat_rejects_an_answer_with_no_text():
             position="",
             seed="SEED",
         )
+
+
+@pytest.mark.asyncio
+async def test_ping_is_one_minimal_round_that_inherits_the_session_config():
+    usage = SimpleNamespace(
+        inputTokens=1, cacheReadTokens=0, cacheWriteTokens=0, outputTokens=1, reasoningTokens=0,
+    )
+    session = _Session([SimpleNamespace(text="pong", tool_calls=[], usage=usage)])
+    tasks = EmanationTasks(_Connection(session))
+
+    text = await tasks.ping(_anchor())
+
+    assert text == "pong"
+    messages, kwargs = session.calls[0]
+    assert messages[0][0].text == "ping"
+    assert kwargs["anchor"].session_id == "s-1"
+    assert kwargs["anchor"].seq == 7
+    assert kwargs["max_tokens"] == 32
+    assert "llm" not in kwargs, "the session's own model/effort header must answer unpatched"

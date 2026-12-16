@@ -64,6 +64,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     settle_session,
 )
 from ghoshell_moss.ghosts.dolores.emanation.scope import slug
+from ghoshell_moss.ghosts.dolores.emanation.task import EmanationTasks, PROMPT_CACHE_TTL_SECONDS
 from ghoshell_moss.ghosts.dolores.journal.contract import DoloresJournal
 from ghoshell_moss.ghosts.dolores.mementos import DoloresMementoManager, MementoControl
 from ghoshell_moss.ghosts.dolores.mementos.anchor import CommitAnchor
@@ -209,7 +210,7 @@ class ExplorerConfig(ConfigType):
 
     idle_timeout: float = Field(
         default=300.0,
-        description="How long a waiting run stays parked for the next message before it ends.",
+        description="The default TTL: how long a waiting run stays parked for the next message.",
     )
     provider: str = Field(
         default="",
@@ -261,6 +262,8 @@ class ExplorerLoop(EmanationLoop):
             provider: str = "",
             model: str = "",
             effort: str = "",
+            ttl: float | None = None,
+            warm_interval: float = PROMPT_CACHE_TTL_SECONDS,
     ) -> None:
         self._info = info
         self._topic = (topic or "").strip() or info.name
@@ -269,6 +272,13 @@ class ExplorerLoop(EmanationLoop):
         self._project_home = Path(project_home)
         self._ghost_home = Path(ghost_home) if ghost_home is not None else None
         self._config = config or ExplorerConfig()
+        self._ttl = float(self._config.idle_timeout if ttl is None else ttl)
+        if self._ttl <= 0:
+            raise ValueError("explorer: ttl must be positive")
+        self._warm_interval = float(warm_interval)
+        self._park_deadline: float | None = None
+        self._tasks: EmanationTasks | None = None
+        self._logger = logging.getLogger("moss.emanation.explorer")
         self._journal = journal
         explicit_provider = (provider or "").strip()
         explicit_model = (model or "").strip()
@@ -326,6 +336,11 @@ class ExplorerLoop(EmanationLoop):
     def parked(self) -> bool:
         return self._parked
 
+    @property
+    def ttl(self) -> float:
+        """The wait TTL in seconds — public-internal: the channel notice and tests read it."""
+        return self._ttl
+
     def running_session(self) -> EmanationSession | None:
         """Public-internal: the live transport while this run holds it open, else None.
 
@@ -351,6 +366,15 @@ class ExplorerLoop(EmanationLoop):
             self._effort = effort
             if self._session is not None:
                 await self._session.set_effort(effort)
+
+    def set_ttl(self, ttl: float) -> None:
+        """Set the wait TTL (seconds); when already parked, the current deadline moves with it."""
+        value = float(ttl)
+        if value <= 0:
+            raise ValueError("explorer: ttl must be positive")
+        self._ttl = value
+        if self._parked:
+            self._park_deadline = time.monotonic() + value
 
     def state_notice(self) -> str:
         if self._closed:
@@ -436,6 +460,8 @@ class ExplorerLoop(EmanationLoop):
         )
         self._session = session
         self._connection = module.connection
+        if self._connection is not None and self._tasks is None:
+            self._tasks = EmanationTasks(self._connection, logger=self._logger)
         try:
             async with session:
                 try:
@@ -475,17 +501,27 @@ class ExplorerLoop(EmanationLoop):
         if drained is not None and (drained.messages or drained.others):
             return drained
         hint: asyncio.Future | None = None
-        deadline = time.monotonic() + self._config.idle_timeout
+        now = time.monotonic()
+        self._park_deadline = now + self._ttl
+        next_warm = now + self._warm_interval if self._warm_interval > 0 else float("inf")
         try:
             while True:
-                remaining = deadline - time.monotonic()
+                now = time.monotonic()
+                remaining = (self._park_deadline or now) - now
                 if remaining <= 0:
                     return None
+                if now >= next_warm:
+                    # The provider's prefix cache is about to go cold: one ping keeps the next
+                    # real turn on the same warm family. A ping is not activity — no reset.
+                    await self._warm(session)
+                    next_warm = time.monotonic() + self._warm_interval
+                    continue
+                timeout = min(_PARK_PROBE, remaining, max(0.0, next_warm - now))
                 if hint is None or hint.done():
                     hint = asyncio.ensure_future(
-                        session.wait_messagebox_hint(min(_PARK_PROBE, remaining))
+                        session.wait_messagebox_hint(timeout)
                     )
-                await asyncio.wait({hint}, timeout=min(_PARK_PROBE, remaining))
+                await asyncio.wait({hint}, timeout=timeout)
                 if hint.done():
                     message = hint.result()
                     hint = None
@@ -497,12 +533,28 @@ class ExplorerLoop(EmanationLoop):
                             return drained._replace(hint=message)
                         # A stale hint: nothing is unread anymore — keep waiting.
                 if await session.is_busy():
-                    deadline = time.monotonic() + self._config.idle_timeout
+                    now = time.monotonic()
+                    self._park_deadline = now + self._ttl
+                    if self._warm_interval > 0:
+                        next_warm = now + self._warm_interval
         finally:
+            self._park_deadline = None
             if hint is not None and not hint.done():
                 hint.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await hint
+
+    async def _warm(self, session: EmanationSession) -> None:
+        """One off-record ping over the provider's prefix-cache window; failures are logged."""
+        if self._tasks is None:
+            return
+        try:
+            anchor = await session.to_anchor()
+            await self._tasks.ping(anchor)
+        except Exception:
+            self._logger.info(
+                "explorer: warm ping failed for %s", self.unique_name, exc_info=True,
+            )
 
     @staticmethod
     def _drain_inbox(session: EmanationSession) -> _Inbox | None:
@@ -937,7 +989,7 @@ class ExplorerLoop(EmanationLoop):
         where = f"; last `{self._answer_coord}`" if self._answer_coord else ""
         return (
             f"[explorer] waiting on `{self._branch}` — {self._line_commits()} commit(s){where}. "
-            f"Waiting up to {self._config.idle_timeout:g}s for the next message; if none comes, "
+            f"Waiting up to {self._ttl:g}s for the next message; if none comes, "
             "this run ends and its conversation is archived."
         )
 
@@ -1130,6 +1182,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             provider: str = "",
             model: str = "",
             effort: str = "",
+            ttl: float | None = None,
     ) -> str:
         """Send a direction to the line's inbox; fork a session loop when none is alive."""
         try:
@@ -1144,6 +1197,8 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         effort = (effort or "").strip()
         if (provider == "") != (model == ""):
             return "[explorer] provider and model must be provided together"
+        if ttl is not None and ttl <= 0:
+            return "[explorer] ttl must be positive"
         line = await self._line_info(branch_name)
         if line is None:
             return (
@@ -1156,6 +1211,8 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
                     await live.select_model(provider, model, effort)
                 except Exception as error:
                     return f"[explorer] could not select the model for `{branch_name}`: {error}"
+            if ttl is not None:
+                live.set_ttl(ttl)
             sent = await self._send_direction(branch_name, text)
             where = "it will wake from its wait" if live.parked else "it will read it at its next wait"
             return (
@@ -1179,6 +1236,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             provider=provider,
             model=model,
             effort=effort,
+            ttl=ttl,
         )
         receipt = await self.add(loop)
         sent = await self._send_direction(branch_name, text)
@@ -1383,6 +1441,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
                 provider: str = "",
                 model: str = "",
                 effort: str = "",
+                ttl: float | None = None,
         ) -> str:
             """Give a research line its next direction; fork a loop if none is alive.
 
@@ -1396,6 +1455,10 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             Optional `provider` and `model` pin this run/session to a model route (both
             together); empty inherits your current selection at fork time. `effort` empty
             uses the selected model's own default (models without effort options need none).
+            `ttl` overrides the run's wait TTL (seconds): how long it stays parked for the
+            next message; when a live run is already parked, the deadline is extended. While
+            a wait outlasts the provider's cache window (4.5 min), the run sends one minimal
+            off-record ping per window so the next turn still hits a warm prefix.
 
             The direction is the tag's own text (`<explore name="...">where to go</explore>`),
             not an attribute.
@@ -1405,8 +1468,9 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             :param provider: optional provider route for the explorer session.
             :param model: optional model id for the explorer session.
             :param effort: optional thinking depth; empty uses the model default.
+            :param ttl: optional wait TTL in seconds; empty uses the kind default.
             """
-            return await self.explore(name, text__, provider, model, effort)
+            return await self.explore(name, text__, provider, model, effort, ttl)
 
         @channel.build.command()
         async def archive(name: str) -> str:
