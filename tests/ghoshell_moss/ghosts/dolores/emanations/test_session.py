@@ -59,8 +59,8 @@ def test_the_session_speaks_as_the_emanation_it_was_given():
     assert session.ctx is ctx
     position = session.session_position
     assert position.role == "emanation"
-    assert position.ghost == "moss"
-    assert position.name == "probe/alpha"
+    assert position.address == "emanation/probe/alpha"
+    assert position.title == f"{NIRMANAKAYA_SESSION_PREFIX} probe/alpha"
     assert position.paragraphs == ["you are not the ego"]
     assert session.anchor is not None
     assert session.anchor.seq == 3
@@ -80,26 +80,25 @@ def test_the_position_frame_is_the_protocols_and_the_body_is_the_kinds():
     position = session.session_position
     text = position.render()
 
-    assert text.startswith('<session-position role="emanation" ghost="moss"')
-    assert 'kind="probe"' in text
-    assert 'name="probe/alpha"' in text
+    assert text.startswith('<session-position address="emanation/probe/alpha"')
+    assert f'title="{NIRMANAKAYA_SESSION_PREFIX} probe/alpha"' in text
     assert 'cwd="/tmp/project/work"' in text
     assert 'writable="/tmp/project/work"' in text
-    assert 'mailbox="emanation/probe/alpha"' in text
     assert 'fork="ego-session@42"' in text
     assert 'excluded="shell"' in text
-    assert "`shell`" in text
+    assert "mailbox=" not in text
     assert "you are not the ego" in text
     assert "misdelivered" not in text
     assert "one of us" not in text
     assert text.endswith("</session-position>")
 
 
-def test_a_read_only_session_says_so_and_an_unforked_one_says_that():
+def test_a_read_only_session_renders_without_a_write_coordinate_or_a_fork():
     read_only = _session()
     text = read_only.session_position.render()
-    assert "cannot write" in text
+    assert read_only.session_position.role == "emanation"
     assert read_only.session_position.fork == ""
+    assert 'writable="' not in text
     assert "fork=" not in text
     assert "starts from an empty conversation" not in text
 

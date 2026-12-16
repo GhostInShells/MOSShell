@@ -587,15 +587,12 @@ class DshEmanationSession(EmanationSession):
         # The session position is built once from data this object already holds: the protocol
         # owns the container and the coordinates, the kind owns only its paragraphs. It is the
         # first block of the epoch opening frame (before memory) and is re-delivered verbatim on
-        # every epoch rebuild.
+        # every epoch rebuild. ``session_id`` is filled once dsh has minted the session.
         self._position = SessionPosition(
-            role="emanation",
-            ghost=ctx.name,
-            name=info.unique_name,
-            kind=info.kind,
+            address=f"emanation/{info.kind}/{info.name}",
+            title=self.title,
             cwd=str(self._cwd),
             writable=str(self._writable) if self._writable is not None else "",
-            mailbox=f"emanation/{info.kind}/{info.name}",
             fork=anchor.describe() if anchor is not None else "",
             excluded=sorted(self._excluded),
             paragraphs=list(position_paragraphs or ()),
@@ -786,6 +783,7 @@ class DshEmanationSession(EmanationSession):
                 _CREATE_ROUTE, self.create_payload(self._instruction())
             )
             self._session_id = str(result["sessionId"])
+            self._position.session_id = self._session_id
             self._token = result.get("thinkingToken")
             self._session = self._connection.attach_session(self._session_id, self._logger)
             await self._stack.enter_async_context(self._session)

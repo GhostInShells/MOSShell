@@ -393,8 +393,8 @@ class TestDoloresEpochPayload:
         assert opening is not None
         position = "".join(c["text"] for c in opening.position if c.get("type") == "text")
         assert "<session-position" in position
-        assert 'role="ego"' in position
-        assert 'ghost="dolores"' in position
+        assert 'address="ego"' in position
+        assert 'ghost=' not in position
         assert opening.memory == []
         text = "".join(
             c["text"]

@@ -7,17 +7,17 @@ re-delivers the same block on every epoch rebuild, so a compaction cannot erase 
 session stands. The latest ``<session-position>`` in a record is authoritative — an inherited
 prefix may carry older ones as history.
 
-One structure serves both roles: ``role`` names which position, the coordinates are the facts
-the session itself holds, and ``paragraphs`` is the kind's own content. The container and its
-attributes are the protocol's; a kind never writes the frame around itself. The body stays
-terse — no reassurance, no restatement: the tag explains itself.
+One structure serves both roles: ``address`` is the coordinate (``ego`` or
+``emanation/<kind>/<name>``, which for an emanation is also its message-box account), the other
+fields are the coordinates the session already holds, and ``paragraphs`` is the kind's own
+content. The container is the protocol's; a kind never writes the frame around itself. Keep it
+terse — no reassurance, no restatement, and nothing a channel already says: the tag explains
+itself.
 """
 
 from __future__ import annotations
 
-from typing import Literal
-
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ghoshell_moss.message import Message
 
@@ -25,32 +25,45 @@ __all__ = ["SESSION_POSITION_TAG", "SessionPosition"]
 
 SESSION_POSITION_TAG = "session-position"
 
-_ATTRIBUTE_KEYS = ("name", "kind", "cwd", "writable", "mailbox", "fork")
+_ATTRIBUTE_KEYS = ("address", "session_id", "title", "cwd", "writable", "fork")
 
 
 class SessionPosition(BaseModel):
-    """Where a session stands: role, coordinates and its own body paragraphs.
+    """Where a session stands: its address and coordinates, plus the kind's own paragraphs.
 
-    Both positions hold one of these. ``role`` is ``ego`` (holds the Shell) or ``emanation``
-    (a parallel position forked from it). The coordinate fields are optional and rendered as
-    attributes only when set; ``paragraphs`` are the kind's own prose placed inside the
-    protocol container.
+    ``address`` is ``ego`` or ``emanation/<kind>/<name>``. ``session_id`` and ``title`` name
+    the concrete dsh session this position is running in (filled once the session exists).
+    ``cwd`` / ``writable`` / ``fork`` / ``excluded`` are the remaining coordinates, rendered
+    only when set. The message-box address is deliberately absent: an emanation's address is
+    its account, and the messagebox channel already carries it.
     """
 
-    role: Literal["ego", "emanation"]
-    ghost: str
-    name: str = ""
-    kind: str = ""
+    address: str
+    session_id: str = ""
+    title: str = ""
     cwd: str = ""
     writable: str = ""
-    mailbox: str = ""
     fork: str = ""
     excluded: list[str] = Field(default_factory=list)
     paragraphs: list[str] = Field(default_factory=list)
 
+    @field_validator("address")
+    @classmethod
+    def _check_address(cls, value: str) -> str:
+        if value == "ego" or (
+            value.startswith("emanation/") and value.count("/") == 2 and all(value.split("/"))
+        ):
+            return value
+        raise ValueError("address must be `ego` or `emanation/<kind>/<name>`")
+
+    @property
+    def role(self) -> str:
+        """``ego`` or ``emanation`` — derived from the address, never stored twice."""
+        return "ego" if self.address == "ego" else "emanation"
+
     def attributes(self) -> dict[str, str]:
-        """The protocol attributes — role and ghost first, then every coordinate that is set."""
-        attrs: dict[str, str] = {"role": self.role, "ghost": self.ghost}
+        """The protocol attributes — every coordinate that is set, address first."""
+        attrs: dict[str, str] = {}
         for key in _ATTRIBUTE_KEYS:
             value = getattr(self, key)
             if value:
@@ -60,30 +73,9 @@ class SessionPosition(BaseModel):
         return attrs
 
     def body(self) -> str:
-        """The protocol lines plus the kind paragraphs — plain text, no reassurance."""
-        lines: list[str] = []
-        if self.role == "emanation" and self.cwd:
-            if self.writable:
-                lines.append(
-                    f"We run in {self.cwd}: paths resolve against it, reads reach the whole "
-                    f"project, and writes stop at {self.writable}. The boundary is already set "
-                    f"— do not widen it."
-                )
-            else:
-                lines.append(
-                    f"We run in {self.cwd}: paths resolve against it and reads reach the whole "
-                    "project. This session cannot write."
-                )
-        if self.excluded:
-            names = ", ".join(f"`{tool}`" for tool in self.excluded)
-            lines.append(
-                f"Disabled tools: {names} — they stay on the menu; a call returns a refusal."
-            )
-        for paragraph in self.paragraphs:
-            text = (paragraph or "").strip()
-            if text:
-                lines.append(text)
-        return "\n\n".join(lines)
+        """The kind's own paragraphs — plain text, no protocol restatement."""
+        parts = [text for text in ((p or "").strip() for p in self.paragraphs) if text]
+        return "\n\n".join(parts)
 
     def as_message(self) -> Message:
         """The protocol container — ``<session-position ...>`` with the body when it has one."""

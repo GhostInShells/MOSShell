@@ -405,13 +405,7 @@ class DoloresEgo:
         self._epoch_opened: bool = False
         # The ego's position in the ghost's topology — the structured reading carried as the
         # first block of every epoch opening frame (ahead of memory and the epoch container).
-        self._position = SessionPosition(
-            role="ego",
-            ghost=ctx.name,
-            name="ego",
-            cwd=str(ctx.project_home),
-            mailbox=f"ghost/{ctx.name}",
-        )
+        self._position = SessionPosition(address="ego", cwd=str(ctx.project_home))
         # 待采用的思考档声明: startup 的 boot 声明 (或 moss_reasoning 的现场声明) 放这里,
         # 由下一个**真正带上它**的思考帧下发, 采用即置回 None —— 没被采用的声明不会凭空蒸发.
         # 声明只被消费一次, 但档位本身不会一轮即丢: plugin 把它写进 request/header 的持久配置,
@@ -558,13 +552,14 @@ class DoloresEgo:
         self._epoch_opened = False
         self._moment_epoch = None
         self._moment_epoch_index = -1
+        title = self._config.session_title.format(
+            mode=self._ctx.mode,
+            timestamp=datetime.now().strftime("%y-%m-%d %H:%M:%S"),
+        )
         payload = {
             "project_home": str(self._ctx.project_home),
             "project_name": self._ctx.project_name,
-            "title": self._config.session_title.format(
-                mode=self._ctx.mode,
-                timestamp=datetime.now().strftime("%y-%m-%d %H:%M:%S"),
-            ),
+            "title": title,
             "instruction": self._ctx.instruction(),
             "permission": self._config.permission,
             "ghost_home": str(self._ctx.ghost_home),
@@ -573,6 +568,14 @@ class DoloresEgo:
         result = await self._launcher.call(_DOLORES_EGO_CREATE, payload)
         self._ego_session_id = result["sessionId"]
         self._state.session_id = self._ego_session_id
+        # The position names the concrete dsh session once it exists; the first epoch opening
+        # carries it. Before create_session the position has no session_id/title yet.
+        self._position = SessionPosition(
+            address="ego",
+            session_id=self._ego_session_id,
+            title=title,
+            cwd=str(self._ctx.project_home),
+        )
         self._thinking_token = result.get("thinkingToken")
         if self._thinking_token is None:
             # 每个 enter/exit 都带这个 token, 插件用它拒绝非 ego 调用. 拿不到它时这里一切正常,
