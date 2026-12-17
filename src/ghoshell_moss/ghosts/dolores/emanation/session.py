@@ -925,6 +925,11 @@ class DshEmanationSession(EmanationSession):
             view = box.view(room)
             if view is None or view.notice_level in ("archive", "silent"):
                 return
+            if view.unread <= 0:
+                # A system message (or a room already read): nothing raised unread, so this is
+                # not a wake — system/* lifecycle lines land silently and are read on the next
+                # real unread (D17 messagebox contract).
+                return
             self._messagebox_room = room
             self._messagebox_level = view.notice_level
             loop.call_soon_threadsafe(event.set)
@@ -1074,34 +1079,55 @@ class DshEmanationSession(EmanationSession):
             return
         await self._compact(turn)
 
-    async def _compact(self, turn: int) -> None:
+    async def _rebuild_surface(self, turn: int, notice: str, *, reason: str) -> bool:
+        """Replace the surface up to ``turn`` with ``notice`` and open a fresh epoch.
+
+        Shared by the automatic compaction and the model-driven fold: one guard flag, one
+        failure policy (the old surface stays a working surface; the failure is logged and the
+        session continues), and the epoch frame re-injected so the place and the kind's buckets
+        are fresh. Returns whether the rebuild succeeded.
+        """
         self._compacting = True
+        ok = False
         try:
-            notice = self._compact_notice or (
-                "The conversation before this point was compacted. The shared memory and the "
-                "epoch below are the surface you keep."
-            )
             await self.compact(cut_turn=turn, notice=notice)
             # The surface is gone; the place and the kind's rendered buckets may have changed
-            # under it. Refresh them before the new epoch snapshots them, so a compaction cannot
+            # under it. Refresh them before the new epoch snapshots them, so a rebuild cannot
             # keep a stale face.
             await self._refresh_epoch_context()
             # A new epoch makes the emanation's own frame the latest one again.
             self._require_body().observer.new_epoch()
-            await self._inject_session_frame(reason="context compacted")
-            self._logger.info(
-                "emanation session %s compacted at turn %s", self._info.unique_name, turn,
-            )
+            await self._inject_session_frame(reason=reason)
+            ok = True
         except Exception:
-            # The old surface is still a working surface: log the failure, keep the session
-            # alive, and do not retry until the next window.
             self._logger.exception(
-                "emanation session %s compaction failed at turn %s; continuing on the old surface",
-                self._info.unique_name, turn,
+                "emanation session %s %s failed at turn %s; continuing on the old surface",
+                self._info.unique_name, reason, turn,
             )
         finally:
             self._last_compact_turn = turn
             self._compacting = False
+        return ok
+
+    async def _compact(self, turn: int) -> None:
+        notice = self._compact_notice or (
+            "The conversation before this point was compacted. The shared memory and the "
+            "epoch below are the surface you keep."
+        )
+        if await self._rebuild_surface(turn, notice, reason="compacted"):
+            self._logger.info(
+                "emanation session %s compacted at turn %s", self._info.unique_name, turn,
+            )
+
+    async def fold(self, *, cut_turn: int, notice: str) -> None:
+        """Replace the surface up to ``cut_turn`` with a note and open a fresh epoch.
+
+        The model-driven fold (a kind's ``commit(op="replan")``): like the automatic compaction,
+        but the notice is the run's own note and the caller picks the cut. The epoch frame
+        (position, memory, epoch buckets) is re-injected so the next turn starts from the note.
+        """
+        self._require_session()
+        await self._rebuild_surface(cut_turn, notice, reason="replan")
 
     async def cancel(self) -> None:
         """Cancel the current dsh turn, keep the session alive."""

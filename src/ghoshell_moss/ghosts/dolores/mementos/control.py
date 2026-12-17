@@ -388,6 +388,7 @@ class MementoControl:
             note: str = "",
             op: str = "",
             *,
+            target: str = "",
             branch: str | None = None,
             metadata: dict | None = None,
             anchor: DshSessionRef | None = None,
@@ -403,6 +404,9 @@ class MementoControl:
         turn — the span that proposed the task — while its answer belongs to the worker's own
         session; the same line therefore carries both kinds of anchors. An explicit anchor is
         written as given (the caller has already decided its span).
+
+        ``target`` is the op line's parenthesised target: ``op(target): content`` — e.g. a
+        commune work's commit writes ``work(<name>): <title>`` onto the commune branch.
         """
         if anchor is None:
             if self._commit_anchor is None:
@@ -410,18 +414,18 @@ class MementoControl:
             anchor = await self._commit_anchor()
         if anchor is None:
             return None
-        message = self._message(note, op)
-        target = await self._branch_handle(branch)
+        message = self._message(note, op, target)
+        handle = await self._branch_handle(branch)
         payload = dict(metadata or {})
         CommitAnchor(ref=anchor).put(payload)
-        return await target.acommit(
+        return await handle.acommit(
             message=message,
             metatype="session",
             metadata=payload,
         )
 
     @staticmethod
-    def _message(note: str, op: str) -> str:
+    def _message(note: str, op: str, target: str = "") -> str:
         if not op:
             return note
         note = note.strip()
@@ -430,7 +434,9 @@ class MementoControl:
                 f"op `{op}` needs a note — write the restart point yourself",
             )
         first, _, rest = note.partition("\n")
-        return CommitMessage(op=op, content=first.strip(), body=rest).to_str()
+        return CommitMessage(
+            op=op, target=target, content=first.strip(), body=rest,
+        ).to_str()
 
     async def fork(self, name: str, description: str = "", coord: str = "") -> AioBranch:
         """Open a new line from this one, at the tip or from a coordinate on it."""

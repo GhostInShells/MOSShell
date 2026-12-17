@@ -335,7 +335,9 @@ class EmanationLoop(ABC):
       per window through ``EmanationTasks.ping`` so the next real turn still hits the warm
       cache family. A ping is not activity and never resets the TTL.
     - the shared ``_park`` implementation below owns the clock, the message-box wake race and
-      the warm window. A kind with a waiting state calls it instead of writing its own.
+      the warm window. A kind waiting on the message box calls it instead of writing its own; a
+      kind whose wait is a condition over other emanations (a group wait) owns its own park and
+      reuses only ``_warm``.
 
     ``EmanationLoop.__init__`` wires the TTL fields; a subclass calls
     ``super().__init__(ttl=..., warm_interval=...)`` with its config default and attaches its
@@ -1733,6 +1735,13 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             # Retrieve the outcome, so a failure does not surface later as "never retrieved".
             with contextlib.suppress(BaseException):
                 task.exception()
+            if self._running_loops.get(name) is loop:
+                # A task cancelled before its first step never ran ``_drive``'s finally —
+                # the registry must still forget it.
+                self._forget(loop)
+            if self._loop_tasks.get(name) is task and task.done():
+                # ``_forget`` only pops its own task; the caller's stop is another task.
+                self._loop_tasks.pop(name, None)
             return f"{loop.unique_name} stopped"
         self._logger.error(
             "emanation %s did not stop within %.1fs; abandoning the task",

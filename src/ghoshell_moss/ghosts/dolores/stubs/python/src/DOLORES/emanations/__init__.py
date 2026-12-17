@@ -4,8 +4,9 @@ The package root is scanned too, so a declaration re-exported here is already fo
 own kinds as sibling modules, or import them below.
 """
 
+from ghoshell_moss.ghosts.dolores.emanation.kinds.commune import commune
 from ghoshell_moss.ghosts.dolores.emanation.kinds.explorer import explorer
 from ghoshell_moss.ghosts.dolores.emanation.kinds.fanout import fanout
 from ghoshell_moss.ghosts.dolores.emanation.kinds.work import work
 
-__all__ = ["explorer", "fanout", "work"]
+__all__ = ["commune", "explorer", "fanout", "work"]

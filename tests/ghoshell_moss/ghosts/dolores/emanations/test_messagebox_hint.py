@@ -120,3 +120,24 @@ async def test_read_inbox_drains_unread_inbox_messages_and_lists_other_hint_room
         assert again == []
     finally:
         bus.close()
+
+
+@pytest.mark.asyncio
+async def test_a_system_message_does_not_wake_a_hint_room(tmp_path: Path):
+    bus = LocalMessageBus(
+        SqliteMessageStore(tmp_path / "messagebox.db"), default_account="ghost/moss",
+    )
+    try:
+        session = _session(tmp_path, bus)
+        owner = bus.account()
+        room = owner.room("table")
+        room.add(ACCOUNT, notice_level="hint")
+
+        room.send("lifecycle line", message_type="system/lifecycle")
+        assert await session.wait_messagebox_hint(0.1) is None
+
+        room.send("real news")
+        hint = await session.wait_messagebox_hint(2.0)
+        assert hint is not None
+    finally:
+        bus.close()

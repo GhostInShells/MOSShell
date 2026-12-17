@@ -73,3 +73,37 @@ def test_an_empty_path_or_holder_is_refused(tmp_path: Path):
         arbiter.claim("work/a", "")
     with pytest.raises(ValueError):
         arbiter.claim("", tmp_path)
+
+
+def test_hierarchical_claims_allow_children_and_block_siblings_only(tmp_path: Path):
+    arbiter = WorkspaceArbiter()
+    field = tmp_path / "field"
+    field.mkdir()
+    parent = arbiter.claim("commune/a", field)
+    child = arbiter.claim("commune/a-work-w1", field / "w1", parent="commune/a")
+    # A sibling at the same level overlaps the existing work: refused.
+    with pytest.raises(WorkspaceOccupiedError, match="commune/a-work-w1"):
+        arbiter.claim("commune/a-work-w2", field / "w1" / "sub", parent="commune/a")
+    # A child outside its parent's path or under a missing parent is wrong, not a conflict.
+    with pytest.raises(ValueError):
+        arbiter.claim("commune/a-work-w3", tmp_path / "other", parent="commune/a")
+    with pytest.raises(ValueError):
+        arbiter.claim("commune/a-work-w4", field / "x", parent="commune/missing")
+    # A child claim on the parent's own path is refused (it would overwrite the parent claim).
+    with pytest.raises(ValueError):
+        arbiter.claim("commune/a-work-w6", field, parent="commune/a")
+    assert arbiter.holder_of(field) == "commune/a"
+    # A disjoint sibling is fine; the most specific claim answers holder_of.
+    sibling = arbiter.claim("commune/a-work-w5", field / "w2", parent="commune/a")
+    assert arbiter.holder_of(field / "w1") == "commune/a-work-w1"
+    assert arbiter.holder_of(field / "w2") == "commune/a-work-w5"
+    assert arbiter.holder_of(field) == "commune/a"
+    # A root-level claim still conflicts with the root parent.
+    with pytest.raises(WorkspaceOccupiedError, match="commune/a"):
+        arbiter.claim("work/x", field / "w1")
+    child.release()
+    assert arbiter.holder_of(field / "w1") == "commune/a"
+    parent.release()
+    assert arbiter.holder_of(field) == "commune/a-work-w5"
+    sibling.release()
+    assert arbiter.claims() == []
