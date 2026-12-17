@@ -28,7 +28,9 @@ status_note: >-
   loading, and `load`/`unload` move a kind between the notice and the child surface).
   D17 (2026-12-17): the one-shot tier — `fanout` (`think` / `work`) accepted, beside retired
   and confirmed for deletion; budget, composed record, and the minimal epoch recorded
-  (D37–D41).
+  (D37–D41). D17 later: the large tier — `commune` design recorded (D42–D50): goal-driven
+  directory commune replacing steward, wait receipt + idle group-wait polling, `work` verb,
+  tree budget and visibility; implementation pending.
 title: Dolores Concurrent Mind — one ghost, several attentions at once
 updated: '2026-12-17'
 ---
@@ -140,6 +142,15 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D39 | **fanout's write boundary** — the typical case is parallel writing (e.g. 4–5 files); reading is the ego's responsibility. `work` requires an explicit path, is writable, and takes a short workspace claim. `think` is read-only and is a lossy side pre-thought useful only when the main track is interaction-heavy and time-short; whether its workspace stays the ego-level project home (unattached, ungrouped) or it runs tool-less is pending. Both verbs carry a usage hint in their docstring. | 他 (D17) | defaulting `work` to project home; unrestricted writes; treating `think` as a replacement for ego thinking | this file → Fanout section |
 | D40 | **fanout's record is composed by the runtime, not committed by the session** — ego coord, claim, final answer; `work` adds workpath. The target epoch is minimal: session-position present plus the body's own (empty) facade baseline — the baseline is never absent; no memento, no messagebox; channels minimal or none. | 他 (D17) | a full explorer/work epoch; the one-shot session authoring its own commit | this file → Fanout section |
 | D41 | **three tiers of concurrent mind** — lightweight one-shot `fanout`; medium task-level `explorer` / `work` (traceable, artifacts, rooms; explore → work handoff; the task-creation anchor as review baseline, review still unbuilt); large `commune` (fractal units, permission tree). The medium tier also wants at least one lifecycle-class fewshot: `reflection`. | 他 (D17) | treating all emanation usage as one tier | this file → Fanout section |
+| D42 | **`commune` replaces steward — a directory-governing emanation** — created on an existing directory (no auto-mkdir; the dsh workspace record is created if absent); address `commune/<name>`; memento owner `commune` with one branch per commune (branch = name; a sub-commune's branch forks from the parent branch and its session forks from the parent commune's session); holds the directory under a long-lived workspace claim (until retire/close), attaches the dsh workspace at that path, and maintains the environment grounded in facts. Its reason to exist: offload the ego's attention for large planned / parallel work; linear work stays with the ego. | 他 (D17) + 我 | auto-creating directories; a resident commune; keeping the steward name | this file → Commune section |
+| D43 | **a goal drives a commune run** — a commune does not run by itself; every run is one goal assigned to it (one active goal at a time; a goal arriving while busy is refused). The goal rides the body's main channel as a named notice; a main-channel op sets its status: `pending` (waiting on dependencies), `done`, `failed` — terminal statuses stop the run. Turn end does not end the run; only a terminal status does. | 他 (1-14, 1-15) + 我 | a resident loop; turn end as the run boundary | same |
+| D44 | **`wait` returns a receipt; the idle park does the group-wait polling** — `wait(targets, mode="all"\|"any", timeout=...)` returns a receipt immediately (not blocking the interpreter), registers the condition and flips the goal to `pending`; after the turn ends the loop parks and polls the targets' states, waking exactly once (compressed status per target: done/failed + coord + summary) when satisfied or timed out. Room messages never knock the commune — it reads them when awake. Already-satisfied → immediate receipt. This is the answer to the messagebox shock. | 我 (1-17, after 他 1-15) | a blocking wait; message-driven wake-ups | same |
+| D45 | **`work` is the verb, not "worker" the noun** — the commune's main-channel verb is `work(path, task)`; a work run is `commune/<commune>-work-<name>` and its commits land on the parent commune's branch with op `work(<name>): <title>`. A work is a leaf: no sub-commune, no work of its own, no own room or branch; it can be retired (`retire(name)`). One room per commune — a work is a member view, the ego has no view; lifecycle facts are system messages (created / finished / retired / goal done). The commune must think for itself and hand out only repetitive domain tasks with a clear brief. | 他 (1-15, 1-16) + 我 | the "worker" noun; sub-rooms; a delegation bureaucracy | same |
+| D46 | **tree, same-level claim protection, recursive governance** — a commune can create a sub-commune (`commune(name, path, description, works=k)`) on a subdirectory; the branch forks from the parent branch. Claims are hierarchical: a parent claim contains child directories legally; conflicts are rejected only among same-level siblings (work dirs inside the commune dir, non-overlapping with each other and with sibling sub-communes). stop / retire recurse over the recorded children and works (record: parent / owner / children / works / room / workspace / goal; restart rebuilds and re-claims). The goal `done` / `failed` op is refused while live children remain; the run's end sweeps them, and TTL expiry counts as a state change (the "forgot" guard). | 他 (1-13, 1-15) + 我 | global ancestor-overlap rejection; orphaned children | same |
+| D47 | **`works` budget is tree-shared** — `create(name, path, description, works=n)` gives the root its quota; each `work(...)` consumes 1; creating a sub-commune allocates `works=k` out of the parent's remaining quota. The whole tree is bounded by the root's n. | 他 (1-15) + 我 | unbounded spawning | same |
+| D48 | **ego sees only top-level communes; reports compress upward** — the ego's commune notice lists only communes owned by ego (goal state + child-commune count); child communes and works never enter the ego notice. The ego has no messagebox view of commune rooms; it learns of a goal's end through one compressed output (status / summary / coord) and can read memento / messagebox when it wants. A sub-commune's room excludes the parent; results flow up the creating relation (child goal terminal → parent output; work → parent room + output). | 他 (1-13, 1-15) | the ego in every room; flat notification fan-out | same |
+| D49 | **replan: mounted by default, not forced at creation** — the commune main channel has `commit` (supporting `op=replan`) and a read-only memento face (own branch, cross-owner reads); works get neither. The default is an establish round: the first session reads the inherited intent and the directory, writes/updates GROUND.md and a note, then calls `commit(op="replan")` to fold the inherited ego prefix behind it. The runtime does not auto-fold at fork (the inherited context carries the reason the commune exists). Implementation note: ego's replan lives in mindflow; emanation needs `commit(op=replan)` → compact(notice=note) + new_epoch + frame injection (to verify). | 我 (他 1-15 asked me to decide) | auto-fold at fork; replan on works | same |
+| D50 | **agents boundary, channels, and deferred tokens** — emanations (commune / work) when shared context or trajectory matters; fact-surface-only work (git / features / AGENTS.md, no shared prefix) belongs to agents (an agents budget, if designed, needs a global agents pool — deferred). `exec` is already in every main channel via `inject_system_primitives`. commune channels: messagebox + read-only memento + ground (no journal); a work: messagebox + workspace ground + `commit` (no memento / journal). Token-budget concerns are recorded as future work — not built this round. | 他 (1-15) + 我 | journal on a commune; memento on works; building token budgets now | same |
 
 ## Strong conclusion — dsh 0.2.0 workspace / writable (2026-12-15, D15 evening; **FINAL for dsh 0.2.0**)
 
@@ -435,7 +446,7 @@ retired and confirmed for deletion (its chat-off-record cache experiment is fini
 |---|---|---|
 | lightweight | `fanout` (one-shot) | only the composed record; process discardable |
 | medium | `explorer` / `work` (task-level) | line, artifacts, rooms, traceable; explore → work handoff; the task-creation anchor is the review baseline (review mechanism not built yet); all history lands in the same task |
-| large | `commune` | tree-shaped fractal units, permission tree re-delegation |
+| large | `commune` | tree-shaped fractal units, permission tree re-delegation (D42–D50) |
 
 The medium tier also needs at least one lifecycle-class fewshot: `reflection` (shape still
 to be settled).
@@ -477,6 +488,141 @@ from run start, not queue; tokens exclude the inherited ego prefix; whether dsh 
 per-step usage or only final usage); the parameter surface (per-call kwargs vs kind config).
 待定: whether `think` keeps a read-only workspace mount at all or runs tool-less (its
 primary input is the inherited ego context).
+
+## Commune — the large tier (2026-12-17, D17)
+
+**Status (D17):** design settled (D42–D50); first implementation pending. Replaces the
+steward idea. The scheme assumes the ego (moss) builds the first version.
+
+**What it is.** A directory-governing emanation for large planned and parallel work — the
+large tier (D41), the counterpart of `explorer` (topic) and `work` (task). It exists to
+offload the ego's attention: the ego hands over one goal and waits for a compressed result,
+not for the process. Prerequisites: the domain is repetitive, results are predictable, and
+the work is parallel enough that one context cannot carry it; linear work stays with the
+ego.
+
+**Anti-bureaucracy.** The failure mode is everyone delegating and the tree exploding. The
+guards are structural: `work` is a verb, not a "worker" noun; a `works` quota is shared
+down the tree (D47); a commune runs only for a goal and ends on its terminal status (D43);
+a work is a leaf with no children or room of its own (D45); reports compress upward (D48);
+fact-surface work with no shared prefix belongs to agents (D50). The commune must think for
+itself and hand out only repetitive domain tasks with a clear brief.
+
+### Shape
+
+- **Directory and claim** — created on an existing directory (no auto-mkdir), attached to
+  the dsh workspace at that path (the workspace record is created if absent), holding a
+  long-lived workspace claim until retire / close.
+- **Identity and memento** — `commune/<name>`; owner `commune`, one branch per commune
+  (branch = name). A sub-commune's branch forks from the parent branch; its session forks
+  from the parent commune's session. A work's commits are written into the parent commune's
+  branch with op `work(<name>): <title>` (memento `CommitMessage` already carries
+  `op(target): content`; `MementoControl.commit` needs a target parameter or a full first
+  line).
+- **Records** — each commune persists parent / owner / children / works / room / workspace
+  / goal so stop / retire can recurse and a restart can rebuild and re-claim.
+
+### Goal
+
+A commune does not run by itself. Every run is one goal, one active goal at a time (a goal
+arriving while busy is refused — no queue bookkeeping). The goal is a named notice on the
+body's main channel; a main-channel op sets the status:
+
+- `pending` — waiting on dependencies (set together with `wait`);
+- `done` / `failed` — terminal; the run stops after the op.
+
+Turn end does not end the run; the loop keeps steering until a terminal status. The goal is
+persisted in the record; a goal becoming terminal produces one compressed output to its
+creator (ego for a top-level commune, the parent commune otherwise) and the commune notice
+line shows the goal state.
+
+### wait — receipt now, polling in the idle park (D44)
+
+Messagebox shock is the problem: a commune with many works must not be pinged by every
+room message or state change. The answer is an explicit wait whose blocking lives in the
+loop's park (where TTL and the cache warm ping already live), not in the CTML call:
+
+1. `<wait targets="a,b" mode="all" timeout="600"/>` returns a receipt immediately
+   (`pending: waiting for … (all)`), registers the condition, and flips the goal to
+   `pending` (visible in the goal notice).
+2. After the turn ends the loop parks and group-waits by polling target states (work
+   terminal states; sub-commune goal terminal states).
+3. When the condition is met (or the timeout fires) the loop wakes once: clears the
+   condition, sets the goal back to `running`, injects one message carrying the compressed
+   state of each target (done / failed + coord + summary), and steers a new turn. Room
+   messages never knock; the commune reads the room when awake.
+4. An already-satisfied condition returns an immediate receipt with no park; a timeout wakes
+   with a `<wait_timeout>` reminder.
+
+The "forgot" guard (D46): a goal's `done` / `failed` op is refused while live works or
+sub-communes of the goal remain; a TTL expiry of a work counts as a state change and
+triggers the wait condition; stop / retire recurse.
+
+### work — the verb, the leaf
+
+- `work(path, task)` on the commune's main channel (called through CTML): claims `path`
+  inside the commune's directory (same-level claim protection), forks a session from the
+  commune's current session anchor, and hands over the task. The work reads the whole
+  project and writes only its path.
+- One room per commune (`ghost/moss:commune-<name>`): the commune and its works are views;
+  the ego has no view; the parent commune is not in a child commune's room. Lifecycle facts
+  — created / finished / retired / goal done — are system messages (never raising unread),
+  so the room is a factual ledger; the commune reads it on wake.
+- A work can be retired by the commune (`retire(name)`); the run's end sweeps leftovers.
+- A work cannot create a commune or a work: its main channel has no such verbs.
+
+### Tree and claims
+
+- A commune can create a sub-commune on a subdirectory: `commune(name, path, description,
+  works=k)`. Name collisions in owner `commune` are refused.
+- Claims are hierarchical: a parent claim legally contains child directories; conflicts are
+  rejected only among same-level siblings (works of one commune, sibling sub-communes).
+- stop / retire recurse through the recorded tree; the module re-claims active directories
+  on restart.
+
+### Visibility
+
+The ego's commune notice lists only top-level communes (owner = ego), with goal state and
+child-commune count; sub-communes never enter the ego notice, works never do. Details are
+always readable by the ego through memento or messagebox — the notice only has to make the
+key state known. The general `ghost.emanations:instances` stays the global observation
+surface (summary line + `kind` / `state` / `limit` / `offset` paging, already built).
+
+### replan — mounted by default, not forced at creation (D49)
+
+The commune main channel has `commit` (with `op=replan`) and a read-only memento face (own
+branch, cross-owner reads); works have neither. The default path is an establish round:
+the first session reads the inherited intent and the directory, writes/updates GROUND.md
+and a note, then commits `op=replan` to fold the inherited ego prefix behind it. The
+runtime does not auto-fold at fork — the inherited context carries why the commune exists.
+Implementation: ego's replan is a mindflow mechanism; an emanation replan means
+`commit(op=replan)` → `compact(notice=note)` + `new_epoch` + frame injection (to verify).
+
+### Names
+
+| thing | name |
+|---|---|
+| kind / address | `commune/<name>` |
+| memento | owner `commune`; branch `<name>`; a sub-commune's branch forks from the parent branch |
+| ego channel | `ghost.emanations.commune` |
+| ego verbs | `create(name, path, description, works=n)` · `goal(name, text__)` · `retire(name)` · `meta(limit=12)` |
+| commune main-channel verbs | `goal(status="done"\|"failed", text__)` · `wait(targets, mode="all"\|"any", timeout=…)` · `work(path, task)` · `commune(name, path, description, works=k)` · `retire(name)` · `commit(title, text__)` |
+| goal notice | `<goal status="running\|pending\|done\|failed">…</goal>` |
+| work instance | `commune/<commune>-work-<name>`; commit op `work(<name>): <title>` |
+| room | `ghost/moss:commune-<name>` |
+| budget | `works` (integer) |
+| owner scope | record owner = creator (ego or parent commune); the ego notice shows top-level communes only |
+
+### 待定
+
+- whether a work may receive further tasks through the room (multiple assignments) or is
+  strictly one-task.
+- the default `works` number.
+- fork anchor for a work: default from the commune's current session anchor, with a fresh
+  option for mass batches — dsh's fork seed from a live session point is to verify (fall
+  back to the latest commit anchor / goal start anchor if unsupported).
+- the replan-on-emanation implementation (verify the dsh compact route / epoch rebuild).
+- agents global budget pool (future); tokens cost accounting (future).
 
 ## Open — genuinely undecided
 
