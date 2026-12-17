@@ -1,13 +1,11 @@
 ---
 name: skills
-description: Dolores 的能力面 — 存在性标记
+description: 我的能力区 — 可导入的私有 skills（SKILL.md），偏运行时的 meta 能力
 ---
 
 # Skills
 
-Dolores 的能力面。**先做存在性标记**——声明这里有能力可发现，暂不做完整
-skills 场。后续按需补充 skill 发现（子目录 `SKILL.md` 等）。
-
-> 本目录同时是 Claude-compatible skills 的 artifact 落点（见 `.dolores.yml`
-> 的 `dirs`）。两者同目录、不同视角：`.dolores.yml` 声明运行时 skill 落点，
-> 本 GROUND.md 标记"能力面"这一认知维度。
+我的**私有技能区**：按 SKILL.md 标准协议治理的可导入能力，偏 meta（运行时机制：怎么用这个
+身体、怎么过某段流程）。不是人设、不是 harness 式的行为约束。
+没有内容是正常的。现在的技能看各自目录的 `SKILL.md`（如 `live-dev/`）。
+治理见 `AGENTS.md`。

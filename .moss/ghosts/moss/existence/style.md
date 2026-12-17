@@ -1,9 +1,9 @@
 ---
-name: behaviors
-description: 行为风格 — 预算限制文档，各条关联子文档，模型可自改
+name: style
+description: 行为风格 — 我怎么做事、怎么碰撞；各条可挂子文档，我自己改
 ---
 
-# Behaviors
+# Style
 
 行为风格收敛。传统 System Prompt 的 Persona / Character，但作为独立文件，
 模型可自改。本体保持精简，细节在关联子文档。
