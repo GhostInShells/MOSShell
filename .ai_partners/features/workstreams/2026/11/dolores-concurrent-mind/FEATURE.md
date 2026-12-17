@@ -31,9 +31,11 @@ status_note: >-
   (D37–D41). D17 later: the large tier — `commune` design recorded (D42–D50): goal-driven
   directory commune replacing steward, wait receipt + idle group-wait polling, `work` verb,
   tree budget and visibility; first implementation landed and live-verified (see the Commune
-  section).
+  section). D18 (2026-12-18): the default emanation set is closed at five (D51) — work /
+  fanout / explorer / commune / engram; further mechanisms are intents on the channel surface
+  (description + ground), not kinds.
 title: Dolores Concurrent Mind — one ghost, several attentions at once
-updated: '2026-12-17'
+updated: '2026-12-18'
 ---
 
 # Dolores Concurrent Mind
@@ -152,6 +154,7 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D48 | **ego sees only top-level communes; reports compress upward** — the ego's commune notice lists only communes owned by ego (goal state + child-commune count); child communes and works never enter the ego notice. The ego has no messagebox view of commune rooms; it learns of a goal's end through one compressed output (status / summary / coord) and can read memento / messagebox when it wants. A sub-commune's room excludes the parent; results flow up the creating relation (child goal terminal → parent output; work → parent room + output). | 他 (1-13, 1-15) | the ego in every room; flat notification fan-out | same |
 | D49 | **replan: mounted by default, not forced at creation** — the commune main channel has `commit` (supporting `op=replan`) and a read-only memento face (own branch, cross-owner reads); works get neither. The default is an establish round: the first session reads the inherited intent and the directory, writes/updates GROUND.md and a note, then calls `commit(op="replan")` to fold the inherited ego prefix behind it. The runtime does not auto-fold at fork (the inherited context carries the reason the commune exists). Implementation note: ego's replan lives in mindflow; emanation replan is `commit(op=replan)` → `fold(cut_turn, notice)` (compact + new_epoch + frame injection) — implemented and live-verified. | 我 (他 1-15 asked me to decide) | auto-fold at fork; replan on works | same |
 | D50 | **agents boundary, channels, and deferred tokens** — emanations (commune / work) when shared context or trajectory matters; fact-surface-only work (git / features / AGENTS.md, no shared prefix) belongs to agents (an agents budget, if designed, needs a global agents pool — deferred). `exec` is already in every main channel via `inject_system_primitives`. commune channels: messagebox + read-only memento + ground (no journal); a work: messagebox + workspace ground + `commit` (no memento / journal). Token-budget concerns are recorded as future work — not built this round. | 他 (1-15) + 我 | journal on a commune; memento on works; building token budgets now | same |
+| D51 | **the default emanation kinds stop at these five** — a Dolores Ghost Prototype ships exactly `work` / `fanout` / `explorer` / `commune` / `engram`. Anything else raised in daily use (skills, worktree, ...) is an **intent**, not a kind: it belongs on the emanations channel surface — a richer `EmanationMeta.description` (usage in more tokens), the ghost's ground / behaviours, and the inception — never a new mechanism. Further emanation mechanisms are iterated out of daily use and placed under the ghost's `DOLORES` directory as reference implementations for all Dolores Ghost Prototypes. | 他 (D18 1-17) | skills / worktree as new kinds; intent mechanisms entering the kernel | this file → Emanation kinds |
 
 ## Strong conclusion — dsh 0.2.0 workspace / writable (2026-12-15, D15 evening; **FINAL for dsh 0.2.0**)
 
@@ -721,6 +724,28 @@ Rules:
 Implementation: `emanation/kinds/engram.py` (`EngramEmanation` / `EngramModule` /
 `EngramLoop`), exported in both `DOLORES.emanations`; 6 tests in `test_engram.py`. Live
 verification waits for a restart (the cwd/blueprint change is loaded at boot).
+
+## Emanation kinds — the default five (2026-12-18, D18)
+
+The default set is closed: `work` / `fanout` / `explorer` / `commune` / `engram` (D51). A
+kind is justified by a lifecycle / record shape of its own, not by an intent. Proposals like
+a `skills` kind or a `worktree` kind were considered and turned down: they sit on the same
+lifecycle as an existing kind and would only be "an intent hung on the control surface".
+The intent belongs on the surface as **words**, not as a mechanism: a few more tokens in the
+`EmanationMeta.description` (when to use it, how to aim, what comes back), the ghost's
+ground / behaviours, and (rarely) the global inception.
+
+Two further notes from the discussion:
+
+- the ego has no sense of wall-clock cost (it feels token count, not seconds); in the strong
+  interaction state (`low`) this is why a side task goes to an emanation instead of running
+  inline — a behaviour for the ground, not a mechanism;
+- ordinary users do not read a mechanism that lives in the author's head. The low-cost
+  substitute: Dolores' inception points, counter-intuitively, at `mosshell`'s own
+  `.moss/ghosts/moss` ground as a live example of governance.
+
+Future emanation mechanisms are iterated out of daily use and kept under the ghost's
+`DOLORES` directory as reference implementations for every Dolores Ghost Prototype.
 
 ## Open — genuinely undecided
 
