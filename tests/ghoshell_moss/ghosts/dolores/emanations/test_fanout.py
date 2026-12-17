@@ -142,6 +142,7 @@ async def test_work_requires_a_path_claims_it_and_refuses_an_overlap(tmp_path: P
     nested = workspace / "sub"
     async with module:
         missing = await module.work("write files", "")
+        home_refused = await module.work("write files", str(tmp_path / "project"))
         receipt = await module.work("write files", str(workspace))
         loop = module.pending_loops()["work-1"]
         clash = await module.work("again", str(nested))
@@ -150,6 +151,7 @@ async def test_work_requires_a_path_claims_it_and_refuses_an_overlap(tmp_path: P
         # Stopping a queued run releases its claim.
         stopped = await module.stop("work-1", "test")
     assert "needs a path" in missing
+    assert "must not be or contain the project home" in home_refused
     assert "queued" in receipt and "fanout/work-1" in receipt
     assert isinstance(loop, FanoutLoop)
     assert loop.workpath == workspace.resolve()

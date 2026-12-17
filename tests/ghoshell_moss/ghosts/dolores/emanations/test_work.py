@@ -216,9 +216,13 @@ async def test_enter_validates_its_inputs_and_task_existence(tmp_path: Path):
             no_task = await module.enter("w1", "missing", "go", str(workspace))
             await module.create_task("task-a", "a task")
             empty_request = await module.enter("w1", "task-a", "  ", str(workspace))
+            home_refused = await module.enter(
+                "w1", "task-a", "go", str(tmp_path / "project"),
+            )
         assert "needs a workspace" in no_workspace
         assert "no task `missing`" in no_task
         assert "request must not be empty" in empty_request
+        assert "must not be or contain the project home" in home_refused
     finally:
         bus.close()
 

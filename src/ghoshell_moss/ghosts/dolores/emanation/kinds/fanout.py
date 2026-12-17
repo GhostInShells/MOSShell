@@ -50,7 +50,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationSession,
     settle_session,
 )
-from ghoshell_moss.ghosts.dolores.emanation.scope import normalize_scope, slug
+from ghoshell_moss.ghosts.dolores.emanation.scope import home_write_guard, normalize_scope, slug
 from ghoshell_moss.ghosts.dolores.emanation.workspace import (
     WorkspaceArbiter,
     WorkspaceClaim,
@@ -481,6 +481,11 @@ class FanoutModule(AbsEmanationModule[FanoutLoop]):
             workspace = normalize_scope(raw_path, self._ctx.project_home)
         except ValueError as error:
             return f"[fanout] {error}"
+        guarded = home_write_guard(
+            workspace, self._ctx.project_home, self._ctx.ghost_home,
+        )
+        if guarded is not None:
+            return f"[fanout] {guarded}"
         name = self._next_name("work")
         holder = f"{self.meta.kind()}/{name}"
         try:

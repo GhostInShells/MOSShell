@@ -295,7 +295,8 @@ async def test_a_goal_run_ends_on_terminal_status_and_reports_to_the_creator(tmp
 
             assert seen["workspace"] == field.resolve()
             assert seen["writable"] == field.resolve()
-            assert seen["anchor"] is not None
+            # A goal opens from facts by default: fresh conversation, no ego-context fork.
+            assert seen["anchor"] is None
             assert "goal" in " ".join(seen["position_paragraphs"]).lower()
             channel_names = {channel.name() for channel in seen["channels"]}
             assert {"ground", "memento"} <= channel_names
@@ -321,6 +322,55 @@ async def test_a_goal_run_ends_on_terminal_status_and_reports_to_the_creator(tmp
             assert view is not None and view.note is not None
             assert "goal done:" in (view.note.message or "")
             assert "facts updated" in (view.note.message or "")
+    finally:
+        bus.close()
+
+
+@pytest.mark.asyncio
+async def test_goal_anchor_forks_a_memento_anchor_and_zero_context_keeps_memory(tmp_path: Path):
+    from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionRef
+
+    bus = _bus(tmp_path)
+    module = _module(tmp_path, bus=bus)
+    field = tmp_path / "project" / "field"
+    field.mkdir(parents=True)
+    try:
+        async with module:
+            await module.create_commune("alpha", "field", "field governor")
+            control = module.control_for("alpha")
+            ref = await control.commit(
+                "seed",
+                anchor=DshSessionRef(
+                    session_id="seed-session", start_turn=0, end_turn=1, end_seq=2,
+                ),
+            )
+            assert ref is not None
+            index = await control.branch_index()
+            bad = await module.assign_goal("alpha", "x", anchor="nope/1-1")
+            assert "does not resolve" in bad
+            assert module.live_commune_loop("alpha") is None
+
+            receipt = await module.assign_goal(
+                "alpha", "with seed", anchor=f"commune/{index}-{ref.seq}",
+            )
+            assert "goal for `alpha`" in receipt
+            loop = module.pending_loops()["alpha"]
+            seen: dict = {}
+
+            async def _steer(session, messages, n):
+                await loop.set_goal_status(module, "done", "ok")
+                return SimpleNamespace(turn=n, final_response="ok")
+
+            async def _factory(**kwargs):
+                seen.update(kwargs)
+                return _ScriptSession(steer=_steer, anchor_turn=1, anchor_seq=5)
+
+            module.new_emanation_session = _factory  # type: ignore[method-assign]
+            await loop.run(
+                module, DshSessionAnchor(session_id="ego", turn=1, seq=1), lambda _: None,
+            )
+            assert seen["anchor"] is not None
+            assert seen["anchor"].session_id == "seed-session"
     finally:
         bus.close()
 
@@ -502,6 +552,39 @@ async def test_spawn_work_validates_books_budget_and_claim_room_and_retires(tmp_
             assert work_account.view(record.room) is None
             # The work claim is gone; only its commune's claim still covers the directory.
             assert module.arbiter.holder_of(field / "w1") == "commune/alpha"
+    finally:
+        bus.close()
+
+
+@pytest.mark.asyncio
+async def test_retire_star_sweeps_all_works_and_leaves_sub_communes(tmp_path: Path):
+    bus = _bus(tmp_path)
+    module = _module(tmp_path, bus=bus)
+    field = tmp_path / "project" / "field"
+    (field / "w1").mkdir(parents=True)
+    (field / "w2").mkdir(parents=True)
+    (field / "kid").mkdir(parents=True)
+    try:
+        async with module:
+            await module.create_commune("alpha", "field", "field governor", works=4)
+            await module.create_commune("kid", "kid", "child", works=1, parent="alpha")
+
+            async def _factory(**kwargs):
+                return _BlockingSession()
+
+            module.new_emanation_session = _factory  # type: ignore[method-assign]
+            await module.spawn_work("alpha", "w1", "one", name="probe")
+            await module.spawn_work("alpha", "w2", "two", name="probe2")
+            assert module.require_record("alpha").works_remaining == 0
+
+            swept = await module.retire_from_commune("alpha", "*")
+            assert "work `probe` retired" in swept
+            assert "work `probe2` retired" in swept
+            assert module.live_for("alpha-work-probe") is None
+            assert module.live_for("alpha-work-probe2") is None
+            assert module.require_record("alpha").works_remaining == 2
+            # `*` sweeps works only — the idle sub-commune and its quota stay.
+            assert module.require_record("kid") is not None
     finally:
         bus.close()
 

@@ -103,7 +103,12 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     settle_session,
     _Inbox,
 )
-from ghoshell_moss.ghosts.dolores.emanation.scope import normalize_scope, scope_metadata, slug
+from ghoshell_moss.ghosts.dolores.emanation.scope import (
+    home_write_guard,
+    normalize_scope,
+    scope_metadata,
+    slug,
+)
 from ghoshell_moss.ghosts.dolores.emanation.task import PROMPT_CACHE_TTL_SECONDS
 from ghoshell_moss.ghosts.dolores.emanation.workspace import (
     WorkspaceArbiter,
@@ -492,7 +497,9 @@ class CommuneLoop(EmanationLoop):
         session: EmanationSession | None = None
         try:
             control = module.control_for(self._info.name)
-            fork_anchor = self._fork_anchor if self._fork_anchor is not None else anchor
+            # A goal session opens from facts by default (fresh conversation, memory kept);
+            # only an explicit anchor forks a conversation — never the ego's current edge.
+            fork_anchor = self._fork_anchor
             channels = self._channels(module, control)
             memento_face: list[Message] = []
 
@@ -2087,6 +2094,9 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
                 )
             if target == project_root or (ghost_root is not None and target == ghost_root):
                 return "[commune] a home root itself cannot be a commune directory"
+        guarded = home_write_guard(target, self._ctx.project_home, self._ctx.ghost_home)
+        if guarded is not None:
+            return f"[commune] {guarded}"
         if not target.exists():
             return f"[commune] directory does not exist: {target} — create it first"
         if not target.is_dir():
@@ -2225,6 +2235,7 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
             name: str,
             goal_text: str,
             *,
+            anchor: str | None = None,
             fork_anchor: DshSessionAnchor | None = None,
             depend_next_ego_step: bool = True,
             parent_commune: str = "",
@@ -2250,6 +2261,20 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
                 f"[commune] commune `{name}` is busy with a goal ({live.goal_status}) — "
                 "wait for it or stop it first"
             )
+        if anchor:
+            control = self.control_for(name)
+            try:
+                view = await control.resolve_anchor(anchor)
+            except FileNotFoundError as error:
+                return f"[commune] anchor `{anchor}` does not resolve: {error}"
+            if view is None:
+                return f"[commune] anchor `{anchor}` does not resolve to a memento commit"
+            commit_anchor = CommitAnchor.of(view)
+            if commit_anchor is None:
+                return f"[commune] commit `{anchor}` carries no session anchor"
+            fork_anchor = commit_anchor.session_anchor()
+        elif anchor == "":
+            fork_anchor = None
         info = self.meta.new_info(name, description=f"commune {name}: {record.description}")
         loop = CommuneLoop(
             info=info,
@@ -2451,7 +2476,8 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
             ]
             if not entries:
                 return "[commune] no works to retire"
-            return "; ".join(await self.retire_work(commune, item.short) for item in entries)
+            parts = [await self.retire_work(commune, item.short) for item in entries]
+            return "; ".join(parts)
         parts: list[str] = []
         for token in [token for token in re.split(r"[,\s]+", text) if token]:
             value = token.strip()
@@ -2642,7 +2668,7 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
             return await self.create_commune(name, path, description, works=works)
 
         @channel.build.command()
-        async def goal(name: str, text__: str) -> str:
+        async def goal(name: str, text__: str, anchor: str | None = None) -> str:
             """Assign a goal to a commune and start its run.
 
             One goal at a time: a commune already running a goal refuses (wait for it or stop
@@ -2650,10 +2676,17 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
             commune channel; the goal becoming terminal returns one compressed `commune_goal`
             output (status / summary / coord) to you.
 
+            The run opens from facts: by default a fresh session with no conversation
+            context (memory, ground, memento and messagebox are kept), so the commune reads
+            its directory and its line instead of inheriting your current context. Pass
+            `anchor` (`owner/coord`) only when the goal's understanding lives in a memento
+            anchor — your own edge, or another line's commit; it forks that conversation.
+
             :param name: the commune's name, as `create` named it.
             :param text__: the goal — what this run must accomplish.
+            :param anchor: optional fork anchor `owner/coord`; empty/omitted = fresh session.
             """
-            return await self.assign_goal(name, text__)
+            return await self.assign_goal(name, text__, anchor=anchor)
 
         @channel.build.command()
         async def retire(name: str) -> str:
@@ -2715,8 +2748,11 @@ class CommuneEmanation(EmanationMeta):
             "## Commune (directory-governing, goal-driven — the large tier)\n"
             "\n"
             "`create(name, path, description, works=n)` registers a commune on an existing "
-            "directory; `goal(name, text__)` assigns its next goal and starts a run (one goal "
-            "at a time; a busy commune refuses). A commune does not run by itself: the run ends "
+            "directory; `goal(name, text__, anchor=...)` assigns its next goal and starts a run "
+            "(one goal at a time; a busy commune refuses). A goal opens from facts by default: "
+            "a fresh session (memory, ground and line kept) rather than a fork of your current "
+            "context — pass `anchor` (`owner/coord`) only when the goal's understanding lives "
+            "in a memento anchor. A commune does not run by itself: the run ends "
             "only when the commune sets its goal `done`/`failed` through its commune channel, and "
             "you then receive one compressed `commune_goal` output (status / summary / coord). "
             "`retire(name)` recursively retires its works and sub-communes, releases the "

@@ -54,7 +54,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     settle_session,
     _Inbox,
 )
-from ghoshell_moss.ghosts.dolores.emanation.scope import normalize_scope, slug
+from ghoshell_moss.ghosts.dolores.emanation.scope import home_write_guard, normalize_scope, slug
 from ghoshell_moss.ghosts.dolores.emanation.task import PROMPT_CACHE_TTL_SECONDS
 from ghoshell_moss.ghosts.dolores.emanation.workspace import (
     WorkspaceArbiter,
@@ -1020,6 +1020,11 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
             workspace_path = normalize_scope(raw_workspace, self._ctx.project_home)
         except ValueError as error:
             return f"[work] {error}"
+        guarded = home_write_guard(
+            workspace_path, self._ctx.project_home, self._ctx.ghost_home,
+        )
+        if guarded is not None:
+            return f"[work] {guarded}"
         doc = await self._load_task(branch)
         if doc is None:
             return f"[work] no task `{branch}` — call `create_task(...)` first"

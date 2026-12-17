@@ -18,6 +18,7 @@ from pathlib import Path
 
 __all__ = [
     "branch_name",
+    "home_write_guard",
     "instance_name",
     "normalize_scope",
     "scope_conflict",
@@ -46,6 +47,26 @@ def normalize_scope(raw: str, project_home: Path) -> Path:
     if not path.is_absolute():
         path = Path(project_home) / path
     return path.resolve()
+
+
+def home_write_guard(
+        target: Path,
+        project_home: Path,
+        ghost_home: Path | None = None,
+) -> str | None:
+    """The one boundary every writable scope must respect: a home root is never given away.
+
+    A target equal to, or an ancestor of, the project home or the ghost home would hand a
+    run's write root the whole cognitive field — refused for every emanation kind alike.
+    """
+    resolved = Path(target).resolve()
+    homes: list[tuple[str, Path]] = [("project home", Path(project_home).resolve())]
+    if ghost_home is not None:
+        homes.append(("ghost home", Path(ghost_home).resolve()))
+    for label, home in homes:
+        if resolved == home or home.is_relative_to(resolved):
+            return f"a writable scope must not be or contain the {label}: {resolved}"
+    return None
 
 
 def scope_root(
