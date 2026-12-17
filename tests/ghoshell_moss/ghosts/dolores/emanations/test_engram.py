@@ -42,7 +42,7 @@ def _ctx(project: Path, ghost: Path) -> DoloresContext:
 def _module(tmp_path: Path) -> EngramModule:
     project = tmp_path / "project"
     ghost = project / ".moss" / "ghost"
-    (ghost / "journal").mkdir(parents=True, exist_ok=True)
+    (ghost / "notes").mkdir(parents=True, exist_ok=True)
     (project / "pkg").mkdir(parents=True, exist_ok=True)
     return EngramModule(
         meta=EngramEmanation(),
@@ -93,10 +93,10 @@ def test_engram_is_the_shipped_declaration():
 @pytest.mark.asyncio
 async def test_open_registers_a_directory_and_lists_it_in_meta(tmp_path: Path):
     module = _module(tmp_path)
-    journal = tmp_path / "project" / ".moss" / "ghost" / "journal"
+    journal = tmp_path / "project" / ".moss" / "ghost" / "notes"
     try:
         async with module:
-            missing_desc = await module.open_engram(".moss/ghost/journal", "")
+            missing_desc = await module.open_engram(".moss/ghost/notes", "")
             assert "needs a description" in missing_desc
             missing_dir = await module.open_engram(".moss/ghost/nope", "nope")
             assert "does not exist" in missing_dir
@@ -104,11 +104,11 @@ async def test_open_registers_a_directory_and_lists_it_in_meta(tmp_path: Path):
             assert "must not be or contain the project home" in home_root
 
             opened = await module.open_engram(
-                ".moss/ghost/journal", "journal — the ego's own body writes",
+                ".moss/ghost/notes", "journal — the ego's own body writes",
             )
             name = engram_name(journal, module.context.project_home, module.context.ghost_home)
             assert f"[engram] `{name}` opened" in opened
-            again = await module.open_engram(".moss/ghost/journal", "")
+            again = await module.open_engram(".moss/ghost/notes", "")
             assert "already open" in again
             assert again.count(name) >= 1 or name in again
             # The catalog hint is memory-only and names the field.
@@ -126,14 +126,14 @@ async def test_open_registers_a_directory_and_lists_it_in_meta(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_read_is_zero_context_read_only_in_the_directory_and_writes_nothing(tmp_path: Path):
     module = _module(tmp_path)
-    journal = tmp_path / "project" / ".moss" / "ghost" / "journal"
+    journal = tmp_path / "project" / ".moss" / "ghost" / "notes"
     try:
         async with module:
-            await module.open_engram(".moss/ghost/journal", "journal entry")
+            await module.open_engram(".moss/ghost/notes", "journal entry")
             unopened = await module.read("pkg", "what is this?")
             assert "no engram at" in unopened
 
-            receipt = await module.read(".moss/ghost/journal", "what is in this field?")
+            receipt = await module.read(".moss/ghost/notes", "what is in this field?")
             assert "read-1" in receipt
             loop = module.pending_loops()["read-1"]
             assert isinstance(loop, EngramLoop)
@@ -186,7 +186,7 @@ async def test_read_is_zero_context_read_only_in_the_directory_and_writes_nothin
 @pytest.mark.asyncio
 async def test_read_session_payload_keeps_the_directory_cwd_readonly(tmp_path: Path):
     module = _module(tmp_path)
-    journal = tmp_path / "project" / ".moss" / "ghost" / "journal"
+    journal = tmp_path / "project" / ".moss" / "ghost" / "notes"
     async with module:
         session = await module.new_emanation_session(
             name="read-1",
@@ -204,11 +204,11 @@ async def test_read_session_payload_keeps_the_directory_cwd_readonly(tmp_path: P
 @pytest.mark.asyncio
 async def test_write_forks_the_ego_edge_and_records_the_update(tmp_path: Path):
     module = _module(tmp_path)
-    journal = tmp_path / "project" / ".moss" / "ghost" / "journal"
+    journal = tmp_path / "project" / ".moss" / "ghost" / "notes"
     try:
         async with module:
-            await module.open_engram(".moss/ghost/journal", "journal entry")
-            receipt = await module.write(".moss/ghost/journal", "add today's entry")
+            await module.open_engram(".moss/ghost/notes", "journal entry")
+            receipt = await module.write(".moss/ghost/notes", "add today's entry")
             assert "write-1" in receipt
             loop = module.pending_loops()["write-1"]
             assert isinstance(loop, EngramLoop)
@@ -264,10 +264,10 @@ async def test_write_forks_the_ego_edge_and_records_the_update(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_write_accepts_an_explicit_anchor_and_a_fresh_empty_anchor(tmp_path: Path):
     module = _module(tmp_path)
-    journal = tmp_path / "project" / ".moss" / "ghost" / "journal"
+    journal = tmp_path / "project" / ".moss" / "ghost" / "notes"
     try:
         async with module:
-            await module.open_engram(".moss/ghost/journal", "journal entry")
+            await module.open_engram(".moss/ghost/notes", "journal entry")
             name = engram_name(journal, module.context.project_home, module.context.ghost_home)
             control = module.control_for(name)
             ref = await control.commit(
@@ -278,11 +278,11 @@ async def test_write_accepts_an_explicit_anchor_and_a_fresh_empty_anchor(tmp_pat
             )
             assert ref is not None
             index = await control.branch_index()
-            bad = await module.write(".moss/ghost/journal", "x", anchor="nope/1-1")
+            bad = await module.write(".moss/ghost/notes", "x", anchor="nope/1-1")
             assert "does not resolve" in bad
 
             receipt = await module.write(
-                ".moss/ghost/journal", "update from the seed", anchor=f"engram/{index}-{ref.seq}",
+                ".moss/ghost/notes", "update from the seed", anchor=f"engram/{index}-{ref.seq}",
             )
             assert "write" in receipt
             loop = module.pending_loops()["write-1"]
@@ -303,7 +303,7 @@ async def test_write_accepts_an_explicit_anchor_and_a_fresh_empty_anchor(tmp_pat
             assert seen["anchor"] is not None
             assert seen["anchor"].session_id == "seed-session"
 
-            fresh = await module.write(".moss/ghost/journal", "fresh update", anchor="")
+            fresh = await module.write(".moss/ghost/notes", "fresh update", anchor="")
             assert "write" in fresh
             fresh_loop = module.pending_loops()["write-2"]
             assert fresh_loop.wait_ego_edge is False
@@ -315,3 +315,34 @@ async def test_write_accepts_an_explicit_anchor_and_a_fresh_empty_anchor(tmp_pat
             assert seen["anchor"] is None
     finally:
         pass
+
+
+@pytest.mark.asyncio
+async def test_boot_opens_the_ghost_home_default_fields(tmp_path: Path):
+    project = tmp_path / "project"
+    ghost = project / ".moss" / "ghost"
+    for rel in ("existence", "people", "skills", "journal", "python/src"):
+        (ghost / rel).mkdir(parents=True, exist_ok=True)
+    (ghost / "existence" / "GROUND.md").write_text(
+        "---\nname: existence\ndescription: 我是谁 — 事实自我 / 意义 / 行为风格\n---\n\nbody\n",
+        encoding="utf-8",
+    )
+    module = EngramModule(
+        meta=EngramEmanation(),
+        connection=None,  # type: ignore[arg-type] — no live transport in this file
+        context=_ctx(project, ghost),
+        mementos=DoloresMementoManager(ghost / ".memento", logger=logging.getLogger("test")),
+        arbiter=WorkspaceArbiter(),
+        container=Container(),
+    )
+    async with module:
+        assert "5 field" in module.brief()
+        meta = await module.describe_engrams()
+        assert "我是谁 — 事实自我 / 意义 / 行为风格" in meta
+        assert engram_name(ghost / "existence", project, ghost) in meta
+        # a directory that does not exist is not opened
+        assert engram_name(ghost / "unrelated", project, ghost) not in meta
+
+    # reopening is idempotent — no duplicate branch, the same five fields
+    async with module:
+        assert "5 field" in module.brief()

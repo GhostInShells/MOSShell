@@ -76,6 +76,7 @@ if TYPE_CHECKING:
     from ghoshell_moss.ghosts.dolores._ego import EgoState
 
 __all__ = [
+    "DEFAULT_FIELD_PATHS",
     "ENGRAM_OWNER",
     "EngramEmanation",
     "EngramLoop",
@@ -86,6 +87,37 @@ __all__ = [
 
 ENGRAM_OWNER = "engram"
 """Memento owner of every engram ledger; the branch is named by the directory address."""
+
+DEFAULT_FIELD_PATHS: tuple[str, ...] = (
+    "existence",
+    "people",
+    "skills",
+    "journal",
+    "python/src",
+)
+"""The ghost home's governance fields — opened at boot when the directory exists.
+
+The description comes from the directory's own `GROUND.md` frontmatter, so the field's
+governance rule is written once, in the field.
+"""
+
+
+def _ground_description(directory: Path) -> str:
+    """The directory's own one-line description — its `GROUND.md` frontmatter `description`."""
+    try:
+        text = (directory / "GROUND.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ""
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if line.startswith("description:"):
+            return line[len("description:"):].strip().strip("'\"")
+    return ""
+
 
 VERBS = ("read", "write")
 """The two verbs — zero-context read and ego-projected write."""
@@ -374,6 +406,37 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
         await owner.__aenter__()
         self._owner_memento = owner
         await self._load_field_index()
+        await self._open_default_fields()
+
+    async def _open_default_fields(self) -> None:
+        """Open the ghost home's governance fields the directory exists for.
+
+        Idempotent: a field already on the line keeps its description; a directory that does
+        not exist is skipped (a fresh ghost home has only what its seed shipped).
+        """
+        ghost_home = self._ctx.ghost_home
+        if ghost_home is None:
+            return
+        project_home = Path(self._ctx.project_home)
+        for relative in DEFAULT_FIELD_PATHS:
+            target = Path(ghost_home) / relative
+            if not target.is_dir():
+                continue
+            name = engram_name(target, project_home, Path(ghost_home))
+            if name in self._fields:
+                continue
+            description = _ground_description(target) or f"{relative} — ghost home field"
+            control = self.control_for(name)
+            branch = await control.ensure_branch(
+                description=description,
+                metatype="engram",
+                metadata=scope_metadata(target, project_home, Path(ghost_home)),
+            )
+            self._fields[name] = description
+            index = getattr(branch, "index", None)
+            self._logger.info(
+                "engram: opened default field %s (#%s)", name, index if index is not None else "?",
+            )
 
     async def _load_field_index(self) -> None:
         """Build the in-memory field index once, at open — the one catalog read."""
