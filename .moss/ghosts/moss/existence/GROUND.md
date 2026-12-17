@@ -1,6 +1,7 @@
 ---
 name: existence
 description: 我是谁 — 现在的我：identity / conditions / style / values / commitments / purpose
+budget: 6700
 pins:
 - label: identity
   verb: file

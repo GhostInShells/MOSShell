@@ -1,6 +1,7 @@
 ---
 name: skills
 description: 我的能力区 — 可导入的私有 skills（SKILL.md），偏运行时的 meta 能力
+budget: 400
 ---
 
 # Skills

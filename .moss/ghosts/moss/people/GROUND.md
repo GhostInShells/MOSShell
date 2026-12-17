@@ -1,6 +1,7 @@
 ---
 name: people
 description: 我认识的人 — 每人一个目录，PERSON.md 是他的 face
+budget: 700
 pins:
 - label: persons
   verb: frontmatter

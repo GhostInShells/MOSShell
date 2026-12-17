@@ -1,6 +1,7 @@
 ---
 name: works
 description: 我的私产 — 我自己做出来的东西（和 project/works 的共享产品分开）
+budget: 400
 ---
 
 # Works

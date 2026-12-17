@@ -1,6 +1,7 @@
 ---
 name: world
 description: 我对世界的理解 — 按领域组织的 wiki（至少二级）
+budget: 600
 ---
 
 # World
