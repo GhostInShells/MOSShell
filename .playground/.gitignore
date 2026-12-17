@@ -1,0 +1,5 @@
+# The playground's contents are disposable scratch: ignore everything here except this file
+# and the guide GROUND.md, which are tracked.
+*
+!.gitignore
+!GROUND.md

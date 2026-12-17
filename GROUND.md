@@ -18,6 +18,7 @@ pins:
 
 MOSShell Project, 协作机制请阅读 [CLAUDE.md](CLAUDE.md), 由于 coding 平台通常自动加载, 所以本处不展开读取.
 
-**实验场是 `.playground/`（被 `.gitignore` 忽略，不进版本库）**：临时探针、一次性脚本、日志、截图。
+**实验场是 `.playground/`**：临时探针、一次性脚本、日志、截图，可存放，**定期清空**。
+目录本身入库；`.playground/.gitignore` 只留它自己和 `GROUND.md`，其余内容一律忽略。**任何长期资料都不许依赖它。**
 新东西先在这里跑通；值得留下的产物才搬进 `packages/`、`features/` 或 `works/`。
 不要另起一个 `playground/` 之类的新目录 —— 那只会让下一次谁也找不到上一次的东西。

@@ -155,8 +155,9 @@ cython_debug/
 .moss_ws/apps/bodies/g1_sim/assets/policies/*.pt
 
 
-# scratch area for live experiments (never committed)
-.playground/
+# scratch area for live experiments: the directory is tracked, its contents are ignored by
+# .playground/.gitignore (which keeps only itself and GROUND.md)
+
 
 # ghost_func dsh address — per-launch token, local only
 .moss/runtime/dsh_url.txt
