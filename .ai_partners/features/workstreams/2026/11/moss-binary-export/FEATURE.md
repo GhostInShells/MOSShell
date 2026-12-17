@@ -4,7 +4,7 @@ status: draft
 # priority: importance within the current stage (iteration cycle) — not development urgency
 priority: P2
 created: 2026-11-01
-updated: 2026-11-02
+updated: 2026-12-17
 depends: []
 milestone:
 description: >-
@@ -280,3 +280,63 @@ Binary 校验 scene hash (不一致 → 拒绝, 报两边的 hash)
 11. **plate 在顶层启动器下还要不要沙箱。** KD5 的 `__all__` 边界与 `async def main()` 约定,
     原本是靠"编译 + 反射"实现的; 若改成"由 `moss bin` 在已 bootstrap 的进程里 aexec",
     边界的技术手段会变, 但**反射面与执行面同源**这条不能变。
+
+## CLI logging under the agent sandbox (2026-12-17)
+
+D17 thirdgerb 提的问题: emanation 的 dsh sandbox 里, 很多应身用不了任何工具 — 因为
+凡会 bootstrap Project 的 `moss` CLI 命令, 都在日志 handler 打开 workspace 日志文件时
+被 sandbox 拒绝 (EPERM), 整条命令退出 1。调研出自 explorer 线 `cli-log-sandbox` 的 desk
+(`.moss/ghosts/moss/.memento/explorer/branches/b6/ground/findings.md`)。
+
+### 现象与根因
+
+- 复现: 从 explorer desk 的 sandbox 跑 `moss --ai nodes list` → exit 1,
+  `[Errno 1] Operation not permitted: .../.moss/runtime/logs/moss.log`。调用链
+  `Project.bootstrap → _ensure_log_file_handler → contracts/logger.py:bind_moss_file_handler
+  → TimedRotatingFileHandler 构造时开文件`。不 bootstrap Project 的命令 (`ghosts list` /
+  `codex cap` / `features list`) 正常。
+- 两个装配点走同一个漏斗: `Project._ensure_log_file_handler` 与
+  `MatrixLoggerProvider.factory`。只补 Project 不够 (container.bootstrap 会再触发
+  MatrixLoggerProvider); 修必须落在共享的 `bind_moss_file_handler`。
+- 沙箱事实 (macOS seatbelt: allow default + deny file-write*, 只放 workspaceRoot 与
+  /dev/null): loopback TCP 可通; AF_UNIX 在 workspace 内可建可连; 连外部已有 socket
+  只受文件权限约束, 不是 sandbox EPERM —— host 在 workspace runtime 下建的 user-readable
+  socket, 沙箱里的 CLI 连得上。
+- 探针验证: patch 掉 binder 后 `moss --ai nodes list` exit 0, 日志 handler 是该命令在
+  sandbox 里的唯一阻塞点。
+
+### 决策 (D17)
+
+- **One writer per log file, owned by the host.** host 进程直写日志文件并独占
+  `TimedRotatingFileHandler`; 其余进程一律把记录发到 host 的 socket sink。
+- **共享漏斗做策略**: `contracts/logger.py:bind_moss_file_handler` 裁决传输 —
+  host 进程直写; 非 host 且存在可连的 `moss.sock` → `SocketLogHandler`; 否则直写文件;
+  再失败 (`PermissionError`/`OSError`) → 静默降级 (不抛, 日志绝不能拖垮命令)。
+- **Socket 位置**: `<workspace>/runtime/logs/moss.sock`, NDJSON; 路径超过 AF_UNIX
+  sun_path 限制时双方确定性回退到系统临时目录下的 hash 命名 socket。
+- **HostLogSink**: host 进程内的 daemon 线程收 socket 连接, 校验 target basename
+  (只允许 `moss*.log`), 重建 `LogRecord` 交给按文件共享的 handler registry —
+  host 的直写 handler 与 sink 写同一文件时是同一个 handler (不会双写/双轮转)。
+- **host 判定用进程标记** (`mark_host_process`), 不看 socket 是否存在 (否则 host
+  自己会挂上 SocketLogHandler 形成自环)。
+- **不持久化**: socket 断开/满即丢; `SocketLogHandler` 每次 emit 失败关连接, 下次重连。
+  日志的一条记录丢了比命令挂了严重性低。
+
+### 实现 (D17)
+
+- `src/ghoshell_moss/contracts/logger.py`: `SocketLogHandler`, `moss_log_socket_path`,
+  `get_log_file_handler` (per-file shared registry), `mark_host_process`/`is_host_process`,
+  binder 策略与 no-raise 降级; `bind_moss_file_handler(..., is_host=None)` 供显式裁决/测试。
+- `src/ghoshell_moss/host/log_sink.py`: `HostLogSink`。
+- `src/ghoshell_moss/host/impl.py`: `Host.__init__` 在 project bootstrap 之前标记 host 进程。
+- `src/ghoshell_moss/host/moss_runtime.py`: `ShellRuntimeImpl.__aenter__/__aexit__`
+  启停 `HostLogSink` (先于 matrix/nodes 启动, 使子进程能连上)。
+- 测试: `tests/ghoshell_moss/contracts/test_logger.py` (8 passed) — sink round-trip、
+  binder 三态 (socket / 直写 / 降级)、host 直写、断连静默、stale socket 清理、长 path 回退;
+  另做过一次真实跨进程子进程 → host sink → file 的端到端验证。
+
+### 待定
+
+- 随着 cell 长活, `SocketLogHandler` 只有 emit 时重连; 是否要缓冲队列可后续按需要再说。
+- sandbox 内没有 host sink 时是静默丢日志还是 stderr 提示一行 — 暂选静默丢。
+- 临时目录回退 socket 的沙箱可见性未实测 (本机路径短, 没走 fallback)。

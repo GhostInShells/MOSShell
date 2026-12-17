@@ -106,6 +106,8 @@ class ShellRuntimeImpl(MOSShellRuntime):
         # Voice 总装 (IoC 里存在即启用, 缺席即无语音). __aenter__ 里 resolve.
         self._voice: Voice | None = None
         self._voice_lifecycle: VoiceLifecycle | None = None
+        # Host 日志 sink: 非 host 进程 (CLI / node cell / 沙箱应身) 的日志经此落盘.
+        self._log_sink = None
 
         # --- mode 层 IoC 叠加 (§ZZ-5: mode providers/configs/resources 覆盖 baseline) --- #
         # container 已在 MatrixImpl.__init__ 创建并完成 baseline 注册,
@@ -562,6 +564,12 @@ class ShellRuntimeImpl(MOSShellRuntime):
             raise RuntimeError('MossRuntime is already started')
         self._started = True
         await self._async_exit_stack.__aenter__()
+        # Host 日志 sink: 先于 matrix / nodes 启动, 让随后拉起的子进程能连上.
+        from ghoshell_moss.contracts.logger import is_host_process
+        if is_host_process():
+            from ghoshell_moss.host.log_sink import HostLogSink
+            sink = HostLogSink(self._workspace.logs().abspath())
+            self._log_sink = sink if sink.start() else None
         # 启动 matrix
         await self._async_exit_stack.enter_async_context(self._matrix)
         # 补 IoC 注册 (system prompter / MOSShell) — 之前挂 _app_store 的位置
@@ -592,4 +600,7 @@ class ShellRuntimeImpl(MOSShellRuntime):
             self._matrix.logger.exception("%s failed to aexit %s", self._log_prefix, e)
             raise e
         finally:
+            sink, self._log_sink = self._log_sink, None
+            if sink is not None:
+                sink.stop()
             self._closed_event.set()

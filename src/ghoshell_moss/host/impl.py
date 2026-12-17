@@ -55,6 +55,10 @@ class Host(IHost):
                 "Library-direct users can call Environment.discover() which auto-seals."
             )
         self._env = env
+        # Host 进程是日志文件的唯一写者: 先标记身份, 再 bootstrap (binder 据此直写文件,
+        # 不挂 SocketLogHandler); 真正的 socket sink 随 runtime 启动.
+        from ghoshell_moss.contracts.logger import mark_host_process
+        mark_host_process()
 
         # Project: 通过 factory.create_project 拿 LocalProject 实例, bootstrap 会
         # 加载 .env / 挂 moss.log handler / 注册全局单例.
