@@ -22,13 +22,19 @@ from typing import Self
 
 from ghoshell_container import IoCContainer
 
+from ghoshell_moss import new_prime_channel
+from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.codex.discover import ScanError, scan_package
+from ghoshell_moss.core.concepts.channel import Channel
+from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
 from ghoshell_moss.ghosts.dolores.configs import DoloresConfigStore
 
 from .blueprint import (
     DOLORES_EMANATION_PACKAGE,
+    EmanationInfo,
     EmanationMeta,
     EmanationModule,
+    EmanationNotRunningError,
     EmanationOutput,
     EmanationsConfig,
     EmanationsManager,
@@ -67,7 +73,7 @@ class LocalEmanationsManager(EmanationsManager):
         # kind -> why it is not running, for the ones the manager tried and failed to open.
         self._failures: dict[str, str] = {}
         # Kinds whose channel the ego has mounted. Only these are children of the root; the
-        # rest ride the root notice as one-line hints (see EmanationsManager.as_ego_channel).
+        # rest ride the root notice as one-line hints (see LocalEmanationsManager.as_ego_channel).
         self._mounted: set[str] = set()
 
     # ── what the composition root reads ──────────────────────────────────────
@@ -366,3 +372,347 @@ class LocalEmanationsManager(EmanationsManager):
             return
         await self._close_modules()
         self._running = False
+
+    # ── routing and lifecycle ───────────────────────────────────────────────
+
+    def selected(self, meta: EmanationMeta) -> bool:
+        """Whether this kind is allowed on the ghost's surface right now.
+
+        The one filter: building a module and mounting a kind's channel both ask here, so a kind
+        can never be half-mounted — built but hidden, or listed but unbuildable. ``config`` is
+        read live, which is what lets a refresh change the answer without a restart.
+        """
+        config = self.config
+        if not config.enabled:
+            return False
+        kind = meta.kind()
+        if config.whitelist is not None and kind not in config.whitelist:
+            return False
+        if config.blacklist and kind in config.blacklist:
+            return False
+        return True
+
+    def _module_or_raise(self, kind: str) -> EmanationModule:
+        module = self.modules().get(kind)
+        if module is None or not module.is_running:
+            raise EmanationNotRunningError(f"emanation kind {kind!r} is not running")
+        return module
+
+    async def stop_emanation(self, unique_name: str, reason: str = "") -> str:
+        """Stop one instance by address. The ladder lives in the module, not here."""
+        info = EmanationInfo.unpack(unique_name)
+        return await self._module_or_raise(info.kind).stop(info.name, reason)
+
+    async def stop_emanation_by_kind(self, kind: str, reason: str = "") -> str:
+        """Stop every instance of one kind — queued ones included, so the receipt is honest."""
+        module = self.modules().get(kind)
+        if module is None:
+            raise EmanationNotRunningError(f"emanation kind {kind!r} is unknown")
+        if not module.is_running:
+            return f"no running {kind} emanation"
+        return await module.stop_all(reason)
+
+    async def tick(self, anchor: DshSessionAnchor) -> int:
+        """Hand one step edge to every open module; return how many runs started.
+
+        The other half of admission: a run accepted now starts at the next edge, and this is
+        where the edge arrives. One kind that fails costs its own queue, never another's.
+
+        Non-blocking: each module only creates tasks, so the await never waits for a run — it
+        exists because task creation is loop-bound, and this must say so.
+        """
+        started = 0
+        for kind, module in self.modules().items():
+            if not module.is_running:
+                continue
+            try:
+                started += await module.tick(anchor)
+            except Exception:
+                self.logger.exception("emanation kind %r failed to tick", kind)
+        return started
+
+    # ── channel ──────────────────────────────────────────────────────────────
+
+    def _organ_available(self) -> bool:
+        """The organ's own switch: off means the channel stays but loses its whole face."""
+        return self.config.enabled
+
+    def as_ego_channel(self) -> PrimeChannel:
+        """return the channel that ego can control emanations with"""
+        channel = new_prime_channel(
+            name="emanations",
+            description=self.config.description,
+            # The root is one organ; its children are the loaded kinds. No gate: a loaded kind
+            # is a child the ego can speak to, and unloading it is an explicit `unload`.
+            uid="dolores:emanations",
+        )
+        # build instruction
+        channel.build.instruction(self.config.channel_instruction)
+        # The organ answers to its config on every refresh: switched off means every command it
+        # carries is unavailable, so nothing can be started behind a closed door.
+        channel.build.available(self._organ_available)
+
+        def _virtual_children() -> dict[str, Channel]:
+            """Re-read on every refresh — this is where runtime governance lives.
+
+            Only **mounted** kinds are children: loading a kind makes its module live, and
+            `mount(kind)` brings its channel into the tree (its instruction, notice and verbs).
+            Until then the kind is a one-line hint on the root notice — a brief of counts and
+            the newest few — so an unmounted kind costs the facade no instructions and no
+            verbs, and its channel is never evaluated on refresh. Each module owns its channel
+            and hands back the same one; a reloaded module is a new object with a fresh
+            channel, so the tree replaces the old runtime.
+            """
+            children: dict[str, Channel] = {}
+            mounted = self.mounted_kinds()
+            for kind, module in self.modules().items():
+                if kind not in mounted or not self.selected(module.meta):
+                    continue
+                child = module.as_ego_channel()
+                if child is None:
+                    # Headless: nothing to open. Listed by `instances`, stoppable from there.
+                    continue
+                children[kind] = child
+            return children
+
+        channel.build.virtual_children(_virtual_children)
+
+        @channel.build.command()
+        async def instances(
+            kind: str = "",
+            state: str = "",
+            limit: int = 20,
+            offset: int = 0,
+        ) -> str:
+            """List emanation instances — a summary line first, then one page of rows.
+
+            The summary counts every loaded kind and every queued/running instance; the
+            filters narrow the rows below it, not the summary. A kind that never started,
+            or failed to, is printed with its reason: silence has two meanings, and the
+            ego must be able to tell "nothing is running" from "this kind never came up".
+
+            :param kind: only this kind's rows.
+            :param state: only instance rows whose state text contains this word
+                (queued / running / waiting).
+            :param limit: page size (20 by default).
+            :param offset: start position in the filtered rows.
+            """
+            kind_filter = (kind or "").strip()
+            state_filter = (state or "").strip().lower()
+            page_size = max(1, int(limit)) if limit is not None else 20
+            start = max(0, int(offset))
+            states = self.kind_states()
+            loaded = self.modules()
+            instance_rows: list[str] = []
+            status_rows: list[str] = []
+            total_instances = 0
+            active = 0
+            queued = 0
+            for kind_name, module in loaded.items():
+                if module.is_running:
+                    loop_states = module.loop_states()
+                    if not loop_states:
+                        if not kind_filter or kind_filter == kind_name:
+                            status_rows.append(f"{kind_name}: running (no instances)")
+                    for name, text in loop_states.items():
+                        total_instances += 1
+                        if text == "queued":
+                            queued += 1
+                        else:
+                            active += 1
+                        if kind_filter and kind_name != kind_filter:
+                            continue
+                        if state_filter and state_filter not in text.lower():
+                            continue
+                        instance_rows.append(f"{kind_name}/{name}: {text}")
+                    continue
+                status, reason = states.get(kind_name, ("not started", ""))
+                if not kind_filter or kind_filter == kind_name:
+                    status_rows.append(
+                        f"{kind_name}: {status}" + (f" — {reason}" if reason else "")
+                    )
+            for kind_name, meta in self.manifest().items():
+                if kind_name in loaded or not self.selected(meta):
+                    continue
+                if kind_filter and kind_filter != kind_name:
+                    continue
+                status, reason = states.get(kind_name, ("not loaded", ""))
+                status_rows.append(
+                    f"{kind_name}: {status}" + (f" — {reason}" if reason else "")
+                )
+            rows = instance_rows if state_filter else instance_rows + status_rows
+            if not rows and total_instances == 0 and not status_rows:
+                if not loaded and not self.manifest():
+                    return "no emanation kind is discovered"
+            summary = (
+                f"emanations: {len(loaded)} loaded kind(s) · {total_instances} instance(s) "
+                f"({active} active, {queued} queued)"
+            )
+            if state_filter:
+                summary += f" · filtered by state={state_filter}"
+            if kind_filter:
+                summary += f" · kind={kind_filter}"
+            if not rows:
+                return summary + "\n(no matching emanation instance)"
+            total = len(rows)
+            page = rows[start:start + page_size]
+            if not page:
+                return summary + f"\n(offset {start} is past the {total} matching row(s))"
+            lines = [summary, *page]
+            end = start + len(page)
+            if end < total or start > 0:
+                lines.append(
+                    f"... rows {start + 1}-{end} of {total} · pass offset={end} for the next page"
+                )
+            return "\n".join(lines)
+
+        @channel.build.command()
+        async def stop(unique_name: str, reason: str = "") -> str:
+            """Stop one instance, queued or running.
+
+            :param unique_name: the full address `kind/name`, as `instances` prints it.
+            :param reason: one line recorded with the run's end.
+            """
+            return await self.stop_emanation(unique_name, reason)
+
+        @channel.build.command()
+        async def stop_kind(kind: str, reason: str = "") -> str:
+            """Stop every instance of one kind, queued ones included.
+
+            :param kind: the kind name — one child of this channel.
+            :param reason: one line recorded with each run's end.
+            """
+            return await self.stop_emanation_by_kind(kind, reason)
+
+        @channel.build.command(always_observe=True)
+        async def load(text__: str) -> str:
+            """Install an emanation kind from your code space — no restart.
+
+            Write the kind (a module-level `EmanationMeta`), then load it:
+
+            - `module` — scan the module's declarations;
+            - `module:Class(k=v)` — instantiate a class with literal kwargs;
+            - `module:instance` — use a module-level instance.
+
+            The module is reloaded, so loading is how an edit takes effect. Loading a loaded
+            kind replaces it; a failed load leaves the current kind in place. `unload` closes a
+            loaded kind.
+
+            The spec is the tag's own text, not an attribute.
+
+            :param text__: the load spec.
+            """
+            return await self.load_spec(text__)
+
+        @channel.build.command()
+        async def unload(kind: str) -> str:
+            """Close a loaded kind — its module stops; the declaration stays listed until `load`.
+
+            :param kind: the kind name — one child of this channel.
+            """
+            return await self.unload(kind)
+
+        @channel.build.command()
+        async def mount(kind: str) -> str:
+            """Mount a loaded kind's channel — its instruction, notice and verbs become visible.
+
+            Only mounted kinds are children of this channel. The notice keeps a one-line hint
+            (counts and the newest few) for every loaded kind until it is mounted; after
+            mounting the hint is dropped, because the channel itself speaks. Mounting is scoped
+            to this process; `unload` also unmounts.
+
+            :param kind: the loaded kind to mount — e.g. `commune`.
+            """
+            return await self.mount(kind)
+
+        @channel.build.command()
+        async def unmount(kind: str) -> str:
+            """Unmount a kind's channel — it goes back to a one-line hint on the notice.
+
+            :param kind: the mounted kind to put away.
+            """
+            return await self.unmount(kind)
+
+        @channel.build.command(always_observe=False)
+        async def send(target: str, text__: str = "") -> str:
+            """Send a message to one emanation — it lands in `emanation/kind/name:inbox`.
+
+            `target` is `kind/name`, the same address `instances` prints (e.g.
+            `explorer/stage3-review`). The message goes to that emanation's own message-box
+            inbox: a waiting run wakes on it, a running one reads it at its next wait, and its
+            answers and questions come back through the same inbox.
+
+            :param target: the emanation address without the `emanation/` prefix:
+                `kind/name`.
+            :param text__: the message body (the tag's own text).
+            """
+            raw = (target or "").strip().strip("/").removeprefix("emanation/")
+            parts = raw.split("/")
+            if len(parts) != 2 or not parts[0] or not parts[1]:
+                return (
+                    f"[emanations] `send` wants `kind/name` (as `instances` prints it), "
+                    f"got {target!r}"
+                )
+            kind, name = parts
+            if kind not in self.modules():
+                loaded = ", ".join(sorted(self.modules())) or "none"
+                return f"[emanations] no loaded kind `{kind}` (loaded: {loaded})"
+            address = f"emanation/{kind}/{name}"
+            from ghoshell_moss.core.blueprint.channel_builder import CommandUtil
+            from ghoshell_moss.core.blueprint.message_bus import MessageBus
+
+            try:
+                bus = CommandUtil.get_contract(MessageBus)
+            except Exception:
+                bus = None
+            if bus is None:
+                return "[emanations] no message bus is mounted — the message was not sent"
+            try:
+                bus.account(address)
+                sender = bus.account(None)
+                message = sender.send(address, text__ or "")
+            except Exception as error:
+                return f"[emanations] could not send to `{address}`: {error}"
+            return f"sent #{message.seq} to `{message.room}`"
+
+        async def _kind_hints() -> dict[str, str | None]:
+            # One named fragment per loaded kind: its brief while unmounted — counts and the
+            # newest few, from memory only (module.brief). Once mounted the fragment is dropped
+            # (`None` is a removal), because the channel's own notice now speaks for it. A
+            # kind that failed to start is an alarm, not silence: it stays until looked at.
+            hints: dict[str, str] = {}
+            mounted = self.mounted_kinds()
+            states = self.kind_states()
+            for kind, module in self.modules().items():
+                if kind in mounted:
+                    continue
+                try:
+                    text = module.brief().strip()
+                except Exception:
+                    self.logger.exception("emanation kind %r brief failed", kind)
+                    text = ""
+                hints[kind] = text or "idle"
+            for kind, (state, reason) in states.items():
+                if state == "failed":
+                    hints[kind] = f"failed — {reason}" if reason else "failed"
+            return hints
+
+        def _catalog() -> str:
+            # Static by design: description is why/when, and the live numbers ride the hints.
+            loaded = self.modules()
+            rows = []
+            for kind, meta in self.manifest().items():
+                if not self.selected(meta):
+                    continue
+                marker = "loaded" if kind in loaded else "not loaded"
+                rows.append(f"[{kind}]: {meta.description} ([{marker}])")
+            return "\n".join(rows) if rows else "no emanation kind discovered"
+
+        async def _notices() -> dict[str, str | None]:
+            notices: dict[str, str | None] = {"catalog": _catalog()}
+            notices.update(await _kind_hints())
+            return notices
+
+        channel.build.named_notices(_notices)
+        return channel
+

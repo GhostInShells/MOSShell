@@ -34,10 +34,8 @@ Declaration sketch (a module here, or a file under the ghost home)::
 
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection
     from ghoshell_moss.ghosts.dolores.context import DoloresContext
-    from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
-        AbsEmanationModule,
-        EmanationMeta,
-    )
+    from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationMeta
+    from ghoshell_moss.ghosts.dolores.emanation.module import AbsEmanationModule
 
 
     class ReviewModule(AbsEmanationModule):

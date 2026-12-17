@@ -14,6 +14,7 @@ import pytest
 from pydantic import Field, ValidationError
 
 from ghoshell_moss.ghosts.dolores.emanation import blueprint as bp
+from ghoshell_moss.ghosts.dolores.emanation.module import AbsEmanationModule
 from ghoshell_moss.message import Message
 
 
@@ -203,25 +204,25 @@ def test_new_output_refuses_what_it_cannot_turn_into_a_message():
 
 
 def test_abs_module_leaves_exactly_one_method_to_the_kind():
-    assert bp.AbsEmanationModule.__abstractmethods__ == frozenset({"build_ego_channel"})
+    assert AbsEmanationModule.__abstractmethods__ == frozenset({"build_ego_channel"})
 
 
 def test_abs_module_cannot_be_instantiated_without_that_method():
-    class _NoChannel(bp.AbsEmanationModule):
+    class _NoChannel(AbsEmanationModule):
         pass
 
     with pytest.raises(TypeError):
         _NoChannel(meta=None, connection=None, context=None)
 
 
-# ── the manager: custody verbs are decided once, for every kind ───────────
+# ── the manager: the blueprint names the edge; one implementation holds it ──
 
 
-@pytest.mark.parametrize("member", [
-    "tick", "stop_emanation", "stop_emanation_by_kind", "as_ego_channel",
-])
-def test_the_manager_keeps_its_verbs_concrete(member: str):
-    assert member not in bp.EmanationsManager.__abstractmethods__
+@pytest.mark.parametrize("member", ["tick", "as_ego_channel"])
+def test_the_manager_declares_the_edge_abstract(member: str):
+    """The step edge and the root channel are the manager's contract; the verbs and the
+    channel factory live in the concrete manager, not in the blueprint."""
+    assert member in bp.EmanationsManager.__abstractmethods__
 
 
 # ── the session: what a run talks back through ────────────────────────────

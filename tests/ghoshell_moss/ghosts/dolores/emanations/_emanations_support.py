@@ -22,6 +22,7 @@ from pydantic import Field
 from ghoshell_moss.core.blueprint.mindflow import Impulse
 from ghoshell_moss.ghosts.dolores.emanation import blueprint as bp
 from ghoshell_moss.ghosts.dolores.emanation.manager import LocalEmanationsManager
+from ghoshell_moss.ghosts.dolores.emanation.module import AbsEmanationModule
 from ghoshell_moss.ghosts.dolores.emanation.nucleus import EmanationNucleus
 
 
@@ -83,7 +84,7 @@ class GatedLoop(bp.EmanationLoop):
         await ack.wait()
 
 
-class ProbeModule(bp.AbsEmanationModule):
+class ProbeModule(AbsEmanationModule):
     """The smallest real module: no shared resources, no extra verbs."""
 
     def build_ego_channel(self, channel: bp.PrimeChannel) -> bp.PrimeChannel:

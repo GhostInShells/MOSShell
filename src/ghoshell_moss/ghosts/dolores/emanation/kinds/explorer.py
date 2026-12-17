@@ -49,7 +49,6 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
 from ghoshell_moss.ghosts.dolores.channels.journal_channel import build_journal_channel
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
-    AbsEmanationModule,
     EmanationInfo,
     EmanationLoop,
     EmanationLoopState,
@@ -62,6 +61,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     settle_session,
     _Inbox,
 )
+from ghoshell_moss.ghosts.dolores.emanation.module import AbsEmanationModule
 from ghoshell_moss.ghosts.dolores.emanation.scope import slug
 from ghoshell_moss.ghosts.dolores.emanation.task import PROMPT_CACHE_TTL_SECONDS
 from ghoshell_moss.ghosts.dolores.journal.contract import DoloresJournal

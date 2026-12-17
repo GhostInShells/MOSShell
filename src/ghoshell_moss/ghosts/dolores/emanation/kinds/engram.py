@@ -43,7 +43,6 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
 )
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
-    AbsEmanationModule,
     EmanationInfo,
     EmanationLoop,
     EmanationLoopState,
@@ -54,6 +53,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     catalog_brief,
     settle_session,
 )
+from ghoshell_moss.ghosts.dolores.emanation.module import AbsEmanationModule
 from ghoshell_moss.ghosts.dolores.emanation.scope import (
     branch_name,
     home_write_guard,
