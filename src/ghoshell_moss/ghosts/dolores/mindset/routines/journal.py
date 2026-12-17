@@ -2,9 +2,11 @@
 
 A scheduler-shaped Routine: on mount it does one scan immediately, then scans every
 ``interval`` seconds. A **miss** is an open day inside the journal's backfill window
-(``JournalConfig.backfill_days``): a day whose document is still ``pending`` / ``writing``,
-or today when no day document exists yet. Closed days and days with no document in the
-past are not misses.
+(``JournalConfig.backfill_days``): a past day whose document is still ``pending`` /
+``writing``, or today when no day document exists yet. Today's own open day is being
+lived — it is not a miss until tomorrow; otherwise the routine would push the ghost to
+close the day at its first minute. Closed days and days with no document in the past are
+not misses.
 
 When the miss signature changes, or the cooldown has elapsed since the last reminder, one
 ``notify`` signal is sent through the matrix — not a knock, not a messagebox message. Each
@@ -184,6 +186,10 @@ class JournalRoutine(Routine):
             if value is None:
                 if delta == 0:
                     misses.append(_Miss(day, "unestablished"))
+                continue
+            if delta == 0:
+                # Today's open day is being lived, not missed; it only becomes a miss once the
+                # day is over (and still open inside the backfill window).
                 continue
             if value != "closed":
                 misses.append(_Miss(day, str(value)))

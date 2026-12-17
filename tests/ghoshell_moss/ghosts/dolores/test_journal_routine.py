@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -122,8 +122,22 @@ async def test_no_misses_means_no_signal_and_no_notice():
 
 
 @pytest.mark.asyncio
+async def test_today_is_being_lived_and_not_a_miss():
+    for status in ("pending", "writing", "closed"):
+        journal = _FakeJournal({TODAY: status}, TODAY, backfill_days=3)
+        matrix = _Matrix()
+        routine = _routine()
+
+        await routine.mount(_IoC(journal, matrix), _Lifecycle())
+        assert matrix.signals == []
+        assert routine.notice() is None
+        await routine.unmount()
+
+
+@pytest.mark.asyncio
 async def test_state_change_re_reminds_immediately_while_cooldown_blocks_unchanged_state():
-    journal = _FakeJournal({TODAY: "pending"}, TODAY, backfill_days=0)
+    yesterday = TODAY - timedelta(days=1)
+    journal = _FakeJournal({yesterday: "pending", TODAY: "closed"}, TODAY, backfill_days=1)
     matrix = _Matrix()
     routine = _routine(interval=0.01, cooldown=60.0)
 
@@ -134,27 +148,28 @@ async def test_state_change_re_reminds_immediately_while_cooldown_blocks_unchang
     await asyncio.sleep(0.08)
     assert len(matrix.signals) == 1
 
-    # The day closes — notice clears, no signal.
-    journal.statuses[TODAY] = "closed"
+    # The open past day closes — notice clears, no signal.
+    journal.statuses[yesterday] = "closed"
     await asyncio.sleep(0.06)
     assert len(matrix.signals) == 1
     assert routine.notice() is None
 
     # A new miss is a state change: it rings immediately, inside the old cooldown.
-    journal.statuses[TODAY] = "writing"
+    journal.statuses[yesterday] = "writing"
     for _ in range(100):
         if len(matrix.signals) >= 2:
             break
         await asyncio.sleep(0.01)
     assert len(matrix.signals) == 2
-    assert routine.notice() == "2026-12-16 writing"
+    assert routine.notice() == f"{yesterday.isoformat()} writing"
 
     await routine.unmount()
 
 
 @pytest.mark.asyncio
 async def test_unchanged_miss_re_reminds_after_the_cooldown():
-    journal = _FakeJournal({TODAY: "pending"}, TODAY, backfill_days=0)
+    yesterday = TODAY - timedelta(days=1)
+    journal = _FakeJournal({yesterday: "pending", TODAY: "closed"}, TODAY, backfill_days=1)
     matrix = _Matrix()
     routine = _routine(interval=0.01, cooldown=0.05)
 
@@ -170,18 +185,19 @@ async def test_unchanged_miss_re_reminds_after_the_cooldown():
 
 @pytest.mark.asyncio
 async def test_unmount_cancels_the_loop_and_clears_the_notice():
-    journal = _FakeJournal({TODAY: "pending"}, TODAY, backfill_days=0)
+    yesterday = TODAY - timedelta(days=1)
+    journal = _FakeJournal({yesterday: "pending", TODAY: "closed"}, TODAY, backfill_days=1)
     matrix = _Matrix()
     routine = _routine(interval=0.01, cooldown=0.0)
 
     await routine.mount(_IoC(journal, matrix), _Lifecycle())
-    assert routine.notice() == "2026-12-16 pending"
+    assert routine.notice() == f"{yesterday.isoformat()} pending"
     await routine.unmount()
     assert routine.notice() is None
 
     before = len(matrix.signals)
-    journal.statuses[TODAY] = "closed"
-    journal.statuses[TODAY] = "pending"
+    journal.statuses[yesterday] = "closed"
+    journal.statuses[yesterday] = "pending"
     await asyncio.sleep(0.05)
     assert len(matrix.signals) == before
 
