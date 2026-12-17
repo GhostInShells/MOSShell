@@ -186,8 +186,7 @@ class MessageboxWake(Routine):
         if now < self._numb_until:
             return
         fingerprint = tuple(
-            (getattr(v, "room", ""), getattr(v, "unread", 0), getattr(v, "total", 0))
-            for v in hint
+            (getattr(v, "room", ""), getattr(v, "unread", 0)) for v in hint
         )
         if fingerprint == self._last_fp:
             return
@@ -204,17 +203,17 @@ class MessageboxWake(Routine):
         if len(hint) > 3:
             rooms += f", +{len(hint) - 3} more"
         # One address per message, nothing else: the channel notice carries the rest.
-        messages = [
-            Message.new(
-                tag="messagebox",
-                attributes={
-                    "room": str(getattr(v, "room", "?")),
-                    "unread": str(getattr(v, "unread", 0)),
-                },
-                timestamp=True,
+        messages = []
+        for v in hint:
+            attributes = {
+                "room": str(getattr(v, "room", "?")),
+                "unread": str(getattr(v, "unread", 0)),
+            }
+            if getattr(v, "mentioned", 0):
+                attributes["mentioned"] = str(getattr(v, "mentioned", 0))
+            messages.append(
+                Message.new(tag="messagebox", attributes=attributes, timestamp=True)
             )
-            for v in hint
-        ]
         signal = new_knock_signal(
             *messages,
             priority=self._priority,

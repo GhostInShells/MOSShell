@@ -45,7 +45,8 @@ async def test_the_command_face_is_the_read_face_and_the_admin_is_gated(bus):
         await runtime.refresh_metas()
         names = set(runtime.own_commands().keys())
         assert {
-            "rooms", "read", "send", "mark_read", "archive", "unarchive", "priority", "members",
+            "rooms", "read", "send", "mark_read", "notice", "archive", "unarchive",
+            "perceive", "priority", "members",
         } <= names
         assert "views" not in names
         assert "set_notice" not in names
@@ -97,6 +98,35 @@ async def test_archive_and_unarchive_switch_the_notice_level(bus):
         unarchived = await runtime.execute_command("unarchive", kwargs={"room": ROOM})
         assert "hint" in unarchived
         assert owner.view(ROOM).notice_level == "hint"
+
+
+@pytest.mark.asyncio
+async def test_notice_and_perceive_commands_move_both_axes(bus):
+    owner = bus.account()
+    room = owner.room("general")
+    room.add(OWNER, roles=("owner",), alias="moss")
+    room.add(PEER, roles=("peer",), alias="worker")
+    room.send("noise")
+    chan = new_messagebox_channel(OWNER, box=owner)
+
+    async with chan.bootstrap() as runtime:
+        silenced = await runtime.execute_command(
+            "notice", kwargs={"room": ROOM, "level": "silent"}
+        )
+        assert "silent" in silenced
+        assert owner.view(ROOM).notice_level == "silent"
+
+        perceived = await runtime.execute_command(
+            "perceive", kwargs={"room": ROOM, "mode": "mention"}
+        )
+        assert "perceive: mention" in perceived
+        assert owner.view(ROOM).perceive == "mention"
+        assert owner.view(ROOM).unread == 0
+
+        refused = await runtime.execute_command(
+            "perceive", kwargs={"room": ROOM, "mode": "bogus"}
+        )
+        assert refused.startswith("error:")
 
 
 @pytest.mark.asyncio
@@ -247,6 +277,7 @@ def _view(
     unread: int = 0,
     total: int = 3,
     level: str = "hint",
+    mentioned: int = 0,
     last_at: float = 0.0,
 ) -> View:
     return View(
@@ -255,6 +286,7 @@ def _view(
         unread=unread,
         total=total,
         notice_level=level,
+        mentioned=mentioned,
         last_at=last_at,
     )
 
@@ -271,7 +303,29 @@ def test_two_tier_named_notices():
     assert "[ghost/moss:open] · 2 unread · 12s" in named["unread"]
     assert "quiet" not in named["unread"]
 
-    # The hint index pairs each hint room with a short key whose value is the full address.
+    # The hint index pairs each *unread* hint room with a short key; read rooms do not
+    # take a named key, and archived rooms never do.
     assert named[_notice_name("ghost/moss:open")] == "ghost/moss:open"
-    assert named[_notice_name("ghost/moss:read")] == "ghost/moss:read"
+    assert _notice_name("ghost/moss:read") not in named
     assert _notice_name("ghost/moss:quiet") not in named
+
+
+def test_silent_tier_lists_mentions_without_a_named_key():
+    views = [
+        _view("ghost/moss", "ghost/moss:hint", unread=1, last_at=100.0),
+        _view(
+            "ghost/moss",
+            "ghost/moss:quiet",
+            unread=2,
+            level="silent",
+            mentioned=2,
+            last_at=110.0,
+        ),
+    ]
+
+    named = _render_named_notices(views, now=120.0)
+
+    assert "1 silent" in named["rooms"]
+    assert "[ghost/moss:quiet] · 2 unread · mentions 2 · silent · 10s" in named["unread"]
+    assert _notice_name("ghost/moss:quiet") not in named
+    assert named[_notice_name("ghost/moss:hint")] == "ghost/moss:hint"

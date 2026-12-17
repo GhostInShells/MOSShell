@@ -10,6 +10,10 @@ Two triggers, one impulse:
   lands (from another account, local or through the topic);
 - a periodic scan of ``views()`` catches anything the wake missed.
 
+Only ``hint`` rooms raise a knock; ``silent`` rooms ride the channel's unread list and
+``archive`` rooms are hidden. The fingerprint is the perceived unread state
+``(room, unread)`` — a system message that only bumps ``total`` never re-knocks.
+
 One unread state knocks once: the fingerprint is recorded when the impulse fires, so a
 suppressed or ignored knock does not repeat on later scans. A new message changes the
 fingerprint and may knock again; reading the box clears it entirely.
@@ -225,7 +229,7 @@ class MessageBoxNucleus(Nucleus):
             # Account-global numbness: a recent knock was attended; let unread pile
             # up until the window ends instead of knocking on every change.
             return None
-        fingerprint = tuple((view.room, view.unread, view.total) for view in hint)
+        fingerprint = tuple((view.room, view.unread) for view in hint)
         if self._impulse is not None or fingerprint == self._notified_fp:
             return None
 
@@ -250,14 +254,14 @@ class MessageBoxNucleus(Nucleus):
         )
         # One address per message, nothing else: the channel notice already carries the
         # aggregate, and the tag explains itself. No prose body, no repeated hint.
-        messages = [
-            Message.new(
-                tag=MESSAGEBOX_TAG,
-                attributes={"room": view.room, "unread": str(view.unread)},
-                timestamp=True,
+        messages = []
+        for view in views:
+            attributes = {"room": view.room, "unread": str(view.unread)}
+            if view.mentioned:
+                attributes["mentioned"] = str(view.mentioned)
+            messages.append(
+                Message.new(tag=MESSAGEBOX_TAG, attributes=attributes, timestamp=True)
             )
-            for view in views
-        ]
         return Impulse(
             source=self._name,
             priority=priority,

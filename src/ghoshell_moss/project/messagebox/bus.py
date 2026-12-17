@@ -289,11 +289,7 @@ class SqliteMessageBox(MessageBox):
 
     def set_notice(self, room: str, level: str) -> View:
         room = resolve_room_address(room)
-        view = self._bus.store.get_view(self._info.address, room)
-        if view is None:
-            raise PermissionError(
-                f"messagebox: account {self._info.address!r} has no view in room {room!r}"
-            )
+        view = self._view_or_error(room)
         return self._bus.store.add_view(
             self._info.address,
             room,
@@ -302,15 +298,34 @@ class SqliteMessageBox(MessageBox):
             can_send=view.can_send,
             notice_level=level,
             priority=view.priority,
+            perceive=view.perceive,
         )
 
-    def set_priority(self, room: str, priority: str) -> View:
+    def set_perceive(self, room: str, mode: str) -> View:
         room = resolve_room_address(room)
+        view = self._view_or_error(room)
+        return self._bus.store.add_view(
+            self._info.address,
+            room,
+            roles=view.roles,
+            alias=view.alias,
+            can_send=view.can_send,
+            notice_level=view.notice_level,
+            priority=view.priority,
+            perceive=mode,
+        )
+
+    def _view_or_error(self, room: str) -> View:
         view = self._bus.store.get_view(self._info.address, room)
         if view is None:
             raise PermissionError(
                 f"messagebox: account {self._info.address!r} has no view in room {room!r}"
             )
+        return view
+
+    def set_priority(self, room: str, priority: str) -> View:
+        room = resolve_room_address(room)
+        view = self._view_or_error(room)
         return self._bus.store.add_view(
             self._info.address,
             room,
@@ -319,6 +334,7 @@ class SqliteMessageBox(MessageBox):
             can_send=view.can_send,
             notice_level=view.notice_level,
             priority=priority,
+            perceive=view.perceive,
         )
 
     def on_update(self, callback: Callable[[Message], None]) -> Callable[[], None]:
@@ -404,6 +420,7 @@ class SqliteRoom(Room):
         can_send: bool = True,
         notice_level: str = "hint",
         priority: str | None = None,
+        perceive: str | None = None,
     ) -> View:
         self._check_owner()
         existing = self._bus.store.get_view(account, self._info.address)
@@ -411,6 +428,8 @@ class SqliteRoom(Room):
             alias = existing.alias if existing is not None else ""
         if priority is None:
             priority = existing.priority if existing is not None else "background"
+        if perceive is None:
+            perceive = existing.perceive if existing is not None else "all"
         return self._bus.store.add_view(
             account,
             self._info.address,
@@ -419,6 +438,7 @@ class SqliteRoom(Room):
             can_send=can_send,
             notice_level=notice_level,
             priority=priority,
+            perceive=perceive,
         )
 
     def remove(self, account: str) -> None:

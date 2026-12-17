@@ -9,11 +9,11 @@ registered, the channel says so and does nothing else — mounting is a composit
 decision, not a boot crash.
 
 The command face is the flat read surface plus the simple room actions: ``rooms`` /
-``read`` / ``send`` / ``mark_read`` / ``archive`` / ``unarchive`` / ``priority`` /
-``members``. The warm face
-is three named notices: ``rooms`` (the aggregate), ``unread`` (the newest three
-hint-level unread rooms), and one short-keyed hint-index entry per hint room whose value
-is the full room address.
+``read`` / ``send`` / ``mark_read`` / ``notice`` / ``archive`` / ``unarchive`` /
+``perceive`` / ``priority`` / ``members``. The warm face is three named notices:
+``rooms`` (the aggregate), ``unread`` (the newest three unread rooms, with their mention
+counts), and one short-keyed hint-index entry per unread hint room whose value is the
+full room address.
 
 Account and room management — creating rooms, adding or removing views, assigning roles
 and aliases, the description and announcement, a send with roles — is the **gated object
@@ -80,9 +80,11 @@ def _render_view(view: View, *, show_account: bool = False) -> str:
     writable = "send" if view.can_send else "read-only"
     who = f"{view.account} · " if show_account else ""
     alias = f" · alias: {view.alias}" if view.alias else ""
+    mentions = f" · mentions: {view.mentioned}" if view.mentioned else ""
     return (
-        f"{who}{view.room} · roles: {roles}{alias} · unread {view.unread}/{view.total} · "
-        f"{writable} · notice: {view.notice_level} · priority: {view.priority}"
+        f"{who}{view.room} · roles: {roles}{alias} · unread {view.unread}/{view.total}"
+        f"{mentions} · {writable} · notice: {view.notice_level} · "
+        f"perceive: {view.perceive} · priority: {view.priority}"
     )
 
 
@@ -110,27 +112,39 @@ def _render_message(message: Message) -> str:
 def _render_named_notices(views: list[View], *, now: float | None = None) -> dict[str, str | None]:
     """The named-notice face: ``rooms`` (aggregate), ``unread`` (newest 3), hint index.
 
-    ``hint`` rooms appear in the stable index (short key -> full room address, no unread)
-    and are eligible for the ``unread`` notice. ``archive`` rooms are hidden from the
-    index and the unread notice; only the aggregate counts them.
+    ``hint`` rooms appear in the stable index (short key -> full room address) while
+    unread, and are eligible for the ``unread`` notice. ``silent`` rooms never get a
+    named index entry; they appear in the ``unread`` list and aggregate, carrying their
+    mention count. ``archive`` rooms are hidden from the index and the unread notice;
+    only the aggregate counts them. Mentions are tracked for every view, so a silent
+    room still reports how many mentions are waiting.
     """
     hint = [view for view in views if view.notice_level == "hint"]
-    unread = [view for view in hint if view.unread > 0]
+    silent = [view for view in views if view.notice_level == "silent"]
     archived = [view for view in views if view.notice_level == "archive"]
-    notices: dict[str, str | None] = {
-        "rooms": f"{len(views)} rooms · {len(unread)} unread · {len(archived)} archived",
-    }
+    unread = [view for view in hint + silent if view.unread > 0]
+    aggregate = f"{len(views)} rooms · {len(unread)} unread · {len(archived)} archived"
+    if silent:
+        aggregate += f" · {len(silent)} silent"
+    notices: dict[str, str | None] = {"rooms": aggregate}
     stamp = time.time() if now is None else now
     newest = sorted(unread, key=lambda view: view.last_at, reverse=True)[:3]
     if newest:
-        notices["unread"] = "\n".join(
-            f"[{view.room}] · {view.unread} unread · {_age(stamp - view.last_at)}"
-            for view in newest
-        )
+        lines = []
+        for view in newest:
+            line = f"[{view.room}] · {view.unread} unread"
+            if view.mentioned:
+                line += f" · mentions {view.mentioned}"
+            if view.notice_level == "silent":
+                line += " · silent"
+            line += f" · {_age(stamp - view.last_at)}"
+            lines.append(line)
+        notices["unread"] = "\n".join(lines)
     else:
         notices["unread"] = "none"
     for view in hint:
-        notices[_notice_name(view.room)] = view.room
+        if view.unread > 0:
+            notices[_notice_name(view.room)] = view.room
     return notices
 
 
@@ -146,7 +160,9 @@ def _render_room_detail(box: MessageBox, room: str) -> str:
         f"announcement: {handle.announcement or '(none)'}",
         f"roles: {', '.join(view.roles) or '-'}",
         f"unread: {view.unread}/{view.total}",
+        f"mentioned: {view.mentioned}",
         f"notice: {view.notice_level}",
+        f"perceive: {view.perceive}",
         f"priority: {view.priority}",
         f"can_send: {view.can_send}",
         "members:",
@@ -368,13 +384,16 @@ def new_messagebox_channel(
             "(or backfills from `offset`, or returns the room detail with `room_detail=True`); "
             "`send` posts to a room, or to a bare account address for that account's inbox "
             "(any sender may write to an inbox); `mark_read` clears one room's unread; "
-            "`archive`/`unarchive` "
-            "hide a room from the notice and the unread reminder or bring it back; `priority` "
-            "sets how strongly a room's unread reminder may challenge attention (default "
-            "`background`); `members` lists who is in a room.",
+            "`notice` sets a room's notice level (`hint` named index + unread list + reminder; "
+            "`silent` unread list only, with its mention count, no reminder; `archive` hidden); "
+            "`archive`/`unarchive` are the hide/bring-back shortcuts; `perceive` sets what "
+            "counts as unread (`all` every message, `mention` mentions only — `read` and "
+            "`total` are unaffected); `priority` sets how strongly a room's unread reminder may "
+            "challenge attention (default `background`); `members` lists who is in a room.",
             "Nothing is pushed: call `read` when you want the news. The warm notices carry the "
-            "aggregate (`rooms`), the newest three hint-level unread rooms (`unread`) and one "
-            "hint-index key per hint room (its value is the full room address).",
+            "aggregate (`rooms`), the newest three unread rooms (`unread`, with mention counts) "
+            "and one hint-index key per unread hint room (its value is the full room address). "
+            "Mentions are always tracked per view; system messages never raise unread.",
             "`send` with an empty `roles` is visible to every view in the room; a non-empty "
             "`roles` is visible only to views holding one of those role tags (the owner always "
             "sees all). `at` mentions member aliases.",
@@ -517,6 +536,50 @@ def new_messagebox_channel(
             return f"error: {error}"
         cache.invalidate()
         return f"marked {view.room} read · {_render_read_state(view)}"
+
+    @chan.build.command(name="notice", always_observe=False)
+    async def notice(room: str, level: str) -> str:
+        """Set one room's notice level: hint, silent or archive.
+
+        hint — named index entry, unread list and unread reminder; silent — unread list /
+        aggregate only (mention count is still shown), no reminder; archive — hidden from
+        both, messages stay.
+
+        :param room: the full room address, or a bare account address for its inbox.
+        :param level: hint | silent | archive
+        """
+        current = _box()
+        if current is None:
+            return _missing()
+        try:
+            view = current.set_notice(room, level)
+        except Exception as error:
+            return f"error: {error}"
+        cache.invalidate()
+        return f"{view.room} · notice: {view.notice_level}"
+
+    @chan.build.command(name="perceive", always_observe=False)
+    async def perceive(room: str, mode: str) -> str:
+        """Set what counts as unread in one room: all or mention.
+
+        With `mention` only messages whose `at` names your alias raise unread; reading
+        and total are unaffected. Setting `mention` requires the view to carry an alias.
+
+        :param room: the full room address, or a bare account address for its inbox.
+        :param mode: all | mention
+        """
+        current = _box()
+        if current is None:
+            return _missing()
+        try:
+            view = current.set_perceive(room, mode)
+        except Exception as error:
+            return f"error: {error}"
+        cache.invalidate()
+        return (
+            f"{view.room} · perceive: {view.perceive} · "
+            f"{_render_read_state(view)}"
+        )
 
     @chan.build.command(name="archive", always_observe=False)
     async def archive(room: str) -> str:

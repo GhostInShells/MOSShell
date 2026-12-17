@@ -307,3 +307,62 @@ class TestViewProjection:
         room = owner.room("general")
         assert room.add(WORKER, priority="warning").priority == "warning"
         assert room.add(WORKER, roles=("peer",)).priority == "warning"
+
+class TestPerceiveAndMentions:
+    def test_mentions_are_always_counted_but_unread_follows_perceive(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("seat-3",), alias="worker")
+        worker = bus.account(WORKER)
+
+        room.send("general chatter")
+        view = worker.view(room.address)
+        assert (view.unread, view.mentioned, view.total) == (1, 0, 1)
+
+        room.send("hey", mentions=("worker",))
+        view = worker.view(room.address)
+        assert (view.unread, view.mentioned, view.total) == (2, 1, 2)
+
+        worker.set_perceive(room.address, "mention")
+        view = worker.view(room.address)
+        assert (view.unread, view.mentioned) == (1, 1)
+
+        room.send("more chatter")
+        view = worker.view(room.address)
+        assert (view.unread, view.mentioned, view.total) == (1, 1, 3)
+
+        worker.read(room.address)
+        view = worker.view(room.address)
+        assert (view.unread, view.mentioned) == (0, 0)
+
+    def test_switching_perceive_recomputes_unread_from_the_cursor(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("seat-3",), alias="worker")
+        room.send("chatter")
+        worker = bus.account(WORKER)
+        assert worker.view(room.address).unread == 1
+
+        worker.set_perceive(room.address, "mention")
+        assert worker.view(room.address).unread == 0
+
+        worker.set_perceive(room.address, "all")
+        assert worker.view(room.address).unread == 1
+
+    def test_mention_perceive_requires_an_alias(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        with pytest.raises(ValueError):
+            room.add(WORKER, roles=("seat-3",), perceive="mention")
+
+    def test_system_announcement_does_not_raise_unread(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("seat-3",))
+        worker = bus.account(WORKER)
+
+        room.set_announcement("night two begins")
+
+        view = worker.view(room.address)
+        assert (view.unread, view.mentioned, view.total) == (0, 0, 1)
+

@@ -3,7 +3,7 @@ title: MessageBox — account-level rooms with an information face
 status: in-progress
 priority: P1
 created: 2026-12-10
-updated: 2026-12-15
+updated: 2026-12-17
 depends: []
 milestone:
 description: >-
@@ -46,9 +46,15 @@ a default path, a hot/cold information face, and a code escape hatch.
   announcement. A named room is a shared conversation; the default inbox is the
   account's personal one.
 - **A view is membership and read model.** `(account, room) → roles, alias,
-  can_send, cursor, total, unread, notice_level, priority`. Having a view is
-  what "being in the room" means. `notice_level` has two values: `hint`
-  (default) and `archive` (renamed from `silent`, D28); `state` was deleted.
+  can_send, cursor, total, unread, mentioned, notice_level, perceive, priority`.
+  Having a view is what "being in the room" means. Two orthogonal axes (D34):
+  `perceive`: `all` (default) or `mention` (only messages whose `mentions`
+  include this view's alias raise unread; `read` and `total` are unaffected).
+  `notice_level`: `hint` (named index + unread list + reminder), `silent`
+  (unread list + aggregate only, never knocks, still reports mentions), or
+  `archive` (hidden from both; renamed from the old `silent` in D28, while the
+  D17 `silent` is a deliberately different list-only tier). `mentioned` counts
+  the unread messages that mention this view, independent of `perceive`.
 - **Roles are a visibility filter, not a default surface.** Empty audience =
   every view; a non-empty audience = views whose roles intersect it; the owner
   always sees all. The sender chooses the audience (roles) but does not manage
@@ -60,7 +66,8 @@ a default path, a hot/cold information face, and a code escape hatch.
   mentions use aliases.
 - **Announcement.** A room has `description` (short) and `announcement` (the
   evolving common prompt / 置顶 text). Updating the announcement posts an
-  **announcement system message** so members' unread/notice sees it; the room
+  **announcement system message** (`system/announcement`) into the log; system
+  messages (`system/*`) never raise unread or update `last_at` (D35). The room
   detail and the room channel's instruction carry the current text.
 - **Archive is an action.** `archive`/`unarchive` folds a room into the archive
   tier; it has no per-room notice and no wake. The `rooms` named notice counts
@@ -74,13 +81,15 @@ The account-level channel presents its info face with **named notices**; hot
 data is bounded, stable data is stable, and commands return cold detail rather
 than repeating a notice.
 
-- **`rooms`** (hot): total rooms, hint-unread rooms, archived group count:
-  `N rooms · H unread · A archived`.
-- **`unread`** (hot): newest 3 hint-level unread:
-  `[room] · N unread · 12s`.
-- **hint index** (stable): one named notice per hint room; the tag is a short
-  key/hash, not the full room name; the value is the full room address; no
-  unread.
+- **`rooms`** (hot): total rooms, unread rooms (hint + silent), archived group
+  count, silent count when >0: `N rooms · H unread · A archived · S silent`.
+- **`unread`** (hot): newest 3 unread rows among `hint` + `silent`:
+  `[room] · N unread · mentions M · silent · 12s` (mentions shown when >0,
+  `silent` marked when that tier). Mentions are always tracked per view, so a
+  silent room still says how many mentions wait (D35).
+- **hint index** (stable): one named notice per *unread* hint room; the tag is
+  a short key/hash, not the full room name; the value is the full room
+  address; no unread. Read hint rooms do not keep a named key.
 - Archived rooms contribute only to the `rooms` count. The `unread` notice
   never lists archived rooms. Each room's unread is still available in the
   cold `rooms()` read.
@@ -97,7 +106,8 @@ rooms(unread: bool = False, limit: int | None = None)
 read(room, offset: int | None = None, limit: int | None = None, room_detail: bool = False)
 send(room, roles: str = "", at: str = "", text__: str = "")
 mark_read(room)
-archive(room) / unarchive(room) / priority(room, level)
+notice(room, level) / archive(room) / unarchive(room)
+perceive(room, mode) / priority(room, level)
 members(room)
 ```
 
@@ -112,9 +122,11 @@ members(room)
 - `send(room, roles, at, text__)` posts a message; `roles` is the
   comma-separated audience role tags (empty = every view); `at` mentions member
   aliases; `text__` is the body.
-- `archive`/`unarchive` move one view between `hint` and `archive`;
-  `priority(room, level)` sets that view's mindflow impulse tier (default
-  `background`).
+- `notice(room, level)` sets one view's notice level (`hint | silent | archive`);
+  `archive`/`unarchive` are the hide/bring-back shortcuts; `priority(room, level)`
+  sets that view's mindflow impulse tier (default `background`).
+- `perceive(room, mode)` sets what counts as unread (`all | mention`); the view
+  must carry an alias for `mention`.
 - `members(room)` is the cold membership/roles read. Roles are not in the
   notices.
 - The management (create rooms, add/remove views, assign roles/aliases,
@@ -179,18 +191,24 @@ and is deleted.
 | D31 | The message box alone carries the game: a plain script (a `MessageBoxScript` identity) is the table — it deals roles into one room's views (`player`, `seat:N`, `<role>`), knows no game rule, and drives each `DoloresAgent` seat from its view's cursor delta (`read` → `inject` → `steer` → the seat account's `send`); the ghost is the host through its own `ghost.messagebox` channel (`read` / `send`; audience role tags are the protocol — `ask` = turn request, `end` = close, reply scope = the ask's audience minus `ask`/`seat:*`). A six-seat Werewolf ran this way: 51 messages, 19 model turns, 0 fallbacks; seat views held 20–28 messages each, differing only by role. | a node/channel per game; a harness workflow; game rules in the table |
 | D32 | `dead` is a negative trigger role: a view whose roles include `dead` is never triggered to run, while its view still sees messages (a post-game broadcast reaches everyone). Not landed yet. | deleting a dead view; host using seat-targeted workarounds to dodge dead seats |
 | D33 | `at` (mentions; member aliases) is the call-to-speak hook: a message's mentions name who is addressed, and an account should be able to read which room mentioned it. The data exists (`Message.mentions`); the trigger/notice layer is not landed. | `at` as a separate delivery channel; address-based mentions |
+| D34 | Two orthogonal per-view axes: `perceive` (`all` / `mention`) × `notice_level` (`hint` / `silent` / `archive`). `silent` (reintroduced, list-only tier) has no named index entry and never knocks; it appears in the `unread` list/aggregate and reports its mention count. `hint` keeps a named key only while unread>0. | one collapsed `hint` tier; naming the list-only tier `listed`; keeping `archive` as the only quiet state |
+| D35 | Mentions are always tracked (`View.mentioned`) regardless of `perceive`; `perceive=mention` filters only unread (requires an alias; `read` and `total` unchanged). System messages (`system/*`) never raise unread or bump `last_at`; the unread list/silent entries carry the mention count so a mention is always surfaced. | mentions governed by perceive; system/announcement waking rooms; mention-only hiding all visible traffic |
+| D36 | Counters are recomputed from the cursor on `advance`/`read`/`perceive` changes (no subtraction), so mention filtering and system messages stay exact; nucleus and wake fingerprints use `(room, unread)` rather than `total`. | unread -= read drift; total-triggered re-knocks |
+| D37 | Channel commands `notice(room, level)` and `perceive(room, mode)`; admin `Room.add(..., perceive=...)`; schema v5 adds `views.perceive` and `views.mentioned` (default `all` / 0); `rooms`/room detail render both axes and mentions. | inferring perceive from alias; reseparating management from the read face |
 
 ## Current state
 
-- **Landed**: the v5 blueprint + sqlite store (schema v4) + LocalMessageBus +
+- **Landed**: the v5 blueprint + sqlite store (schema v5; D17 adds `perceive` +
+  `mentioned`) + LocalMessageBus +
   ProjectMessageBoxProvider + topic bridge + callback; the default inbox (owner
   view read-only, bare address resolves to it, sender view created on send);
   view alias, room description/announcement (announcement posts a system
-  message), message mentions, view `last_at`, view `priority`; two-tier notice
-  (`hint` / `archive`); the account-level `new_messagebox_channel` — `uid` is
+  message), message mentions, view `last_at`, view `priority`; two-axis view
+  (`perceive` all/mention, `mentioned`) and three-tier notice (`hint` /
+  `silent` / `archive`); the account-level `new_messagebox_channel` — `uid` is
   the account address, flat read face
-  (`rooms/read/send/mark_read/archive/unarchive/priority/members`), named
-  notices (`rooms` / `unread` / hint index), and the gated `admin` object
+  (`rooms/read/send/mark_read/notice/archive/unarchive/perceive/priority/members`),
+  named notices (`rooms` / `unread` / hint index), and the gated `admin` object
   channel over the account's `MessageBox`; the messagebox channel is mounted on
   the `ghost` channel as the ego's organ (address `ghost/<ghost_name>`);
   `MessageBoxNucleus` (knock impulse, view priority, account-global numb); the
@@ -204,7 +222,11 @@ and is deleted.
   messages). The playground case was deleted; a fewshot lives at
   `DOLORES/message_box_scripts/fewshots/werewolf_table.py`.
 - **Not yet**: the room-as-channel (CLI lever); the `dead`-role non-trigger
-  rule; the `at`-mention trigger / mention awareness.
+  rule; the `at`-mention trigger (`mentioned` awareness is now counted, but no
+  separate mention-driven wake beyond `hint`).
+- **D17 note (ongoing)**: the two-axis/mention model is a first cut — if real
+  use shows friction (notice shape, perceive defaults, silent behaviour, room
+  defaults), continue optimizing it; do not treat this state as final.
 
 ## Acceptance (first cut)
 

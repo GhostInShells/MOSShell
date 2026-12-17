@@ -32,13 +32,14 @@ from ghoshell_moss.core.blueprint.message_bus import (
     validate_address,
     validate_alias,
     validate_notice_level,
+    validate_perceive,
     validate_priority,
     validate_role,
 )
 
 __all__ = ["SqliteMessageStore", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -67,7 +68,9 @@ CREATE TABLE IF NOT EXISTS views (
     cursor        INTEGER NOT NULL DEFAULT 0,
     total         INTEGER NOT NULL DEFAULT 0,
     unread        INTEGER NOT NULL DEFAULT 0,
+    mentioned     INTEGER NOT NULL DEFAULT 0,
     notice_level  TEXT NOT NULL DEFAULT 'hint',
+    perceive      TEXT NOT NULL DEFAULT 'all',
     priority      TEXT NOT NULL DEFAULT 'background',
     last_at       REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (account, room)
@@ -135,25 +138,29 @@ class SqliteMessageStore(MessageStore):
                 "DROP TABLE IF EXISTS groups;"
                 "DROP TABLE IF EXISTS cursors;"
             )
-        elif version < 4:
-            if version < 3:
-                # v2 -> v3: room description/announcement, view alias/last_at, message
-                # mentions, and notice levels folded into hint.
-                self._add_column("rooms", "description", "TEXT NOT NULL DEFAULT ''")
-                self._add_column("rooms", "announcement", "TEXT NOT NULL DEFAULT ''")
-                self._add_column("views", "alias", "TEXT NOT NULL DEFAULT ''")
-                self._add_column("views", "last_at", "REAL NOT NULL DEFAULT 0")
-                self._add_column("messages", "mentions", "TEXT NOT NULL DEFAULT '[]'")
+        elif version < 5:
+            if version < 4:
+                if version < 3:
+                    # v2 -> v3: room description/announcement, view alias/last_at, message
+                    # mentions, and notice levels folded into hint.
+                    self._add_column("rooms", "description", "TEXT NOT NULL DEFAULT ''")
+                    self._add_column("rooms", "announcement", "TEXT NOT NULL DEFAULT ''")
+                    self._add_column("views", "alias", "TEXT NOT NULL DEFAULT ''")
+                    self._add_column("views", "last_at", "REAL NOT NULL DEFAULT 0")
+                    self._add_column("messages", "mentions", "TEXT NOT NULL DEFAULT '[]'")
+                    self._conn.execute(
+                        "UPDATE views SET notice_level = 'hint' "
+                        "WHERE notice_level NOT IN ('hint', 'silent')"
+                    )
+                # v3 -> v4: the second notice tier is `archive` (was `silent`), and each
+                # view carries its own impulse priority.
+                self._add_column("views", "priority", "TEXT NOT NULL DEFAULT 'background'")
                 self._conn.execute(
-                    "UPDATE views SET notice_level = 'hint' "
-                    "WHERE notice_level NOT IN ('hint', 'silent')"
+                    "UPDATE views SET notice_level = 'archive' WHERE notice_level = 'silent'"
                 )
-            # v3 -> v4: the second notice tier is `archive` (was `silent`), and each
-            # view carries its own impulse priority.
-            self._add_column("views", "priority", "TEXT NOT NULL DEFAULT 'background'")
-            self._conn.execute(
-                "UPDATE views SET notice_level = 'archive' WHERE notice_level = 'silent'"
-            )
+            # v4 -> v5: perceive axis (all|mention) and the unread-mention counter.
+            self._add_column("views", "perceive", "TEXT NOT NULL DEFAULT 'all'")
+            self._add_column("views", "mentioned", "INTEGER NOT NULL DEFAULT 0")
         self._conn.executescript(_SCHEMA)
         self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         if version < 3:
@@ -203,7 +210,9 @@ class SqliteMessageStore(MessageStore):
             cursor=int(row["cursor"]),
             total=int(row["total"]),
             unread=int(row["unread"]),
+            mentioned=int(row["mentioned"] or 0),
             notice_level=row["notice_level"],
+            perceive=row["perceive"] or "all",
             priority=row["priority"] or "background",
             last_at=float(row["last_at"] or 0),
         )
@@ -339,26 +348,36 @@ class SqliteMessageStore(MessageStore):
         can_send: bool = True,
         notice_level: str = "hint",
         priority: str = "background",
+        perceive: str = "all",
     ) -> View:
         account = validate_address(account)
         parse_room_address(room)
         roles = tuple(validate_role(role) for role in roles)
         alias = validate_alias(alias) if str(alias or "").strip() else ""
         notice_level = validate_notice_level(notice_level)
+        perceive = validate_perceive(perceive)
+        if perceive == "mention" and not alias:
+            raise ValueError(
+                "messagebox: perceive='mention' requires a non-empty alias on the view"
+            )
         priority = validate_priority(priority)
         with self._lock:
-            if self.get_room(room) is None:
+            room_info = self.get_room(room)
+            if room_info is None:
                 raise ValueError(f"messagebox: room {room!r} does not exist")
             self.ensure_account(account)
+            existing = self.get_view(account, room)
             self._conn.execute(
                 "INSERT INTO views "
-                "(account, room, roles, alias, can_send, cursor, total, unread, notice_level, priority, last_at) "
-                "VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, 0) "
+                "(account, room, roles, alias, can_send, cursor, total, unread, mentioned, "
+                "notice_level, perceive, priority, last_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, 0) "
                 "ON CONFLICT(account, room) DO UPDATE SET "
                 "roles = excluded.roles, "
                 "alias = excluded.alias, "
                 "can_send = excluded.can_send, "
                 "notice_level = excluded.notice_level, "
+                "perceive = excluded.perceive, "
                 "priority = excluded.priority",
                 (
                     account,
@@ -367,13 +386,60 @@ class SqliteMessageStore(MessageStore):
                     alias,
                     1 if can_send else 0,
                     notice_level,
+                    perceive,
                     priority,
                 ),
             )
             view = self.get_view(account, room)
             if view is None:  # pragma: no cover
                 raise RuntimeError(f"messagebox: view {account!r}@{room!r} vanished")
+            if existing is not None and (
+                existing.perceive != view.perceive or existing.alias != view.alias
+            ):
+                # The unread projection changed: recompute from the preserved cursor
+                # so mention-filtered counts stay exact.
+                unread, mentioned = self._recount(
+                    view, cursor=view.cursor, owner=room_info.owner
+                )
+                self._conn.execute(
+                    "UPDATE views SET unread = ?, mentioned = ? WHERE account = ? AND room = ?",
+                    (unread, mentioned, account, room),
+                )
+                view = self.get_view(account, room)
+                assert view is not None
             return view
+
+    def _recount(self, view: View, *, cursor: int, owner: str) -> tuple[int, int]:
+        """Recompute (unread, mentioned) for a view from its cursor forward.
+
+        Only visible, non-system messages from other senders count. Mention count is
+        independent of perceive; unread honors perceive (all vs mention-only).
+        """
+        rows = self._conn.execute(
+            "SELECT sender, audience, mentions, message_type FROM messages "
+            "WHERE room = ? AND seq > ? ORDER BY seq",
+            (view.room, int(cursor)),
+        ).fetchall()
+        roles = set(view.roles)
+        unread = 0
+        mentioned = 0
+        for row in rows:
+            if row["sender"] == view.account:
+                continue
+            message_type = str(row["message_type"] or "")
+            if message_type.startswith("system/"):
+                continue
+            if view.account != owner:
+                audience = set(json.loads(row["audience"] or "[]"))
+                if audience and not (audience & roles):
+                    continue
+            mentions = json.loads(row["mentions"] or "[]")
+            hit = bool(view.alias) and view.alias in mentions
+            if hit:
+                mentioned += 1
+            if view.perceive != "mention" or hit:
+                unread += 1
+        return unread, mentioned
 
     def remove_view(self, account: str, room: str) -> None:
         account = validate_address(account)
@@ -455,6 +521,8 @@ class SqliteMessageStore(MessageStore):
 
                 seq = int(cursor.lastrowid)
                 audience = set(message.audience)
+                mentions = set(message.mentions)
+                is_system = str(message.message_type or "").startswith("system/")
                 rows = self._conn.execute(
                     "SELECT * FROM views WHERE room = ?", (message.room,)
                 ).fetchall()
@@ -467,11 +535,31 @@ class SqliteMessageStore(MessageStore):
                     )
                     if not visible:
                         continue
-                    unread = 0 if view.account == message.sender else 1
+                    if is_system:
+                        # System messages never raise unread or bump last_at.
+                        self._conn.execute(
+                            "UPDATE views SET total = total + 1 "
+                            "WHERE account = ? AND room = ?",
+                            (view.account, message.room),
+                        )
+                        continue
+                    hit = (
+                        view.account != message.sender
+                        and bool(view.alias)
+                        and view.alias in mentions
+                    )
+                    mentioned = 1 if hit else 0
+                    if view.account == message.sender:
+                        unread = 0
+                    elif view.perceive == "mention" and not hit:
+                        unread = 0
+                    else:
+                        unread = 1
                     self._conn.execute(
-                        "UPDATE views SET total = total + 1, unread = unread + ?, last_at = ? "
+                        "UPDATE views SET total = total + 1, unread = unread + ?, "
+                        "mentioned = mentioned + ?, last_at = ? "
                         "WHERE account = ? AND room = ?",
-                        (unread, message.created_at, view.account, message.room),
+                        (unread, mentioned, message.created_at, view.account, message.room),
                     )
                 self._conn.execute("COMMIT")
                 return message.model_copy(update={"seq": seq})
@@ -525,10 +613,14 @@ class SqliteMessageStore(MessageStore):
                     f"messagebox: account {account!r} has no view in room {room!r}"
                 )
             cursor = max(view.cursor, int(seq))
-            unread = max(0, view.unread - max(0, int(read)))
+            room_info = self.get_room(room)
+            if room_info is None:
+                raise ValueError(f"messagebox: room {room!r} does not exist")
+            unread, mentioned = self._recount(view, cursor=cursor, owner=room_info.owner)
             self._conn.execute(
-                "UPDATE views SET cursor = ?, unread = ? WHERE account = ? AND room = ?",
-                (cursor, unread, account, room),
+                "UPDATE views SET cursor = ?, unread = ?, mentioned = ? "
+                "WHERE account = ? AND room = ?",
+                (cursor, unread, mentioned, account, room),
             )
             updated = self.get_view(account, room)
             if updated is None:  # pragma: no cover

@@ -910,7 +910,7 @@ class DshEmanationSession(EmanationSession):
         try:
             room = getattr(message, "room", "")
             view = box.view(room)
-            if view is None or view.notice_level == "archive":
+            if view is None or view.notice_level in ("archive", "silent"):
                 return
             self._messagebox_room = room
             self._messagebox_level = view.notice_level
@@ -955,7 +955,8 @@ class DshEmanationSession(EmanationSession):
     async def wait_messagebox_hint(self, timeout: float) -> Message | None:
         """Wait for a visible message-box update; ``None`` on timeout.
 
-        The notice level is the filter: ``archive`` never wakes, ``hint`` does. The returned
+        The notice level is the filter: ``archive`` and ``silent`` never wake, ``hint``
+        does. The returned
         message is the hint to inject; the body reads the actual message from its
         ``messagebox`` channel and decides how to answer.
         """

@@ -48,6 +48,7 @@ __all__ = [
     "validate_address",
     "validate_alias",
     "validate_notice_level",
+    "validate_perceive",
     "validate_priority",
     "validate_role",
     "validate_room_name",
@@ -55,7 +56,8 @@ __all__ = [
 
 _ROOM_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _ROLE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
-_NOTICE_LEVELS = frozenset({"hint", "archive"})
+_NOTICE_LEVELS = frozenset({"hint", "silent", "archive"})
+_PERCEIVE_MODES = frozenset({"all", "mention"})
 _PRIORITY_LEVELS = frozenset({
     "background", "info", "notice", "warning", "error", "critical", "fatal",
 })
@@ -120,16 +122,32 @@ def validate_alias(value: str) -> str:
 
 
 def validate_notice_level(value: str) -> str:
-    """One account's notice level for a room: ``hint`` or ``archive``.
+    """One account's notice level for a room: ``hint``, ``silent`` or ``archive``.
 
-    ``hint`` — the room shows in the index and its unread is announced / knocks.
-    ``archive`` — the room is hidden from the index and the unread reminder; its
-    messages stay and it can be unarchived.
+    ``hint`` — the room gets its own named index entry, shows in the unread list and
+    may knock. ``silent`` — no named index entry and no knock; the room only appears in
+    the unread list / aggregate, which can still report its unread mentions. ``archive``
+    — hidden from the index and the unread reminder; its messages stay.
     """
     text = _text(value, what="notice_level")
     if text not in _NOTICE_LEVELS:
         raise ValueError(
             f"invalid notice_level {value!r}: use one of {', '.join(sorted(_NOTICE_LEVELS))}"
+        )
+    return text
+
+
+def validate_perceive(value: str) -> str:
+    """How much of a room's traffic counts as unread for one view: ``all`` or ``mention``.
+
+    ``all`` — every visible message from another sender counts. ``mention`` — only
+    messages whose ``mentions`` include this view's alias count; ``read`` and ``total``
+    are unaffected, and the mention count is still tracked for every view.
+    """
+    text = _text(value, what="perceive").lower()
+    if text not in _PERCEIVE_MODES:
+        raise ValueError(
+            f"invalid perceive {value!r}: use one of {', '.join(sorted(_PERCEIVE_MODES))}"
         )
     return text
 
@@ -305,8 +323,10 @@ class View(BaseModel):
     """One account's read model of one room.
 
     ``roles`` decides what the account may see; ``can_send`` decides whether it
-    may post; ``cursor`` / ``total`` / ``unread`` are the read state. Having a
-    view is what "being in the room" means.
+    may post; ``cursor`` / ``total`` / ``unread`` are the read state. ``perceive``
+    decides what counts as unread (every message, or mentions only); ``mentioned``
+    counts the unread messages that mention this view's alias regardless of
+    ``perceive``. Having a view is what "being in the room" means.
     """
 
     account: str
@@ -317,7 +337,9 @@ class View(BaseModel):
     cursor: int = Field(default=0, ge=0)
     total: int = Field(default=0, ge=0)
     unread: int = Field(default=0, ge=0)
+    mentioned: int = Field(default=0, ge=0)
     notice_level: str = "hint"
+    perceive: str = "all"
     priority: str = "background"
     last_at: float = 0.0
 
@@ -347,6 +369,11 @@ class View(BaseModel):
     @classmethod
     def _notice_level(cls, value: str) -> str:
         return validate_notice_level(value)
+
+    @field_validator("perceive")
+    @classmethod
+    def _perceive(cls, value: str) -> str:
+        return validate_perceive(value)
 
     @field_validator("priority")
     @classmethod
@@ -406,8 +433,13 @@ class MessageStore(ABC):
         can_send: bool = True,
         notice_level: str = "hint",
         priority: str = "background",
+        perceive: str = "all",
     ) -> View:
-        """Add or update one member's view; an existing cursor is preserved."""
+        """Add or update one member's view; an existing cursor is preserved.
+
+        Changing ``perceive`` recomputes this view's unread and mention counts from
+        its cursor forward.
+        """
         ...
 
     @abstractmethod
@@ -445,7 +477,11 @@ class MessageStore(ABC):
 
     @abstractmethod
     def advance(self, account: str, room: str, seq: int, read: int = 0) -> View:
-        """Advance a cursor; ``read`` messages are removed from the unread count."""
+        """Advance a cursor; unread and mention counts are recomputed from it.
+
+        ``read`` is kept for callers that still pass the number of consumed messages;
+        the count is derived from the new cursor so mention-filtered views stay exact.
+        """
         ...
 
     @abstractmethod
@@ -516,11 +552,22 @@ class MessageBox(ABC):
 
     @abstractmethod
     def set_notice(self, room: str, level: str) -> View:
-        """Change this account's own notice level in one room: ``hint`` or ``archive``.
+        """Change this account's own notice level in one room: ``hint``, ``silent`` or ``archive``.
 
-        ``hint`` is the stable index entry plus the unread notice and the unread reminder;
-        ``archive`` hides the room from both (its messages stay, and the aggregate still
-        counts it). The cursor and counters are preserved.
+        ``hint`` gets a named index entry, the unread list and the reminder; ``silent``
+        keeps the room in the unread list / aggregate only (with its mention count) and
+        never knocks; ``archive`` hides the room from both (its messages stay, and the
+        aggregate still counts it). The cursor and counters are preserved.
+        """
+        ...
+
+    @abstractmethod
+    def set_perceive(self, room: str, mode: str) -> View:
+        """Change what counts as unread in one room: ``all`` or ``mention``.
+
+        With ``mention`` only messages that mention this view's alias raise unread; the
+        view can still read every message and ``total`` still counts all visible ones.
+        The cursor is preserved and the unread count is recomputed from it.
         """
         ...
 
@@ -620,11 +667,13 @@ class Room(ABC):
         can_send: bool = True,
         notice_level: str = "hint",
         priority: str | None = None,
+        perceive: str | None = None,
     ) -> View:
         """Owner only: add or update a member's view.
 
-        ``alias`` None keeps an existing alias; ``priority`` None keeps an existing
-        priority (a new view starts at ``background``).
+        ``alias`` None keeps an existing alias; ``priority`` or ``perceive`` None keeps
+        an existing value (a new view starts at ``background`` / ``all``). A view that
+        sets ``perceive="mention"`` must carry an alias.
         """
         ...
 
