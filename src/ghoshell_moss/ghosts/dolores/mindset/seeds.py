@@ -1,8 +1,8 @@
 """Seed bodies for the mechanism prompts the Dolores prototype ships with.
 
-The manifest carries the seed; the manager materializes it into
-``<ghost_home>/.dolores/prompts/<key>/<version>.md`` when a key has no version yet. After
-that the file is the edit surface — these strings are only the initial content.
+The code manifest carries the seed; the manager keeps
+``<ghost_home>/.dolores/prompts/<key-with-hyphens>.md`` in sync with it on every start — the
+file is the readable face of the code-owned body.
 """
 
 from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA

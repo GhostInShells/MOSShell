@@ -1,17 +1,12 @@
-# .dolores/prompts — prompt versions, one directory per key, one file per version.
+# .dolores/prompts — one markdown file per prompt key.
 #
-# Key:     a.b.c   (dotted; dsh-compatible)
-# Dir:     a-b-c/  (dots become hyphens; segments never contain hyphens)
-# Version: <version>.md
-# Active:  a pointer in ../configs/prompts.yml, never the filename.
+# Key:  a.b.c   (dotted)
+# File: a-b-c.md  (dots become hyphens; segments never contain hyphens)
 #
-# The manager (mindset/prompter.py) is the contract; this file only sets the tracking policy.
-#
-# The default version is materialized from the code seed on every boot — machine output, not
-# the ghost's, so it does not ship. Convention: every spec's default version is `v1`; a spec
-# that changes `default_version` must change this line with it.
-*/v1.md
-# Everything else is tracked: another version is a version the ghost wrote.
+# The manager (mindset/prompter.py) is the contract: the code declares each key and its body,
+# and the file is kept in sync with that seed on every start.
+# Ignored: the prompt files (materialized from the code seeds on every start), drafts and scratch.
 *.tmp
 *.bak
 drafts/
+*.md
