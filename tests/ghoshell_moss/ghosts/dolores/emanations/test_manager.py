@@ -100,15 +100,21 @@ async def test_a_broken_declaration_costs_only_itself():
 
 
 @pytest.mark.asyncio
-async def test_the_root_channel_lists_every_loaded_kind_as_a_child():
-    """Loaded kinds are direct children — no gate, no mount step; an unloaded kind is not there."""
+async def test_only_mounted_kinds_are_children_of_the_root():
+    """Loaded kinds stay out of the child tree until mounted — unmounted, they are hints."""
     manager = new_manager()
     await manager.set_metas(ProbeMeta(), OtherMeta())
 
     channel = manager.as_ego_channel()
-
     assert set(channel.children()) == set()
+    assert set(channel.virtual_children()) == set()
+
+    await manager.mount("probe")
+    await manager.mount("other")
     assert set(channel.virtual_children()) == {"probe", "other"}
+
+    await manager.unmount("other")
+    assert set(channel.virtual_children()) == {"probe"}
 
 
 # ── when an edge dispatches a run ─────────────────────────────────────────
@@ -201,6 +207,9 @@ async def test_a_kind_added_at_runtime_appears_without_rebuilding_the_root():
     assert "other" not in channel.virtual_children()
 
     await manager.set_metas(ProbeMeta(), OtherMeta())
+    # Loaded, still only a hint: the child tree changes on mount, not on load.
+    assert "other" not in channel.virtual_children()
+    await manager.mount("other")
 
     assert "other" in channel.virtual_children()
 
@@ -209,6 +218,7 @@ async def test_a_kind_added_at_runtime_appears_without_rebuilding_the_root():
 async def test_a_filtered_kind_never_appears_as_a_child():
     manager = new_manager(bp.EmanationsConfig(blacklist=["other"]))
     await manager.set_metas(ProbeMeta(), OtherMeta())
+    await manager.mount("probe")
 
     children = manager.as_ego_channel().virtual_children()
 
@@ -219,6 +229,8 @@ async def test_a_filtered_kind_never_appears_as_a_child():
 async def test_a_kind_the_config_drops_disappears_on_the_next_refresh():
     manager = new_manager()
     await manager.set_metas(ProbeMeta(), OtherMeta())
+    await manager.mount("probe")
+    await manager.mount("other")
     channel = manager.as_ego_channel()
     assert set(channel.virtual_children()) == {"probe", "other"}
 
@@ -436,6 +448,8 @@ async def test_only_default_children_are_loaded_at_boot():
 
     assert set(manager.modules()) == {"probe"}
     assert set(manager.manifest()) == {"probe", "other"}
+    assert manager.as_ego_channel().virtual_children() == {}
+    await manager.mount("probe")
     assert set(manager.as_ego_channel().virtual_children()) == {"probe"}
     await manager.__aexit__(None, None, None)
 
@@ -494,6 +508,59 @@ async def test_the_root_notice_lists_every_kind_with_its_loaded_state():
 
     assert "[probe]: a kind for tests ([loaded])" in catalog
     assert "[other]: another kind for tests ([not loaded])" in catalog
+
+
+@pytest.mark.asyncio
+async def test_an_unmounted_kind_carries_a_brief_hint_until_mounted_then_the_hint_is_dropped():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta(), OtherMeta())
+    root = manager.as_ego_channel()
+    async with root.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        named = dict(runtime.self_meta().named_notices)
+        assert named.get("probe") == "idle"
+        assert named.get("other") == "idle"
+        assert "probe" not in root.virtual_children()
+
+        await manager.mount("probe")
+        await runtime.refresh_metas()
+        named = dict(runtime.self_meta().named_notices)
+        assert named.get("probe") is None
+        assert "probe" in root.virtual_children()
+        assert named.get("other") == "idle"
+
+        await manager.unmount("probe")
+        await runtime.refresh_metas()
+        named = dict(runtime.self_meta().named_notices)
+        assert named.get("probe") == "idle"
+
+
+@pytest.mark.asyncio
+async def test_brief_reports_live_counts_from_memory():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta())
+    await manager.__aenter__()
+    module = manager.modules()["probe"]
+    async with module:
+        loop = GatedLoop(depend_next_ego_step=True)
+        await module.add(loop)
+        assert module.brief() == "1 queued"
+        assert await manager.tick(_anchor(1)) == 1
+        assert module.brief() == "1 running"
+        await module.stop("alpha", "test")
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_mount_refuses_a_kind_that_is_not_loaded():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta())
+
+    receipt = await manager.mount("other")
+
+    assert "is not loaded" in receipt
+    assert "probe" in receipt
+    assert manager.mounted_kinds() == set()
 
 
 @pytest.mark.asyncio

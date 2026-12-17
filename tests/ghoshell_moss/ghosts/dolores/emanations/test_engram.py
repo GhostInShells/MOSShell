@@ -111,6 +111,8 @@ async def test_open_registers_a_directory_and_lists_it_in_meta(tmp_path: Path):
             again = await module.open_engram(".moss/ghost/journal", "")
             assert "already open" in again
             assert again.count(name) >= 1 or name in again
+            # The catalog hint is memory-only and names the field.
+            assert "1 field" in module.brief() and name in module.brief()
 
             meta = await module.describe_engrams()
             assert f"engrams (owner `{ENGRAM_OWNER}`)" in meta

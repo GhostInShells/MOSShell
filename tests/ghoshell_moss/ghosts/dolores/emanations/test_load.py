@@ -163,6 +163,8 @@ async def test_set_meta_adds_one_kind_without_a_full_rebuild():
     assert "loaded" in receipt
     assert "other" in manager.modules()
     assert manager.modules()["probe"] is before
+    await manager.mount("probe")
+    await manager.mount("other")
     assert set(manager.as_ego_channel().virtual_children()) == {"probe", "other"}
 
 
@@ -222,6 +224,8 @@ async def test_replacing_a_live_kind_stops_its_runs():
 async def test_the_root_channel_exposes_load_and_all_kinds_are_gated():
     manager = new_manager()
     await manager.set_metas(ProbeMeta(), OtherMeta())
+    await manager.mount("probe")
+    await manager.mount("other")
     channel = manager.as_ego_channel()
 
     assert "load" in channel.build.own_commands()

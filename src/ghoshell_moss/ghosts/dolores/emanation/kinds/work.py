@@ -51,6 +51,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationModule,
     EmanationOutput,
     EmanationSession,
+    catalog_brief,
     settle_session,
     _Inbox,
 )
@@ -813,6 +814,10 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
         self._config = config or WorkConfig()
         self._owner_memento = None
         self._claims: dict[str, WorkspaceClaim] = {}
+        # The live read model of tasks, built once at `_open` and kept current by the verbs.
+        # Task.md stays the rebuild truth; notices and `brief` never touch the disk — meta
+        # refresh runs every step, and disk on that path is fatal on a small board.
+        self._tasks: dict[str, TaskDoc] = {}
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
@@ -820,14 +825,39 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
         owner = self._mementos.get(WORK_OWNER, or_create=True)
         await owner.__aenter__()
         self._owner_memento = owner
+        await self._load_task_index()
 
     async def _close(self) -> None:
         for name in list(self._claims):
             claim = self._claims.pop(name)
             claim.release()
+        self._tasks.clear()
         owner, self._owner_memento = self._owner_memento, None
         if owner is not None:
             await owner.__aexit__(None, None, None)
+
+    async def _load_task_index(self) -> None:
+        """Build the in-memory task index from Task.md once — the one disk pass at open."""
+        memento = self._owner_memento
+        if memento is None:
+            return
+        index: dict[str, TaskDoc] = {}
+        try:
+            _, rows = await memento.alist_branch_catalog(limit=None)
+        except Exception:
+            self._logger.warning("work: cannot scan the task catalog at open", exc_info=True)
+            rows = []
+        for order, ref, active in rows:
+            if not active:
+                continue
+            branch = await memento.aget_branch_by_index(order)
+            if branch is None:
+                continue
+            doc = TaskDoc.from_file(branch.path / TASK_FILE, default_name=ref.name)
+            if doc is None:
+                doc = TaskDoc(name=ref.name, description=(ref.description or "").strip())
+            index[ref.name] = doc
+        self._tasks = index
 
     @property
     def connection(self) -> DshConnection:
@@ -893,16 +923,21 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
         return await memento.aget_branch(branch, archived=False)
 
     async def _load_task(self, branch: str) -> TaskDoc | None:
+        """The task doc — the in-memory index first; the disk is only the cold fallback."""
+        doc = self._tasks.get(branch)
+        if doc is not None:
+            return doc
         handle = await self._task_branch(branch)
         if handle is None:
             return None
         doc = TaskDoc.from_file(handle.path / TASK_FILE, default_name=branch)
-        if doc is not None:
-            return doc
-        return TaskDoc(
-            name=branch,
-            description=(handle.meta().description or "").strip(),
-        )
+        if doc is None:
+            doc = TaskDoc(
+                name=branch,
+                description=(handle.meta().description or "").strip(),
+            )
+        self._tasks[branch] = doc
+        return doc
 
     def _save_task(self, doc: TaskDoc, branch_dir: Path) -> Path:
         path = branch_dir / TASK_FILE
@@ -988,6 +1023,7 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
             content=content,
         )
         path = self._save_task(doc, handle.path)
+        self._tasks[branch] = doc
         index = await control.branch_index()
         return (
             f"[work] task `{branch}` created — branch #{index if index is not None else '?'}, "
@@ -1104,11 +1140,12 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
         handle = await self._task_branch(branch)
         if handle is None:
             return f"[work] task `{branch}` is not active"
-        doc = TaskDoc.from_file(handle.path / TASK_FILE, default_name=branch)
+        doc = await self._load_task(branch)
         if doc is None:
             doc = TaskDoc(name=branch, description=(handle.meta().description or "").strip())
         doc.status = text
         path = self._save_task(doc, handle.path)
+        self._tasks[branch] = doc
         stopped_parts: list[str] = []
         live_loops: list[WorkLoop] = []
         for bucket in (self._running_loops, self._pending_loops):
@@ -1127,31 +1164,30 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
                 memento = self._mementos.get(WORK_OWNER, or_create=True)
                 await memento.async_archive_branch(branch)
                 archived = "; branch archived"
+                self._tasks.pop(branch, None)
             except Exception as error:
                 archived = f"; archiving the branch failed: {error}"
         return f"[work] task `{branch}` status: {text}{stopped}{archived} (Task.md `{path}`)"
 
     async def _task_by_work(self, name: str) -> str | None:
         """Find the task whose Task.md records this work name (or whose branch name matches)."""
-        memento = self._mementos.get(WORK_OWNER, or_create=True)
-        _, rows = await memento.alist_branch_catalog(limit=None)
         normalized: str | None = None
         try:
             normalized = task_name(name)
         except ValueError:
             normalized = None
-        for _, ref, active in rows:
-            if not active:
-                continue
-            if normalized is not None and ref.name == normalized:
-                return ref.name
-            branch = await memento.aget_branch(ref.name)
-            if branch is None:
-                continue
-            doc = TaskDoc.from_file(branch.path / TASK_FILE, default_name=ref.name)
-            if doc is not None and doc.work == name:
-                return ref.name
+        for branch, doc in self._tasks.items():
+            if normalized is not None and branch == normalized:
+                return branch
+            if doc.work == name:
+                return branch
         return None
+
+    def brief(self) -> str:
+        """Open tasks and the newest few — from the memory index, never the disk."""
+        open_tasks = [doc.name for doc in self._tasks.values() if not doc.status]
+        clause = catalog_brief(open_tasks, "open task")
+        return " · ".join(part for part in (self.live_brief(), clause) if part)
 
     # ── the pointer surface ──────────────────────────────────────────────────
 
@@ -1205,34 +1241,24 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
 
     def build_ego_channel(self, channel: PrimeChannel) -> PrimeChannel:
         async def _notices() -> dict[str, str | None]:
-            """Unfinished tasks surface here every wake: name, room, description, verification."""
-            memento = self._mementos.get(WORK_OWNER, or_create=True)
+            """Unfinished tasks surface here every wake: name, room, description, verification.
+
+            Memory only — the task index is built once at open and kept by the verbs; a meta
+            refresh must never read Task.md.
+            """
             notices: dict[str, str | None] = {}
-            try:
-                _, rows = await memento.alist_branch_catalog(limit=None)
-            except Exception:
-                self._logger.warning("work: listing tasks for the notice failed", exc_info=True)
-                return notices
             states = dict(self.loop_states())
-            for index, ref, active in rows:
-                if not active:
-                    continue
-                branch = await memento.aget_branch_by_index(index)
-                if branch is None:
-                    continue
-                doc = TaskDoc.from_file(branch.path / TASK_FILE, default_name=ref.name)
-                if doc is None:
-                    doc = TaskDoc(name=ref.name, description=ref.description or "")
+            for name, doc in self._tasks.items():
                 if doc.status:
                     continue
-                text = f"task `{ref.name}`: {doc.description}"
+                text = f"task `{doc.name or name}`: {doc.description}"
                 if doc.room:
                     text += f"; room {doc.room}"
                 if doc.verification:
                     text += f"; verification {doc.verification}"
                 if doc.work and doc.work in states:
                     text += f" ({states[doc.work]})"
-                notices[ref.name] = text
+                notices[name] = text
             return notices
 
         channel.build.named_notices(_notices)

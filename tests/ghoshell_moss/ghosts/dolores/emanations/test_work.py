@@ -110,6 +110,8 @@ async def test_create_task_writes_the_line_task_md_and_room(tmp_path: Path):
                 "the announcement text",
                 verification="read/chat works for the work owner",
             )
+            # The catalog hint reads the in-memory index, not Task.md.
+            assert "1 open task" in module.brief() and "memento-history" in module.brief()
         assert "task `memento-history` created" in receipt
         assert "ghost/moss:task-memento-history" in receipt
         memento = module.mementos.get(WORK_OWNER)

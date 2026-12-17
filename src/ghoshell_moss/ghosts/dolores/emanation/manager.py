@@ -66,6 +66,9 @@ class LocalEmanationsManager(EmanationsManager):
         self._running = False
         # kind -> why it is not running, for the ones the manager tried and failed to open.
         self._failures: dict[str, str] = {}
+        # Kinds whose channel the ego has mounted. Only these are children of the root; the
+        # rest ride the root notice as one-line hints (see EmanationsManager.as_ego_channel).
+        self._mounted: set[str] = set()
 
     # ── what the composition root reads ──────────────────────────────────────
 
@@ -90,6 +93,28 @@ class LocalEmanationsManager(EmanationsManager):
 
     def modules(self) -> dict[str, EmanationModule]:
         return dict(self._modules)
+
+    def mounted_kinds(self) -> set[str]:
+        return set(self._mounted)
+
+    async def mount(self, kind: str) -> str:
+        module = self._modules.get(kind)
+        if module is None:
+            loaded = ", ".join(sorted(self._modules)) or "none"
+            return (
+                f"[emanations] `{kind}` is not loaded — `load` it first "
+                f"(loaded kinds: {loaded})"
+            )
+        if kind in self._mounted:
+            return f"[emanations] `{kind}` is already mounted"
+        self._mounted.add(kind)
+        return f"[emanations] mounted `{kind}` — its channel is visible from the next refresh"
+
+    async def unmount(self, kind: str) -> str:
+        if kind not in self._mounted:
+            return f"[emanations] `{kind}` is not mounted"
+        self._mounted.discard(kind)
+        return f"[emanations] unmounted `{kind}` — back to a notice hint"
 
     def kind_states(self) -> dict[str, tuple[str, str]]:
         states: dict[str, tuple[str, str]] = {}
@@ -259,6 +284,7 @@ class LocalEmanationsManager(EmanationsManager):
         module = self._modules.pop(kind, None)
         if module is None:
             return f"[emanations] `{kind}` is not loaded"
+        self._mounted.discard(kind)
         runs = len(module.running_loops()) + len(module.pending_loops())
         try:
             await module.__aexit__(None, None, None)
@@ -323,6 +349,7 @@ class LocalEmanationsManager(EmanationsManager):
 
     async def _close_modules(self) -> None:
         """Close every loaded module, then drop their subscriptions."""
+        self._mounted.clear()
         for kind, module in self._modules.items():
             try:
                 await module.__aexit__(None, None, None)

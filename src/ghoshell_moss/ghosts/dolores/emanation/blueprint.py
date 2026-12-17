@@ -548,6 +548,23 @@ class EmanationLoop(ABC):
 LOOP = TypeVar("LOOP", bound=EmanationLoop)
 
 
+def catalog_brief(names: Sequence[str], noun: str, *, newest: int = 3) -> str:
+    """``3 lines · latest: a, b, c`` — the shared shape of a kind's persistent brief.
+
+    A brief is a memory fact: a kind keeps its inventory index in memory (built once at open,
+    kept current by its own verbs) and hands the manager this one clause. Nothing here may
+    read a file or a memento line — the catalog refresh calls it often.
+    """
+    ordered = [name for name in names if name]
+    if not ordered:
+        return ""
+    label = noun if len(ordered) == 1 else f"{noun}s"
+    text = f"{len(ordered)} {label}"
+    if newest > 0:
+        text += " · latest: " + ", ".join(ordered[-newest:])
+    return text
+
+
 class EmanationModule(Generic[LOOP], ABC):
     """The live half of one kind: the runs it holds, and the face the ego reads.
 
@@ -594,6 +611,28 @@ class EmanationModule(Generic[LOOP], ABC):
         published). An ended run is **absent**: omission is how a notice says "gone", and the
         framework announces it once, then for free.
         """
+
+    def live_brief(self) -> str:
+        """The runs this module holds in memory right now — ``2 running, 1 queued``, or ``""``."""
+        parts: list[str] = []
+        running = len(self.running_loops())
+        queued = len(self.pending_loops())
+        if running:
+            parts.append(f"{running} running")
+        if queued:
+            parts.append(f"{queued} queued")
+        return ", ".join(parts)
+
+    def brief(self) -> str:
+        """The live tail of this kind's catalog hint — counts and the newest few.
+
+        Called on every root meta refresh, so it reads only memory: the default is
+        :meth:`live_brief`. A kind with persistent records overrides it to append
+        :func:`catalog_brief` over its in-memory inventory index — built once at ``_open`` and
+        kept current by the kind's own verbs. A brief that reads a path or a memento line is
+        a defect: refresh is per-step, and disk on the refresh path is fatal on small boards.
+        """
+        return self.live_brief()
 
     @abstractmethod
     def on_output(self, callback: Callable[[EmanationOutput], None]) -> Callable[[], None]:
@@ -734,11 +773,15 @@ class EmanationsConfig(ConfigType):
     )
     channel_instruction: str = Field(
         default=(
-            "Each loaded kind is a child channel; its commands create instances of that kind, "
-            "and what an instance produces reaches you later as an output, never as the "
-            "command's return value. The notice lists every discovered kind and whether it is "
-            "loaded. `load` installs a kind from your code space; `unload` closes it. "
-            "`instances` lists instances as `kind/name` behind a summary line (filters: kind/state/limit/offset) and `stop` stops one; "
+            "The catalog lists every discovered kind — its static description and whether it is "
+            "loaded. Only a **mounted** kind is a child channel, its verbs callable; every "
+            "loaded but unmounted kind rides the notice as one hint line of counts and the "
+            "newest few, and `mount(kind)` opens its channel (the hint is then dropped); "
+            "`unmount(kind)` puts it back to a hint. `load` installs a kind from your code "
+            "space; `unload` closes it (and unmounts it). Each kind's commands create instances "
+            "of that kind, and what an instance produces reaches you later as an output, never "
+            "as the command's return value. `instances` lists instances as `kind/name` behind a "
+            "summary line (filters: kind/state/limit/offset) and `stop` stops one; "
             "`send(kind/name, text__)` leaves a message in that emanation's inbox "
             "(`emanation/kind/name:inbox`), and answers come back the same way. "
             "A create verb may take an `anchor` — an `owner/coord` memento anchor to fork "
@@ -846,6 +889,24 @@ class EmanationsManager(ABC):
         """
 
     @abstractmethod
+    def mounted_kinds(self) -> set[str]:
+        """The kinds whose channel is currently a child of the root — the ego's open view.
+
+        Loading a kind only makes its module live; its channel joins the child tree when the
+        ego mounts it (`mount(kind)`) and leaves when it unmounts (`unmount(kind)`). Until
+        then the kind appears only as a hint on the root notice — a line of counts and the
+        newest few — so an unused kind costs the facade no instructions and no verbs.
+        """
+
+    @abstractmethod
+    async def mount(self, kind: str) -> str:
+        """Open one loaded kind's channel to the ego — add it to the mounted set."""
+
+    @abstractmethod
+    async def unmount(self, kind: str) -> str:
+        """Put a mounted kind's channel away again — back to a root-notice hint."""
+
+    @abstractmethod
     def on_output(self, callback: Callable[[EmanationOutput], None] | None) -> None:
         """Install (or clear, with None) the output hook.
 
@@ -942,14 +1003,18 @@ class EmanationsManager(ABC):
         def _virtual_children() -> dict[str, Channel]:
             """Re-read on every refresh — this is where runtime governance lives.
 
-            A kind added through ``load`` or ``set_metas`` appears without rebuilding the root,
-            a kind the filter refuses never appears, and a kind that was removed is gone. Each
-            module owns its channel and hands back the same one; a reloaded module is a new
-            object with a fresh channel, so the tree replaces the old runtime.
+            Only **mounted** kinds are children: loading a kind makes its module live, and
+            `mount(kind)` brings its channel into the tree (its instruction, notice and verbs).
+            Until then the kind is a one-line hint on the root notice — a brief of counts and
+            the newest few — so an unmounted kind costs the facade no instructions and no
+            verbs, and its channel is never evaluated on refresh. Each module owns its channel
+            and hands back the same one; a reloaded module is a new object with a fresh
+            channel, so the tree replaces the old runtime.
             """
             children: dict[str, Channel] = {}
+            mounted = self.mounted_kinds()
             for kind, module in self.modules().items():
-                if not self.selected(module.meta):
+                if kind not in mounted or not self.selected(module.meta):
                     continue
                 child = module.as_ego_channel()
                 if child is None:
@@ -1095,6 +1160,27 @@ class EmanationsManager(ABC):
             """
             return await self.unload(kind)
 
+        @channel.build.command()
+        async def mount(kind: str) -> str:
+            """Mount a loaded kind's channel — its instruction, notice and verbs become visible.
+
+            Only mounted kinds are children of this channel. The notice keeps a one-line hint
+            (counts and the newest few) for every loaded kind until it is mounted; after
+            mounting the hint is dropped, because the channel itself speaks. Mounting is scoped
+            to this process; `unload` also unmounts.
+
+            :param kind: the loaded kind to mount — e.g. `commune`.
+            """
+            return await self.mount(kind)
+
+        @channel.build.command()
+        async def unmount(kind: str) -> str:
+            """Unmount a kind's channel — it goes back to a one-line hint on the notice.
+
+            :param kind: the mounted kind to put away.
+            """
+            return await self.unmount(kind)
+
         @channel.build.command(always_observe=False)
         async def send(target: str, text__: str = "") -> str:
             """Send a message to one emanation — it lands in `emanation/kind/name:inbox`.
@@ -1137,32 +1223,30 @@ class EmanationsManager(ABC):
                 return f"[emanations] could not send to `{address}`: {error}"
             return f"sent #{message.seq} to `{message.room}`"
 
-        def _kind_fragments() -> dict[str, str]:
-            # One fragment per kind that has something alive; a kind with nothing running is
-            # omitted, which the channel renders once as a removal and then for free. The one
-            # exception is a kind that failed to start: that is not silence, it is an alarm, so
-            # it stays in the notice until someone looks.
-            fragments: dict[str, str] = {}
+        async def _kind_hints() -> dict[str, str | None]:
+            # One named fragment per loaded kind: its brief while unmounted — counts and the
+            # newest few, from memory only (module.brief). Once mounted the fragment is dropped
+            # (`None` is a removal), because the channel's own notice now speaks for it. A
+            # kind that failed to start is an alarm, not silence: it stays until looked at.
+            hints: dict[str, str] = {}
+            mounted = self.mounted_kinds()
             states = self.kind_states()
             for kind, module in self.modules().items():
-                if not module.is_running:
-                    state, reason = states.get(kind, ("not started", ""))
-                    if state == "failed":
-                        fragments[kind] = f"failed — {reason}" if reason else "failed"
+                if kind in mounted:
                     continue
-                running = len(module.running_loops())
-                queued = len(module.pending_loops())
-                if not running and not queued:
-                    continue
-                parts = []
-                if running:
-                    parts.append(f"{running} running")
-                if queued:
-                    parts.append(f"{queued} queued")
-                fragments[kind] = ", ".join(parts)
-            return fragments
+                try:
+                    text = module.brief().strip()
+                except Exception:
+                    self.logger.exception("emanation kind %r brief failed", kind)
+                    text = ""
+                hints[kind] = text or "idle"
+            for kind, (state, reason) in states.items():
+                if state == "failed":
+                    hints[kind] = f"failed — {reason}" if reason else "failed"
+            return hints
 
         def _catalog() -> str:
+            # Static by design: description is why/when, and the live numbers ride the hints.
             loaded = self.modules()
             rows = []
             for kind, meta in self.manifest().items():
@@ -1172,9 +1256,9 @@ class EmanationsManager(ABC):
                 rows.append(f"[{kind}]: {meta.description} ([{marker}])")
             return "\n".join(rows) if rows else "no emanation kind discovered"
 
-        def _notices() -> dict[str, str]:
-            notices = {"catalog": _catalog()}
-            notices.update(_kind_fragments())
+        async def _notices() -> dict[str, str | None]:
+            notices: dict[str, str | None] = {"catalog": _catalog()}
+            notices.update(await _kind_hints())
             return notices
 
         channel.build.named_notices(_notices)

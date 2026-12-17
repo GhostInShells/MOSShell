@@ -100,6 +100,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationModule,
     EmanationOutput,
     EmanationSession,
+    catalog_brief,
     settle_session,
     _Inbox,
 )
@@ -2583,6 +2584,17 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
         if isinstance(loop, CommuneLoop):
             return loop.state_notice() or "running"
         return "idle"
+
+    def brief(self) -> str:
+        """Top-level communes and the newest few — from the in-memory records only."""
+        names = [
+            record.name for record in sorted(
+                (r for r in self._records.values() if not r.parent),
+                key=lambda record: (record.created, record.name),
+            )
+        ]
+        clause = catalog_brief(names, "commune")
+        return " · ".join(part for part in (self.live_brief(), clause) if part)
 
     async def describe_communes(self, limit: int = 12) -> str:
         rows = sorted(

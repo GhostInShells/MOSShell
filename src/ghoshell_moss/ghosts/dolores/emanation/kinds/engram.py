@@ -51,6 +51,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationModule,
     EmanationOutput,
     EmanationSession,
+    catalog_brief,
     settle_session,
 )
 from ghoshell_moss.ghosts.dolores.emanation.scope import (
@@ -362,6 +363,9 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
         self._owner_memento = None
         self._claims: dict[str, WorkspaceClaim] = {}
         self._seq = 0
+        # The in-memory field index — built once at `_open`, kept by `open_engram`. `brief`
+        # reads it, never the memento: the catalog hint is evaluated on every refresh.
+        self._fields: dict[str, str] = {}
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
@@ -369,11 +373,29 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
         owner = self._mementos.get(ENGRAM_OWNER, or_create=True)
         await owner.__aenter__()
         self._owner_memento = owner
+        await self._load_field_index()
+
+    async def _load_field_index(self) -> None:
+        """Build the in-memory field index once, at open — the one catalog read."""
+        memento = self._owner_memento
+        if memento is None:
+            return
+        index: dict[str, str] = {}
+        try:
+            _, rows = await memento.alist_branch_catalog(limit=None)
+        except Exception:
+            self._logger.warning("engram: cannot scan the field catalog at open", exc_info=True)
+            rows = []
+        for _, ref, active in rows:
+            if active:
+                index[ref.name] = ref.description or ""
+        self._fields = index
 
     async def _close(self) -> None:
         for name in list(self._claims):
             claim = self._claims.pop(name)
             claim.release()
+        self._fields.clear()
         owner, self._owner_memento = self._owner_memento, None
         if owner is not None:
             await owner.__aexit__(None, None, None)
@@ -466,6 +488,11 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
             return None, f"[engram] not a directory: {target}"
         return target, ""
 
+    def brief(self) -> str:
+        """Opened fields and the newest few — from the memory index, never the memento."""
+        clause = catalog_brief(list(self._fields.keys()), "field")
+        return " · ".join(part for part in (self.live_brief(), clause) if part)
+
     async def _field(self, target: Path) -> tuple[str, str, MementoControl] | None:
         """An open engram at ``target`` — ``(name, description, control)``; None if unopened."""
         name = engram_name(target, self._ctx.project_home, self._ctx.ghost_home)
@@ -500,6 +527,7 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
             metatype="engram",
             metadata=scope_metadata(target, self._ctx.project_home, self._ctx.ghost_home),
         )
+        self._fields[name] = desc or branch.meta().description or name
         index = getattr(branch, "index", None)
         state = "opened" if existing is None else "already open"
         return (

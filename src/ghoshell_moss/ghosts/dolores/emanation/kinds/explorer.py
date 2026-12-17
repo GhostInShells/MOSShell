@@ -58,6 +58,7 @@ from ghoshell_moss.ghosts.dolores.emanation.blueprint import (
     EmanationOutput,
     EmanationRef,
     EmanationSession,
+    catalog_brief,
     settle_session,
     _Inbox,
 )
@@ -915,6 +916,9 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         self._config = config or ExplorerConfig()
         self._ego_state = ego_state
         self._owner_memento = None
+        # The in-memory line index — built once at `_open`, kept by the verbs. Notices and
+        # `brief` read it, never the memento: meta refresh runs every step.
+        self._lines: dict[str, str] = {}
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
@@ -927,11 +931,34 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         owner = self._mementos.get(EXPLORER_OWNER, or_create=True)
         await owner.__aenter__()
         self._owner_memento = owner
+        await self._load_line_index()
+
+    async def _load_line_index(self) -> None:
+        """Build the in-memory line index once, at open — the one catalog read."""
+        memento = self._owner_memento
+        if memento is None:
+            return
+        index: dict[str, str] = {}
+        try:
+            _, rows = await memento.alist_branch_catalog(limit=None)
+        except Exception:
+            self._logger.warning("explorer: cannot scan the line catalog at open", exc_info=True)
+            rows = []
+        for _, ref, active in rows:
+            if active:
+                index[ref.name] = ref.description or ""
+        self._lines = index
 
     async def _close(self) -> None:
+        self._lines.clear()
         owner, self._owner_memento = self._owner_memento, None
         if owner is not None:
             await owner.__aexit__(None, None, None)
+
+    def brief(self) -> str:
+        """Active lines and the newest few — from the memory index, never the memento."""
+        clause = catalog_brief(list(self._lines.keys()), "line")
+        return " · ".join(part for part in (self.live_brief(), clause) if part)
 
     @property
     def connection(self) -> DshConnection:
@@ -995,6 +1022,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             metatype="explorer",
             metadata=metadata,
         )
+        self._lines.setdefault(branch.ref.name, (description or branch_name).strip())
         desk = branch.path / "ground"
         desk.mkdir(parents=True, exist_ok=True)
         ground = desk / "GROUND.md"
@@ -1161,6 +1189,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             if branch is not None:
                 desk = branch.path / "ground"
             await memento.async_archive_branch(name)
+            self._lines.pop(name, None)
         except Exception as error:
             self._logger.warning("explorer: archiving the line %s failed", name, exc_info=True)
             return f"[explorer] archive failed for `{name}`: {error}"
