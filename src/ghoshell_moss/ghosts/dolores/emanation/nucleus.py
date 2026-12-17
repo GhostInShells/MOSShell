@@ -6,7 +6,8 @@ signal — an output is a message to the ego, not a matrix signal for other nucl
 
 What it does with one output: fold every message the run produced into **one container** that
 says which run said it, in what state, and when — then hand that container to the ghost as an
-impulse.
+impulse. An output that carries no message (a run's bare ending — done / error / stopped) is
+not a knock: it wakes nobody, because the run's state is already on the kind's named notice.
 
 The impulse lifecycle is the same one every "own mind delivery" nucleus uses:
 
@@ -124,7 +125,14 @@ class EmanationNucleus(Nucleus):
 
         Nothing here may raise into the run, and nothing may block it — so the impulse is
         buffered, fired, and stays buffered until mindflow returns a verdict.
+
+        A bare ending (no messages) is dropped: the run's state is already carried by the
+        kind's named notice on the next refresh, and knocking for it would wake the ego to
+        read an empty container. The module still records it in its warm face and its other
+        callbacks still see it.
         """
+        if not output.messages:
+            return
         try:
             impulse = self._impulse(output)
         except Exception:

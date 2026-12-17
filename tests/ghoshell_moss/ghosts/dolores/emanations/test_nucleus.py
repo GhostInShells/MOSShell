@@ -57,14 +57,25 @@ async def test_the_impulse_carries_one_container_with_the_run_identity():
 
 
 @pytest.mark.asyncio
-async def test_a_terminal_output_without_messages_still_arrives():
+async def test_a_terminal_output_without_messages_does_not_knock():
     async with emanations_rig() as rig:
         await rig.loop.send(bp.EmanationLoopState.done)
+
+        # A bare ending carries no word for the ego: the kind's named notice already shows
+        # the run is gone, so the nucleus neither fires nor buffers an impulse for it.
+        assert rig.fired == []
+        assert rig.nucleus.status() == ""
+
+
+@pytest.mark.asyncio
+async def test_a_terminal_output_with_a_message_still_arrives():
+    async with emanations_rig() as rig:
+        await rig.loop.send(bp.EmanationLoopState.done, "the answer")
 
         assert len(rig.fired) == 1
         container = rig.fired[0].messages[0]
         assert container.meta.attributes["state"] == bp.EmanationLoopState.done.value
-        assert container.contents == []
+        assert len(container.contents) == 1
 
 
 # ── the buffer lifecycle ──────────────────────────────────────────────────
@@ -74,7 +85,7 @@ async def test_a_terminal_output_without_messages_still_arrives():
 async def test_peek_ranks_without_consuming_and_attended_delivers_the_burst():
     async with emanations_rig() as rig:
         await rig.loop.send(bp.EmanationLoopState.progress, "one")
-        await rig.loop.send(bp.EmanationLoopState.done)
+        await rig.loop.send(bp.EmanationLoopState.progress, "two")
 
         first = rig.nucleus.peek()
         assert first is not None
@@ -93,7 +104,7 @@ async def test_suppress_keeps_the_delivery_and_holds_the_next_offer():
         assert len(rig.fired) == 1
 
         rig.nucleus.suppress(rig.fired[0])
-        await rig.loop.send(bp.EmanationLoopState.done)
+        await rig.loop.send(bp.EmanationLoopState.progress, "two")
 
         # Losing an arbitration never loses content: the second output is buffered, not offered.
         assert len(rig.fired) == 1
@@ -106,7 +117,7 @@ async def test_suppress_keeps_the_delivery_and_holds_the_next_offer():
 async def test_ignored_drops_one_delivery():
     async with emanations_rig() as rig:
         await rig.loop.send(bp.EmanationLoopState.progress, "one")
-        await rig.loop.send(bp.EmanationLoopState.done)
+        await rig.loop.send(bp.EmanationLoopState.progress, "two")
 
         rig.nucleus.ignored(rig.nucleus.peek())
         carrier = rig.nucleus.attended(rig.nucleus.peek())
