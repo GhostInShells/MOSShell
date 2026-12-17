@@ -29,7 +29,6 @@ from ghoshell_moss.core.blueprint.ghost import GhostHome
 from ghoshell_moss.ghosts.dolores.configs import DoloresConfigStore
 from ghoshell_moss.ghosts.dolores.constants import DOLORES_PROMPTS_DIRECTORY
 from ghoshell_moss.ghosts.dolores.mindset.seeds import (
-    BESIDE_THINK_SEED,
     JOURNAL_SPEC_SEED,
     MEMENTO_CHAT_SEED,
     MEMENTO_NOTE_SEED,
@@ -83,7 +82,6 @@ class DefaultPrompterKeys:
     MEMENTO_NOTE = "memento.note"
     MEMENTO_CHAT = "memento.chat"
     SCHEDULER_CHAT = "scheduler.chat"
-    BESIDE_THINK = "beside.think"
     JOURNAL_SPEC = "journal.spec"
 
 
@@ -423,12 +421,6 @@ def default_specs() -> list[PromptSpec]:
             description="Talk one round with the self that wrote a scheduler plan.",
             slots={},
             seed=SCHEDULER_CHAT_SEED,
-        ),
-        PromptSpec(
-            key=DefaultPrompterKeys.BESIDE_THINK,
-            description="Think one direction through, off-record, beside the main path.",
-            slots={},
-            seed=BESIDE_THINK_SEED,
         ),
         PromptSpec(
             key=DefaultPrompterKeys.JOURNAL_SPEC,

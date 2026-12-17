@@ -606,7 +606,7 @@ class DoloresEgo:
         # 模型身份: request/header 是变更时记录的下一次请求配置 (provider/model/reasoningEffort).
         self._session.on_session_event("request/header", self._on_request_header)
         # step 边界: step/end 是「本步工具结果已落日志、下一步未开始」的唯一时刻;
-        # beside 等 per-step 机制在这里签发/消费. 分发器串行 await handler, 所以 handler
+        # per-step 机制在这里签发/消费. 分发器串行 await handler, 所以 handler
         # 只允许 fire(内部起 task), 不允许 await 模型调用.
         self._session.on_session_event("step/end", self._on_step_end)
         return self._ego_session_id
@@ -614,7 +614,7 @@ class DoloresEgo:
     def current_session(self) -> DshSession | None:
         """The live ego session handle — None before create_session and after close.
 
-        Public-internal: beside paths anchor their off-record calls on it. A checkout replaces
+        Public-internal: off-record paths anchor their calls on it. A checkout replaces
         the underlying session, so callers must ask every time instead of capturing the handle.
         """
         return self._session

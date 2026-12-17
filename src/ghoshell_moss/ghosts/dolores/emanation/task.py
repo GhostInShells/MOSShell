@@ -81,7 +81,7 @@ _RETRY = (
 
 
 def emanation_position(*, coord: str = "", at: datetime | None = None) -> str:
-    """Render `` at="2026-11-17 00:04:53+8" coord="1-756"`` for a beside container.
+    """Render `` at="2026-11-17 00:04:53+8" coord="1-756"`` for an emanation container.
 
     ``at`` defaults to now. An aware value is converted to this body's zone; a naive one is
     read as local — the same rule the rest of the ghost's stamps follow. ``coord`` is omitted

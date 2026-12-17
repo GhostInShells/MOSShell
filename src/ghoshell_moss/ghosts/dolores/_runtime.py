@@ -38,7 +38,6 @@ from .context import DoloresContext
 from .emanation.task import EmanationTasks
 from .journal.contract import DoloresJournal
 from .mementos import DoloresMementoManager, EGO_OWNER
-from .mindset.beside import BesideRuntime, EgoBesideMindConfig
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 from .mindset.idle import SayLater, WhenMindflowIdle, parse_idle_spec
 from .mindset.prompter import PromptManager
@@ -316,9 +315,6 @@ class Dolores(Ghost):
         # modules: registered by providers at bootstrap, started once at the born hook,
         # before fire_startup, so a module can listen to the startup phase itself.
         self._lifecycle_modules_started = False
-        # beside: the first parallel-thought organ. Built only when config enables it; the
-        # channel factory reads the same config and mounts nothing when it is absent.
-        self._beside_runtime: BesideRuntime | None = None
         # emanation runtime — a ghost-level service: created and entered here, before the
         # channel tree is built, so kind channels and the mindflow nucleus share one instance.
         self._emanation_runtime: EmanationsManager | None = None
@@ -515,7 +511,6 @@ class Dolores(Ghost):
         self._require_entered()
         if self._channel is None:
             from .channel import new_ghost_channel
-            from .mindset.beside.channel import EgoBesideChannel
 
             channel = new_ghost_channel(notices=self._named_notices)
 
@@ -532,10 +527,7 @@ class Dolores(Ghost):
                 """
                 return self._install_idle(text__)
 
-            # Mount what exists right now. A factory is mounted as a factory: the channel
-            # resolves it with its own container, which is this runtime's container — so the
-            # beside factory reads the config store and the runtime from where they already are,
-            # with nothing bound a second time.
+            # Mount what exists right now.
             channel.import_channels(*(
                 organ for organ in (
                     self._ground_channel(),
@@ -543,7 +535,6 @@ class Dolores(Ghost):
                     self._memento_channel(),
                     self._model_channel(),
                     self._messagebox_channel(),
-                    EgoBesideChannel.factory,
                     self._emanation_channel(),
                     self._routines_channel(),
                 ) if organ is not None
@@ -1100,23 +1091,6 @@ class Dolores(Ghost):
         )
         # bind the self-wake signal outlet to the MOSS session — matrix.session.add_signal routes to mindflow.
         self._ego.bind_signal_broadcast(self._matrix.session.add_signal)
-        # beside: built here because it needs three things that exist only now — the live ego
-        # session (a checkout replaces it, so it is asked each time), the lifecycle bus, and the
-        # config store. The ghost channel only mounts it when the same config says enabled.
-        store = self._container.force_fetch(DoloresConfigStore)
-        _config = store.get_or_create(EgoBesideMindConfig())
-        if _config.enabled:
-            self._beside_runtime = await self._exit_stack.enter_async_context(
-                BesideRuntime(
-                    lifecycle=self._lifecycle,
-                    session_source=self._ego.current_session,
-                    send_signal=self._matrix.session.add_signal,
-                    config_source=lambda: store.get_or_create(EgoBesideMindConfig()),
-                    prompt_manager=self._container.force_fetch(PromptManager),
-                    logger=self.logger,
-                )
-            )
-            self._container.set(BesideRuntime, self._beside_runtime)
         # Declaring a contract is not the promise; constructing it is. Everything its
         # providers need has been published by now (dsh connection, memento, config store),
         # so a broken dependency fails the boot here instead of at first use.

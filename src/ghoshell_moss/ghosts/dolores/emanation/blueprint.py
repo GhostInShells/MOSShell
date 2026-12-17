@@ -663,6 +663,7 @@ class EmanationModule(Generic[LOOP], ABC):
             turn_timeout: float | None = None,
             compact_after_turns: int | None = None,
             compact_notice: str = "",
+            minimal: bool = False,
     ) -> EmanationSession:
         """Build one run's transport — bound now, opened when it is entered.
 
@@ -692,6 +693,9 @@ class EmanationModule(Generic[LOOP], ABC):
         :param turn_timeout: safety bound for one turn; None means the transport's own default.
         :param compact_after_turns: turn-budget fallback for compaction; None disables it.
         :param compact_notice: the text that replaces the compacted surface.
+        :param minimal: skip the session-level extras — no default messagebox, no memory
+            snapshot, no workspace ground; the epoch still carries the session position and
+            the body's own (empty) facade baseline. For a one-shot body that needs no organs.
         """
         ...
 
@@ -1790,6 +1794,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             turn_timeout: float | None = None,
             compact_after_turns: int | None = None,
             compact_notice: str = "",
+            minimal: bool = False,
     ) -> EmanationSession:
         """Build one run's transport, bound to this ghost's connection and context.
 
@@ -1800,11 +1805,12 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         from .session import DshEmanationSession
         from ghoshell_moss.channels.messagebox_channel import new_messagebox_channel
 
-        # Every emanation gets the read face of the message plane by convention; the kind does
-        # not decide whether it has one. The channel resolves the account from the ghost's IoC
-        # when it is used; the base's parent container is the ghost's, so the body shell sees it.
+        # Every ordinary emanation gets the read face of the message plane by convention; the
+        # kind does not decide whether it has one. A minimal one-shot body opts out of every
+        # extra: no messagebox, no memory, no workspace ground — its epoch is session-position
+        # plus the body's own empty facade baseline (the baseline is never absent).
         body_channels = list(channels or ())
-        if not any(channel.name() == "messagebox" for channel in body_channels):
+        if not minimal and not any(channel.name() == "messagebox" for channel in body_channels):
             body_channels.append(new_messagebox_channel(
                 f"emanation/{self.meta.kind()}/{name}",
             ))
@@ -1831,6 +1837,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "turn_timeout": turn_timeout,
             "compact_after_turns": compact_after_turns,
             "compact_notice": compact_notice,
+            "minimal": minimal,
             "parent_container": self._container,
             "logger": self._logger,
         }

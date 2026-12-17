@@ -252,6 +252,10 @@ class _Body:
             )
         )
         self._disposers.append(observer.on_epoch_creating(lambda _epoch: trajectory.new_epoch()))
+        # Every body's epoch carries its own facade baseline — even an empty one. A fork
+        # inherits the ego's older facade in its prefix; without a fresh baseline the epoch
+        # would be the only place the body stands, and the inherited facade would read as
+        # still mounted.
         self._disposers.append(
             observer.with_epoch_baseline(
                 "facade", lambda: trajectory.epoch_start_point(refresh=False)
@@ -528,6 +532,9 @@ class DshEmanationSession(EmanationSession):
             # A default face for a workspace with no GROUND.md of its own — the kind's desk.
             # A desk that writes its own GROUND.md overrides it.
             workspace_ground_template: str | None = None,
+            # A minimal body carries the session position and its own (empty) facade baseline:
+            # no memory snapshot, no workspace ground, no messagebox subscription.
+            minimal: bool = False,
             # The ghost's IoC container: the body shell is a child, so the in-space channels
             # (messagebox, memento, ground) resolve the same services the ego does.
             parent_container: object | None = None,
@@ -601,6 +608,7 @@ class DshEmanationSession(EmanationSession):
         self._compact_notice = compact_notice
         self._last_compact_turn = 0
         self._compacting = False
+        self._minimal = minimal
         self._channels = list(channels or ())
         self._epoch_context = dict(epoch_context or {})
         self._epoch_refreshers: list[Callable[[], Awaitable[None]]] = list(epoch_refreshers or ())
@@ -698,7 +706,9 @@ class DshEmanationSession(EmanationSession):
         # The message-box read face is a direct child: its notice is the in-turn surface for
         # new messages, and the idle hint only has to wake the run. The other organs stay
         # gated — the body starts thin, and the model mounts what it needs.
-        visible = [channel for channel in self._channels if channel.name() == "messagebox"]
+        visible = [] if self._minimal else [
+            channel for channel in self._channels if channel.name() == "messagebox"
+        ]
         organs = [channel for channel in self._channels if channel.name() != "messagebox"]
         main = new_shell_main_channel(
             description=f"the body of {self._info.unique_name}",
@@ -750,6 +760,8 @@ class DshEmanationSession(EmanationSession):
         the observer snapshots the epoch. A failure keeps the previous face — a missing bucket
         is never a failed session.
         """
+        if self._minimal:
+            return
         await self._refresh_workspace_ground()
         for refresh in self._epoch_refreshers:
             try:
@@ -765,7 +777,8 @@ class DshEmanationSession(EmanationSession):
             return self
         self._running = True
         await self._stack.__aenter__()
-        self.open_messagebox()
+        if not self._minimal:
+            self.open_messagebox()
         try:
             # Every async epoch bucket is part of the first frame too: render before the body
             # starts so the opening epoch already carries the place and whatever the kind
@@ -1030,6 +1043,8 @@ class DshEmanationSession(EmanationSession):
         )
 
     def _memory_snapshot(self) -> list[Message]:
+        if self._minimal:
+            return []
         return list(self._ctx.memories())
 
     async def compact(self, *, cut_turn: int, notice: str) -> None:

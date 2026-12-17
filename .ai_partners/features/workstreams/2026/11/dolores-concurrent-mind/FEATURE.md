@@ -26,8 +26,11 @@ status_note: >-
   is a CAP, `ghost.emanations.load` imports/reloads a kind from the code space, and `set_meta`
   replaces it live (D35 — the manager owns every loaded kind, `default_child` decides boot
   loading, and `load`/`unload` move a kind between the notice and the child surface).
+  D17 (2026-12-17): the one-shot tier — `fanout` (`think` / `work`) accepted, beside retired
+  and confirmed for deletion; budget, composed record, and the minimal epoch recorded
+  (D37–D41).
 title: Dolores Concurrent Mind — one ghost, several attentions at once
-updated: '2026-12-15'
+updated: '2026-12-17'
 ---
 
 # Dolores Concurrent Mind
@@ -50,7 +53,8 @@ updated: '2026-12-15'
 >   signal as the surface's only path into the next turn), `beside_think.md` (D16–D17: the first
 >   `beside` slice — `ghost.beside.think`, per-step issuance, the verified dsh `step/end` edge,
 >   the delivery-nucleus bug the concurrent-chat probe exposed, and the three defects the first
->   live run cost; **built, live-exercised**), `explorer.md` (D17: a one-turn ego fork
+>   live run cost; **built, live-exercised; superseded by fanout (D37) — beside to be deleted**),
+>   `explorer.md` (D17: a one-turn ego fork
 >   dispatched by name; **superseded by D14** — explorer is now an emanation kind: a topic line
 >   with a desk, `explore` / `archive` / `meta`, a message-box account; **built**), `worker.md`
 >   (D03–D04: the worker emanation — the work is the
@@ -131,6 +135,11 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D34 | **explorer is an emanation kind with a desk** — one topic line (owner `explorer`), workspace = `<branch dir>/ground`, message box `emanation/explorer/<name>`; `explore` starts/feeds, `meta` is the pull-only pointer surface (info / branch dir / line address / anchor / mailbox), `archive` closes the line and leaves the desk | 他 (D14) + 我 | the D17 one-turn read-only explorer; a per-directory worker as the research kind | `explorer.md` (D14 section), `emanation/kinds/explorer.py` |
 | D35 | **the manager owns every loaded kind; loaded kinds are direct children; `default_child` decides boot loading** — a runtime-loaded kind must be replaceable and closable. `load` imports/reloads the declaration and lets `set_meta` build first and close the old module second; `unload` closes a kind and leaves its declaration in the notice; each rebuilt channel is a fresh object, so the tree replaces the runtime | 他 (D14) + 我 | D31's sustain/virtual split; gate + mount; stable channel ids/revisions | `emanation/blueprint.py`, `emanation/manager.py`, `emanation/load.py` |
 | D36 | **dsh 0.2.0: `workspace` = attach、`writable` = sandbox cwd** — 沙箱写根 = 不可变的 `session.header.cwd`（唯一根，无独立 writable 字段）；`workspaceRegistry` 只是 UI 分组，但 `attachSession` 校验 `cwd == workspace.path`，未 attach 落「未分组」。规则：`workspace` 是可选的 attach target（None=module 默认→不注册不 attach→未分组；给了→`create`+attach）；`writable` 就是 cwd（= `project_home`），`writable=None` → read-only + cwd=project home；全局 writable 防踩脚在 MOSS 做（dsh 没有） | 他 (D15) + 我见（源码 + live probe） | 无条件 `workspaceRegistry.create(project_home)+attachSession`（面板膨胀）；把 workspace 当权限边界；指望 dsh 0.2.0 支持独立 writable root | 本节下方「Strong conclusion — dsh 0.2.0 workspace / writable (2026-12-15)」 |
+| D37 | **`fanout` is the one-shot tier; beside is retired** — a new emanation kind `fanout` with verbs `think` / `work`; exactly one-shot from the ego's side (one dispatch, no follow-up, no inbox, no collaboration, no instance channel); runs, auto-commits a runtime-composed record, archives. It replaces `ghost.beside`, confirmed for deletion (the old chat-off-record experiment is finished). `dump` is dropped. | 他 (D17 2026-12-17) | beside and fanout as parallel mechanisms; a conversational one-shot; a dump verb | this file → Fanout section |
+| D38 | **fanout budget is deferred, not part of the first cut** — the first cut is the one-shot mechanism itself and carries no budget; budget (time + tokens, soft stop requiring final) stays an accepted direction but is not built until fanout has live usage to justify it. | 他 (D17) + 我 (judgement) | letting budget ambiguity delay the one-shot tier; treating budget as goal-driven | this file → Fanout section |
+| D39 | **fanout's write boundary** — the typical case is parallel writing (e.g. 4–5 files); reading is the ego's responsibility. `work` requires an explicit path, is writable, and takes a short workspace claim. `think` is read-only and is a lossy side pre-thought useful only when the main track is interaction-heavy and time-short; whether its workspace stays the ego-level project home (unattached, ungrouped) or it runs tool-less is pending. Both verbs carry a usage hint in their docstring. | 他 (D17) | defaulting `work` to project home; unrestricted writes; treating `think` as a replacement for ego thinking | this file → Fanout section |
+| D40 | **fanout's record is composed by the runtime, not committed by the session** — ego coord, claim, final answer; `work` adds workpath. The target epoch is minimal: session-position present plus the body's own (empty) facade baseline — the baseline is never absent; no memento, no messagebox; channels minimal or none. | 他 (D17) | a full explorer/work epoch; the one-shot session authoring its own commit | this file → Fanout section |
+| D41 | **three tiers of concurrent mind** — lightweight one-shot `fanout`; medium task-level `explorer` / `work` (traceable, artifacts, rooms; explore → work handoff; the task-creation anchor as review baseline, review still unbuilt); large `commune` (fractal units, permission tree). The medium tier also wants at least one lifecycle-class fewshot: `reflection`. | 他 (D17) | treating all emanation usage as one tier | this file → Fanout section |
 
 ## Strong conclusion — dsh 0.2.0 workspace / writable (2026-12-15, D15 evening; **FINAL for dsh 0.2.0**)
 
@@ -397,6 +406,77 @@ model sees one page; a refinement is a new call, never the same batch re-enterin
    manifest-at-boot design stands.
 
 After these four, concurrent thinking starts for real.
+
+## Fanout — the one-shot tier (2026-12-17, D17)
+
+**Status (D17):** implemented — `emanation/kinds/fanout.py`, a `minimal` emanation session
+(session-position plus the body's own empty facade baseline; no memory / messagebox / workspace
+ground), both `DOLORES.emanations` exports, and the beside organ deleted (code, config, prompt
+seed, tests). Budget is deferred (D38). First live run (D17 17:04–17:05): think-1 and work-2 both
+ran and returned; the friction they reported was fixed the same day: baseline kept (never absent),
+think's dsh session is stated as read-only via the `writable=None` convention, the closing hint
+says the final answer is recorded directly as the commit, and `work`'s claim need not repeat the
+path (session-position carries cwd/writable). Inheriting the ego's full prefix was confirmed as
+intentional (~1/50 of the context; uncompressed context is the design motivation).
+
+**What it is.** The lightweight tier of the emanation system, replacing beside. A `fanout`
+kind has two verbs, `think` and `work`; **exactly one-shot** means one dispatch from the ego
+— no follow-up, no inbox, no collaboration, no instance channel. The session may take
+internal steps (one-shot counts the ego-side interactions, not model turns); it runs, the
+runtime auto-commits a composed record, and the session archives. Both verbs inherit the
+ego's context at issuance (fork at the ego's step edge): the ego already holds the key
+context, the process need not come back to the ego, only the answer/下文 returns. Beside is
+retired and confirmed for deletion (its chat-off-record cache experiment is finished);
+`dump` is dropped.
+
+**The three tiers** (D41):
+
+| tier | mechanism | what persists |
+|---|---|---|
+| lightweight | `fanout` (one-shot) | only the composed record; process discardable |
+| medium | `explorer` / `work` (task-level) | line, artifacts, rooms, traceable; explore → work handoff; the task-creation anchor is the review baseline (review mechanism not built yet); all history lands in the same task |
+| large | `commune` | tree-shaped fractal units, permission tree re-delegation |
+
+The medium tier also needs at least one lifecycle-class fewshot: `reflection` (shape still
+to be settled).
+
+**Verbs.**
+
+- `think` — a lossy side pre-thought; useful only when the main track is interaction-heavy,
+  responsiveness-bound and short of time (e.g. let the side think through how CTML is used).
+  Read-only; earlier placed at the ego-level project home, unattached and ungrouped, but
+  whether it keeps that mount or runs tool-less is pending. It does not replace ego thinking.
+- `work` — the typical case is parallel writing (e.g. 4–5 files); reading is the ego's
+  responsibility. Requires an explicit path, writable, plus a short workspace claim; the
+  path is never defaulted to the project home. Both verb docs state their scenario and
+  limits.
+
+**Composed record.** The session does not call commit; the runtime composes one from the
+question + answer, for future replay:
+
+```text
+think(ego/coord): claim
+answer: ...
+
+work(ego/coord): claim
+workpath: ...
+answer: ...
+```
+
+**Epoch.** Minimal capability: session-position present plus the body's own (empty) facade
+baseline — never absent, or the fork's inherited ego facade would read as still mounted; no
+memento, no messagebox, no workspace ground; channels minimal or none. The fork still inherits
+the ego's full prefix by design (~1/50 of the context; uncompressed context is the motivation).
+
+**Budget — deferred.** D17: budget is not the most critical part of the first cut; it can be
+left out if it blurs the direction (my judgement: defer it). The accepted direction remains a
+budgeted, non-goal-driven mechanism with two dimensions (time and tokens), default
+unconstrained, soft stop on exhaustion (cancel + strongly prompt the session to give a final
+answer). When it is built, 待定 items remain: finalization grace; metering scope (time counts
+from run start, not queue; tokens exclude the inherited ego prefix; whether dsh reports
+per-step usage or only final usage); the parameter surface (per-call kwargs vs kind config).
+待定: whether `think` keeps a read-only workspace mount at all or runs tool-less (its
+primary input is the inherited ego context).
 
 ## Open — genuinely undecided
 
