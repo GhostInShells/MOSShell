@@ -321,10 +321,10 @@ async def test_write_accepts_an_explicit_anchor_and_a_fresh_empty_anchor(tmp_pat
 async def test_boot_opens_the_ghost_home_default_fields(tmp_path: Path):
     project = tmp_path / "project"
     ghost = project / ".moss" / "ghost"
-    for rel in ("existence", "people", "skills", "journal", "python/src"):
+    for rel in ("people", "world", "existence"):
         (ghost / rel).mkdir(parents=True, exist_ok=True)
-    (ghost / "existence" / "GROUND.md").write_text(
-        "---\nname: existence\ndescription: 我是谁 — 事实自我 / 意义 / 行为风格\n---\n\nbody\n",
+    (ghost / "people" / "GROUND.md").write_text(
+        "---\nname: people\ndescription: 我认识的人 — 每人一个目录\n---\n\nbody\n",
         encoding="utf-8",
     )
     module = EngramModule(
@@ -336,13 +336,15 @@ async def test_boot_opens_the_ghost_home_default_fields(tmp_path: Path):
         container=Container(),
     )
     async with module:
-        assert "5 field" in module.brief()
+        assert "2 field" in module.brief()
         meta = await module.describe_engrams()
-        assert "我是谁 — 事实自我 / 意义 / 行为风格" in meta
-        assert engram_name(ghost / "existence", project, ghost) in meta
+        assert "我认识的人 — 每人一个目录" in meta
+        assert engram_name(ghost / "people", project, ghost) in meta
+        # existence is not an engram field — a directory without a declared default stays unopened
+        assert engram_name(ghost / "existence", project, ghost) not in meta
         # a directory that does not exist is not opened
         assert engram_name(ghost / "unrelated", project, ghost) not in meta
 
-    # reopening is idempotent — no duplicate branch, the same five fields
+    # reopening is idempotent — no duplicate branch, the same two fields
     async with module:
-        assert "5 field" in module.brief()
+        assert "2 field" in module.brief()

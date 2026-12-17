@@ -89,16 +89,14 @@ ENGRAM_OWNER = "engram"
 """Memento owner of every engram ledger; the branch is named by the directory address."""
 
 DEFAULT_FIELD_PATHS: tuple[str, ...] = (
-    "existence",
     "people",
-    "skills",
-    "journal",
-    "python/src",
+    "world",
 )
-"""The ghost home's governance fields — opened at boot when the directory exists.
+"""The fields whose updates want a ledger — opened at boot when the directory exists.
 
-The description comes from the directory's own `GROUND.md` frontmatter, so the field's
-governance rule is written once, in the field.
+Not every directory: only the ones that grow without bound, get looked up again, and whose
+writes should leave a trace. The description comes from the directory's own `GROUND.md`
+frontmatter, so the governance rule is written once, in the field.
 """
 
 
