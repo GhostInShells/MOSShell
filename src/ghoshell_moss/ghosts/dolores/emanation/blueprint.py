@@ -654,6 +654,7 @@ class EmanationModule(Generic[LOOP], ABC):
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | None = None,
+            cwd: Path | None = None,
             main_commands: Callable[[PrimeChannel], None] | None = None,
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
@@ -681,6 +682,9 @@ class EmanationModule(Generic[LOOP], ABC):
         :param workspace: the cognitive scope — the session's cwd, relative paths, project docs.
         :param writable: the strict write fence: one root or several. None means read-only.
             It may narrow ``workspace`` (the plugin enforces it); it never widens it silently.
+        :param cwd: the directory the session stands in — independent of ``writable``, so a
+            read-only session can read a target directory without write access. None falls
+            back to ``writable``, then the project home.
         :param main_commands: a builder for the body's primary verbs (e.g. reply / commit).
             Applied to the main channel after the system primitives; not gated.
         :param anchor: the coordinate to fork from; None starts from an empty conversation.
@@ -1792,6 +1796,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             anchor: DshSessionAnchor | None = None,
             workspace: Path | None = None,
             writable: Path | None = None,
+            cwd: Path | None = None,
             main_commands: Callable[[PrimeChannel], None] | None = None,
             exclude_tools: list[str] | None = None,
             channels: Sequence[Channel] | None = None,
@@ -1834,6 +1839,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             # The module's default is None: no workspace attach unless the kind asks for one.
             "workspace": workspace,
             "writable": writable,
+            "cwd": cwd,
             "main_commands": main_commands,
             "anchor": anchor,
             "exclude_tools": exclude_tools,

@@ -498,8 +498,12 @@ class DshEmanationSession(EmanationSession):
             # touches no workspace registry record: the session stays ungrouped.
             workspace: Path | None = None,
             # The sandbox cwd: the one root this session may write under. None means read-only,
-            # with the session cwd falling back to the ghost's project home.
+            # with the session cwd falling back to `cwd` or the ghost's project home.
             writable: Path | None = None,
+            # The directory the session stands in (cwd / workspace ground), independent of
+            # `writable`: a read-only session can sit in its target directory without gaining
+            # write access. None falls back to `writable`, then the project home.
+            cwd: Path | None = None,
             # The body's primary verbs (e.g. reply / commit), applied to the main channel after
             # the system primitives. Not gated: they are why the body exists, not organs.
             main_commands: Callable[[PrimeChannel], None] | None = None,
@@ -569,8 +573,14 @@ class DshEmanationSession(EmanationSession):
         self._ctx = ctx
         self._workspace = Path(workspace) if workspace is not None else None
         self._writable = Path(writable) if writable is not None else None
-        # The session cwd is the sandbox root; a read-only session stands in the project home.
-        self._cwd = self._writable if self._writable is not None else Path(ctx.project_home)
+        # The session cwd: an explicit stand (read-only recall sits in its target directory),
+        # else the sandbox root, else the project home.
+        if cwd is not None:
+            self._cwd = Path(cwd)
+        elif self._writable is not None:
+            self._cwd = self._writable
+        else:
+            self._cwd = Path(ctx.project_home)
         self._main_commands = main_commands
         self._anchor = anchor
         self._provider = (provider or "").strip()

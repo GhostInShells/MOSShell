@@ -690,6 +690,38 @@ first live probe saw the folded note in the next epoch's summary.
 - the default `works` number (currently 4);
 - agents global budget pool (future); tokens cost accounting (future).
 
+## Engram — long-lived directory governance (2026-12-17, D17 late)
+
+The name is **engram**, not `home`: home already means the filesystem roots (`project_home` /
+`ghost_home` / home roots), and the concept also covers project-level shared governance, not
+only the ghost's own home. An engram is a directory the ghost governs for the long term
+(journal, people, existence, skills, cap ...) — the old "superego" fields; since superego is
+trajectory + weights, the ego enters through this mechanism.
+
+Rules:
+
+- **Address = the directory**, derived from its path relative to home (`scope.branch_name`),
+  stable across hosts and copies. One engram = one `engram`-owner memento line.
+- **Write = ego projected (default)**: a write session forks the ego's next step edge; an
+  explicit `owner/coord` anchor forks another anchor; `""` starts fresh. The dispatcher is
+  ego. The directory is claimed through the workspace arbiter for the run and is the only
+  writable tree; the final answer is composed into the update record on the engram line
+  (`write(ego/coord): claim`, path, answer).
+- **Read = zero context**: a fresh read-only session (no ego conversation, memory/ground
+  kept), cwd = the directory, its `GROUND.md` as the opening face; writes nothing, records
+  nothing (`engram_answer` output is the only product).
+- **Description at open carries the governance expectation** (e.g. journal — the ego's own
+  body writes). Verbs: `open(path, description)` · `read(path, text__)` ·
+  `write(path, text__, anchor=None)` · `meta(limit=12)`.
+- **The line is NOT committed to git** — append-like local state; its backup is a physical
+  compressed backup, not a repo that would rewrite the same file forever.
+- **Session seam fixed**: `EmanationSession` accepts `cwd` independently of `writable`, so
+  a read-only session can stand in its target directory and render its ground.
+
+Implementation: `emanation/kinds/engram.py` (`EngramEmanation` / `EngramModule` /
+`EngramLoop`), exported in both `DOLORES.emanations`; 6 tests in `test_engram.py`. Live
+verification waits for a restart (the cwd/blueprint change is loaded at boot).
+
 ## Open — genuinely undecided
 
 | # | question | stuck on | src |
