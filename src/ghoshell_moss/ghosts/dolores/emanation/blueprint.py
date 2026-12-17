@@ -728,7 +728,7 @@ class EmanationsConfig(ConfigType):
             "and what an instance produces reaches you later as an output, never as the "
             "command's return value. The notice lists every discovered kind and whether it is "
             "loaded. `load` installs a kind from your code space; `unload` closes it. "
-            "`instances` lists every instance as `kind/name` and `stop` stops one; "
+            "`instances` lists instances as `kind/name` behind a summary line (filters: kind/state/limit/offset) and `stop` stops one; "
             "`send(kind/name, text__)` leaves a message in that emanation's inbox "
             "(`emanation/kind/name:inbox`), and answers come back the same way. "
             "A create verb may take an `anchor` — an `owner/coord` memento anchor to fork "
@@ -951,33 +951,92 @@ class EmanationsManager(ABC):
         channel.build.virtual_children(_virtual_children)
 
         @channel.build.command()
-        async def instances() -> str:
-            """List every emanation instance — queued and running — and every kind that is not.
+        async def instances(
+            kind: str = "",
+            state: str = "",
+            limit: int = 20,
+            offset: int = 0,
+        ) -> str:
+            """List emanation instances — a summary line first, then one page of rows.
 
-            A kind that never started, or failed to, is printed with its reason: silence has
-            two meanings, and the ego must be able to tell "nothing is running" from "this kind
-            never came up".
+            The summary counts every loaded kind and every queued/running instance; the
+            filters narrow the rows below it, not the summary. A kind that never started,
+            or failed to, is printed with its reason: silence has two meanings, and the
+            ego must be able to tell "nothing is running" from "this kind never came up".
+
+            :param kind: only this kind's rows.
+            :param state: only instance rows whose state text contains this word
+                (queued / running / waiting).
+            :param limit: page size (20 by default).
+            :param offset: start position in the filtered rows.
             """
-            lines = []
+            kind_filter = (kind or "").strip()
+            state_filter = (state or "").strip().lower()
+            page_size = max(1, int(limit)) if limit is not None else 20
+            start = max(0, int(offset))
             states = self.kind_states()
-            for kind, module in self.modules().items():
+            loaded = self.modules()
+            instance_rows: list[str] = []
+            status_rows: list[str] = []
+            total_instances = 0
+            active = 0
+            queued = 0
+            for kind_name, module in loaded.items():
                 if module.is_running:
                     loop_states = module.loop_states()
                     if not loop_states:
-                        lines.append(f"{kind}: running (no instances)")
-                    for name, state in loop_states.items():
-                        lines.append(f"{kind}/{name}: {state}")
+                        if not kind_filter or kind_filter == kind_name:
+                            status_rows.append(f"{kind_name}: running (no instances)")
+                    for name, text in loop_states.items():
+                        total_instances += 1
+                        if text == "queued":
+                            queued += 1
+                        else:
+                            active += 1
+                        if kind_filter and kind_name != kind_filter:
+                            continue
+                        if state_filter and state_filter not in text.lower():
+                            continue
+                        instance_rows.append(f"{kind_name}/{name}: {text}")
                     continue
-                state, reason = states.get(kind, ("not started", ""))
-                lines.append(f"{kind}: {state}" + (f" — {reason}" if reason else ""))
-            for kind, meta in self.manifest().items():
-                if kind in self.modules() or not self.selected(meta):
+                status, reason = states.get(kind_name, ("not started", ""))
+                if not kind_filter or kind_filter == kind_name:
+                    status_rows.append(
+                        f"{kind_name}: {status}" + (f" — {reason}" if reason else "")
+                    )
+            for kind_name, meta in self.manifest().items():
+                if kind_name in loaded or not self.selected(meta):
                     continue
-                state, reason = states.get(kind, ("not loaded", ""))
-                label = "not loaded" if state == "not loaded" else state
-                lines.append(f"{kind}: {label}" + (f" — {reason}" if reason else ""))
-            if not lines:
-                return "no emanation kind is discovered"
+                if kind_filter and kind_filter != kind_name:
+                    continue
+                status, reason = states.get(kind_name, ("not loaded", ""))
+                status_rows.append(
+                    f"{kind_name}: {status}" + (f" — {reason}" if reason else "")
+                )
+            rows = instance_rows if state_filter else instance_rows + status_rows
+            if not rows and total_instances == 0 and not status_rows:
+                if not loaded and not self.manifest():
+                    return "no emanation kind is discovered"
+            summary = (
+                f"emanations: {len(loaded)} loaded kind(s) · {total_instances} instance(s) "
+                f"({active} active, {queued} queued)"
+            )
+            if state_filter:
+                summary += f" · filtered by state={state_filter}"
+            if kind_filter:
+                summary += f" · kind={kind_filter}"
+            if not rows:
+                return summary + "\n(no matching emanation instance)"
+            total = len(rows)
+            page = rows[start:start + page_size]
+            if not page:
+                return summary + f"\n(offset {start} is past the {total} matching row(s))"
+            lines = [summary, *page]
+            end = start + len(page)
+            if end < total or start > 0:
+                lines.append(
+                    f"... rows {start + 1}-{end} of {total} · pass offset={end} for the next page"
+                )
             return "\n".join(lines)
 
         @channel.build.command()

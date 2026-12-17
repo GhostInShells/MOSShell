@@ -344,6 +344,36 @@ async def test_a_headless_kind_is_readable_even_though_it_has_no_channel():
 
 
 @pytest.mark.asyncio
+async def test_instances_is_summarized_and_paged():
+    manager = new_manager()
+    await manager.set_metas(ProbeMeta())
+    await manager.__aenter__()
+    module = manager.modules()["probe"]
+    async with module:
+        for name in ("alpha", "beta", "gamma"):
+            await module.add(GatedLoop(name=name, depend_next_ego_step=True))
+
+        root = manager.as_ego_channel()
+        async with root.bootstrap() as runtime:
+            full = await runtime.execute_command("instances")
+            page = await runtime.execute_command(
+                "instances", kwargs={"limit": 1, "offset": 1}
+            )
+            queued = await runtime.execute_command(
+                "instances", kwargs={"state": "queued"}
+            )
+
+    assert "emanations: 1 loaded kind(s) · 3 instance(s) (0 active, 3 queued)" in full
+    assert "probe/alpha: queued" in full and "probe/gamma: queued" in full
+    assert "probe/beta: queued" in page
+    assert "probe/alpha" not in page and "probe/gamma" not in page
+    assert "rows 2-2 of 3" in page
+    assert "filtered by state=queued" in queued
+    assert "probe/alpha: queued" in queued
+    await manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
 async def test_a_module_that_fails_to_start_costs_only_its_own_kind():
     """The ghost still boots; the reason is data the ego can read, not a swallowed exception."""
     manager = new_manager()
