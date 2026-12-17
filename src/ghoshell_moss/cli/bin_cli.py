@@ -11,7 +11,7 @@ import os
 import shutil
 import typer
 
-from ghoshell_moss.core.blueprint.bin_export import BIN_DIRNAME, bin_dir, seed
+from ghoshell_moss.project.bin_export import BIN_DIRNAME, bin_dir, seed
 
 from .utils import print_error, print_info, print_simple_table
 

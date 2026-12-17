@@ -619,7 +619,7 @@ class Project(ABC):
         pin this interpreter and this package; ``os.environ`` carries the result to every
         child. Called once by the host cell; a node inherits and does not seed again.
         """
-        from ghoshell_moss.core.blueprint.bin_export import seed_and_activate
+        from ghoshell_moss.project.bin_export import seed_and_activate
 
         directory = seed_and_activate(self.env.workspace_path)
         self.logger.info("cli shims exported to %s", directory)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ghoshell_moss.core.blueprint.bin_export import (
+from ghoshell_moss.project.bin_export import (
     BIN_DIRNAME,
     SHIM_MARKER,
     activate,
