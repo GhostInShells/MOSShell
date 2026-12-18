@@ -83,7 +83,7 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
     DshSessionAnchor,
     SessionState,
 )
-from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_PREFIX
+from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_SYMBOL
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.ghosts.dolores.emanation.task import PROMPT_CACHE_TTL_SECONDS, EmanationTasks
 from ghoshell_moss.ghosts.dolores.position import SessionPosition
@@ -1027,7 +1027,7 @@ class EmanationSession(ABC):
         A run is archived under this name, with the time appended then, so the archives of one
         emanation sort by when they ran.
         """
-        return f"{NIRMANAKAYA_SESSION_PREFIX} {self.info.unique_name}"
+        return f"{NIRMANAKAYA_SESSION_SYMBOL} {self.info.unique_name}"
 
     @property
     @abstractmethod

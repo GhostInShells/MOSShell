@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
-from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_PREFIX
+from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_SYMBOL
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationInfo
 from ghoshell_moss.ghosts.dolores.emanation.session import DshEmanationSession
@@ -54,13 +54,13 @@ def test_the_session_speaks_as_the_emanation_it_was_given():
     ctx = _ctx()
     session = _session(ctx=ctx, anchor=DshSessionAnchor(session_id="s", seq=3))
 
-    assert session.title == f"{NIRMANAKAYA_SESSION_PREFIX} probe/alpha"
+    assert session.title == f"{NIRMANAKAYA_SESSION_SYMBOL} probe/alpha"
     assert session.info.unique_name == "probe/alpha"
     assert session.ctx is ctx
     position = session.session_position
     assert position.role == "emanation"
     assert position.address == "emanation/probe/alpha"
-    assert position.title == f"{NIRMANAKAYA_SESSION_PREFIX} probe/alpha"
+    assert position.title == f"{NIRMANAKAYA_SESSION_SYMBOL} probe/alpha"
     assert position.paragraphs == ["you are not the ego"]
     assert session.anchor is not None
     assert session.anchor.seq == 3
@@ -81,7 +81,7 @@ def test_the_position_frame_is_the_protocols_and_the_body_is_the_kinds():
     text = position.render()
 
     assert text.startswith('<session-position address="emanation/probe/alpha"')
-    assert f'title="{NIRMANAKAYA_SESSION_PREFIX} probe/alpha"' in text
+    assert f'title="{NIRMANAKAYA_SESSION_SYMBOL} probe/alpha"' in text
     assert 'cwd="/tmp/project/work"' in text
     assert 'writable="/tmp/project/work"' in text
     assert 'fork="ego-session@42"' in text

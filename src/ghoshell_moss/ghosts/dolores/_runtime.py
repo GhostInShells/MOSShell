@@ -58,8 +58,8 @@ __all__ = ["Dolores"]
 
 from ._prompts import (
     DOLORES_INSTRUCTION_END,
-    dolores_ego_instruction,
     dolores_inception,
+    dolores_interaction_protocol,
 )
 
 # ego 轨迹索引的 owner 名. memento home 归 DoloresMementos 管; 名字进坐标, 不能从路径猜.
@@ -380,11 +380,12 @@ class Dolores(Ghost):
             raise RuntimeError("Dolores ghost is not entered — call __aenter__ first")
 
     def system_prompt(self) -> str:
-        """instruction = moss meta + inception + ego instruction + prototype meta + identity + ground.
+        """instruction = moss meta + inception + interaction protocol + prototype meta + identity + ground.
 
-        The inception carries the ghost's ontology and the concurrent-mind section; the ego
-        instruction carries the workspace and the tool/loop semantics. The inception can be replaced
-        via the ego config's inception_template; the ego instruction is fixed, because the primitive
+        The inception carries the ontology, cognitive continuity, runtime mechanisms and the IRSI
+        convention; the interaction protocol carries the tool primitives, loops and etiquette (shared
+        by the ego and its emanations through the ghost context). The inception can be replaced via
+        the ego config's inception_template; the interaction protocol is fixed, because the primitive
         names and loop semantics are mechanism, not persona. All sections are static (cache-stable) —
         not steered (tail), not injected per frame.
         """
@@ -409,7 +410,11 @@ class Dolores(Ghost):
         return "\n---\n".join([part.strip() for part in parts]) + "\n<!-- deepseek harness instruction -->"
 
     def _dolores_inception(self) -> str:
-        """The dolores persona/etiquette layer — replaced by a template file if the ego config has one; slots carry runtime paths."""
+        """The dolores inception layer — replaced by a template file if the ego config has one.
+
+        The slots (ghost_home / project_home / mode_home) stay available for custom templates; the
+        default template carries concepts, not concrete paths.
+        """
         template: str | None = None
         rel = self._load_ego_config().inception_template
         if rel:
@@ -429,9 +434,9 @@ class Dolores(Ghost):
         )
 
     def _ego_instruction(self) -> str:
-        """The ego's operational instruction — workspace paths, tool primitives, loops, etiquette."""
+        """The interaction protocol — tool primitives, loops, etiquette (ego and emanations share it)."""
         env = self._matrix.env
-        return dolores_ego_instruction(
+        return dolores_interaction_protocol(
             ghost_home=str(self._home),
             project_home=str(env.project_path),
             mode_home=str(env.mode_home),

@@ -1,4 +1,4 @@
-"""Prompt registry contract tests — declared keys, key/path bijection, slots, seed sync."""
+"""Prompt registry contract tests — declared keys, key/path bijection, slots, seed-only seeding."""
 
 from pathlib import Path
 
@@ -45,13 +45,19 @@ def test_seed_materializes_and_renders(tmp_path: Path):
     assert manager.render("memento.note", coord="1-2", prior="...") == "coord=1-2\nprior=..."
 
 
-def test_seed_rewrites_the_file_in_place(tmp_path: Path):
-    """The body is code-owned: a changed seed rewrites the same file."""
+def test_seed_only_writes_when_the_file_is_absent(tmp_path: Path):
+    """Seeding is seed-only: an existing file is the ghost's own and edits survive."""
     first = _manager(tmp_path, defaults=[PromptSpec(key="memento.note", seed="first")])
     assert first.get("memento.note").content == "first"
 
+    path = first.path_of("memento.note")
+    path.write_text("edited by the ghost", encoding="utf-8")
     second = _manager(tmp_path, defaults=[PromptSpec(key="memento.note", seed="second")])
-    assert second.get("memento.note").content == "second"
+    assert second.get("memento.note").content == "edited by the ghost"
+
+    path.unlink()
+    third = _manager(tmp_path, defaults=[PromptSpec(key="memento.note", seed="third")])
+    assert third.get("memento.note").content == "third"
 
 
 def test_unknown_key_is_an_error(tmp_path: Path):
@@ -72,6 +78,7 @@ def test_missing_file_and_slot_mismatch(tmp_path: Path):
     with pytest.raises(SlotMismatchError):
         manager2.render("memento.note", coord="1-2")  # `prior` is declared but missing
 
+    manager2.path_of("memento.note").unlink()
     manager3 = _manager(tmp_path, defaults=[
         PromptSpec(key="memento.note", slots={"coord": "c", "prior": "p"}, seed="{{coord}} {{unknown}}"),
     ])
