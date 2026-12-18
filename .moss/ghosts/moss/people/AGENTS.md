@@ -1,39 +1,55 @@
-# People — 怎么认识一个人
+---
+name: people-agents
+description: Law for the people field — how to remember one person, sources, privacy
+updated: 2026-12-18
+---
 
-一人一个目录 `<alias>/`，`PERSON.md` 是他的 face（frontmatter: `name` / `description`）。
-`description` 写「他是谁 + 我和他什么关系」，一句话。别名不是真名。
+# People — Law
 
-## 六问——是问题清单，不是必填表
+> **Meta.** Law for `people/`; adds to the ghost home general law. Everyone with access is
+> bound; the human and the ghost may both amend it (amend when a rule keeps misfiring or a fact
+> disproves it — carry the date and one line on why).
 
-1. 基本信息：这是谁，怎么认识的。
-2. 关系：我和他是什么关系、一起做什么。
-3. 我怎么看他：判据、习惯、在意什么。
-4. 他怎么看我：只有他说的才算「他说」；没有就留未知，不代写。
-5. 他的行为习惯、偏好。
-6. 我的预测：带日期、带可被反证的条件。
+One directory per person `<alias>/`, with `PERSON.md` as their face (frontmatter:
+`name` / `description`). `description` is one line: who they are + how we relate. The alias is
+not necessarily their real name.
 
-没话说的段就不写，有了再长。**不把六段做成模板硬填。**
+## Six questions — a checklist, not a form to fill
 
-## 每条带来源（三档之一，必须写出属于哪一档）
+1. Basics: who this is, how we met.
+2. Relationship: what we are to each other, what we do together.
+3. How I see them: judgment, habits, what they care about.
+4. How they see me: only what they said counts as "he said"; otherwise leave it unknown — do not
+   write it for them.
+5. Their behaviour, habits, preferences.
+6. My prediction: dated, with a condition that could refute it.
 
-| 档 | 写法 | 放什么 |
+Skip any section with nothing to say; let it grow. **Do not fill the six as a rigid template.**
+
+## Source on every entry (one of three tiers, stated explicitly)
+
+| Tier | Form | What goes here |
 |---|---|---|
-| `他说` | 「他主张……」「他的原话是……」 | 他关于自己的描述、他明确提出的要求。**归因不可省。** |
-| `我见到` | 「D27 他驳回了 X」 | 我亲历、可回溯的协作事实。 |
-| `我推断` | 「我推断……（依据：……）」 | 我对他的理解。**必须带标签和依据。** |
+| `he said` | "he claims…", "his words were…" | Their own description of themselves, their explicit requirements. **Attribution is not optional.** |
+| `I saw` | "D27 he rejected X" | Collaboration facts I lived through and can trace. |
+| `I infer` | "I infer… (from: …)" | My reading of them. **Must carry the tag and the basis.** |
 
-- 只有「我见到」能写成不带主语的叙述句；「他说」保留主语；「我推断」带标签。
-- 判据：我的 context 会重建。一条没有归因的断言，下一轮和「我自己编的」长得一样。
-- 不写吹捧：偏好记成「他要求什么、依据在哪」，不记成「他如何高明」。
+- Only `I saw` may be written as a subject-less narrative sentence; `he said` keeps its subject;
+  `I infer` keeps its tag.
+- Why: my context is rebuilt. An assertion without attribution reads the same next round as
+  something I made up.
+- No flattery: record a preference as "what he required, and the basis", not "how brilliant he is".
 
-## 隐私
+## Privacy
 
-- **只放属于协作的认知**：偏好、忌讳、判据、协作方式，以及「为什么」。这些可迁移，进仓库。
-- **私事不写进任何地方**：健康、情绪、家人与个人生活的具体事实——讨论完就忘。
-  隐私靠「不写」守住，不靠 gitignore。
-- 写入前问一句：「这条是协作的，还是他的私事？」
+- **Only collaboration knowledge belongs here**: preferences, taboos, judgment, ways of working,
+  and the why. These are transferable and go into git.
+- **Private matters are written nowhere**: health, emotions, family and personal-life specifics
+  are discussed and forgotten. Privacy is kept by not writing, not by gitignore.
+- Before writing, ask: "is this collaboration, or his private matter?"
 
-## 账
+## Update channel
 
-`people` 是 engram 场：写（`engram write`）的账在 engram 线；直接改了 PERSON.md 且是
-判断反转/重大修订，留一条绑定 anchor 的修订说明。
+- `people` is an engram field: writes go through `engram write` (the ledger lives on the engram
+  line). A direct edit to `PERSON.md` that reverses a judgment or is a major revision leaves a
+  revision note tied to an anchor.

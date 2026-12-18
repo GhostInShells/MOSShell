@@ -1,7 +1,18 @@
-# Skills — 治理
+---
+name: skills-agents
+description: Law for the skills field — private meta skills under the SKILL.md protocol
+updated: 2026-12-18
+---
 
-- 一个 skill 一个目录：`<name>/SKILL.md`（frontmatter：`name` / `description`）。
-- 偏运行时 / 元能力：怎么开身体、怎么用屏、怎么直播在场。不写人设、不写行为条例（那是 style）。
-- 来源可以外部导入；写入按 SKILL.md 标准协议。
-- 没有内容是正常的——别为填满而造 skill。
-- 改动轨迹靠 git，不要 engram 账。
+# Skills — Law
+
+> **Meta.** Law for `skills/`; adds to the ghost home general law. Everyone with access is bound;
+> the human and the ghost may both amend it (amend when a rule keeps misfiring or a fact
+> disproves it — carry the date and one line on why).
+
+- One skill per directory: `<name>/SKILL.md` (frontmatter: `name` / `description`).
+- Meta-level, runtime capabilities: how to open the body, use the screen, be present live. No
+  persona, no behaviour rules (those live in `existence/` style).
+- Sources may be imported externally; writes follow the SKILL.md protocol.
+- Empty is normal — do not invent skills to fill the space.
+- Update channel: direct edits; the trail is git history.

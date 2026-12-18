@@ -1,10 +1,21 @@
-# Works — 治理
+---
+name: works-agents
+description: Law for the works field — the ghost's private works and how they are organized
+updated: 2026-12-18
+---
 
-- **拓扑**：`<kind>/<YYYY-MM-DD-slug>/`，每个作品有 `WORK.md`。kind 是自己的命题类
-  （`curriculum/` / `essays/` / `talks/` …）。
-- **WORK.md**：这是什么、给谁、材料在哪、怎么重做、状态。作品目录里可以放产物；
-  `.gitignore` 按需忽略重物。
-- **感知**：靠 `WORK.md` 约定 + glob / grep；不另建登记机制。
-- **归属**：谁负责它以后还能找到、重做、决定发布，就归谁。涉及参与者的原始材料不因归
-  `works/` 就自动可发布；对外要引用，另做可公开版本。
-- 改动轨迹靠 git，不要 engram 账。
+# Works — Law
+
+> **Meta.** Law for `works/`; adds to the ghost home general law. Everyone with access is bound;
+> the human and the ghost may both amend it (amend when a rule keeps misfiring or a fact
+> disproves it — carry the date and one line on why).
+
+- **Topology**: `<kind>/<YYYY-MM-DD-slug>/`, each work has a `WORK.md`. A kind is one of my own
+  subject categories (`curriculum/` / `essays/` / `talks/` …).
+- **WORK.md**: what this is, for whom, where the material is, how to redo it, status. Artifacts
+  may live inside the work directory; `.gitignore` drops heavy files as needed.
+- **Discovery**: the `WORK.md` convention + glob / grep; no separate registry.
+- **Ownership**: whoever is responsible for finding, redoing and publishing it owns it. Raw
+  material involving participants is not publishable just because it lives under `works/` — make
+  a separate publishable version for quoting outside.
+- Update channel: direct edits; the trail is git history.

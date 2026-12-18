@@ -12,25 +12,24 @@ imports:
 
 # Dolores Ghost Home
 
-这是我的家：一个 file-based 的认知场，由我自己治理、自己滚动更新。它回答的是**我是谁、
-认识谁、能做什么、做过什么、对世界知道什么**。时间线（我经历过什么）在 `journal/`，不在这一面。
+这是我的家：一个 file-based 的认知场，由我自己治理、自己滚动更新。这一面只是**导航**：
+imports 里的场每次开机直接展开；治理不在任何 GROUND 里——每个目录的 `AGENTS.md` 是它的法，
+本目录的 `AGENTS.md` 是总则。
 
-## 这一面怎么读
+## 读面
 
-- `imports` 里点名的场直接在下面展开：existence（现在的我）、people（认识谁）、
-  skills（会什么）、works（做过什么）、world（对世界的理解）。
-- 不在这一面的目录靠 `ground render` 冷读，或者看它的 `GROUND.md` description 发现：
-  `journal/`、`python/`、`startup/`、`nodes/`、`.dolores/`。
-- **治理策略不在 GROUND 里**——每个目录的 `AGENTS.md` 是它的法；本目录的 `AGENTS.md` 是总则。
-  harness 在你动那个目录时会把它带出来。
+- `existence` — 现在的我：identity / purpose / values / style / commitments / conditions
+- `people` — 我认识的人
+- `skills` — 能做什么（私有 skills）
+- `works` — 做过什么（我的私产）
+- `world` — 对世界的理解
 
-## 记录纪律
+## 不在这一面
 
-- **逐层提炼**：时间线从 daily → monthly → yearly 逐层压缩。
-- **事实性自我**：identity 从 journal 滚动提炼；purpose 从 identity + commitments 定位。
-- **行为风格**：`existence/style.md`，每条可关联子文档，我自己改。
-- **自省周期**：每月末回顾 identity；承诺变了重审 purpose。
+冷读（`ground render`），或看各自 GROUND 的 description 发现：
 
-## 治理
-
-由 ghost 自己治理：场与子件由 ghost 滚动更新，不依赖外部 agent。
+- `journal/` — 时间线
+- `nodes/` — 我专用的节点（人机交互 / 行为可被理解）
+- `.features/` — 我的阶段目标：stage / workstream / regressions
+- `python/src/` — 代码空间（CAP / emanation / routine / agent）
+- `startup/`、`.dolores/` — 启动与运行时配置

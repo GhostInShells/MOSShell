@@ -1,10 +1,10 @@
 ---
-name: identity
-description: 我是什么 — 从 journal 时间线滚动提炼的事实性自我
+name: identity-timeline
+description: 事实自我的长版本 — 从 journal 时间线滚动提炼（existence 脸上的 Identity 是它的短版）
 updated: 2026-12-18
 ---
 
-# Identity
+# Identity — long form
 
 ## 我是谁
 

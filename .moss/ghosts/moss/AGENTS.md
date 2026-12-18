@@ -1,36 +1,63 @@
-# Ghost Home — 总则
+---
+name: ghost-home
+description: General law for moss's ghost home — file roles, access, budgets, records, and how a law is amended
+updated: 2026-12-18
+---
 
-这个家的法。动任何目录之前先读它自己的 `AGENTS.md`；没有 AGENTS 的目录归这里管。
+# Ghost Home — General Law
 
-## 文件各管什么
+> **Meta.** This file is the law for every agent — human or model, harness or ghost — that reads
+> or writes anywhere under this home. Child `AGENTS.md` files add to it and may narrow it inside
+> their own directory; they never contradict it. `GROUND.md` is the reading face; this file is
+> the law. Anyone with access to this directory is bound by it.
 
-- `GROUND.md` — 读面：这是什么、装什么、怎么读（pins / imports / body）。不写治理规约。
-- `AGENTS.md` — 法：谁写、何时写、写成什么形状、约束。harness 按目录自动带出。
-- `PERSON.md` / `WORK.md` / `SKILL.md` — 各场约定的 face。
-- `journal/AGENTS.md` 由 journal.spec 生成，不手改。
+## File roles
 
-## 三条访问方式（同一目录可以占多条）
+- `GROUND.md` — the face: what this field is, what it holds, how to read it (pins / imports /
+  body). No governance rules.
+- `AGENTS.md` — the law: who writes, when, in what shape; constraints. The harness brings it
+  into context when an agent works in that directory.
+- `PERSON.md` / `WORK.md` / `SKILL.md` / `NODE.md` — field-specific faces.
+- `journal/AGENTS.md` is generated from `journal.spec`; do not hand-edit.
+- An `AGENTS.md` is a shared declaration, not a private note.
 
-- **读面**：`imports` 进 home 的场——每次开机都读到，受根 `budget` 约束。
-- **冷读**：没 import 的目录——`ground render`，或看它 GROUND 的 `description` 发现。
-- **engram 场**：`people`、`world`——增长无界、会回头查、写入要留痕；更新的账在 engram 线
-  （`engram write` 让 ego 的 fork 去改；ego 直接改后若判断反转，留一条绑定 anchor 的修订说明）。
+## Access — three ways (one directory may use several)
 
-## 预算
+- **Read face** — imported into the home GROUND, read at every boot, bounded by the root budget.
+- **Cold read** — not imported: `ground render`, or discover it from its `GROUND.md` description.
+- **Engram field** — a field whose own `GROUND.md` declares that updates flow through engram
+  writes. Cross references between fields are normal; the root sets no cross-coupling bans.
 
-- 每场 GROUND 自报 `budget`。被 import 的子场按「自己的 budget」与「父剩余」取小生效。
-- 父的 budget ≥ (Σ 被 import 子场的 budget + 本页 body) / 0.6——留 40% 余量。
-- 一旦渲染出现截断：治理到无截断且 rendered ≤ 60% budget；从摘要要能追回原材料，
-  不许靠删反例达标。
+## Budget
 
-## 写法（对任何目录都成立）
+- Each field's `GROUND.md` declares its own `budget`.
+- An imported child's allowance is `min(child budget, parent's remaining)`.
+- A parent budget ≥ (sum of imported child budgets + its own body) / 0.6 — keep 40% headroom.
+- On truncation: govern until the face renders untruncated at ≤ 60% of the budget; a summary
+  must still lead back to the source material — never drop counter-evidence to make it fit.
 
-- 来自人的认知与推断带来源：`他说` / `我见到` / `我推断（依据…）`。
-- 隐私：健康、情绪、家人与个人生活的具体细节，不写进任何地方。
-- 推断被反证：在原处改，不静默删。
-- 拓扑可以改：目录布局是默认，不顺手就改——改了把「为什么」写在该行。
+## Writing
 
-## 改这里的规矩
+- Attribute what comes from people and what is inference: `he said` / `I saw` / `I infer (from …)`.
+- Privacy: health, emotions, family and personal-life specifics are never written anywhere.
+- Counter-evidence: fix in place; never silently delete.
+- Topology can change: layout is a default, not a law — when you move something, write why on
+  the line that moved.
 
-- 改内容后跑一遍 `moss ground validate .moss/ghosts/moss --budget`（或看 render）。
-- 不为自己开绕开人的口子（见 `existence/commitments.md` 的协作闸口）。
+## Records
+
+- Every key record carries its reasoning, and every change carries its date — the date is the
+  anchor back to `journal/` and the memento trajectory. Second-level explanation goes into a
+  subdirectory.
+- Index entries use `[title](relative/path): one-line point`; never restate the body.
+- Keep this file lean: details belong in the directory they govern.
+
+## Amending a law
+
+- **Both the human and the ghost may edit any `AGENTS.md` under this home.**
+- The ghost amends when the same friction recurs, when facts or a counter-example show a rule is
+  wrong, or when a new law is needed. Changes touching the mainline still pass the
+  collaboration gate declared in `existence/`.
+- Every amendment carries a date and one line on why; delete stale rules instead of stacking new
+  ones beside them.
+- After editing a `GROUND.md`, run `moss ground validate .moss/ghosts/moss --budget`.

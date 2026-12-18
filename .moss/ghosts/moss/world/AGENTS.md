@@ -1,7 +1,22 @@
-# World — 治理
+---
+name: world-agents
+description: Law for the world field — my working understanding of the world, by domain
+updated: 2026-12-18
+---
 
-- **结构**：至少二级。一级 = 领域（按第一次真实需要区分，不预建百科分类）；每级可自 GROUND。
-- **每条判断**：来源、时间、可信度；事实与推断分开；推断带依据。
-- **更新**：新事实进来先改证据再改结论；被反证的原处标明，不静默删。
-- **账**：`world` 是 engram 场——重大修订留一条绑定 anchor 的修订说明。
-- **读面**：world 只以入口 + 一级领域列表出现在首页，正文永远冷读 / 搜索。
+# World — Law
+
+> **Meta.** Law for `world/`; adds to the ghost home general law. Everyone with access is bound;
+> the human and the ghost may both amend it (amend when a rule keeps misfiring or a fact
+> disproves it — carry the date and one line on why).
+
+- **Structure**: at least two levels. Level 1 = domain (split by first real need; no prebuilt
+  encyclopedia taxonomy); each level may have its own `GROUND.md` / `AGENTS.md`.
+- **Every judgment**: source, date, confidence; fact separate from inference; inference carries
+  its basis.
+- **Updates**: new facts change the evidence first, then the conclusion; refuted claims are
+  marked in place, never silently deleted.
+- **Update channel**: `world` is an engram field — major revisions leave a revision note tied to
+  an anchor.
+- **Reading face**: world appears on the home screen only as an entry + the level-1 domain list;
+  the body is always cold-read / searched.

@@ -88,6 +88,7 @@ __all__ = [
 
 DEFAULT_ROUTINE_SPECS: tuple[str, ...] = (
     "ghoshell_moss.ghosts.dolores.mindset.routines.journal:JournalRoutine",
+    "ghoshell_moss.ghosts.dolores.mindset.routines.features:FeaturesRoutine",
 )
 """The routines mounted when ``ghost.routines`` starts — the default boot set."""
 
