@@ -2,9 +2,9 @@
 
 A prompt is addressed by a dotted key (``a.b.c``) and stored as one markdown file at
 ``<ghost_home>/.dolores/prompts/<a-b-c>.md``. The code declares the set — key, description,
-slots and the seed body — and every start keeps the file in sync with the seed: the body is
-code-owned, and the file is its single readable face. No versions, no manifest config: one
-prompt is one file.
+slots and the seed body. A missing file is seeded from the seed; once the file exists it belongs
+to the ghost and is never overwritten — the seed is seed-only, so edits survive (no harness).
+No versions, no manifest config: one prompt is one file.
 
 Key / path bijection: the key's dots become hyphens, one-to-one. Segments are
 ``[A-Za-z0-9_]`` with no hyphens inside, so the mapping cannot collide.
@@ -118,7 +118,7 @@ class PromptSpec(BaseModel):
     )
     seed: str = Field(
         default="",
-        description="The body; kept in sync with the key's file on every start.",
+        description="The seed body; written only when the prompt file is absent.",
     )
 
     @field_validator("key")
@@ -161,15 +161,16 @@ class PromptManager:
         self._materialize_seeds()
 
     def _materialize_seeds(self) -> None:
-        """Keep each prompt's file in sync with the seed — the same file, every start.
+        """Seed each prompt's file only when absent — an existing file is the ghost's own.
 
-        Content is compared first so an unchanged seed costs no write.
+        Seeding is seed-only: a present file (edited or not) is never overwritten, so the
+        ghost's edits survive a restart and the seed stays a starting point, not a harness.
         """
         for spec in self._specs.values():
             if not spec.seed:
                 continue
             path = self.path_of(spec.key)
-            if path.is_file() and path.read_text(encoding="utf-8") == spec.seed:
+            if path.is_file():
                 continue
             _atomic_write(path, spec.seed)
 

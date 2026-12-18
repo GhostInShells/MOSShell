@@ -3,7 +3,7 @@ title: Dolores RSI Protocol — Runtime Self-iterating 总纲
 status: in-progress
 priority: P1
 created: 2026-11-25
-updated: '2026-12-07'
+updated: '2026-12-19'
 depends: []
 milestone:
 description: >-
@@ -218,6 +218,28 @@ ghost(ego) → emanation(rsi) → worker(executor)
 所有 R 都过一次 understood 校验，即使 ego 知道怎么做；`understood` 失败返回一个具体问题
 （clarify），不是硬做。紧急情况留 emergency path：先动，后补 R；但 gate 不能长期绕过。
 
+### D27 — inception 从 RSI protocol 降级为 convention；跨轮双审方法（D18–D19）
+
+**降级**（thirdgerb，D18）：RSI protocol 不再是写进 inception 的协议，而是降级为
+**convention**；means（工具/手段）融入系统机制解释，IRSI 原则化。方向是 inception 高度抽象
+（核心机制 + 公理 + 符号骨架，少 concrete、少路径 embedding —— 路径只提示概念，后文/上下文
+再植入）；具体的 domain 清单、风险梯度、道德与社会存在的应用，移到 home ground（ghost 自己的
+注释）与 project ground 维护。判据（moss 补）：① 是否对所有模型/所有 ghost body 成立；
+② 是否每个 session（含零上下文应身）都需看见 —— 普适公理留 inception，具体注在 home；
+③ 是否会随世界变 —— 会变的要 ground / features 的 owner、日期与反证。旧 Domain/Ethics 里的
+伦理句保留：MOSShell **无法提供**高于预训练的道德准则；道德判断、选择与后果本身塑造 ghost 的
+存在。DSH 的升级与改造明确不进 IRSI（kernel 路线与 fork 判断留项目侧）。
+
+**跨轮双审方法**（thirdgerb 定，D19）：一轮变更分两段上下文完成。
+1. **thinking 轮**（本 session）：只 think through，不碰改动；把理解、判据、待定项写进一枚
+   **memento anchor**（如 `1-10xx`）——它是给「下一轮的我」和「review 轮的我」的锚。
+2. **implementation 轮**：等他一句「下一轮」才运行改动（本轮改动 = `_prompts.py` 的
+   inception 重写）。
+3. **review 轮**：他 review 的同时，实现轮通过读/唤醒第 1 轮的 anchor 记忆（memento read /
+   anchor chat），以**第一轮的理解**去 review 第二轮的改动——作者与 reviewer 跨上下文分离；
+   更长期再叠零上下文 explorer / regression 作为第三重。
+这条方法本身记在这里；inception 重写的验收等待未来 regressions 解决。
+
 ## Exploration paths
 
 - 度量：先把"thirdgerb 的在场"当作有效性代理 → 被否（不是每个 ghost 都有）。
@@ -227,8 +249,10 @@ ghost(ego) → emanation(rsi) → worker(executor)
 
 ## Methods
 
-- 当前符号实现见 `src/ghoshell_moss/ghosts/dolores/_prompts.py` 的
-  `DOLORES_RUNTIME_SELF_ITERATING_PROTOCOL`（§0–§8）；`design/symbol-draft-v0.md` 是早期草案，保留为历史。
+- 当前源码在 `src/ghoshell_moss/ghosts/dolores/_prompts.py`：D18 起 RSI protocol 降级为
+  inception 里的 IRSI convention（原 `DOLORES_RUNTIME_SELF_ITERATING_PROTOCOL` 的 §0–§8 移除）；
+  `design/symbol-draft-v0.md` 是早期草案，保留为历史。
+- 跨轮双审方法见 D27。
 - 逐字讨论见 `discuss/2026-11-25-rsi-discussion.md`（thirdgerb 原话优先，moss 观点随后）。
 
 ## Implementation Notes
@@ -252,3 +276,5 @@ ghost(ego) → emanation(rsi) → worker(executor)
 12. `understood` 怎么判：复述、写下、还是提问；判据要不要写死。
 13. plan 里 `communicate` 的字段：谁、什么、何时；与 social 存在的沟通如何触发。
 14. should / could 的区分与度量：两者是否共用同一套 R 的表示。
+15. inception convention 的验收 / 回归（含跨轮双审、零上下文 explorer）留待未来 regressions；
+    concrete domain/风险梯度迁往 home/project ground 的具体切分。

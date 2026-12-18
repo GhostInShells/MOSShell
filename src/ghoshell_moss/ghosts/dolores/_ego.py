@@ -61,7 +61,7 @@ from ._ego_memento import (
     validate_branch_name,
 )
 from ._prompts import dolores_model_notice
-from .constants import ALIVE_EGO_SESSION_PREFIX, ARCHIVED_EGO_SESSION_PREFIX
+from .constants import ALIVE_EGO_SESSION_SYMBOL, ARCHIVED_EGO_SESSION_SYMBOL
 from .context import DoloresContext
 from .position import SessionPosition
 from .mindset.ego_lifecycle import StepEndEvent, ThinkingExitEvent, ThinkingStartEvent
@@ -246,8 +246,8 @@ def _closed_session_title(title: str, updated_at_ms: int) -> str:
     start = match.group(1) if match is not None else ""
     if start and start != end:
         same_day = start[:8] == end[:8]
-        return f"{ARCHIVED_EGO_SESSION_PREFIX} · {start}–{end[9:] if same_day else end}"
-    return f"{ARCHIVED_EGO_SESSION_PREFIX} · {end}"
+        return f"{ARCHIVED_EGO_SESSION_SYMBOL} · {start}–{end[9:] if same_day else end}"
+    return f"{ARCHIVED_EGO_SESSION_SYMBOL} · {end}"
 
 
 class DoloresEgoConfig(BaseModel):
@@ -504,7 +504,7 @@ class DoloresEgo:
                 raw = summary.projections.values.get("title")
                 if isinstance(raw, str):
                     title = raw
-            if not title.startswith((ALIVE_EGO_SESSION_PREFIX, ARCHIVED_EGO_SESSION_PREFIX)):
+            if not title.startswith((ALIVE_EGO_SESSION_SYMBOL, ARCHIVED_EGO_SESSION_SYMBOL)):
                 continue
             pending.append((summary, title))
         pending.sort(key=lambda item: item[0].updatedAt, reverse=True)
