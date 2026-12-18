@@ -91,9 +91,9 @@ async def test_render_outside_the_home_is_an_error_face(home):
 
 @pytest.mark.asyncio
 async def test_render_through_a_template(home):
-    tables = home / ".grounds"
-    tables.mkdir()
-    (tables / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n", encoding="utf-8")
+    templates = home / ".grounds"
+    templates.mkdir()
+    (templates / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n", encoding="utf-8")
     chan = _chan(home)
     async with chan.bootstrap() as runtime:
         out = await runtime.execute_command("render", kwargs={"template": "lens"})
@@ -128,9 +128,9 @@ def test_the_boundary_is_a_policy_not_an_identity(home):
 
 @pytest.mark.asyncio
 async def test_a_default_template_is_used_only_without_an_own_ground(home):
-    tables = home / ".grounds"
-    tables.mkdir()
-    (tables / "desk.md").write_text("---\nname: desk\n---\n\nDESK TEMPLATE\n", encoding="utf-8")
+    templates = home / ".grounds"
+    templates.mkdir()
+    (templates / "desk.md").write_text("---\nname: desk\n---\n\nDESK TEMPLATE\n", encoding="utf-8")
     desk = home / "desk"
     desk.mkdir()
     chan = new_ground_channel(desk, boundary=home, template="desk")
@@ -150,9 +150,9 @@ async def test_a_default_template_is_used_only_without_an_own_ground(home):
 
 @pytest.mark.asyncio
 async def test_an_explicit_template_is_always_full(home):
-    tables = home / ".grounds"
-    tables.mkdir()
-    (tables / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n", encoding="utf-8")
+    templates = home / ".grounds"
+    templates.mkdir()
+    (templates / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n", encoding="utf-8")
     desk = home / "desk"
     desk.mkdir()
     chan = new_ground_channel(home)

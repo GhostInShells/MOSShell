@@ -170,7 +170,7 @@ def cmd_init(
 # -- templates ------------------------------------------------------------
 
 
-@ground_app.command("templates", short_help="List the render tables a position discovers.")
+@ground_app.command("templates", short_help="List the templates a position discovers.")
 def cmd_templates(
     path: Path | None = typer.Argument(
         None, help="Directory to inspect (defaults to cwd)."
@@ -268,7 +268,7 @@ def cmd_render(
     ),
     template: str | None = typer.Option(
         None, "--template", "-t",
-        help="Render through a table instead of the ground's own body+pins+imports: "
+        help="Render through a template instead of the ground's own body+pins+imports: "
              "a template name from this ground's .grounds/, or a .md file path.",
     ),
     full: bool = typer.Option(
@@ -298,7 +298,7 @@ def cmd_render(
     still status="empty".
 
     -t does not add a view: it replaces the whole face — body, pins and imports —
-    with the table's own.
+    with the template's own.
 
     Rendering is a cold read, but not a pure read: exec pins run, including the
     ones inside imported directories, so a render can materialize files.
@@ -316,7 +316,10 @@ def cmd_render(
         raise typer.Exit(code=2)
 
     out = asyncio.run(
-        render_position(position, boundary=boundary, template=template, full=full)
+        render_position(
+            position, boundary=boundary, template=template,
+            full=full or bool(template),
+        )
     )
     echo(out)
     _report_truncations(out)

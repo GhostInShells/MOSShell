@@ -633,6 +633,9 @@ def _walk_ls_entries(
 # 的 ``inline`` 点名递归渲染, 同名不自动铺开. 输出是转义过的 XML 容器, 每一层
 # 形状相同 —— 这是自解释的唯一来源.
 
+TEMPLATE_FACE_NAME = "template render"
+"""The self-explaining name of a template face at a position with no own ground."""
+
 DEFAULT_RENDER_CHARS = 4000
 DEFAULT_RENDER_SECONDS = 5.0
 _TEMPLATE_DIR = ".grounds"
@@ -724,8 +727,8 @@ def _is_positional(pin: Pin) -> bool:
     return bool(raw) and anchor_kind(raw) == "cwd"
 
 
-def _resolve_table(template: str, base: Path, boundary: Path) -> Path | None:
-    """模板名或目标 .md → 渲染表文件. 越界/缺失都抛 ValueError (渲染成 error 面)."""
+def _resolve_template(template: str, base: Path, boundary: Path) -> Path | None:
+    """模板名或目标 .md → 模板文件. 越界/缺失都抛 ValueError (渲染成 error 面)."""
     if not template:
         return None
     raw = Path(template).expanduser()
@@ -797,7 +800,7 @@ async def render_position(
 ) -> str:
     """渲染一个位置 → 自解释 XML 容器 (SPEC §6).
 
-    失败是结果, 不是异常: 位置无场 → status="empty"; 表不可用 / 解析失败 →
+    失败是结果, 不是异常: 位置无场 → status="empty"; 模板不可用 / 解析失败 →
     status="error". 两种情况调用方都拿到一段可读文本.
 
     ``full=True`` 渲染位置所属场的 field-root 全脸 (body + 全部 pins + imports),
@@ -830,9 +833,15 @@ async def render_position(
         )
 
     try:
-        table_path = _resolve_table(template or "", ground or pos, edge)
+        template_path = _resolve_template(template or "", ground or pos, edge)
     except ValueError as exc:
         return _error_face(pos, str(exc), pad)
+
+    # A template face is rendered as the position itself: when the position has no GROUND.md
+    # of its own, the ancestor ground lends it neither identity nor path (SPEC §6.7).
+    if template_path is not None and full and ground != pos:
+        ground = None
+    template_target = template_path is not None and ground is None
 
     try:
         target = (
@@ -841,8 +850,8 @@ async def render_position(
             else L0Contents.empty()
         )
         source = (
-            await asyncio.to_thread(load_l0, table_path.parent, table_path.name)
-            if table_path is not None
+            await asyncio.to_thread(load_l0, template_path.parent, template_path.name)
+            if template_path is not None
             else target
         )
     except Exception as exc:  # noqa: BLE001 — SPEC §6.7: 失败是结果
@@ -854,7 +863,7 @@ async def render_position(
 
     # 预算属于场, 不属于渲染器: 场声明多少就是多少, 没声明才用默认值;
     # 调用方传进来的 limits 是硬上限, 和声明取小 —— 两条上限同时生效.
-    declared = target.convention.budget
+    declared = target.convention.budget or source.convention.budget
     if limits is None:
         limits = RenderLimits(chars=declared or DEFAULT_RENDER_CHARS)
     elif declared is not None:
@@ -884,12 +893,14 @@ async def render_position(
     line = [f'<ground path="{_attr(str(ground_dir))}"']
     if convention.id:
         line.append(f' id="{_attr(convention.id)}"')
-    name = convention.name or ground_dir.name
+    name = convention.name or (
+        TEMPLATE_FACE_NAME if template_target else ground_dir.name
+    )
     line.append(f' name="{_attr(name)}"')
     if convention.description:
         line.append(f' description="{_attr(convention.description)}"')
-    if table_path is not None:
-        line.append(f' table="{_attr(str(table_path))}"')
+    if template_path is not None:
+        line.append(f' template="{_attr(str(template_path))}"')
     line.append(">")
     head = pad_s + "".join(line)
     # 头是容器: 这一面的身份, 必发, 但一个字符也不占内容预算.

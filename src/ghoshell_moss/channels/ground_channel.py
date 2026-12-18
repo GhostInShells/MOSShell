@@ -104,7 +104,7 @@ def new_ground_channel(
         GROUND.md and re-runs exec pins every time.
 
         :param path: A directory relative to this home. Empty = the home root.
-        :param template: Draw through a render table instead of the ground's own:
+        :param template: Draw through a template instead of the ground's own:
             a template name from `<ground>/.grounds/`, or a `.md` file path.
             The channel's default template is used when the position has no own
             GROUND.md; an own GROUND.md always wins. A template is a face: it is

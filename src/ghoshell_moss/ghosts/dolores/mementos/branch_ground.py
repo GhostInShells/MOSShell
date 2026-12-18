@@ -40,7 +40,7 @@ async def render_branch_ground(
     - ``template`` when the file is absent and a template is given;
     - nothing when both are absent.
 
-    ``template`` is a render table: a name resolved under the branch directory's
+    ``template`` is a template: a name resolved under the branch directory's
     ``.grounds/`` or a ``.md`` path inside ``boundary``. The boundary defaults to
     ``ground_dir``; a template outside it is an error face, never a silent read.
     """

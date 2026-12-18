@@ -350,9 +350,9 @@ def test_render_position_full_template_at_a_subdirectory(tmp_path):
 
     root = tmp_path.resolve()
     (root / "GROUND.md").write_text("---\nname: root\n---\n\nROOT BODY\n")
-    tables = root / ".grounds"
-    tables.mkdir()
-    (tables / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n")
+    templates = root / ".grounds"
+    templates.mkdir()
+    (templates / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n")
     (root / "sub").mkdir()
 
     walk = asyncio.run(render_position(root / "sub", boundary=root, template="lens"))
@@ -362,7 +362,12 @@ def test_render_position_full_template_at_a_subdirectory(tmp_path):
 
     assert "LENS BODY" not in walk
     assert "LENS BODY" in full
-    assert f'<cwd path="{(root / "sub").resolve()}"/>' in full
+    # A template face at a position with no own ground targets the position itself:
+    # the ancestor ground lends neither path nor name nor a <cwd> line.
+    assert f'<ground path="{(root / "sub").resolve()}" name="template render"' in full
+    assert 'name="root"' not in full
+    assert "<cwd " not in full
+    assert 'template="' in full
     assert "ROOT BODY" not in full
 
 

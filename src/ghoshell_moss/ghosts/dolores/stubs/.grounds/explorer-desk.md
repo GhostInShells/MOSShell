@@ -1,6 +1,6 @@
 ---
 name: explorer-desk
-description: A research desk — the explorer's workspace for one research line. Edit short-lived notes and persistent artifacts here; they stay with the line's memento.
+description: Template for an explorer's desk — the face a fresh desk wakes in; the desk's own GROUND.md replaces it once there is something to record.
 pins:
 - label: desk
   verb: ls
@@ -11,17 +11,11 @@ pins:
   description: What is on this desk right now.
 ---
 
-# Explorer desk
+# Explorer desk — template
 
-This is the desk of one research line — its ground. Edit it freely.
+This is a template, not this desk's own ground.
 
-You can edit anything here: short-lived notes and persistent artifacts both live on this
-desk, and everything you leave here stays with this line's memento — the next session
-wakes on this field as its opening face.
-
-- short-lived: scratch notes, probes — things you will not need after this round;
-- persistent: findings, extracts, drafts — things the next round should pick up.
-
-Write a `GROUND.md` here when the desk has a shape worth rendering — it replaces this
-template and becomes the face your next session wakes in. The record of the research is
-the line's commits; the desk is where its material lives.
+Nothing to record in this round: just answer — leave no file behind.
+Something worth keeping: write this desk's `GROUND.md` directly. It replaces
+this template and becomes the face the next session wakes in; keep the
+supporting files it links organized under this directory.

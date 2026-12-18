@@ -265,7 +265,8 @@ async def test_explore_on_a_line_that_was_never_created_is_refused(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_create_writes_the_desks_default_ground(tmp_path: Path):
+async def test_create_makes_the_desk_without_a_ground(tmp_path: Path):
+    """A fresh desk has no GROUND.md of its own: the template is its face until it writes one."""
     module = _module(tmp_path)
 
     async with module:
@@ -273,11 +274,8 @@ async def test_create_writes_the_desks_default_ground(tmp_path: Path):
         branch, desk = await module.create_line("Memento History")
 
     assert "memento-history" in receipt
-    ground = desk / "GROUND.md"
-    assert ground.is_file()
-    text = ground.read_text(encoding="utf-8")
-    assert "short-lived" in text
-    assert "persistent" in text
+    assert desk.is_dir()
+    assert not (desk / "GROUND.md").exists()
     handle = await module.mementos.get(EXPLORER_OWNER).aget_branch(branch)
     assert handle.meta().description == "how the memento line is kept"
 
@@ -627,6 +625,7 @@ def test_the_explorer_desk_template_is_shipped_in_the_ghost_stubs():
     assert path.is_file()
     text = path.read_text(encoding="utf-8")
     assert "name: explorer-desk" in text
+    assert "template" in text
     assert "GROUND.md" in text
 
 

@@ -90,20 +90,7 @@ _ANCHOR_META_KEY = "anchor"
 """Branch-metadata key holding the line's fork anchor: `owner/coord`, `""`, or absent."""
 
 EXPLORER_DESK_TEMPLATE = "explorer-desk"
-"""The desk's default face — a render table under the ghost home's ``.grounds/``."""
-
-EXPLORER_DESK_GROUND = """# Explorer desk
-
-This is the desk of one research line — its ground. Edit it freely.
-
-You can edit anything here: short-lived notes and persistent artifacts both live on this
-desk, and everything you leave here stays with this line's memento — the next session
-wakes on this field as its opening face.
-
-- short-lived: scratch notes, probes — things you will not need after this round;
-- persistent: findings, extracts, drafts — things the next round should pick up.
-"""
-"""The default ``GROUND.md`` written into a fresh desk by ``create``."""
+"""The desk's default face — a template under the ghost home's ``.grounds/``."""
 
 
 _READ_ROUTE = "/moss-api/ghost/dolores/read"
@@ -854,8 +841,10 @@ class ExplorerLoop(EmanationLoop):
             ),
             (
                 "Desk: the ground you stand in. Reads reach the whole project; writes stop at "
-                "the desk. Keep material here — short-lived notes and persistent artifacts — "
-                "and edit its `GROUND.md` freely; it is the face your next session wakes in."
+                "the desk. A fresh desk wakes you in a template: nothing to record, just "
+                "answer; when there is something worth keeping, write this desk's "
+                "`GROUND.md` directly — it replaces the template and becomes the face the "
+                "next session wakes in, with supporting files organized under this directory."
             ),
             body,
             (
@@ -1006,7 +995,11 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
     async def create_line(
             self, name: str, description: str = "", anchor: str | None = None,
     ) -> tuple[str, Path]:
-        """Create the line and its desk when absent; write the desk's default GROUND.md."""
+        """Create the line and its desk when absent.
+
+        A fresh desk carries no GROUND.md of its own: the session's workspace ground renders
+        the ``explorer-desk`` template until the explorer writes the desk's first GROUND.md.
+        """
         branch_name = topic_name(name)
         control = self.mementos.control(
             EXPLORER_OWNER, branch_name, or_create=True, logger=self._logger,
@@ -1025,9 +1018,6 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
         self._lines.setdefault(branch.ref.name, (description or branch_name).strip())
         desk = branch.path / "ground"
         desk.mkdir(parents=True, exist_ok=True)
-        ground = desk / "GROUND.md"
-        if not ground.is_file():
-            ground.write_text(EXPLORER_DESK_GROUND, encoding="utf-8")
         return branch.ref.name, desk
 
     async def create(self, name: str, description: str, anchor: str | None = None) -> str:
@@ -1486,8 +1476,10 @@ class ExplorerEmanation(EmanationMeta):
             "loop writes a final commit for any uncommitted span when the run ends.\n"
             "\n"
             "The desk is durable — its files and its `GROUND.md` survive every session, and "
-            "the run's epoch renders the desk ground as its opening face. Keep material on "
-            "the desk rather than in the conversation.\n"
+            "the run's epoch renders the desk as its opening face. A fresh desk opens on the "
+            "`explorer-desk` template; write the desk's `GROUND.md` once there is something "
+            "worth keeping — it replaces the template. Keep material on the desk rather than "
+            "in the conversation.\n"
             "\n"
             "The desk and the line are long-lived. Do not archive a line because one round is "
             "done; archive only when the subject is closed for good."

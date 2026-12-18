@@ -94,9 +94,9 @@ class TestRender:
 
     def test_template_by_name(self, tmp_path: Path):
         _ground(tmp_path, "---\nname: g\n---\n\nREAL BODY\n")
-        tables = tmp_path / ".grounds"
-        tables.mkdir()
-        (tables / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n", encoding="utf-8")
+        templates = tmp_path / ".grounds"
+        templates.mkdir()
+        (templates / "lens.md").write_text("---\nname: lens\n---\n\nLENS BODY\n", encoding="utf-8")
         out = run(DefaultGroundSet(root=tmp_path).render(template="lens"))
         assert "LENS BODY" in out
         assert "REAL BODY" not in out
@@ -134,13 +134,13 @@ class TestImports:
         assert 'name="a"' in out
         assert 'name="b"' not in out
 
-    def test_a_table_replaces_the_imports_list(self, tmp_path: Path):
+    def test_a_template_replaces_the_imports_list(self, tmp_path: Path):
         """模板换的是整张面: 它不声明 imports, 就一个子目录都不 import (SPEC §6.7)."""
         _ground(tmp_path, "---\nname: root\nimports:\n- a\n---\n\nroot\n")
         _ground(tmp_path / "a", "---\nname: a\n---\n\na\n")
-        tables = tmp_path / ".grounds"
-        tables.mkdir()
-        (tables / "lens.md").write_text("---\nname: lens\n---\n\nLENS\n", encoding="utf-8")
+        templates = tmp_path / ".grounds"
+        templates.mkdir()
+        (templates / "lens.md").write_text("---\nname: lens\n---\n\nLENS\n", encoding="utf-8")
         out = run(DefaultGroundSet(root=tmp_path).render(template="lens"))
         assert "LENS" in out
         assert "<imports>" not in out

@@ -137,8 +137,8 @@ ground's presentation — not a hint the renderer may take or leave.
 - **Recursion follows the declaration.** An imported directory that is itself
   a ground renders its own face, and that face imports what *it* declares. The
   tree is bounded by the render budget (§6.6), never by a depth constant.
-- **A render table replaces the list** (§6.7): the table's `imports` is the one
-  used, and a table that declares none imports nothing.
+- **A template replaces the list** (§6.7): the template's `imports` is the one
+  used, and a template that declares none imports nothing.
 
 ### 3.2 Ground-Level Ignore
 
@@ -463,7 +463,7 @@ face** (§6.2) at the requested position instead of the walk face.
 `full=False` keeps §6.1–§6.3 unchanged. A position with no ground and no
 template still renders `status="empty"` — `full` does not invent a face. The
 flag applies to templates too: `template=<name>` + `full=True` renders the
-table's full face at the position even when the position is inside another
+template's full face at the position even when the position is inside another
 ground.
 
 ### 6.4 Reference rendering: the self-explaining container
@@ -572,13 +572,14 @@ exactly once. Container markup — nesting tags, attributes, indentation — is
 free at every level, so a child's padding never consumes the parent's budget
 and a deep path never starves the face it names.
 
-### 6.7 Render tables — a template, or a target `.md`
+### 6.7 Templates — a lens held outside the ground
 
-A **render table** is a table that is not written into the ground being viewed:
-a markdown file whose frontmatter may carry `name` / `description` and whose
-body and pins are used *instead of* the target ground's own. `GROUND.md` is
-itself a render table — a template is the same thing, held outside the
-directory it is used against.
+A **template** is a markdown file that is not written into the ground being
+viewed: its frontmatter may carry `name` / `description`, and its body and pins
+are used *instead of* the target ground's own. `GROUND.md` itself has the same
+shape — a template is the same thing, held outside the directory it is used
+against. A face rendered through a template carries a `template="<path>"`
+attribute on its `<ground>` container.
 
 - **Discovery**: templates live in `.grounds/` under the ground root
   (`<root>/.grounds/<name>.md`, relative paths allowed). Discovery is
@@ -588,25 +589,30 @@ directory it is used against.
 - **Use — two forms, one meaning**:
   - `template=<name>` — a discovered template, looked up in `.grounds/`.
   - `template=<path>.md` — a target markdown file, addressed directly.
-  Both render the position through that table. The directory's own body and
-  pins are not used; `@`-references inside the table's body still expand (§6.5).
+  Both render the position through that template. The directory's own body and
+  pins are not used; `@`-references inside the template's body still expand (§6.5).
 - **Why**: it is how an author tests what a change to `GROUND.md` would look
-  like, and how one directory can be viewed through several tables without
+  like, and how one directory can be viewed through several templates without
   editing it.
 - **Boundary**: a template path MUST resolve inside the renderer's boundary
   (§6.1). Template content is copied, never referenced.
-- **Nothing is written**: rendering through a table is a lens, not a patch.
+- **Nothing is written**: rendering through a template is a lens, not a patch.
 
-**Identity comes from the target, never from the table.** When the position is
+**Identity comes from the target, never from the template.** When the position is
 a ground, its `$id` / `name` / `description` are used; otherwise the directory
 basename is. A template's own `name` / `description` frontmatter names *the
 template* (that is what `<templates>` lists) — it does not rename the ground it
-is used on. The `<templates>` node is discovered from the ground being viewed,
+is used on. On a template face (`full=True` with a template) at a position with
+no `GROUND.md` of its own, the target is the position itself: the `<ground>`
+path is the position, its name the self-explaining `template render`, and the
+ancestor ground lends neither identity nor path (`<cwd>` is omitted). A plain render (`full`
+false) stays the walk face of the nearest ground. The `<templates>` node is
+discovered from the target — the ground, or the position on a template face —
 and is still emitted when a template is in use.
 
-**Failures are results.** A render never raises out to the caller. If the table
-cannot be used — file missing, YAML broken, template name unknown, path outside
-the boundary — the render returns an error result that says so:
+**Failures are results.** A render never raises out to the caller. If the
+template cannot be used — file missing, YAML broken, template name unknown, path
+outside the boundary — the render returns an error result that says so:
 
 ```xml
 <ground path="/abs/ground/root" status="error" reason="template not found: review"/>
