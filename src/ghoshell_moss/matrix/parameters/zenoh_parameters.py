@@ -23,7 +23,11 @@ import zenoh
 from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 from ghoshell_moss.core.blueprint.parameter import ParameterData
 from ghoshell_moss.core.parameter import ParametersBroadcaster
-from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace, ZenohLivenessListener
+from ghoshell_moss.matrix.zenoh_helper import (
+    MatrixNamespace,
+    ZenohLivenessListener,
+    zenoh_put,
+)
 
 __all__ = ["ParameterNamespace", "ZenohParametersBroadcaster"]
 
@@ -96,12 +100,12 @@ class ZenohParametersBroadcaster(ParametersBroadcaster):
         return dispose
 
     async def publish_host_truth(self, parameter: ParameterData) -> None:
-        self._session.put(self._ns.truth_key(parameter.key), parameter.model_dump_json())
+        zenoh_put(self._session, self._ns.truth_key(parameter.key), parameter.model_dump_json())
 
     # -- 声明通道 --------------------------------------------------------
 
     async def publish_declaration(self, parameter: ParameterData) -> None:
-        self._session.put(self._ns.declaration_key(parameter.key), parameter.model_dump_json())
+        zenoh_put(self._session, self._ns.declaration_key(parameter.key), parameter.model_dump_json())
 
     async def subscribe_declarations(self, callback: Callable[[ParameterData], None]) -> Callable[[], None]:
         subscriber = self._session.declare_subscriber(

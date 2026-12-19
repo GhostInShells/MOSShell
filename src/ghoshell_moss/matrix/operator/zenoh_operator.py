@@ -42,7 +42,7 @@ from ghoshell_moss.core.blueprint.service import (
     Handle,
 )
 from ghoshell_moss.core.blueprint.cell import CellAddress
-from ghoshell_moss.matrix.zenoh_helper import ZenohLivenessListener
+from ghoshell_moss.matrix.zenoh_helper import ZenohLivenessListener, zenoh_put
 
 from ._utils import ServiceKeyspace
 from ._bridge import ZenohHandle, LoopDispatcher, OutboundWorker, invoke_handler
@@ -430,7 +430,7 @@ class ZenohOperator(ServiceOperator):
             listen_key = self._keyspace.per_service(address, kind).listen_key(key)
             ok = self._outbound.submit(
                 f"emit:{kind}/{key}",
-                lambda k=listen_key: self._session.put(k, payload),
+                lambda k=listen_key: zenoh_put(self._session, k, payload),
             )
             if not ok:
                 self._logger.error(

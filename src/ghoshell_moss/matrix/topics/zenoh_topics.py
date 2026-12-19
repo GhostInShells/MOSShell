@@ -21,7 +21,11 @@ import time
 
 depend_matrix()
 import zenoh
-from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace
+from ghoshell_moss.matrix.zenoh_helper import (
+    MatrixNamespace,
+    zenoh_declare_publisher,
+    zenoh_put,
+)
 import re
 
 __all__ = ['ZenohTopicSubscriber', 'ZenohTopicPublisher', 'ZenohTopicService', 'ZenohTopicServiceSuite']
@@ -187,7 +191,7 @@ class ZenohTopicService(TopicService):
 
         def _publish():
             nonlocal key_expr, topic
-            self._session.put(key_expr, topic.to_json())
+            zenoh_put(self._session, key_expr, topic.to_json())
 
         self._event_loop.run_in_executor(None, _publish)
 
@@ -259,7 +263,7 @@ class ZenohTopicPublisher(Publisher):
         if self._started:
             raise RuntimeError("Topic Service Already started")
         self._started = True
-        self._zenoh_publisher = self._zenoh_session.declare_publisher(self._zenoh_key_expr)
+        self._zenoh_publisher = zenoh_declare_publisher(self._zenoh_session, self._zenoh_key_expr)
         self._event_loop = asyncio.get_running_loop()
         return self
 

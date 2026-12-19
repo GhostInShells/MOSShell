@@ -43,6 +43,8 @@ from ghoshell_moss.depends import depend_matrix
 depend_matrix()
 import zenoh  # noqa: E402
 
+from ghoshell_moss.matrix.zenoh_helper import zenoh_put
+
 TaskSpawner = Callable[[Coroutine], asyncio.Task]
 
 _ASKR_QUEUE_SIZE = 16
@@ -410,7 +412,7 @@ class ZenohAsker(Asker):
                 'qid': qid,
                 'answer': answer.model_dump(),
             })
-            self._session.put(self._verdicts_key, payload)
+            zenoh_put(self._session, self._verdicts_key, payload)
 
         def _broadcast_cancel(question: Question) -> None:
             self._logger.info(
@@ -422,13 +424,13 @@ class ZenohAsker(Asker):
                 'qid': qid,
                 'reason': question.canceled,
             })
-            self._session.put(self._verdicts_key, payload)
+            zenoh_put(self._session, self._verdicts_key, payload)
 
         qa.on_answer(_broadcast_verdict)
         qa.on_cancel(_broadcast_cancel)
 
         # Publish question
-        self._session.put(self._questions_key, question.model_dump_json())
+        zenoh_put(self._session, self._questions_key, question.model_dump_json())
         self._logger.info(
             "%s question broadcast qid=%s kind=%s",
             self._log_prefix, _short_qid(qid), question.kind,
@@ -597,7 +599,7 @@ class ZenohWatcher(Watcher):
         replies_key = self._replies_key
 
         def _publish(answer: Answer) -> None:
-            self._session.put(replies_key, answer.model_dump_json())
+            zenoh_put(self._session, replies_key, answer.model_dump_json())
 
         return _publish
 

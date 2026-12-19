@@ -13,7 +13,7 @@ from ghoshell_moss.core.duplex import (
 )
 from ghoshell_moss.core.duplex.protocol import HeartbeatEvent
 from ghoshell_moss.contracts import LoggerItf, get_moss_logger
-from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace
+from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace, zenoh_declare_publisher
 from pydantic import ValidationError
 from ._utils import HubKeyExpr
 import janus
@@ -161,7 +161,7 @@ class ZenohProviderConnection(Connection):
         self._started = True
         # 创建 publisher
         publisher_key = self._bridge_expr.proxy_receiver_key
-        self._publisher = self._session.declare_publisher(publisher_key)
+        self._publisher = zenoh_declare_publisher(self._session, publisher_key)
         # 宣告 liveness
         provider_liveness_key = self._bridge_expr.provider_liveness_key
         self._liveness_token = self._session.liveliness().declare_token(provider_liveness_key)

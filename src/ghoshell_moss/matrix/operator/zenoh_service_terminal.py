@@ -37,6 +37,7 @@ from ghoshell_moss.core.blueprint.service import (
     Sample,
     Handle,
 )
+from ghoshell_moss.matrix.zenoh_helper import zenoh_declare_publisher
 from ._utils import ServiceKeyExpr, _META_KEY
 from ._bridge import ZenohHandle, LoopDispatcher, OutboundWorker, invoke_handler
 
@@ -169,7 +170,7 @@ class ZenohServiceTerminal(ServiceProvider):
             # zenoh write ops may block under congestion control.
             p = self._publishers.get(key)
             if p is None:
-                p = self._session.declare_publisher(self._keys.pub_key(key))
+                p = zenoh_declare_publisher(self._session, self._keys.pub_key(key))
                 self._publishers[key] = p
             p.put(payload)
 

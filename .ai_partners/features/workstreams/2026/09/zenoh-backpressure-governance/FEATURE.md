@@ -88,3 +88,11 @@ operator / presence / bridge），但 egress 侧没有线程卸载。触发点�
   TTS 音频 / 视觉帧 / 推图）。
 - "远端可喂"：本机 session 的 config 防不住远端 cell 的洪水，洪水淹的是**入栈**回调链，
   那是 ingest 限频的职责，不是 config 的。
+- 2026-12-19 落地：所有 zenoh egress 走 `matrix/zenoh_helper.py` 的 `zenoh_put` /
+  `zenoh_declare_publisher`（默认 `EGRESS_CONGESTION_CONTROL = BLOCK`，显式传参可覆盖；
+  publisher.put 继承声明时的 congestion_control，Python binding 的 Publisher.put 没有该参数）。
+  仍在 event loop 线程上同步 put、切 BLOCK 后可能阻塞 loop 的点：`matrix/session/zenoh_session.py`
+  （add_signal / output / pub_stream_delta）、`matrix/parameters/zenoh_parameters.py`、
+  `matrix/qa/zenoh_qa.py`、`bridges/zenoh_bridge/{_provider,_proxy}.py`；已在 worker 线程的：
+  topics、operator、service terminal、presence。卸载到写线程是下一步（`operator/_bridge.py`
+  的 OutboundWorker 是现成先例）。

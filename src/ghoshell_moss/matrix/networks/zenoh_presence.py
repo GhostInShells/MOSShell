@@ -43,6 +43,7 @@ from ghoshell_moss.core.blueprint.cell import (
 )
 from ghoshell_moss.core.concepts.channel import Channel, ChannelProvider
 from ghoshell_moss.matrix.networks._utils import CellsKeyspace, CellKeyExpr
+from ghoshell_moss.matrix.zenoh_helper import zenoh_declare_publisher
 
 import logging
 
@@ -228,7 +229,7 @@ class ZenohCellPresence(CellPresence):
         queryable = self._session.declare_queryable(cell_key, _on_query)
         # event publisher 必须落在 events 子命名空间 —
         # ZenohCellNetwork 订阅 {cells_ns}/events/**, 老代码在 cell_key 上发布是历史 bug.
-        event_publisher = self._session.declare_publisher(event_key)
+        event_publisher = zenoh_declare_publisher(self._session, event_key)
         liveness_token = self._session.liveliness().declare_token(cell_key)
 
         host_token: zenoh.LivelinessToken | None = None

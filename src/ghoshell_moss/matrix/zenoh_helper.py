@@ -11,10 +11,41 @@ import zenoh
 import logging
 
 __all__ = [
+    "EGRESS_CONGESTION_CONTROL",
     "MatrixNamespace",
     "MatrixEnvNamespace",
     "ZenohLivenessListener",
+    "zenoh_declare_publisher",
+    "zenoh_put",
 ]
+
+
+# ── egress congestion control ───────────────────────────────────────
+
+EGRESS_CONGESTION_CONTROL = zenoh.CongestionControl.BLOCK
+"""The matrix layer's default congestion control for every zenoh egress.
+
+zenoh's own default is DROP: a full transport buffer silently loses messages. Congestion control
+is a per-put / per-publisher parameter — ``zenoh.Config`` has no key for it — so call sites go
+through the two helpers below instead of passing it by hand. See the workstream
+``zenoh-backpressure-governance``.
+"""
+
+
+def zenoh_put(session: "zenoh.Session", key_expr: str, payload: bytes | str, **kwargs):
+    """``session.put`` with the matrix egress default congestion control (BLOCK).
+
+    Under BLOCK a full transport buffer blocks the calling thread — keep the call off the event
+    loop (precedent: ``matrix/operator/_bridge.py``'s outbound worker).
+    """
+    kwargs.setdefault("congestion_control", EGRESS_CONGESTION_CONTROL)
+    return session.put(key_expr, payload, **kwargs)
+
+
+def zenoh_declare_publisher(session: "zenoh.Session", key_expr: str, **kwargs):
+    """``session.declare_publisher`` whose puts inherit the matrix egress default (BLOCK)."""
+    kwargs.setdefault("congestion_control", EGRESS_CONGESTION_CONTROL)
+    return session.declare_publisher(key_expr, **kwargs)
 
 
 class MatrixNamespace:

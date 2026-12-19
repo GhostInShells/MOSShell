@@ -16,7 +16,7 @@ from ghoshell_moss.core.blueprint.session import (
 )
 from ghoshell_moss.core.blueprint.parameter import Parameters
 from ghoshell_moss.core.parameter import TruthHostParameters, WorkerParameters
-from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace, MatrixEnvNamespace
+from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace, MatrixEnvNamespace, zenoh_put
 from ghoshell_moss.matrix.parameters import ZenohParametersBroadcaster
 from ghoshell_moss.depends import depend_matrix
 from ghoshell_moss.message import unique_id
@@ -183,7 +183,7 @@ class MossSessionWithZenoh(Session):
         """
         self._check_running()
         js = signal.to_json()
-        self._zenoh_session.put(self._input_signal_expr, js)
+        zenoh_put(self._zenoh_session, self._input_signal_expr, js)
 
     def on_signal(self, callback: Callable[[Signal], None]) -> None:
         self._on_signal_callbacks.append(callback)
@@ -216,7 +216,7 @@ class MossSessionWithZenoh(Session):
     def output(self, role: str | Role, *messages: Message | str, log: str = '') -> None:
         item = OutputItem.new(role, *messages, log=log)
         js = item.model_dump_json(indent=0, ensure_ascii=False, exclude_none=True, exclude_defaults=True)
-        self._zenoh_session.put(self._output_key_expr, js)
+        zenoh_put(self._zenoh_session, self._output_key_expr, js)
 
     def output_buffer(self, maxsize: int = 100) -> OutputBuffer:
         buffer = SimpleOutputBuffer(maxsize)
@@ -313,7 +313,7 @@ class MossSessionWithZenoh(Session):
 
     def pub_stream_delta(self, relative_key: str, delta: bytes) -> None:
         self._check_running()
-        self._zenoh_session.put(self.stream_key_expr(relative_key), delta)
+        zenoh_put(self._zenoh_session, self.stream_key_expr(relative_key), delta)
 
     def stream_key_expr(self, relative_key: str) -> str:
         return "/".join([

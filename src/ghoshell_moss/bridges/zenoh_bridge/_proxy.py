@@ -12,7 +12,7 @@ from ghoshell_moss.core.duplex import (
 )
 from ghoshell_moss.core.duplex.protocol import HeartbeatEvent
 from ghoshell_moss.contracts import LoggerItf, get_moss_logger
-from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace
+from ghoshell_moss.matrix.zenoh_helper import MatrixNamespace, zenoh_declare_publisher
 from ._utils import HubKeyExpr
 from pydantic import ValidationError
 import janus
@@ -151,7 +151,7 @@ class ZenohProxyConnection(Connection):
 
         # 1. 创建 Publisher: Proxy 发送给 Provider 的 Receiver
         publisher_key = self._bridge_expr.provider_receiver_key
-        self._publisher = self._zenoh_session.declare_publisher(publisher_key)
+        self._publisher = zenoh_declare_publisher(self._zenoh_session, publisher_key)
 
         # 2. 宣告自身的 Liveness: Proxy 告诉 Provider 我在
         proxy_liveness_key = self._bridge_expr.proxy_liveness_key
