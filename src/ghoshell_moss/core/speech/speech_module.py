@@ -12,8 +12,10 @@ from ghoshell_moss.contracts.speech import (
     PlaybackSample,
     Speech,
     SpeechClause,
+    SpeechInterruption,
     SpeechStream,
     TTSSpeech,
+    speech_head,
     speech_tail,
     split_speech_tokens,
 )
@@ -102,22 +104,46 @@ def played_message(samples: list[PlaybackSample]) -> str | None:
     return f"played {_played_seconds(samples):.1f}s"
 
 
-def stopped_message(samples: list[PlaybackSample], played_text: str = "") -> str:
-    """中断时的进度: 真实播出的秒数 + 已播出文本的尾部与词数.
+def _unsaid_suffix(unplayed_text: str | None) -> str:
+    """还没说出口的那段: 只报开头几个字. None/空 = 这个实现说不清, 整段不出现."""
+    if not unplayed_text:
+        return ""
+    unsaid = split_speech_tokens(unplayed_text)
+    return f"; {len(unsaid)} words unsaid: {speech_head(unplayed_text)}…"
+
+
+def stopped_message(
+        samples: list[PlaybackSample],
+        played_text: str = "",
+        unplayed_text: str | None = None,
+) -> str:
+    """中断时的进度: 真实播出的秒数 + 已播出文本的尾部与词数 (+ 还没说出口的开头).
 
     :param played_text: stream 的对齐结果 (SpeechStream.played_text); 拿不到对齐的后端
         传空串, 这里回落 PlaybackSample.text 的尾帧提示. 两者都没有时只报秒数 — 已出声
         就不断言 "没有出声".
+    :param unplayed_text: 还没出口的文本 (SpeechInterruption.unplayed_text); None = 这个
+        实现说不清, 不出 unsaid 段 —— 旧场景的字符串一字不变.
     """
+    suffix = _unsaid_suffix(unplayed_text)
     seconds = _played_seconds(samples)
     if not samples:
-        return f"played {seconds:.1f}s, stopped before audible output"
+        return f"played {seconds:.1f}s, stopped before audible output{suffix}"
     if not played_text:
         played_text = samples[-1].text.strip()
     if not played_text:
-        return f"played {seconds:.1f}s"
+        return f"played {seconds:.1f}s{suffix}"
     words = split_speech_tokens(played_text)
-    return f"played {seconds:.1f}s, {len(words)} words, stopped at ...{speech_tail(played_text)}"
+    return f"played {seconds:.1f}s, {len(words)} words, stopped at ...{speech_tail(played_text)}{suffix}"
+
+
+def interruption_message(record: SpeechInterruption) -> str:
+    """一条被打断的记录 → 一行进度 (状态行用: 没有 samples, 秒数取 record.played_seconds)."""
+    message = f"played {record.played_seconds:.1f}s"
+    if record.played_text:
+        words = split_speech_tokens(record.played_text)
+        message += f", {len(words)} words, stopped at ...{speech_tail(record.played_text)}"
+    return message + _unsaid_suffix(record.unplayed_text)
 
 
 def build_content_command(speech: Speech, name: str = "__content__") -> Command:
@@ -172,7 +198,8 @@ class _SpeechCommandFactory:
             """Speak the chunks with your voice. The content becomes spoken audio —
             avoid visually-oriented text (tables, special symbols, markdown) as speech content.
             CDATA chunks if you want to speak xml.
-            Returns a short description of seconds played; on interruption raises STOPPED(301) with progress."""
+            Returns a short description of seconds played; on interruption raises STOPPED(301) with progress
+            — including when the line is dropped by replace/clear."""
             self._check_muted()
             if not speech.is_running():
                 return None
@@ -191,6 +218,12 @@ class _SpeechCommandFactory:
                 # 命令退出/中断都要终结 stream — 否则 feed task 继续喂文本、TTS 继续合成,
                 # 无界 _chunks 堆音频导致内存泄漏. close() 幂等.
                 await chunks__.close()
+            # 被 clear/replace 掐断的流不抛 CancelledError — 它自己回答是否走到了尽头.
+            record = chunks__.interruption()
+            if record is not None:
+                CommandUtil.reraise_stopped(
+                    stopped_message(samples, record.played_text, record.unplayed_text)
+                )
             return played_message(samples) or chunks__.played_text() or None
 
         return PyCommand(func=__content__, partial=_content_partial, name=name, blocking=True)
@@ -223,7 +256,7 @@ class _SpeechCommandFactory:
             f":param tone: Switch the voice tone to use. Defaults to the current tone.\n"
             f"  Available tones: {tone_descriptions_str}\n"
             f"\n"
-            f":return: a short description of seconds actually played. On interruption raises a STOPPED error carrying progress.\n"
+            f":return: a short description of seconds actually played. On interruption raises a STOPPED error carrying progress — including when the line is dropped by replace/clear.\n"
         )
 
         async def say_partial(
@@ -283,6 +316,12 @@ class _SpeechCommandFactory:
                 await progress.close()
                 # 命令退出/中断都要终结 stream (见 __content__ 同理). close() 幂等.
                 await chunks__.close()
+            # 被 clear/replace 掐断的流不抛 CancelledError — 它自己回答是否走到了尽头.
+            record = chunks__.interruption()
+            if record is not None:
+                CommandUtil.reraise_stopped(
+                    stopped_message(samples, record.played_text, record.unplayed_text)
+                )
             return played_message(samples)
 
         return PyCommand(
@@ -344,12 +383,18 @@ class SpeechChannelModule(ChannelModule):
         数据只从契约上取: 活着几条流由 ``Speech.streams()`` 回答, 每条还剩多少由
         ``SpeechStream.unplayed()`` 回答. 某个后端说不清时就不报那个数——报个数是
         为了方便我判断, 不是义务, 更不能拿零去冒充。
+
+        没有活流、但上一句是被掐断的 (``Speech.last_interruption()`` 非 None) 时,
+        报一行 cut —— 下一句开口后记录被清掉, 这行自然消失.
         """
         speech = self._speech
         if speech is None:
             return ""
         alive = [stream for stream in speech.streams() if not stream.is_closed()]
         if not alive:
+            record = speech.last_interruption()
+            if record is not None:
+                return f"speech: nothing speaking — last line cut: {interruption_message(record)}"
             return ""
         lefts = [stream.unplayed() for stream in alive]
         said = f"{len(alive)} stream(s) speaking"

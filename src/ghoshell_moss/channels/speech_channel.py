@@ -61,6 +61,12 @@ class SpeechChannel(Channel):
             await stream.speak(chunks__, samples)
         except asyncio.CancelledError:
             CommandUtil.reraise_stopped(stopped_message(samples, stream.played_text()))
+        # 被 clear/replace 掐断的流不抛 CancelledError — 它自己回答是否走到了尽头.
+        record = stream.interruption()
+        if record is not None:
+            CommandUtil.reraise_stopped(
+                stopped_message(samples, record.played_text, record.unplayed_text)
+            )
         return played_message(samples)
 
     def materialize(self, container: IoCContainer) -> "ChannelRuntime":

@@ -28,6 +28,8 @@ __all__ = [
     "SpeechSegment",
     "split_speech_tokens",
     "speech_tail",
+    "speech_head",
+    "SpeechInterruption",
 ]
 
 # 中文无空格, text.split() 会把整句中文当成 1 个 token; 用正则把英文单词 + 每个 CJK 字符拆开,
@@ -52,6 +54,36 @@ def speech_tail(text: str, n: int = _TAIL_WORDS) -> str:
         return ""
     start = matches[-n].start() if n <= len(matches) else matches[0].start()
     return text[start:].strip()
+
+
+def speech_head(text: str, n: int = _TAIL_WORDS) -> str:
+    """取文本头部的前 n 个 token (中英混排, 中文按字符计), 原样切片保留原文.
+
+    ``speech_tail`` 的对称物: token 只用来定位终点, 切原串而不是 join tokens,
+    否则中文会被插入原文本没有的空格.
+    """
+    if n <= 0:
+        return ""
+    matches = list(_WORD_RE.finditer(text))
+    if not matches:
+        return ""
+    end = matches[n - 1].end() if n <= len(matches) else len(text)
+    return text[:end].strip()
+
+
+class SpeechInterruption(BaseModel):
+    """一段话被打断时留下的痕迹: 说到哪了, 还剩什么没说.
+
+    诚实约定与 ``played_text()`` / ``unplayed()`` 一致: ``""`` / ``None`` 是「这个实现
+    给不出」, 不是「没有」. 不设 reason 字段 —— 谁掐的 (clear / replace / barge-in /
+    cancel) 是掐的一方知道的, 不是流知道的.
+    """
+
+    stream_id: str = ""
+    played_seconds: float = 0.0
+    played_text: str = ""
+    unplayed_text: str | None = None
+    at: float = 0.0
 
 
 class SpeechStream(ABC):
@@ -144,6 +176,14 @@ class SpeechStream(ABC):
         空串即"这个实现给不出", 由调用方决定用什么近似替代.
         """
         return ""
+
+    def interruption(self) -> 'SpeechInterruption | None':
+        """被提前掐断时留下的痕迹; 走到尽头 (或本实现不报) 返回 None.
+
+        只有流自己知道它有没有走到尽头 —— 所以「是不是被打断」的判据在这里, 不在
+        ``is_closed()`` 上 (后者把「说完了」和「被掐了」混成一件事).
+        """
+        return None
 
     def on_sample(self, callback: Callable[['PlaybackSample'], None]) -> Callable[[], None]:
         """注册 sample 回调: 播放真实样本时回调 callback. 返回 disposer 移除回调.
@@ -327,6 +367,13 @@ class Speech(ABC):
         清空所有输出中的 output
         """
         pass
+
+    def last_interruption(self) -> 'SpeechInterruption | None':
+        """最近一次被打断的说话留下的记录; 没有 (或本实现不报) 就是 None.
+
+        状态而非事件: 下一句开口时替换/清掉, 不是被读一次就清.
+        """
+        return None
 
     @abstractmethod
     async def start(self) -> None:

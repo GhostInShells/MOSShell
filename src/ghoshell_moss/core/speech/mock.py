@@ -5,7 +5,7 @@ from typing import Optional
 
 from ghoshell_moss.message import unique_id
 
-from ghoshell_moss.contracts.speech import Speech, SpeechStream
+from ghoshell_moss.contracts.speech import Speech, SpeechStream, SpeechInterruption
 from ghoshell_moss.core.helpers.asyncio_utils import ThreadSafeEvent
 
 
@@ -27,6 +27,7 @@ class MockSpeechStream(SpeechStream):
         self.output_buffer = ""
         self.output_started = False
         self.typing_sleep = typing_sleep
+        self._interrupted = False
 
     async def close(self):
         self.close_sync()
@@ -34,7 +35,20 @@ class MockSpeechStream(SpeechStream):
     def close_sync(self):
         if self.output_done_event.is_set():
             return
+        # 输出循环还没走到尽头就被关了 — 这是一次打断.
+        self._interrupted = True
         self.output_done_event.set()
+
+    def interruption(self) -> SpeechInterruption | None:
+        if not self._interrupted:
+            return None
+        return SpeechInterruption(
+            stream_id=self.id,
+            played_seconds=0.0,
+            played_text="".join(self.outputs),
+            unplayed_text=None,
+            at=time.time(),
+        )
 
     def _buffer(self, text: str) -> None:
         self.output_queue.put_nowait(text)
@@ -101,8 +115,13 @@ class MockSpeech(Speech):
         self._closed = ThreadSafeEvent()
         self._typing_sleep = typing_sleep
         self._uid = unique_id()
+        self._last_interruption: SpeechInterruption | None = None
+
+    def last_interruption(self) -> SpeechInterruption | None:
+        return self._last_interruption
 
     def new_segment(self, *, batch_id: Optional[str] = None) -> SpeechStream:
+        self._last_interruption = None
         stream = MockSpeechStream(
             self._outputs,
             id=batch_id,
@@ -130,6 +149,9 @@ class MockSpeech(Speech):
         outputs = []
         for stream in self._streams.values():
             await stream.close()
+            record = stream.interruption()
+            if record is not None:
+                self._last_interruption = record
         for stream_output in self._outputs:
             outputs.append(stream_output)
         self._streams.clear()

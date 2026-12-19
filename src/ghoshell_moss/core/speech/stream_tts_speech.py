@@ -15,6 +15,7 @@ from ghoshell_moss.contracts.speech import (
     SpeechStream,
     SpeechClause,
     SpeechSegment,
+    SpeechInterruption,
     StreamAudioPlayer,
     TTSBatch,
 )
@@ -65,6 +66,8 @@ class TTSSpeechStream(SpeechStream):
         self._audio_chunks: list[np.ndarray] = []
         self._on_close = on_close
         self._last_stream = last_stream
+        # 被提前掐断 (close 时播放循环还没走到尽头) 的痕迹 — 只有流自己知道.
+        self._interrupted = False
 
     def _buffer(self, text: str) -> None:
         self._text_buffer += text
@@ -144,6 +147,26 @@ class TTSSpeechStream(SpeechStream):
             return ""
         return "".join(clause.text for clause in clauses[:self._clause_cursor])
 
+    def interruption(self) -> SpeechInterruption | None:
+        """被提前掐断时留下的痕迹; 正常播完 (播放循环走到尽头) 返回 None.
+
+        ``unplayed_text`` 只在有 clause 对齐时才算 —— 没有对齐时 ``unplayed()`` 会把
+        整个 buffered 当没播, 那是保守的偏高, 不能拿来当「还剩什么」的断言.
+        """
+        if not self._interrupted:
+            return None
+        played = self.played_text()
+        unplayed: str | None = None
+        if self._tts_batch.clauses() and self._text_buffer.startswith(played):
+            unplayed = self._text_buffer[len(played):]
+        return SpeechInterruption(
+            stream_id=self.id,
+            played_seconds=self._played_duration,
+            played_text=played,
+            unplayed_text=unplayed,
+            at=time.time(),
+        )
+
     def on_sample(self, callback: Callable[[PlaybackSample], None]) -> Callable[[], None]:
         """订阅 player 的真实播放样本, 只回调属于本 stream 的片段.
 
@@ -209,7 +232,7 @@ class TTSSpeechStream(SpeechStream):
             audio=audio,
             sample_rate=self._sample_rate,
             channels=self._channels,
-            interrupted=self._clause_cursor < len(clauses),
+            interrupted=self._interrupted,
         )
         for callback in self._segment_callbacks:
             callback(segment)
@@ -268,6 +291,10 @@ class TTSSpeechStream(SpeechStream):
         """
         if self._closed_event.is_set():
             return
+        # 播放循环没走到尽头就被关了 = 被打断. 必须在 cancel 播放循环之前判定:
+        # _play_loop 的 finally 会先 set _play_done_event, 之后就分不出来了.
+        if not self._play_done_event.is_set():
+            self._interrupted = True
         self._closed_event.set()
         self.logger.info("%s close TTS stream", self._log_prefix)
         if self._playing_loop_task is not None:
@@ -326,6 +353,8 @@ class BaseTTSSpeech(TTSSpeech):
         self._clause_callbacks: list[Callable[[SpeechClause], None]] = []
         self._segment_callbacks: list[Callable[[SpeechSegment], None]] = []
         self._last_stream: Optional[SpeechStream] = None
+        # 最近一次被 clear 掐断的说话留下的记录 (状态, 下一句开口时清掉).
+        self._last_interruption: Optional[SpeechInterruption] = None
 
     def tts(self) -> TTS:
         return self._tts
@@ -359,6 +388,8 @@ class BaseTTSSpeech(TTSSpeech):
         return _dispose
 
     def new_tts_stream(self, batch: TTSBatch) -> SpeechStream:
+        # 新的一句开口: 被掐断的是「上一句」, 它不再是 speech 的最新事实.
+        self._last_interruption = None
         stream = TTSSpeechStream(
             loop=self._running_loop,
             audio_format=self._tts_info.audio_format,
@@ -379,6 +410,9 @@ class BaseTTSSpeech(TTSSpeech):
     def streams(self) -> list[SpeechStream]:
         """还活着的流 — 一条承诺就是一段要说的话, 关掉的已经从字典里摘掉."""
         return list(self._streams.values())
+
+    def last_interruption(self) -> Optional[SpeechInterruption]:
+        return self._last_interruption
 
     def is_running(self) -> bool:
         return self._started and not self._closing
@@ -411,6 +445,11 @@ class BaseTTSSpeech(TTSSpeech):
                         "%s stream %s close failed during clear: %r",
                         self._log_prefix, stream.id, result,
                     )
+            # 被掐断的流留下它说到哪、还剩什么; 最后一条非空记录就是这次 clear 的痕迹.
+            for stream in streams:
+                record = stream.interruption()
+                if record is not None:
+                    self._last_interruption = record
         self._streams.clear()
         self._last_stream = None
         leftovers = [s.id for s in streams if not s.is_closed()]
