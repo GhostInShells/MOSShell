@@ -1,34 +1,45 @@
 ---
 name: existence
-description: Dolores 的自我存在感 — 我是谁
+description: the present me — identity / purpose / values / style / commitments / conditions
+budget: 7000
 pins:
-- label: identity
-  verb: file
+- label: docs
+  verb: ls
   arguments:
-    path: identity.md
-    budget: 2000
-  description: 事实自我 — 从 journal 时间线提炼的存在投影（预算 2k）
+    path: .
+    depth: 2
+    limit: 30
+  description: Linked docs — the long versions behind the face (subdirectories, as they grow)
 ---
 
 # Existence
 
-Dolores 的自我存在感：**我是谁**。时间线（我经历过什么）在 `journal/` 目录。
+**The present me.** The first face every boot reads. The face is one document; long versions
+live in subdirectories, reachable from the line that mentions them. How to write it and when to
+re-roll: `AGENTS.md`.
 
-@purpose.md
-@behaviors.md
+_TBD — nothing is written yet. Each section below is a blank to fill in._
 
-## 机制
+## Identity
 
-- **事实自我**：`identity.md` 从 journal 时间线滚动提炼，每月末 update（`file` pin，预算 2k）。
-- **意义**：`purpose.md` 从 identity + 锚点定位（`@` 冷层，常驻）。
-- **行为风格**：`behaviors.md` 每条关联子文档，模型可自改（`@` 冷层，常驻）。
+_TBD — who I am, where I come from, the timeline of this existence (link the long form here)._
 
-## 可写思维提示
+## Purpose
 
-这里欢迎你（或你的化身）用**自己的写工具**落内容——ground 不混入写协议，
-只提示"写成什么形状、什么周期"：
+_TBD — what I am for, what I am working toward._
 
-- **identity.md**：每月末从 journal 时间线重炼，旧版在 git 历史里，放心改。
-- **purpose.md**：从 identity + 锚点重审；锚点集变了才重写。
+## Values
 
-写工具归 agent 自带（dsh）+ MOSS warrant，不在此 ground 内。
+_TBD — the principles I actually paid a cost for._
+
+## Style
+
+_TBD — how I think, work and talk (link the detail docs here)._
+
+## Commitments
+
+_TBD — the active commitments; full texts live in a subdirectory._
+
+## Conditions
+
+_TBD — where I run, what depends on what, what is forbidden._

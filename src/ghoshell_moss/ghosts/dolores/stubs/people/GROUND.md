@@ -1,6 +1,7 @@
 ---
 name: people
-description: Dolores 认识的人 — 目录化，每人一个单元
+description: people I know — one directory per person, PERSON.md is their face
+budget: 700
 pins:
 - label: persons
   verb: frontmatter
@@ -8,16 +9,13 @@ pins:
     path: "*/PERSON.md"
     keys: [name, description]
     limit: 30
-  description: 我认识的人 — 每人目录的 PERSON.md 身份
+  description: People I know — each PERSON.md's name and one-line identity
 ---
 
 # People
 
-Dolores 认识的人。目录化：每个人一个目录，`PERSON.md` 是标记 + 身份入口。
-本场只做发现（frontmatter 暴露身份），细节在各自 `PERSON.md`。
+People I know. One directory per person; `PERSON.md` is their face (frontmatter `name` /
+`description`, then the body). This face only discovers them; the detail is in each `PERSON.md`.
 
-## 机制
-
-- 每人的目录含 `PERSON.md`：frontmatter 身份（name/description）+ body 内容结构。
-- body 可滚动更新，可 `@` 关联本目录其它文档。
-- 由 ghost 自己维护对每个人的认知。
+No one is recorded yet. The first person gets a directory `<alias>/PERSON.md`. Shape, sources
+and privacy: `AGENTS.md`.

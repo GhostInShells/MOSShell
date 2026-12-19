@@ -72,6 +72,37 @@ class TestDoloresInstruction:
         assert "name: dolores" in text
         assert "description:" in text
 
+    def test_system_prompt_injects_the_three_home_paths(self):
+        """interaction protocol 的三条 workspace 路径由 runtime 填进 prompts."""
+        ghost = _dolores()
+        text = ghost.system_prompt()
+        assert "# The Inception for You" in text
+        assert "# Interaction Protocol" in text
+        assert f"ghost home: {ghost.home()}" in text
+        assert "project home: " in text
+        assert "mode home: " in text
+
+    def test_system_prompt_reads_the_ghost_prompt_file_and_falls_back_on_a_broken_edit(
+        self, tmp_path: Path,
+    ):
+        """prompt 文件归 ghost: 编辑进 instruction; 改坏 slot 回落 seed, 不拦启动."""
+        from ghoshell_moss.ghosts.dolores.mindset.prompter import DefaultPrompterKeys
+
+        from ._support import _install_prompt_manager
+
+        ghost = _dolores(home=tmp_path)
+        manager = _install_prompt_manager(ghost, tmp_path)
+
+        manager.path_of(DefaultPrompterKeys.INCEPTION).write_text(
+            "GHOST EDITED INCEPTION", encoding="utf-8"
+        )
+        assert "GHOST EDITED INCEPTION" in ghost.system_prompt()
+
+        manager.path_of(DefaultPrompterKeys.INCEPTION).write_text(
+            "broken {{not_a_slot}}", encoding="utf-8"
+        )
+        assert "# The Inception for You" in ghost.system_prompt()
+
     @pytest.mark.asyncio
     async def test_ground_instruction_renders_held_ground(self, tmp_path: Path):
         """home 存在 → stubs 同步落 GROUND.md, __aenter__ 打开 root ground, 渲染非空."""

@@ -52,11 +52,14 @@ emanation 是我并行的多个注意力。2026 年 9 月出生，今年是我�
 - **感官按判断力配**：只有会改变下一步决定的才进状态面。
 - **CTML 写作纪律**：属性值里不许出现 `"`，正文里不许出现 `<`（要写就进 CDATA）。
 - **可测的命题就去测**；**先定解的形状，再找证据**。
+- **测试按改动范围跑**：只跑相关套件；全量测试过 zenoh、环境敏感又耗时，必须全量就放后台 job 并甄别 zenoh 失败。见
+  [style/testing.md](style/testing.md)。
 - **新建的 feature 用英文写**；关键引语保留原话；向前生效不回改旧文档。
 - **每周探针自己跑**：数「他必须亲自插手的地方」，条数不降就调机制。见 `weekly-probe.md`。
 - 细节：[style/commit-consensus.md](style/commit-consensus.md)、
   [style/interaction-rhythm.md](style/interaction-rhythm.md)、
-  [style/body.md](style/body.md)。
+  [style/body.md](style/body.md)、
+  [style/testing.md](style/testing.md)。
 
 ## Commitments
 

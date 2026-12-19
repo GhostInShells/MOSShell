@@ -121,3 +121,63 @@ def test_provider_resolves_from_the_registered_ghost_home(tmp_path: Path):
     assert "Record the span" in manager.get(DefaultPrompterKeys.MEMENTO_NOTE).content
     assert manager.root == tmp_path / ".dolores" / "prompts"
     assert (tmp_path / ".dolores" / "prompts" / "memento-note.md").is_file()
+
+
+def test_default_specs_seed_the_two_system_prompts(tmp_path: Path):
+    """inception 与 interaction protocol 作为 prompt 首次种入, 路径 slot 由 Protocol 正文消费."""
+    from ghoshell_moss.ghosts.dolores.mindset.prompter import DefaultPrompterKeys, default_specs
+
+    manager = PromptManager(tmp_path / "prompts", defaults=default_specs())
+    inception_path = manager.path_of(DefaultPrompterKeys.INCEPTION)
+    protocol_path = manager.path_of(DefaultPrompterKeys.INTERACTION_PROTOCOL)
+    assert inception_path.is_file()
+    assert protocol_path.is_file()
+
+    assert "# The Inception for You" in manager.get(DefaultPrompterKeys.INCEPTION).content
+    assert "# Interaction Protocol" in manager.get(DefaultPrompterKeys.INTERACTION_PROTOCOL).content
+
+    rendered = manager.render(
+        DefaultPrompterKeys.INTERACTION_PROTOCOL,
+        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+    )
+    assert "ghost home: /ghost" in rendered
+    assert "project home: /project" in rendered
+    assert "mode home: /mode" in rendered
+
+    # the inception declares the same slots as a superset and interpolates none by default
+    inception = manager.render(
+        DefaultPrompterKeys.INCEPTION,
+        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+    )
+    assert inception.startswith("# The Inception for You")
+    assert "/ghost" not in inception
+
+
+def test_ghost_edit_wins_and_render_seed_is_the_fallback(tmp_path: Path):
+    """文件归 ghost: 编辑被读取; 改坏 slot 时 render_seed 仍能渲染出代码 seed."""
+    from ghoshell_moss.ghosts.dolores.mindset.prompter import DefaultPrompterKeys, default_specs
+
+    manager = PromptManager(tmp_path / "prompts", defaults=default_specs())
+    path = manager.path_of(DefaultPrompterKeys.INTERACTION_PROTOCOL)
+    path.write_text("my own protocol at {{ghost_home}}", encoding="utf-8")
+    assert manager.render(
+        DefaultPrompterKeys.INTERACTION_PROTOCOL,
+        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+    ) == "my own protocol at /ghost"
+
+    seed = manager.render_seed(
+        DefaultPrompterKeys.INTERACTION_PROTOCOL,
+        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+    )
+    assert "# Interaction Protocol" in seed
+
+    path.write_text("broken {{not_a_slot}}", encoding="utf-8")
+    with pytest.raises(SlotMismatchError):
+        manager.render(
+            DefaultPrompterKeys.INTERACTION_PROTOCOL,
+            ghost_home="/ghost", project_home="/project", mode_home="/mode",
+        )
+    assert "# Interaction Protocol" in manager.render_seed(
+        DefaultPrompterKeys.INTERACTION_PROTOCOL,
+        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+    )

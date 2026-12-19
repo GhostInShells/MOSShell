@@ -272,14 +272,6 @@ class DoloresEgoConfig(BaseModel):
         default="workspace-write",
         description="sandbox mode: read-only | workspace-write | danger-full-access.",
     )
-    inception_template: str = Field(
-        default="",
-        description=(
-            "instruction template path (relative to ghost home). Replaces only the persona/etiquette "
-            "layer; the protocol sections are not replaceable. Empty = built-in default. "
-            "Slots: {ghost_home} / {project_home} / {mode_home}."
-        ),
-    )
 
 
 class DoloresConfig(BaseModel):

@@ -21,8 +21,8 @@ document carrying the essentials inline; the subdirectories hold the long versio
 - **identity/timeline.md** — the long form of the identity timeline, rolled up from `journal/`
   (daily → monthly → yearly). Re-roll at the end of each month; earlier on a major turn.
 - **style/** — detail docs behind the style lines: `commit-consensus.md`,
-  `interaction-rhythm.md`, `body.md` (the body/shell understanding). One line on the face,
-  detail here.
+  `interaction-rhythm.md`, `body.md` (the body/shell understanding), `testing.md` (how I run
+  tests in this repo). One line on the face, detail here.
 - **commitments/** — full text of commitments (`D01.md`); the face carries the active summary.
   New commitments land here; voided ones are marked, not deleted.
 - **questions.md / weekly-probe.md** — open questions and the weekly probe log.

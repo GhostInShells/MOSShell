@@ -40,7 +40,12 @@ from .journal.contract import DoloresJournal
 from .mementos import DoloresMementoManager, EGO_OWNER
 from .mindset.ego_lifecycle_bus import EgoLifecycleBus
 from .mindset.idle import SayLater, WhenMindflowIdle, parse_idle_spec
-from .mindset.prompter import PromptManager
+from .mindset.prompter import (
+    DefaultPrompterKeys,
+    PromptError,
+    PromptManager,
+    render_text,
+)
 
 if TYPE_CHECKING:
     from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
@@ -57,9 +62,9 @@ if TYPE_CHECKING:
 __all__ = ["Dolores"]
 
 from ._prompts import (
+    DOLORES_ACTION_PROTOCOL,
+    DOLORES_INCEPTION_TEMPLATE,
     DOLORES_INSTRUCTION_END,
-    dolores_inception,
-    dolores_interaction_protocol,
 )
 
 # ego 轨迹索引的 owner 名. memento home 归 DoloresMementos 管; 名字进坐标, 不能从路径猜.
@@ -384,10 +389,10 @@ class Dolores(Ghost):
 
         The inception carries the ontology, cognitive continuity, runtime mechanisms and the IRSI
         convention; the interaction protocol carries the tool primitives, loops and etiquette (shared
-        by the ego and its emanations through the ghost context). The inception can be replaced via
-        the ego config's inception_template; the interaction protocol is fixed, because the primitive
-        names and loop semantics are mechanism, not persona. All sections are static (cache-stable) —
-        not steered (tail), not injected per frame.
+        by the ego and its emanations through the ghost context). Both are prompts: seeded into
+        <ghost_home>/.dolores/prompts/ on first use and read through PromptManager, so the ghost's
+        edit is the ghost's own; a prompt that fails to render falls back to the code seed. All
+        sections are static (cache-stable) — not steered (tail), not injected per frame.
         """
         parts: list[str] = []
         parts.append(self._moss_prompter.moss_meta_instruction())
@@ -409,34 +414,43 @@ class Dolores(Ghost):
         parts.append(DOLORES_INSTRUCTION_END)
         return "\n---\n".join([part.strip() for part in parts]) + "\n<!-- deepseek harness instruction -->"
 
-    def _dolores_inception(self) -> str:
-        """The dolores inception layer — replaced by a template file if the ego config has one.
+    def _render_prompt(self, key: str, fallback: str, **values: str) -> str:
+        """Render one prompt through PromptManager; any failure falls back to the code seed.
 
-        The slots (ghost_home / project_home / mode_home) stay available for custom templates; the
-        default template carries concepts, not concrete paths.
+        A broken slot in the ghost's own prompt must not brick the boot: log it and render the
+        seed instead. When no manager is registered (a bare test container), render the seed.
         """
-        template: str | None = None
-        rel = self._load_ego_config().inception_template
-        if rel:
-            path = self._home / rel
-            if path.exists():
-                template = path.read_text(encoding="utf-8")
-            else:
+        manager = self._container.fetch(PromptManager)
+        if manager is not None:
+            try:
+                return manager.render(key, **values)
+            except PromptError as error:
                 self.logger.warning(
-                    "inception_template %s not found in ghost home; using default", rel
+                    "prompt %s failed to render (%s); falling back to its seed", key, error
                 )
+                try:
+                    return manager.render_seed(key, **values)
+                except PromptError as seed_error:
+                    self.logger.warning("prompt %s seed failed to render (%s)", key, seed_error)
+        return render_text(fallback, **values)
+
+    def _dolores_inception(self) -> str:
+        """The inception — the ghost's own prompt file, seeded from code on first use."""
         env = self._matrix.env
-        return dolores_inception(
+        return self._render_prompt(
+            DefaultPrompterKeys.INCEPTION,
+            DOLORES_INCEPTION_TEMPLATE,
             ghost_home=str(self._home),
             project_home=str(env.project_path),
             mode_home=str(env.mode_home),
-            template=template,
         )
 
     def _ego_instruction(self) -> str:
         """The interaction protocol — tool primitives, loops, etiquette (ego and emanations share it)."""
         env = self._matrix.env
-        return dolores_interaction_protocol(
+        return self._render_prompt(
+            DefaultPrompterKeys.INTERACTION_PROTOCOL,
+            DOLORES_ACTION_PROTOCOL,
             ghost_home=str(self._home),
             project_home=str(env.project_path),
             mode_home=str(env.mode_home),

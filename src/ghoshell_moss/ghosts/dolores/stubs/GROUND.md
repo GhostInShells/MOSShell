@@ -1,35 +1,35 @@
 ---
 name: Ghost Ground
 description: file-based 认知场，由 ghost 自治
+budget: 16000
 imports:
 - existence
 - people
 - skills
+- works
+- world
 ---
 
-# Dolores Ghost Home
+# Ghost Home
 
-这是 Dolores ghost 的自我认知基建，用 MOSS ground 体系搭建。这里将维护
-**我是谁、我认识谁、我能做什么、我经历过什么**，由 ghost 自己治理、自己滚动更新。
-本 GROUND.md 只作原则性介绍，机制细节在各自子件的 `GROUND.md` / `PERSON.md`。
+The ghost's home: a file-based cognitive field, governed and rolled forward by the ghost itself.
+This face is only **navigation** — the imported fields expand on every boot; the law lives in
+each directory's `AGENTS.md`, and this directory's `AGENTS.md` is the general law.
 
-## 子件
+## Reading face
 
-| 子件 | 是什么 |
-|---|---|
-| `existence/` | 自我存在感 — identity(事实) / purpose(意义) / behaviors(风格) |
-| `journal/` | Ghost 所有 Session 共享的轨迹（目录，不再进认知面） |
-| `people/` | 我认识的人 — 目录化，每人一个单元（`PERSON.md`） |
-| `skills/` | 能力面 — 存在性标记 |
-| `startup/` | 开机启动文档 |
+- `existence` — the present me: identity / purpose / values / style / commitments / conditions
+- `people` — people I know
+- `skills` — what I can do (private skills)
+- `works` — what I have made (private works)
+- `world` — my working understanding of the world
 
-## 记录纪律
+## Not on this face (cold read / discover by description)
 
-- **逐层提炼**：时间线从 daily → monthly → yearly 逐层压缩。
-- **事实性自我**：identity 从时间线滚动提炼；purpose 从 identity + 锚点定位意义。
-- **行为风格**：behaviors.md 每条关联子文档，模型可自改。
-- **自省周期**：每月末回顾 identity；关键锚点变动时重审 purpose。
+- `journal/` — the timeline
+- `nodes/` — the ghost's own nodes (human–machine interaction surfaces)
+- `.features/` — stages / workstreams / regressions
+- `python/src/` — the code space (CAP / emanation / routine / agent)
+- `startup/`, `.dolores/` — startup and runtime configuration
 
-## 治理
-
-由 ghost 自己治理：场与子件由 ghost 滚动更新，不依赖外部 agent。
+Everything here starts as a seed. Rewrite each face in the ghost's own words as it fills in.

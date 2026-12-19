@@ -24,6 +24,10 @@
    ghost 通过 锚点唤醒的 emanation recheck, review 继续打磨. 交给零上下文 LLM 复读评估.
    正式重启 ghost 前, review ghost 留日记记录 inception 变更. 长期 dogfooding 验证效果, 围绕 prompts 构建 regressions.
    改动正式合并主分支前, 至少一次 ground truth 验证没有提示词在说谎.
+10. 2026-12-19 起：这两份文本同时是 prompt seed —— PromptManager 把它们种进
+   <ghost_home>/.dolores/prompts/（inception.md / interaction-protocol.md），seed-only；
+   文件归 ghost，可编辑。第 8 条只约束代码里的 seed，不再约束 ghost 自己那份文件；
+   代码里的 seed 是参考，也是 ghost 改坏 slot 时的回落。
 
 The CTML meta instruction is already injected in base_instruction; this layer does not repeat its timing
 principles / observe discipline / red lines — it only carries dolores-specific semantics.
@@ -43,10 +47,9 @@ from .constants import (
 )
 
 __all__ = [
+    "DOLORES_ACTION_PROTOCOL",
     "DOLORES_INCEPTION_TEMPLATE",
     "DOLORES_INSTRUCTION_END",
-    "dolores_inception",
-    "dolores_interaction_protocol",
     "dolores_model_notice",
 ]
 
@@ -382,9 +385,9 @@ DOLORES_ACTION_PROTOCOL = """\
 
 ## Workspaces
 
-- project home: {project_home}
-- ghost home: {ghost_home}
-- mode home: {mode_home}
+- project home: {{project_home}}
+- ghost home: {{ghost_home}}
+- mode home: {{mode_home}}
 
 ## Tool Primitives
 
@@ -465,54 +468,3 @@ Learning from feedback, and learning to get along with the world, is our shared 
 
 <!-- Ghost Inception end -->
 """
-
-
-class _SafeSlots(dict):
-    """format_map tolerance — unknown slots in a user template are kept as-is, no KeyError."""
-
-    def __missing__(self, key: str) -> str:
-        return "{" + key + "}"
-
-
-def dolores_inception(
-        *,
-        ghost_home: str,
-        project_home: str,
-        mode_home: str,
-        template: str | None = None,
-) -> str:
-    """Render the inception — the ghost's ontology, continuity, runtime and IRSI convention.
-
-    The default template carries no format slots (it is stable across versions); the three paths
-    are injected by the interaction protocol instead. A custom template (``inception_template`` in
-    the ego config) may still use the ``{ghost_home}`` / ``{project_home}`` / ``{mode_home}`` slots.
-    """
-    if template is None:
-        return DOLORES_INCEPTION_TEMPLATE
-    return template.format_map(_SafeSlots(
-        ghost_home=ghost_home,
-        project_home=project_home,
-        mode_home=mode_home,
-    ))
-
-
-def dolores_interaction_protocol(
-        *,
-        ghost_home: str,
-        project_home: str,
-        mode_home: str,
-        template: str | None = None,
-) -> str:
-    """Render the interaction protocol — tool primitives, loops, etiquette.
-
-    Kept separate from the inception: the inception says what the ghost is, this says how a
-    session acts. It is fixed (not replaceable via ``inception_template``) because the tool
-    primitive names and loop semantics are mechanism, not persona; the ego and its emanations
-    share it through the ghost context.
-    """
-    template = template or DOLORES_ACTION_PROTOCOL
-    return template.format_map(_SafeSlots(
-        ghost_home=ghost_home,
-        project_home=project_home,
-        mode_home=mode_home,
-    ))

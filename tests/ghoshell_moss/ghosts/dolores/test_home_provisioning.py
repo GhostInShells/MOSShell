@@ -204,9 +204,9 @@ class TestStubsSync:
         assert "override" in session.outputs[0].messages_string()
 
     def test_override_preserves_ghost_authored_ground(self, tmp_path: Path):
-        """版本重建不得覆盖 ghost 自治内容: 已存在的 identity 保留, 缺失的骨架文件照常补种."""
+        """版本重建不得覆盖 ghost 自治内容: 已存在的 GROUND.md 保留, 缺失的骨架文件照常补种."""
         (tmp_path / "existence").mkdir(parents=True)
-        (tmp_path / "existence" / "identity.md").write_text("ghost 自己提炼的 identity", encoding="utf-8")
+        (tmp_path / "existence" / "GROUND.md").write_text("ghost 自己写过的 existence 脸", encoding="utf-8")
         (tmp_path / ".dolores.yml").write_text("version: dev_0\n")
         session = MockSession()
         ghost = _dolores(home=tmp_path, session=session)
@@ -217,9 +217,9 @@ class TestStubsSync:
 
         asyncio.run(run())
 
-        assert (tmp_path / "existence" / "identity.md").read_text() == "ghost 自己提炼的 identity"
-        # 缺失的骨架文件 (GROUND.md) 仍 seed-once 补种.
-        assert (tmp_path / "GROUND.md").exists()
+        assert (tmp_path / "existence" / "GROUND.md").read_text() == "ghost 自己写过的 existence 脸"
+        # 缺失的骨架文件 (people/GROUND.md) 仍 seed-once 补种.
+        assert (tmp_path / "people" / "GROUND.md").exists()
 
     def test_override_preserves_dolores_yml_user_fields(self, tmp_path: Path):
         """配置是读后改写: 只动 version, 用户字段 (memento.force_tokens) 保留."""

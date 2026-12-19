@@ -27,6 +27,8 @@ from pydantic import BaseModel, Field, field_validator
 from ghoshell_moss.core.blueprint.ghost import GhostHome
 from ghoshell_moss.ghosts.dolores.constants import DOLORES_PROMPTS_DIRECTORY
 from ghoshell_moss.ghosts.dolores.mindset.seeds import (
+    INCEPTION_SEED,
+    INTERACTION_PROTOCOL_SEED,
     JOURNAL_SPEC_SEED,
     MEMENTO_CHAT_SEED,
     MEMENTO_NOTE_SEED,
@@ -44,6 +46,7 @@ __all__ = [
     "SlotMismatchError",
     "UnknownPromptError",
     "default_specs",
+    "render_text",
 ]
 
 _KEY_SEGMENT = re.compile(r"[A-Za-z0-9_]+")
@@ -70,10 +73,22 @@ class PromptPathError(PromptError):
 class DefaultPrompterKeys:
     """The stable prompt keys the prototype ships with — module-owned, not global constants."""
 
+    INCEPTION = "inception"
+    INTERACTION_PROTOCOL = "interaction.protocol"
     MEMENTO_NOTE = "memento.note"
     MEMENTO_CHAT = "memento.chat"
     SCHEDULER_CHAT = "scheduler.chat"
     JOURNAL_SPEC = "journal.spec"
+
+
+# The three home paths a prompt may interpolate: `{{ghost_home}}` / `{{project_home}}` /
+# `{{mode_home}}`. The runtime always supplies all three; a spec may declare them and use them
+# or not (a declared slot the content does not use is allowed).
+HOME_SLOTS: dict[str, str] = {
+    "ghost_home": "absolute path to the ghost home",
+    "project_home": "absolute path to the project home",
+    "mode_home": "absolute path to the mode home",
+}
 
 
 def _validate_key(key: str) -> str:
@@ -214,25 +229,56 @@ class PromptManager:
         content does not use is allowed (the spec is a superset).
         """
         spec = self.spec(key)
-        prompt = self.get(key)
-        declared = set(spec.slots)
-        missing = declared - set(values)
-        if missing:
-            details = "; ".join(
-                f"{name} ({spec.slots.get(name, '')})" for name in sorted(missing)
-            )
-            raise SlotMismatchError(f"prompt {key!r} is missing slots: {details}")
-        unknown = set(_SLOT.findall(prompt.content)) - declared
-        if unknown:
-            raise SlotMismatchError(
-                f"prompt {key!r} uses undeclared slots: {', '.join(sorted(unknown))}"
-            )
-        return _SLOT.sub(lambda match: str(values[match.group(1)]), prompt.content)
+        return _render_content(key, spec, self.get(key).content, values)
+
+    def render_seed(self, key: str, **values: str) -> str:
+        """Render the declared seed body — the fallback when the ghost's own prompt cannot render."""
+        spec = self.spec(key)
+        if not spec.seed:
+            raise PromptError(f"prompt {key!r} has no seed to fall back to")
+        return _render_content(key, spec, spec.seed, values)
+
+
+def render_text(content: str, **values: str) -> str:
+    """Render slot placeholders in a template with no declared spec — the bare fallback path.
+
+    Unknown slots stay as-is, so this never raises on a caller that has no manager at hand.
+    """
+    return _SLOT.sub(lambda match: str(values.get(match.group(1), match.group(0))), content)
+
+
+def _render_content(key: str, spec: PromptSpec, content: str, values: dict[str, str]) -> str:
+    """Slot checks and substitution — shared by `render` and `render_seed`."""
+    declared = set(spec.slots)
+    missing = declared - set(values)
+    if missing:
+        details = "; ".join(
+            f"{name} ({spec.slots.get(name, '')})" for name in sorted(missing)
+        )
+        raise SlotMismatchError(f"prompt {key!r} is missing slots: {details}")
+    unknown = set(_SLOT.findall(content)) - declared
+    if unknown:
+        raise SlotMismatchError(
+            f"prompt {key!r} uses undeclared slots: {', '.join(sorted(unknown))}"
+        )
+    return _SLOT.sub(lambda match: str(values[match.group(1)]), content)
 
 
 def default_specs() -> list[PromptSpec]:
     """The stable mechanism prompts, seeded with their initial bodies."""
     return [
+        PromptSpec(
+            key=DefaultPrompterKeys.INCEPTION,
+            description="The ghost's inception — ontology, continuity, runtime and the IRSI convention.",
+            slots=dict(HOME_SLOTS),
+            seed=INCEPTION_SEED,
+        ),
+        PromptSpec(
+            key=DefaultPrompterKeys.INTERACTION_PROTOCOL,
+            description="The interaction protocol — workspaces, tool primitives, loops and etiquette.",
+            slots=dict(HOME_SLOTS),
+            seed=INTERACTION_PROTOCOL_SEED,
+        ),
         PromptSpec(
             key=DefaultPrompterKeys.MEMENTO_NOTE,
             description="Write the next memento commit note from the span's context.",

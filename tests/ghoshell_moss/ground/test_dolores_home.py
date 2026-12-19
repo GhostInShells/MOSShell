@@ -2,7 +2,7 @@
 
 被装配的是 Dolores 包里随包分发的 stubs 树; 这里验的是 ground 的机制, 不是 ghost.
 - root 场只渲染 ``imports`` 点名的认知子场, 不穿透进子件内部
-- existence 场 @ 装载 purpose/behaviors (冷层法), file pin 装载 identity (warm 帧)
+- existence 场是「一张脸」: 子文档融进 GROUND.md 的一级节, 不再 @ 装载兄弟文件
 - journal 是目录标记, 不是认知场: 它不出现在 root 的渲染里, 单独 render 时给出共享轨迹说明
 
 装配的是这棵树的**副本**: 渲染可能跑 pin, 直接渲染包内的树等于把源码树写脏 ——
@@ -45,6 +45,8 @@ class TestRootGroundDisclosure:
         assert 'name="existence"' in text
         assert 'name="people"' in text
         assert 'name="skills"' in text
+        assert 'name="works"' in text
+        assert 'name="world"' in text
         # journal 已从认知面摘除: 它仍是目录, 但不作为子场渲染.
         assert 'name="journal"' not in text
         # startup 是操作性的, 不进面.
@@ -54,18 +56,29 @@ class TestRootGroundDisclosure:
 
 
 class TestExistenceGroundDisclosure:
-    def test_identity_pinned_and_law_expanded(self, stub_tree: Path):
-        """existence 场: identity 走 file pin (warm), purpose/behaviors 走 @ (冷层)."""
+    def test_face_is_one_document_with_section_placeholders(self, stub_tree: Path):
+        """existence 场: 一张脸(GROUND.md)带六个一级节占位; 旧代 @ 装载的兄弟文档不在种子里."""
 
         async def scenario():
             return await DefaultGroundSet(root=stub_tree / "existence").render()
 
         text = run(scenario())
-        # identity 经 file pin 装载 (事实自我内容).
-        assert "## 当前状态" in text
-        # purpose / behaviors 经 @ 装载 (冷层法).
-        assert "## 意义" in text
-        assert "# Behaviors" in text
+        for section in (
+            "## Identity", "## Purpose", "## Values",
+            "## Style", "## Commitments", "## Conditions",
+        ):
+            assert section in text
+        assert "@purpose.md" not in text
+        assert not (stub_tree / "existence" / "identity.md").exists()
+        assert not (stub_tree / "existence" / "behaviors.md").exists()
+
+    def test_each_field_seed_ships_its_own_law(self, stub_tree: Path):
+        """每个 seed 场都有一份自己的 AGENTS.md 首稿, 并提示自己可改."""
+        for field in ("", "existence", "people", "skills", "works", "world", "nodes"):
+            law = stub_tree / field / "AGENTS.md"
+            assert law.is_file(), f"missing AGENTS.md at {field or 'root'}"
+            text = law.read_text(encoding="utf-8")
+            assert "amend" in text.lower()
 
 
 class TestJournalGroundMarker:

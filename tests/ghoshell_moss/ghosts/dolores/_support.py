@@ -718,3 +718,16 @@ class DoloresMock(Dolores):
             )
         )
         self._ego.bind_signal_broadcast(self._matrix.session.add_signal)
+
+
+def _install_prompt_manager(ghost, tmp_path):
+    """Mount a real PromptManager on a DoloresMock's own container and return it.
+
+    The mock registers no contract providers, so a test that wants the prompt-file path puts the
+    manager in the container directly — the same singleton the runtime would fetch.
+    """
+    from ghoshell_moss.ghosts.dolores.mindset.prompter import PromptManager, default_specs
+
+    manager = PromptManager(tmp_path / ".dolores" / "prompts", defaults=default_specs())
+    ghost._container.set(PromptManager, manager)
+    return manager

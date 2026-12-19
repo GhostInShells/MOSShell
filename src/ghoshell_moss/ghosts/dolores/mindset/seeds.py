@@ -5,11 +5,25 @@ The code manifest carries the seed; the manager writes
 present the file belongs to the ghost — the seed is seed-only, never a harness.
 """
 
+from ghoshell_moss.ghosts.dolores._prompts import (
+    DOLORES_ACTION_PROTOCOL,
+    DOLORES_INCEPTION_TEMPLATE,
+)
 from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA
 
 __all__ = [
-    "JOURNAL_SPEC_SEED", "MEMENTO_CHAT_SEED", "MEMENTO_NOTE_SEED", "SCHEDULER_CHAT_SEED",
+    "INCEPTION_SEED",
+    "INTERACTION_PROTOCOL_SEED",
+    "JOURNAL_SPEC_SEED",
+    "MEMENTO_CHAT_SEED",
+    "MEMENTO_NOTE_SEED",
+    "SCHEDULER_CHAT_SEED",
 ]
+
+# The system prompts are seeds too: `_prompts.py` stays the one source of their text, the manager
+# writes the ghost's copy into `.dolores/prompts/` once, and a ghost's edit belongs to the ghost.
+INCEPTION_SEED = DOLORES_INCEPTION_TEMPLATE
+INTERACTION_PROTOCOL_SEED = DOLORES_ACTION_PROTOCOL
 
 
 JOURNAL_SPEC_SEED = """\
