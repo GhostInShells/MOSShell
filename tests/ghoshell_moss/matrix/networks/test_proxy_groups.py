@@ -90,3 +90,20 @@ async def test_membership_survives_an_offline_proxy_and_drop_is_idempotent():
     net.drop_proxy_group("g")
     assert net.channel_proxies(group="g") == {}
     net.drop_proxy_group("g")  # idempotent
+
+
+@pytest.mark.asyncio
+async def test_remove_from_proxy_group_takes_names_out_idempotently():
+    a, b = "node/push/aaa", "node/push/bbb"
+    net = _network(_FakeHub({a: "push_a", b: "push_b"}))
+    await _accept(net, a)
+    await _accept(net, b)
+
+    net.add_to_proxy_group("g", "push_a", "push_b")
+    net.remove_from_proxy_group("g", "push_a", "push_a")
+
+    assert set(net.channel_proxies(group="g")) == {b}
+    # Unknown group / unknown name is a no-op — a missing group reads empty anyway.
+    net.remove_from_proxy_group("missing", "push_a")
+    net.remove_from_proxy_group("g", "not_a_member")
+    assert set(net.channel_proxies(group="g")) == {b}

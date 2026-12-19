@@ -1296,6 +1296,16 @@ class CellNetwork(ABC):
         ...
 
     @abstractmethod
+    def remove_from_proxy_group(self, group: str, *channel_names: str) -> None:
+        """Take one or more proxy channel names out of a group (idempotent; missing no-op).
+
+        The counterpart of ``add_to_proxy_group``: a group whose membership is edited one
+        name at a time. An unknown group is a no-op — the read of a missing group is empty
+        anyway.
+        """
+        ...
+
+    @abstractmethod
     def drop_proxy_group(self, group: str) -> None:
         """Drop a proxy group and its membership (idempotent; missing is a no-op)."""
         ...

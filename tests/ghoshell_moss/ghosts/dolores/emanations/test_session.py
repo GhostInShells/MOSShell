@@ -67,6 +67,12 @@ def test_the_session_speaks_as_the_emanation_it_was_given():
     assert session.anchor.seq == 3
 
 
+def test_a_given_title_wins_over_the_default_session_title():
+    session = _session(title="下棋助手")
+    assert session.title == "下棋助手"
+    assert session.session_position.title == "下棋助手"
+
+
 def test_the_position_frame_is_the_protocols_and_the_body_is_the_kinds():
     """Every fact the session already holds is rendered by the session itself.
 

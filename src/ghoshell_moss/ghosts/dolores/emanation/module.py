@@ -398,6 +398,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             turn_timeout: float | None = None,
             compact_after_turns: int | None = None,
             compact_notice: str = "",
+            title: str = "",
             minimal: bool = False,
     ) -> EmanationSession:
         """Build one run's transport, bound to this ghost's connection and context.
@@ -443,6 +444,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "turn_timeout": turn_timeout,
             "compact_after_turns": compact_after_turns,
             "compact_notice": compact_notice,
+            "title": title,
             "minimal": minimal,
             "parent_container": self._container,
             "logger": self._logger,

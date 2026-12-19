@@ -377,6 +377,15 @@ class ZenohCellNetwork(CellNetwork):
         with self._proxy_groups_lock:
             self._proxy_groups.setdefault(name, set()).update(names)
 
+    def remove_from_proxy_group(self, group: str, *channel_names: str) -> None:
+        name = _proxy_group_name(group)
+        names = [_proxy_channel_name(item) for item in channel_names]
+        with self._proxy_groups_lock:
+            members = self._proxy_groups.get(name)
+            if members is None:
+                return
+            members.difference_update(names)
+
     def drop_proxy_group(self, group: str) -> None:
         name = _proxy_group_name(group)
         with self._proxy_groups_lock:

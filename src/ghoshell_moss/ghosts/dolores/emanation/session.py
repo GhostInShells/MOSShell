@@ -527,6 +527,9 @@ class DshEmanationSession(EmanationSession):
             # the automatic trigger; ``compact`` stays callable by the loop.
             compact_after_turns: int | None = None,
             compact_notice: str = "",
+            # The title the human sees for this session (dsh web session list). Empty = the
+            # default `Δ <kind>/<name>` form.
+            title: str = "",
             # This body's organs. Mounted as gated virtual children of the main channel: the
             # model sees the catalog and opens the one it needs, so an emanation starts thin.
             channels: list[Channel] | None = None,
@@ -605,6 +608,7 @@ class DshEmanationSession(EmanationSession):
             self._model_identity = None
         self._turn_timeout = turn_timeout
         self._excluded = frozenset(exclude_tools or ())
+        self._title = (title or "").strip()
         # The session position is built once from data this object already holds: the protocol
         # owns the container and the coordinates, the kind owns only its paragraphs. It is the
         # first block of the epoch opening frame (before memory) and is re-delivered verbatim on
@@ -670,6 +674,13 @@ class DshEmanationSession(EmanationSession):
     def session_position(self) -> SessionPosition:
         """Where this session stands — the structured position carried by its epoch frames."""
         return self._position
+
+    @property
+    def title(self) -> str:
+        """The dsh session's title — the kind's given title wins over the default form."""
+        if self._title:
+            return self._title
+        return super().title
 
     def excluded_tools(self) -> list[str]:
         return sorted(self._excluded)
