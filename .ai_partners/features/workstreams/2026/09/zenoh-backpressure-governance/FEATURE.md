@@ -1,10 +1,10 @@
 ---
 title: Zenoh Backpressure Governance
-status: draft
+status: in-progress
 # priority: importance within the current stage (iteration cycle) — not development urgency
 priority: P2
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-19
 depends: []
 milestone:
 description: >-
@@ -68,6 +68,14 @@ operator / presence / bridge），但 egress 侧没有线程卸载。触发点�
 3. **启用而非补全配置咽喉。** 生产 session 已收口到 `zenoh_network.py`（单一实例化，
    全走 IoC）。真正的工作是把 `extra`（或等价的 typed 字段）填上 transport 调优，而不是
    去"收口 opens"——生产路径本来就没有裸 open。
+4. **2026-12-19（thirdgerb）：egress 默认改成 BLOCK。** 不再接受静默丢。
+   复核：`zenoh.Config` 没有 congestion_control 这个 key（`insert_json5` 报 unknown key），
+   它只能是 per-put (`session.put(..., congestion_control=...)`) / per-publisher
+   (`declare_publisher(..., congestion_control=...)`) 的参数。所以第二层的共享 wrapper /
+   put 漏斗要启用：matrix 底层所有 zenoh egress（session / topics / parameters / qa /
+   operator / presence / bridges）默认 `CongestionControl.BLOCK`。BLOCK 可能阻塞调用线程
+   （FEATURE 里的 stop-the-world 担忧）——这次先切语义，阻塞是否要卸载到单独写线程在
+   实施时定并记回这里。
 
 ## Implementation Notes
 
