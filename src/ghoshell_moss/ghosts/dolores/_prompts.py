@@ -399,8 +399,10 @@ The tool primitives below drive your CTML interaction.
   running.
 - `moss_observe()` — wait for every running action to finish, then read the freshest moment.
   `moss_observe(interrupt=true)` first cancels everything, including the CTML scope, then waits.
-- `moss_wait_next()` — you have finalized your output in CTML logos; yield the turn and expect the
-  next moment, which carries echoes from the Shell, async signals, and new inputs.
+- `moss_wait_next(timeout=None)` — you have finalized your output in CTML logos; yield the turn and expect the
+  next moment, which carries echoes from the Shell, async signals, and new inputs. Pass `timeout`
+  (seconds) to be knocked yourself if no next moment arrives in time: a losable self-wake whose
+  hint says the timeout fired (a next moment arriving first cancels it).
 - `moss_react(ctml)` — `moss_interpret` + `moss_wait_next` in one: fire the CTML and end the turn's
   output here; expect the next moment.
 - `moss_reply_first(ctml)` — open the turn with one short line of CTML, and the turn stays yours: the work

@@ -1294,10 +1294,15 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
         ) -> str:
             """Start one work run on a task.
 
-            Claims `workspace` through the process-wide workspace arbiter (another live run
-            holding an overlapping path refuses this call: "workspace occupied by ..."), then
-            forks a session loop and sends the request into the task room. Use distinct
-            `name`s to run several works on one task in parallel (e.g. one per directory).
+            `workspace` is required: the writable path this run may modify, claimed exclusively
+            through the process-wide workspace arbiter until the run ends (another live run
+            holding an overlapping path refuses this call: "workspace occupied by ...").
+            A relative path resolves against the project home; the path must not be, or contain,
+            the project home or the ghost home — pass a subdirectory (a git worktree works).
+
+            Forks a session loop — at `anchor`, or from your next step edge when omitted — and
+            sends the request into the task room. Use distinct `name`s to run several works
+            on one task in parallel (e.g. one per directory).
 
             `ttl` overrides the run's wait TTL (seconds): how long it stays parked for the
             next message; empty uses the kind default. While a wait outlasts the provider's
@@ -1307,7 +1312,9 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
             :param name: the emanation name — the run's address is `work/<name>`.
             :param task: the task branch name, as `create_task` created it.
             :param text__: the request — the direction for this run.
-            :param workspace: the writable path this run may modify (claimed exclusively).
+            :param workspace: required — the writable path this run may modify (claimed
+                exclusively until the run ends). Relative paths resolve against the project
+                home; it must not be or contain the project home or the ghost home.
             :param anchor: optional fork anchor — `owner/coord`, `""`, or omitted (ego edge).
             :param ttl: optional wait TTL in seconds; empty uses the kind default.
             """

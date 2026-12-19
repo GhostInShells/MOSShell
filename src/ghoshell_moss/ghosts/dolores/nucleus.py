@@ -158,6 +158,7 @@ class DoloresEgoNucleus(Nucleus):
             priority=Priority.BACKGROUND,
             messages=messages,  # empty body for step wake — handling is defined at the thinking/enter layer.
             logos=logos,
+            hint=signal.hint,
             description=signal.description,
             mode=mode,
             complete=True,  # default (empty) mode = normal arbitration (not silent)

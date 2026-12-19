@@ -763,6 +763,69 @@ class TestDoloresRun:
 
         assert thinking.actions_done == 1
         assert ego.rpc_calls == [("call_w", "yielded", None, True)]
+        assert ego.wait_timeouts == []
+
+    @pytest.mark.asyncio
+    async def test_wait_next_timeout_arms_the_ego_timer(self):
+        """moss_wait_next(timeout): 正常交出这一轮并挂上 ego 计时器; 不传就不挂."""
+        from ghoshell_moss.ghosts.dolores._run import DoloresRun
+
+        class _Thinking:
+            async def wait_actions_done(self):
+                return None
+
+        session = FakeRunSession()
+        ego = FakeDispatchEgo(session)
+        run = DoloresRun(ego=ego, thinking=_Thinking(), thinking_event=asyncio.Event(), facade=None)
+        await run._handle_tool_use_event(
+            dsh_tool_call("moss_wait_next", '{"timeout": 30}', call_id="call_t"), {},
+        )
+        await run._handle_tool_use_event(
+            dsh_tool_call("moss_wait_next", "{}", call_id="call_plain"), {},
+        )
+
+        assert ego.wait_timeouts == [30]
+        assert ego.rpc_calls == [
+            ("call_t", "yielded", None, True),
+            ("call_plain", "yielded", None, True),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_wait_next_timeout_is_not_armed_when_a_percept_wins(self):
+        """人先开口 → 这一轮接着走; 没在等下一个 moment, 所以不挂计时器."""
+        session = FakeRunSession()
+        ego = FakeDispatchEgo(session)
+        thinking = _GatedThinking()
+        run = self._run(session=session, ego=ego, thinking=thinking)
+        try:
+            async with run:
+                await session.emit(self._tool_call_event("moss_wait_next", '{"timeout": 30}', "c5", seq=1))
+                drain = asyncio.create_task(self._drain(run))
+                await asyncio.wait_for(thinking.reached.wait(), timeout=2)
+                run._on_percepts_injected(["他抢先说了一句"])
+                await session.emit(self._turn_end(seq=2))
+                thinking.gate.set()
+                await asyncio.wait_for(drain, timeout=2)
+        finally:
+            thinking.gate.set()
+
+        assert ego.wait_timeouts == []
+        assert ego.rpc_calls[0][3] is False
+
+    def test_wait_next_tool_call_parses_the_optional_timeout(self):
+        from ghoshell_moss.ghosts.dolores._tools import WaitNextToolCall
+
+        parsed = WaitNextToolCall.from_tool_call(
+            dsh_tool_call("moss_wait_next", '{"timeout": 12.5}', call_id="c_timeout"),
+        )
+        assert parsed is not None
+        assert parsed.timeout == 12.5
+
+        plain = WaitNextToolCall.from_tool_call(
+            dsh_tool_call("moss_wait_next", "{}", call_id="c_plain"),
+        )
+        assert plain is not None
+        assert plain.timeout is None
 
     # ── ctml 流式接线 ───────────────────────────────────────────────
 

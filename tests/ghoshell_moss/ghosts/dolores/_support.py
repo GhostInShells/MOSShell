@@ -345,6 +345,11 @@ class FakeDispatchEgo(FakeRunEgo):
         self.rpc_calls: list[tuple] = []
         self.rpc_turns: list = []
         self.raise_on_rpc = raise_on_rpc
+        self.wait_timeouts: list[float] = []
+
+    def arm_wait_timeout(self, seconds: float) -> None:
+        """Record the wait_next timeout the handler arms (see DoloresRun._handle_wait_next)."""
+        self.wait_timeouts.append(seconds)
 
     async def rpc_tool_result(self, call_id, result, moment=None, cancel=False, turn=None):
         if self.raise_on_rpc is not None:

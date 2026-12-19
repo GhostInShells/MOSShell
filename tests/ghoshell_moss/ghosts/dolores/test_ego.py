@@ -580,7 +580,25 @@ class TestDoloresEgoNucleus:
 
         assert rewritten is not None
         assert rewritten.priority == Priority.INFO
+        assert rewritten.strength == 100
+        assert rewritten.priority_strength() == 100
         assert rewritten.messages == []
+
+    @pytest.mark.asyncio
+    async def test_hint_passes_through_to_the_impulse(self):
+        """signal.hint is not dropped: it rides the impulse into the woken moment."""
+        from ghoshell_moss.ghosts.dolores.nucleus import DoloresEgoNucleus, new_dolores_ego_signal
+
+        nucleus = DoloresEgoNucleus()
+        impulses = []
+        async with nucleus:
+            nucleus.with_bus(lambda signal: None, impulses.append)
+            nucleus.add_signal(new_dolores_ego_signal(
+                hint="moss_wait_next timeout: no next moment in 30s",
+            ))
+
+        assert len(impulses) == 1
+        assert impulses[0].hint == "moss_wait_next timeout: no next moment in 30s"
 
     @pytest.mark.asyncio
     async def test_ignores_foreign_signal(self):
@@ -661,6 +679,90 @@ class TestDoloresEgoSelfWake:
 
         assert ego._state.turn == 3
         assert ego._state.turn_in_flight is None
+
+
+class TestDoloresEgoWaitTimeout:
+    """wait_next timeout — one-shot timer → losable `dolores/ego` self-wake knock with a hint."""
+
+    def _ego(self, *, launcher=None):
+        return _make_ego(launcher=launcher)
+
+    @pytest.mark.asyncio
+    async def test_timer_fires_a_knock_carrying_the_hint(self):
+        ego = self._ego()
+        emitted: list = []
+        arrived = asyncio.Event()
+
+        def _broadcast(signal):
+            emitted.append(signal)
+            arrived.set()
+
+        ego.bind_signal_broadcast(_broadcast)
+        ego.arm_wait_timeout(0.01)
+        await asyncio.wait_for(arrived.wait(), timeout=2.0)
+
+        assert len(emitted) == 1
+        signal = emitted[0]
+        assert signal.name == "dolores/ego"
+        assert signal.description == "wait_next timeout"
+        assert "moss_wait_next timeout" in signal.hint
+        assert "0.01s" in signal.hint
+
+    @pytest.mark.asyncio
+    async def test_a_new_run_cancels_the_timer(self):
+        """A next moment arrived (new thinking run) — the timeout must not knock afterwards."""
+        ego = self._ego()
+        emitted: list = []
+        ego.bind_signal_broadcast(emitted.append)
+
+        ego.arm_wait_timeout(0.05)
+        ego.run_thinking(SimpleNamespace())  # a next moment arrived: new thinking run
+        await asyncio.sleep(0.12)
+
+        assert emitted == []
+
+    @pytest.mark.asyncio
+    async def test_a_pushed_moment_cancels_the_timer(self):
+        """A moment pushed mid-run also counts as a next moment arriving."""
+        class _Launcher:
+            async def call(self, path, payload=None, *, timeout=None):
+                return {}
+
+        from ghoshell_moss.core.blueprint.moment import Moment
+
+        ego = self._ego(launcher=_Launcher())
+        emitted: list = []
+        ego.bind_signal_broadcast(emitted.append)
+
+        ego.arm_wait_timeout(0.05)
+        await ego.push_moment(Moment(index=0), "1-1")
+        await asyncio.sleep(0.12)
+
+        assert emitted == []
+
+    @pytest.mark.asyncio
+    async def test_ego_exit_cancels_the_timer(self):
+        ego = self._ego()
+        emitted: list = []
+        ego.bind_signal_broadcast(emitted.append)
+
+        ego.arm_wait_timeout(0.05)
+        await ego.__aexit__(RuntimeError, RuntimeError("test exit"), None)
+        await asyncio.sleep(0.12)
+
+        assert emitted == []
+
+    @pytest.mark.asyncio
+    async def test_rearming_replaces_the_previous_timer(self):
+        ego = self._ego()
+        emitted: list = []
+        ego.bind_signal_broadcast(emitted.append)
+
+        ego.arm_wait_timeout(0.05)
+        ego.arm_wait_timeout(0.01)
+        await asyncio.sleep(0.1)
+
+        assert len(emitted) == 1, "only the latest wait_next timer fires"
 
 
 class TestDoloresEgoCommit:

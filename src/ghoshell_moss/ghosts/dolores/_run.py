@@ -767,6 +767,10 @@ class DoloresRun:
 
         Unless someone speaks first: a percept landing while the yield waits means there is already
         something new to read, so yielding is pointless — the turn goes on instead (cancel=False).
+
+        ``call.timeout`` (seconds, optional): on the yield path, arm the ego's one-shot timer; if no
+        next moment arrives in time, the ego nucleus knocks (a losable self-wake that, attended, is
+        upgraded to INFO and wakes a new thinking round). A next moment arriving first cancels it.
         """
         if await self._wait_actions_racing_barge_in():
             await self._flush_barge_in_push()
@@ -778,6 +782,8 @@ class DoloresRun:
                 ),
                 cancel=False,
             )
+        if call.timeout is not None and call.timeout > 0:
+            self._ego.arm_wait_timeout(call.timeout)
         return ToolCallResult(
             call=call.tool_call_event,
             result="yielded",

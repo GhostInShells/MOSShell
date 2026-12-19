@@ -1040,8 +1040,10 @@ const egoTools = [
     name: 'moss_wait_next',
     // 结果协议带 cancel=true: MOSS 侧 wait_actions_done 后回结果, plugin 立刻 cut 本 turn,
     // 下一 step 不再跑 — 用它代替没人看的 final answer. turn 由 awaitToolResult 在 execute 时捕获.
-    description: 'Wait for all your actions to finish, then yield the turn so the next moment wakes you. Use this in a voice/body interaction instead of emitting empty text nobody will read.',
-    parameters: {},
+    description: 'Wait for all your actions to finish, then yield the turn so the next moment wakes you. Use this in a voice/body interaction instead of emitting empty text nobody will read. Pass timeout (seconds) to be knocked yourself if no next moment arrives in time — a losable self-wake whose hint says the timeout fired (a next moment arriving first cancels the timer).',
+    parameters: {
+      timeout: { type: 'number', description: 'seconds to wait before the ego nucleus knocks you; omit to wait for the next moment with no timeout.' },
+    },
     output: {
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],

@@ -199,7 +199,19 @@ class WaitNextToolCall(ToolCallParameter):
 
     Returns "yielded": the turn is cancelled after this tool returns, so the next moment wakes you.
     Use it in a voice/body interaction instead of emitting empty text nobody will read.
+
+    ``timeout`` (seconds, optional): arm a one-shot timer on the ego; if no next moment arrives
+    before it expires, the ego nucleus raises a knock (a losable self-wake — attended, it is
+    upgraded to INFO and wakes a new thinking round). A next moment arriving first cancels it.
     """
+
+    timeout: float | None = Field(
+        default=None,
+        description=(
+            "seconds to wait before the ego nucleus knocks you; omit to wait for the next moment "
+            "with no timeout."
+        ),
+    )
 
     @classmethod
     def tool_name(cls) -> str:

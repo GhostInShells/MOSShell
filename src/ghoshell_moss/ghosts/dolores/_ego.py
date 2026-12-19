@@ -449,6 +449,9 @@ class DoloresEgo:
         # 连续两条都缺才说明窗口增量真喂不进来. 出现 usage 即清零.
         self._usage_missing_count: int = 0
         self._self_wake_unwired_warned: bool = False
+        # wait_next timeout timer — armed by moss_wait_next(timeout=...), one at a time, and
+        # cancelled when a next moment arrives (new run / mid-run push) or the ego closes.
+        self._wait_timeout_task: asyncio.Task[None] | None = None
 
     @property
     def logger(self) -> logging.Logger:
@@ -618,6 +621,7 @@ class DoloresEgo:
         **系统记录**: title ``exit: graceful shutdown``, body = 运行时缓存的 last final
         answer。区间为空 (上一锚点就落在最后一个 turn) 时不落锚点 —— 不造空 commit。
         """
+        self.cancel_wait_timeout()
         if exc_type is None:
             try:
                 note = (
@@ -760,6 +764,8 @@ class DoloresEgo:
 
         :param thinking: the mindflow Thinking — moment/effort/articulator/abort all come from it.
         """
+        # A next moment arrived: the wait_next timeout is no longer needed.
+        self.cancel_wait_timeout()
         from ._run import DoloresRun
         return DoloresRun(
             ego=self,
@@ -908,15 +914,56 @@ class DoloresEgo:
         Unwired is legitimate before host/mindflow wiring — but if it is *still* unwired at runtime,
         self-wake is dead and nothing anywhere says so. One warning, once, on the first dropped wake.
         """
-        signal = new_dolores_ego_signal()
+        self._emit_signal(new_dolores_ego_signal())
+
+    def _emit_signal(self, signal: Signal) -> None:
+        """Emit one self-wake-family signal; warn once when nothing is wired to receive it."""
         if self._signal_broadcast is not None:
             self._signal_broadcast(signal)
         elif not self._self_wake_unwired_warned:
             self._self_wake_unwired_warned = True
             self._logger.warning(
                 "self-wake dropped: no signal broadcast is wired — the ghost will not wake on "
-                "external session activity"
+                "external session activity or wait_next timeout"
             )
+
+    # ── wait_next timeout (one-shot timer → self-wake knock) ─────────
+
+    def arm_wait_timeout(self, seconds: float) -> None:
+        """Arm the wait_next timeout: after ``seconds`` with no next moment, knock the ego.
+
+        Replaces any previous timer (a second wait_next re-arms). On expiry the knock is a
+        ``dolores/ego`` self-wake signal carrying a hint so the woken moment knows why — a losable
+        knock: lost while busy, attended it is upgraded to Priority.INFO (strength 100).
+        """
+        self.cancel_wait_timeout()
+        task = asyncio.create_task(self._wait_timeout_then_knock(seconds))
+        self._wait_timeout_task = task
+
+        def _log_outcome(finished: asyncio.Task[None]) -> None:
+            if finished is self._wait_timeout_task:
+                self._wait_timeout_task = None
+            if finished.cancelled():
+                return
+            error = finished.exception()
+            if error is not None:
+                self._logger.error("wait_next timeout task died: %r", error, exc_info=error)
+
+        task.add_done_callback(_log_outcome)
+
+    async def _wait_timeout_then_knock(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        self._emit_signal(new_dolores_ego_signal(
+            hint=f"moss_wait_next timeout: no next moment in {seconds:g}s",
+            description="wait_next timeout",
+        ))
+
+    def cancel_wait_timeout(self) -> None:
+        """Disarm the wait_next timeout timer — a next moment arrived, or the ego is closing."""
+        task = self._wait_timeout_task
+        self._wait_timeout_task = None
+        if task is not None and not task.done():
+            task.cancel()
 
     # ── commit (锚点; 慢的 message 生产归 manager 的 sidecar) ──────────
 
@@ -1365,6 +1412,8 @@ class DoloresEgo:
         (context + inputs, see ``moment_payload``), so a buffered impulse reaches the
         model at the next step instead of at the next turn.
         """
+        # A next moment arrived mid-run: disarm the wait_next timeout.
+        self.cancel_wait_timeout()
         await self._launcher.call(_DOLORES_MOMENT_PUSH, {
             "moment": self._moment_payload(moment, moment_id),
             "thinkingToken": self._thinking_token,
