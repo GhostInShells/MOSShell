@@ -985,7 +985,7 @@ const egoTools = [
     // 流式 tool: 参数只有 ctml, 经 tool-call-delta 逐字进 articulator (见 _ctml_stream.py).
     // 返回前等这条 ctml 里所有 @observe 命令跑完 (不是所有动作 — 非 observe 命令跨帧继续跑),
     // 再签发最新 moment. 若想"这些必须跑完再返回", 用 ctml 的 <all> 作用域显式声明.
-    description: 'Append CTML mid-thought so the world sees your ongoing thinking as you generate it. Your ctml is streamed into its own action as you write; it must be one complete, closed unit (no half-written tags or attributes). The call returns once every command marked @observe in it has finished — not every command — so long-running non-observed actions keep running across frames. Want it to wait for everything? Declare an <all> scope in the ctml. Returns a moment_ref you can read from next; returns "ctml syntax error" instead when the ctml fails to compile.',
+    description: 'Append one complete CTML unit mid-thought — the world sees it as you stream (no half-written tags or attributes). Returns once every @observe command in it has finished; other actions keep running across frames — use an <all> scope to wait for everything. Returns a moment_ref, or "ctml syntax error" when it fails to compile.',
     parameters: {
       ctml: { type: 'string', required: true, description: 'One complete CTML unit to execute.' },
     },
@@ -999,7 +999,7 @@ const egoTools = [
     name: 'moss_reply_first',
     // 一轮的第一步: 先出声, 再干活. 名字就是全部改动 —— prompt 里的「先说一句」
     // 需要被想起来, 工具则是每一步都摆在手边的选择.
-    description: 'Open a turn with one short line, then keep working. Reach for it when the work will take more than a few seconds: the human hears that you started before any result exists. One line, not a plan; the turn goes on.',
+    description: 'Open a turn with one short line, then keep working — for work that takes more than a few seconds, so the human hears you started before any result exists. One line, not a plan; the turn goes on.',
     parameters: {
       ctml: { type: 'string', required: true, description: 'One short CTML unit to execute — a line, not a plan.' },
     },
@@ -1013,7 +1013,7 @@ const egoTools = [
     name: 'moss_react',
     // 与 interpret 共享流式解析, 但只等到 action 停就 cut 本 turn (不等 observed, 也不签发 moment).
     // 这条 ctml 里的命令执行完才返回 — 一个"发完就走"的快速反应.
-    description: 'Fire a fast reaction as CTML, streamed like moss_interpret. The ctml must be one complete, closed unit. The call returns once its commands have finished, then the turn ends — no moment is produced. Use it for a quick response that needs no moment to read back.',
+    description: 'Fire a fast reaction as CTML (one complete unit, streamed like moss_interpret); its commands run to completion, then the turn ends — no moment to read back.',
     parameters: {
       ctml: { type: 'string', required: true, description: 'One complete CTML unit to execute.' },
     },
@@ -1026,7 +1026,7 @@ const egoTools = [
   defineTool({
     name: 'moss_observe',
     // interrupt=true 先空 replan (kind='clear') 中止当前所有行动, 再等全部落地; false 只等.
-    description: 'Wait for all your actions to finish, then observe the freshest moment (returned as a moment_ref). Pass interrupt=true to first cancel the current plan (stop everything running) before waiting; interrupt=false just waits. Use it to collect the results of long-running commands that moss_interpret did not wait for.',
+    description: 'Wait for all your actions to finish, then observe the freshest moment (a moment_ref) — for results moss_interpret did not wait for. interrupt=true cancels the current plan first.',
     parameters: {
       interrupt: { type: 'boolean', default: false, description: 'true cancels the current plan before waiting; false just waits.' },
     },
@@ -1040,9 +1040,9 @@ const egoTools = [
     name: 'moss_wait_next',
     // 结果协议带 cancel=true: MOSS 侧 wait_actions_done 后回结果, plugin 立刻 cut 本 turn,
     // 下一 step 不再跑 — 用它代替没人看的 final answer. turn 由 awaitToolResult 在 execute 时捕获.
-    description: 'Wait for all your actions to finish, then yield the turn so the next moment wakes you. Use this in a voice/body interaction instead of emitting empty text nobody will read. Pass timeout (seconds) to be knocked yourself if no next moment arrives in time — a losable self-wake whose hint says the timeout fired (a next moment arriving first cancels the timer).',
+    description: 'Yield the turn without a final answer — for when you have nothing to say. Waits for your running actions to finish, then ends the turn (returns "yielded"). You do not need this to get the next moment: mindflow issues moments on demand, and ending your output ends the turn too. timeout (seconds) arms a one-shot self-wake knock if a moment you expect may not come (losable: a next moment arriving first cancels it).',
     parameters: {
-      timeout: { type: 'number', description: 'seconds to wait before the ego nucleus knocks you; omit to wait for the next moment with no timeout.' },
+      timeout: { type: 'number', description: 'seconds before a one-shot self-wake knock; omit for no timeout.' },
     },
     output: {
       schema: { type: 'json' },
@@ -1052,7 +1052,7 @@ const egoTools = [
   }),
   defineTool({
     name: 'moss_shell_status',
-    description: 'Check what your Shell is doing right now, for the thinking that precedes acting. Returns a status description; no new moment comes with it.',
+    description: 'Check what your Shell is doing right now, for the thinking that precedes acting — a status description, no new moment.',
     parameters: {},
     output: {
       schema: { type: 'json' },
@@ -1065,7 +1065,7 @@ const egoTools = [
     // 最后一把锤子: 走 ego 直接调 shell.clear(), 绕过 __main__ 的命令队列. 卡住的正是那条队列时,
     // CTML 的 <clear/> 自己也排在后面 —— 只有这条还通. 不清 turn: 下一步要能看见清完的样子.
     // 它会停掉一切, 包括你想留着的东西, 所以不是 interrupt、不是重置、不是收尾工具.
-    description: 'The last hammer — clear the Shell right now (drop the speech, reset every channel runtime, own and children, and stop the running plan) without going through CTML. Reach for it ONLY when the shell is genuinely wedged: you already emitted a <clear/> and it did not land, because a command that never finishes is holding the channel queue and the clear queued behind it. It stops everything, including work you meant to keep — it is not an interrupt, not a reset for a stale moment, not a tidy-up. For anything smaller use clear_speech (stop talking), <clear chan="..."/> (reset one channel), <interrupt/> (stop actions) or noop (stand down). The turn stays open, so you can look at what the clear left behind.',
+    description: 'The last hammer — clear the Shell right now without going through CTML: drops speech, resets every channel runtime and stops the running plan. Use ONLY when the shell is genuinely wedged — your <clear/> did not land because a stuck command is holding the channel queue. It stops everything, including work you meant to keep; it is not an interrupt, a stale-moment reset or a tidy-up (for those use clear_speech, <clear chan="..."/>, <interrupt/> or noop). The turn stays open so you can look at what the clear left behind.',
     parameters: {},
     output: {
       schema: { type: 'json' },
@@ -1076,7 +1076,7 @@ const egoTools = [
   defineTool({
     name: 'moss_channel_facade',
     // 自省工具: recursive=true 列 path 前缀下的 channel (取代 moss_channels), false 读单个完整操作面.
-    description: 'Read your channel operating surface. With recursive=true (default) list every channel under channel_path (empty = all); with recursive=false read one channel\'s full surface (instruction, commands, notices, state). For self-inspection — normally you already have this in context.',
+    description: 'Read your channel operating surface: recursive=true (default) lists channels under channel_path (empty = all); recursive=false reads one channel\'s full surface. For self-inspection — normally it is already in context.',
     parameters: {
       channel_path: { type: 'string', required: true, description: 'The channel path (a prefix when recursive), e.g. "ghost.frame".' },
       recursive: { type: 'boolean', default: true, description: 'true lists channels under the path prefix; false reads one channel\'s full surface.' },
@@ -1092,7 +1092,7 @@ const egoTools = [
     // 声明思考档: ego 记下 → 下一帧 enter 随 effort 下发 → plugin 写一次性 pending → 下个请求生效.
     // pending 被 request/header 采纳后即释放, 但档位已落 header —— 所以"写一次"就是"改到下一次变更",
     // 既不会永久钉住, 也不会一轮就丢. 回 tool result + cancel 中断本回合.
-    description: 'Declare your thinking depth (off / low / high / max). The depth applies from the next turn and stays in effect until you or the UI changes it. Use it to think deeper when a task needs it, or shallower to save time.',
+    description: 'Declare your thinking depth (off / low / high / max). Applies from the next turn and stays until you or the UI change it.',
     parameters: {
       effort: { type: 'string', required: true, enum: ['off', 'low', 'high', 'max'], description: 'How deeply to think from the next turn on.' },
     },
