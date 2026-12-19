@@ -464,6 +464,10 @@ class _ToolPump:
         return "\n".join(lines) or f"no channel under {path!r}"
 
     async def _observe(self) -> dict[str, str]:
+        # Fresh metas before signing the moment: a dynamic channel tree (e.g. a mesh proxy
+        # group's membership) can change under a parked body, and this moment's facade delta
+        # must be the shell as it is now — the same rule as the ego's _observe_metas.
+        await self._emanation.refresh_shell_metas()
         moment = self._body.observer.observe()
         moment_ref = f"{self._body.observer.epoch.index}-{moment.index}"
         try:
@@ -814,6 +818,9 @@ class DshEmanationSession(EmanationSession):
             # — the same source the ego's notice reads, and the one that reconciles a pin or a
             # ``moss_reasoning`` declaration once the next request lands.
             self._session.on_session_event("request/header", self.observe_request_header)
+            # Per-turn meta refresh: the shell's channel tree may have changed while the run was
+            # parked (e.g. a mesh proxy group gained or lost a node channel).
+            self._session.on_session_event("turn/start", self.refresh_on_turn_start)
             self._pump = _ToolPump(
                 connection=self._connection,
                 session=self._session,
@@ -1220,6 +1227,35 @@ class DshEmanationSession(EmanationSession):
             return
         config = header.header.config
         self._set_model_identity(config.provider, config.model, config.reasoningEffort or "")
+
+    async def refresh_shell_metas(self) -> None:
+        """Refresh the body shell's channel metas — before each observe, and once per turn.
+
+        Public-internal: ``_ToolPump._observe`` and the ``turn/start`` subscription call it;
+        readable by tests without a live dsh. A refresh failure is logged and never sinks the
+        turn.
+        """
+        body = self._body
+        if body is None:
+            return
+        shell = body.shell
+        if shell is None:
+            return
+        try:
+            await shell.refresh_metas(timeout=5.0)
+        except Exception:
+            self._logger.warning(
+                "emanation session %s: shell meta refresh failed",
+                self._info.unique_name, exc_info=True,
+            )
+
+    async def refresh_on_turn_start(self, event: SessionEvent) -> None:
+        """turn/start callback — per-turn refresh so each turn opens on the current channel tree.
+
+        Public-internal: the session event subscription calls it; readable by tests without a
+        live dsh.
+        """
+        await self.refresh_shell_metas()
 
     def _set_model_identity(self, provider: str, model: str, effort: str) -> None:
         """The single mutation point for the notice's identity — declaration and observation alike."""

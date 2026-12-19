@@ -54,6 +54,20 @@ __all__ = ['ZenohCellNetwork']
 _QUEUE_MAXSIZE = 10000
 
 
+def _proxy_group_name(value: str) -> str:
+    name = (value or "").strip()
+    if not name:
+        raise ValueError("proxy group name must not be empty")
+    return name
+
+
+def _proxy_channel_name(value: str) -> str:
+    name = (value or "").strip()
+    if not name:
+        raise ValueError("proxy channel name must not be empty")
+    return name
+
+
 class ZenohCellNetwork(CellNetwork):
     """
     基于 zenoh 的观察侧实现.
@@ -105,6 +119,10 @@ class ZenohCellNetwork(CellNetwork):
         self._auto_accept_foreign = auto_accept_foreign
         # 已建 proxy 表 — 上下线的 owner 视角 dict (§UU-8 "从 dict 拿掉即下线").
         self._accepted: dict[CellAddress, ChannelProxy] = {}
+        # 内存里的 proxy 分组: group 名 -> 该组内的 proxy channel 名 (ChannelProxy.name()).
+        # 进程内存态, 不落盘; 读时按 _accepted 现查 (离线的 proxy 自然缺席).
+        self._proxy_groups: dict[str, set[str]] = {}
+        self._proxy_groups_lock = threading.Lock()
         self._event_buffer: deque[CellEvent] = deque(maxlen=event_buffer_size)
 
         # -- 内部队列 & task ---------------------------------------------
@@ -334,8 +352,35 @@ class ZenohCellNetwork(CellNetwork):
         self._reject_set.add(address)
         self._try_drop_proxy(address)
 
-    def channel_proxies(self) -> dict[CellAddress, ChannelProxy]:
-        return dict(self._accepted)
+    def channel_proxies(self, group: str | None = None) -> dict[CellAddress, ChannelProxy]:
+        if group is None:
+            return dict(self._accepted)
+        with self._proxy_groups_lock:
+            names = self._proxy_groups.get(group)
+            if not names:
+                return {}
+            wanted = set(names)
+        return {
+            address: proxy
+            for address, proxy in self._accepted.items()
+            if proxy.name() in wanted
+        }
+
+    def create_proxy_group(self, group: str) -> None:
+        name = _proxy_group_name(group)
+        with self._proxy_groups_lock:
+            self._proxy_groups.setdefault(name, set())
+
+    def add_to_proxy_group(self, group: str, *channel_names: str) -> None:
+        name = _proxy_group_name(group)
+        names = [_proxy_channel_name(item) for item in channel_names]
+        with self._proxy_groups_lock:
+            self._proxy_groups.setdefault(name, set()).update(names)
+
+    def drop_proxy_group(self, group: str) -> None:
+        name = _proxy_group_name(group)
+        with self._proxy_groups_lock:
+            self._proxy_groups.pop(name, None)
 
     def has_host(self) -> bool:
         """

@@ -69,9 +69,11 @@ __all__ = [
     "build_matrix_channel",
     "build_nodes_channel",
     "build_mesh_channel",
+    "build_mesh_proxy_group_channel",
     "new_matrix_channel",
     "new_nodes_channel",
     "new_mesh_channel",
+    "new_mesh_proxy_group_channel",
 ]
 
 # ---- constants ----
@@ -1006,6 +1008,68 @@ def build_mesh_channel(
             matrix,
             name=name, description=description, show_events=show_events,
             show_branches=show_branches,
+        )
+
+    return factory
+
+
+# ==== mesh proxy group channel ==================================
+
+
+def new_mesh_proxy_group_channel(
+        group: str,
+        matrix: Matrix,
+        *,
+        name: str = 'proxies',
+        description: str | None = None,
+) -> Channel:
+    """A channel whose children are the channel proxies of one mesh proxy group.
+
+    ``group`` names a proxy group on the network (see ``CellNetwork.channel_proxies``).
+    The group's proxies surface as this channel's virtual children, under their
+    ``matrix.mesh`` branch names, so the group's membership is the channel's child set.
+    A missing or empty group has no children; a group created or changed later shows up
+    on the next meta refresh.
+    """
+    default_desc = (
+        f'Mesh proxy group `{group}` — the channel proxies of this group surface as '
+        f'children, named by their matrix.mesh branch name.'
+    )
+    chan: PrimeChannel = new_prime_channel(name=name, description=description or default_desc)
+
+    mesh: CellNetwork | None = None
+
+    @chan.build.startup
+    async def _startup() -> None:
+        nonlocal mesh
+        mesh = await matrix.network()
+
+    @chan.build.virtual_children
+    def _virtual_children() -> dict[str, Channel]:
+        if mesh is None:
+            return {}
+        spawned = matrix.project.nodes.spawned_nodes()
+        return {
+            _branch_name(address, spawned): proxy
+            for address, proxy in mesh.channel_proxies(group=group).items()
+        }
+
+    return chan
+
+
+def build_mesh_proxy_group_channel(
+        group: str,
+        *,
+        name: str = 'proxies',
+        description: str | None = None,
+) -> ChannelFactory:
+    """High-order factory: config → ChannelFactory. Resolves Matrix from container."""
+
+    def factory(container: IoCContainer) -> Channel:
+        matrix = container.force_fetch(Matrix)
+        return new_mesh_proxy_group_channel(
+            group, matrix,
+            name=name, description=description,
         )
 
     return factory

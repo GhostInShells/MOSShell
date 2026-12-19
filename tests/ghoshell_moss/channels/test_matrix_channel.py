@@ -22,7 +22,9 @@ from types import SimpleNamespace
 import pytest
 
 from ghoshell_moss.channels.matrix_channel import (
+    build_mesh_proxy_group_channel,
     new_mesh_channel,
+    new_mesh_proxy_group_channel,
     new_nodes_channel,
 )
 from ghoshell_moss.core.blueprint.cell import (
@@ -771,3 +773,56 @@ async def test_stop_anchors_a_cell_event_rather_than_inventing_a_signal(monkeypa
     assert signal.metadata["address"] == handle.address
     assert signal.priority >= 1, "the receipt has to clear the perceivable threshold"
     assert "stopped" in signal.messages[0].to_content_string()
+
+
+# ---- mesh proxy group channel ---- #
+
+@pytest.mark.asyncio
+async def test_a_proxy_group_channel_mirrors_its_group_proxies():
+    """The group's proxies become the channel's children under their matrix.mesh branch names."""
+    stub = _StubMesh()
+    matrix = _net(stub)
+    a, b = f"node/push/{_UID_A}", f"node/push/{_UID_B}"
+    matrix.project.nodes.spawned_nodes = lambda: {a: "push_a", b: "push_b"}
+    proxies = {a: PyChannel(name="push_a"), b: PyChannel(name="push_b")}
+    stub.channel_proxies = lambda group=None: (
+        dict(proxies) if group is None else ({a: proxies[a]} if group == "g" else {})
+    )
+
+    chan = new_mesh_proxy_group_channel("g", matrix)
+    async with chan.bootstrap() as runtime:
+        assert list(runtime.virtual_sub_channels()) == ["push_a"]
+
+
+@pytest.mark.asyncio
+async def test_a_proxy_group_channel_is_empty_until_the_group_has_proxies():
+    """Convention over configuration: a missing group has no children; a member added later
+    shows up on the next meta refresh."""
+    stub = _StubMesh()
+    matrix = _net(stub)
+    a = f"node/push/{_UID_A}"
+    matrix.project.nodes.spawned_nodes = lambda: {a: "push_a"}
+    present: dict = {}
+    stub.channel_proxies = lambda group=None: dict(present) if group == "g" else {}
+
+    chan = new_mesh_proxy_group_channel("g", matrix)
+    async with chan.bootstrap() as runtime:
+        assert runtime.virtual_sub_channels() == {}
+        present[a] = PyChannel(name="push_a")
+        await runtime.refresh_metas()
+        assert list(runtime.virtual_sub_channels()) == ["push_a"]
+
+
+def test_build_mesh_proxy_group_channel_resolves_matrix_from_container():
+    from ghoshell_moss.core.blueprint.matrix import Matrix
+
+    seen: list = []
+
+    def fetch(contract):
+        seen.append(contract)
+        return _net(_StubMesh())
+
+    container = SimpleNamespace(force_fetch=fetch)
+    chan = build_mesh_proxy_group_channel("g", name="proxies")(container)
+    assert chan.name() == "proxies"
+    assert seen == [Matrix]

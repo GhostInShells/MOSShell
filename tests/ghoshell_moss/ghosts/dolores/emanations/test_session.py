@@ -9,6 +9,7 @@ coordinate), the exclusions, and the refusal to act before the session exists.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -267,3 +268,91 @@ async def test_an_inherited_route_is_reconciled_from_the_request_header():
         _header_event(provider="deepseek-official", model="deepseek-flash", effort="max")
     )
     assert await _model_notice(session) == "deepseek-official/deepseek-flash · thinking max"
+
+
+# ── shell meta refresh triggers ─────────────────────────────────────────────
+
+
+class _FakeShell:
+    def __init__(self, *, fail: bool = False):
+        self.calls: list[float | None] = []
+        self.fail = fail
+
+    async def refresh_metas(self, timeout=None):
+        self.calls.append(timeout)
+        if self.fail:
+            raise RuntimeError("refresh failed")
+        return True
+
+
+class _FakeBody:
+    def __init__(self, shell):
+        self.shell = shell
+
+
+@pytest.mark.asyncio
+async def test_refresh_shell_metas_calls_the_body_shell_and_is_safe_when_unopened():
+    session = _session()
+    await session.refresh_shell_metas()  # no body yet: a quiet no-op
+
+    shell = _FakeShell()
+    session._body = _FakeBody(shell)
+    await session.refresh_shell_metas()
+    await session.refresh_on_turn_start(None)  # type: ignore[arg-type]
+
+    assert shell.calls == [5.0, 5.0]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_meta_refresh_is_logged_not_fatal():
+    session = _session()
+    shell = _FakeShell(fail=True)
+    session._body = _FakeBody(shell)
+    await session.refresh_shell_metas()  # must not raise
+    assert shell.calls == [5.0]
+
+
+@pytest.mark.asyncio
+async def test_observe_refreshes_the_shell_before_signing_the_moment():
+    """_ToolPump._observe refreshes metas first, then observes — the ego's _observe_metas rule."""
+    import logging
+
+    from ghoshell_moss.ghosts.dolores.emanation.session import _ToolPump
+
+    order: list[str] = []
+
+    async def _refresh(timeout=None):
+        order.append("refresh")
+        return True
+
+    class _Observer:
+        epoch = SimpleNamespace(index=1)
+
+        def observe(self):
+            order.append("observe")
+            return SimpleNamespace(index=0)
+
+    session = _session()
+    session._body = SimpleNamespace(
+        shell=SimpleNamespace(refresh_metas=_refresh),
+        observer=_Observer(),
+    )
+
+    async def _inject(**kwargs):
+        order.append("inject")
+
+    session._inject_frame = _inject
+
+    pump = _ToolPump(
+        connection=None,  # type: ignore[arg-type]
+        session=None,  # type: ignore[arg-type]
+        session_id="s1",
+        body=session._body,
+        emanation=session,
+        excluded=frozenset(),
+        logger=logging.getLogger("test"),
+    )
+    result = await pump._observe()
+
+    assert order == ["refresh", "observe", "inject"]
+    assert result == {"moment_ref": "1-0"}

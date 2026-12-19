@@ -1262,8 +1262,42 @@ class CellNetwork(ABC):
         ...
 
     @abstractmethod
-    def channel_proxies(self) -> dict[CellAddress, ChannelProxy]:
-        """The channel proxies of the cells that are currently accepted and present."""
+    def channel_proxies(self, group: str | None = None) -> dict[CellAddress, ChannelProxy]:
+        """The channel proxies of the cells that are currently accepted and present.
+
+        :param group: only the proxies whose channel name was put into this proxy group
+            (see ``add_to_proxy_group``); ``None`` returns every accepted proxy. An unknown
+            or empty group yields an empty mapping.
+        """
+        ...
+
+    # -- in-memory proxy groups -- #
+    #
+    # A proxy group is a named set of accepted channel proxies, held by the network
+    # instance in process memory only (nothing persisted, nothing shared across processes).
+    # Membership is by the proxy's channel name (``ChannelProxy.name()``). Convention over
+    # configuration: adding to a group that does not exist creates it, reading a group that
+    # does not exist is empty, and every verb is idempotent. Who is in a group changes no
+    # proxy's life — a proxy that goes offline simply does not appear in the read until it
+    # is back.
+
+    @abstractmethod
+    def create_proxy_group(self, group: str) -> None:
+        """Create an empty proxy group (idempotent; an existing group is kept as is)."""
+        ...
+
+    @abstractmethod
+    def add_to_proxy_group(self, group: str, *channel_names: str) -> None:
+        """Put one or more proxy channel names into a group, creating the group if absent.
+
+        A name that is not a currently accepted proxy is still recorded — it resolves in
+        ``channel_proxies(group)`` if and when that proxy is accepted.
+        """
+        ...
+
+    @abstractmethod
+    def drop_proxy_group(self, group: str) -> None:
+        """Drop a proxy group and its membership (idempotent; missing is a no-op)."""
         ...
 
     @abstractmethod
