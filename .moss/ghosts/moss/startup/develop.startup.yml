@@ -25,5 +25,5 @@ instruction: |
   认不出来（缺项 / 同名 / id 对不上）→ 不硬摆，把池子摊给他。
   摆完就停，等下一个 moment。
 
-# 思考档声明：留空 = 不表态，档位归 dsh/UI。
-default_thinking_effort: ""
+# 思考档声明：每个 ghost/mode 自己定（off / low / high / max）；声明不是钉死，UI 仍可改。
+default_thinking_effort: low

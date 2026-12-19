@@ -6,9 +6,6 @@ instruction: |
   what is around you, make no tool calls, then wait for the next moment.
 
 # Boot thinking depth declaration: off / low / high / max.
-# Empty = declare nothing — the depth stays whatever dsh/UI holds (the deployment's
-# default model selection, plus whatever the human set on the web page). That is the
-# intended default: the ghost should not silently overrule the human's setting.
-# A non-empty value here is a declaration, not a pin: it is written once into the
-# request header and the UI can still change it afterwards.
-default_thinking_effort: ""
+# Each ghost/mode declares its own boot depth here. It is a declaration, not a pin —
+# written once into the request header, and the UI can still change it afterwards.
+default_thinking_effort: low

@@ -182,6 +182,7 @@ class TestStubsSync:
         doc = StartupDoc.model_validate(data)
         # The shipped stub is what every new ghost boots on — it must carry the warm-up.
         assert doc.instruction
+        assert doc.default_thinking_effort == "low"
 
     def test_override_on_version_mismatch(self, tmp_path: Path):
         (tmp_path / ".dolores.yml").write_text("version: dev_0\n")
