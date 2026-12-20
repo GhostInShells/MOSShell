@@ -269,8 +269,10 @@ def build_memento_control_channel(
     """Build the control's CTML surface.
 
     ``cross_owner`` widens reads (never writes); ``commit``/``chat`` mount only when the
-    control has the matching hook; ``branch_admin`` mounts the branch lifecycle writes — fork,
-    archive, and `document`, which changes a line's own claim about itself.
+    control has the matching hook; ``branch_admin`` mounts the branch lifecycle writes — fork
+    and archive. ``document`` is a plain metadata write and is always mounted: it records an
+    ``op=describe`` anchor when the control has a commit hook, and only changes the meta when
+    it does not.
     """
     if description is None:
         description = (
@@ -510,29 +512,26 @@ def build_memento_control_channel(
             names = ", ".join(f"{addr.branch_name} #{addr.branch_index}" for addr in closed)
             return f"[memento] archived {len(closed)} line(s), deepest first: {names}"
 
-        if control.can_commit:
+    @chan.build.command(name="document")
+    async def document(branch: str = "", description: str = "", status: str = "") -> str:
+        """Change a line's label or its declared status.
 
-            @chan.build.command(name="document")
-            async def document(branch: str = "", description: str = "", status: str = "") -> str:
-                """Change a line's label or its declared status — and record the change on that line.
+        A line's label is a claim about itself: the meta (and its catalog row) changes now.
+        When this control can write an anchor the change is also recorded on the line as an
+        `op=describe` anchor; without one it only changes the meta.
 
-                A label that changes silently makes the line claim a purpose it never recorded,
-                so the write lands twice: the meta now, an `op=describe` anchor on that line at
-                once. Mounted only when this control can write an anchor — a face that could
-                change the label but not record it would be telling half the story.
-
-                :param branch: the line; empty = the one you are on.
-                :param description: the new one-line label; empty = leave it.
-                :param status: `active`, `parked` or `done`; empty = leave it.
-                """
-                try:
-                    async with control:
-                        return await control.document(
-                            branch or None,
-                            description=description or None,
-                            status=status or None,
-                        )
-                except (ValueError, LookupError) as error:
-                    return f"[memento] {error}"
+        :param branch: the line; empty = the one you are on.
+        :param description: the new one-line label; empty = leave it.
+        :param status: `active`, `parked` or `done`; empty = leave it.
+        """
+        try:
+            async with control:
+                return await control.document(
+                    branch or None,
+                    description=description or None,
+                    status=status or None,
+                )
+        except (ValueError, LookupError) as error:
+            return f"[memento] {error}"
 
     return chan

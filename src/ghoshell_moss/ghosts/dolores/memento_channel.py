@@ -21,7 +21,8 @@
 ``(上个锚点, 最后一个已完成 turn]``, 轮中落不住脚下这一轮. ghost 自己决定要不要当这条
 记忆的作者: 写了 note 就自己署名 (旁路让开), 留空则摘要照旧归旁路. 回执只说"已排队",
 坐标在落地后的 notice 里. 没有锚点后端 (``commit_anchor``) 时**不挂这条命令** —— 挂出来
-却只会答"做不了"的命令, 就是在骗模型.
+却只会答"做不了"的命令, 就是在骗模型. ``document`` 是另一条写面: 改一条线的 label /
+declared status, 直接写 meta, 不占 turn 边界, 也不等锚点后端.
 
 另有 ``memento_dir`` —— 算出某条锚点自己的目录地址, 不建、不读、不列. 目录内容归写者
 (ghost 自带的文件工具); memento 只遵守 ``MEMENTO.md`` 这个索引约定.
@@ -237,10 +238,9 @@ def build_memento_channel(
     :param name: CTML 标签名.
     :param description: 覆盖默认描述.
 
-    What this channel deliberately does **not** mount is `document` (label / status). Every
-    write here is a turn-boundary act: the ego only closes a span at turn/end, so a describe
-    anchor has nowhere to land mid-turn. The control channel (`channels/memento_channel.py`)
-    mounts it instead, under `branch_admin` — its writes are external-triggered, not boundary.
+    ``document`` (label / status) is a plain metadata write, not a turn-boundary act: it
+    changes the line's claim now. Recording it as a ``describe`` anchor is the control
+    channel's job (`channels/memento_channel.py`), which has its own commit hook.
     """
     if description is None:
         description = (
@@ -351,6 +351,30 @@ def build_memento_channel(
             return f"[memento] `{name}` was already closed; nothing to archive"
         names = ", ".join(f"{addr.branch_name} #{addr.branch_index}" for addr in closed)
         return f"[memento] archived {len(closed)} line(s), deepest first: {names}"
+
+    @chan.build.command(name="document")
+    async def document(branch: str = "", description: str = "", status: str = "") -> str:
+        """Change a line's label or declared status.
+
+        A line's label is a claim about itself: this rewrites the branch meta (and its
+        catalog row) now. Empty leaves that field alone; give at least one.
+
+        :param branch: the line; empty = the one you are on.
+        :param description: the new one-line label; empty = leave it.
+        :param status: the declared state, e.g. `active`, `parked` or `done`; empty = leave it.
+        """
+        if not description and not status:
+            return "[memento] nothing to change: give a description or a status"
+        try:
+            meta = await manager.document_branch(branch, description, status)
+        except (ValueError, LookupError, FileNotFoundError) as error:
+            return f"[memento] {error}"
+        changed: list[str] = []
+        if description:
+            changed.append(f"description {meta.description!r}")
+        if status:
+            changed.append(f"status {meta.status!r}")
+        return f"[memento] {meta.name} — " + ", ".join(changed)
 
     @chan.build.command(name="branches", always_observe=True, available=_several_lines)
     async def branches(offset: int = 0, limit: int = 20, owner: str | None = None) -> str:

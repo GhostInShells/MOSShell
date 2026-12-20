@@ -113,7 +113,7 @@ class TestMementoChannel:
     async def test_read_surface_is_exposed(self, tmp_path: Path):
         chan, _, _ = self._channel(tmp_path)
         async with chan.bootstrap() as runtime:
-            for name in ("view", "read", "history", "chat", "memento_dir", "fork", "archive", "branches"):
+            for name in ("view", "read", "history", "chat", "memento_dir", "fork", "archive", "document", "branches"):
                 assert runtime.get_command(name) is not None
 
     @pytest.mark.asyncio
@@ -499,6 +499,28 @@ class TestMementoChannel:
         assert memento.get_branch("idea", archived=False) is None
         archived = memento.get_branch("idea")
         assert archived is not None and archived.ref.name == "idea"
+
+    @pytest.mark.asyncio
+    async def test_document_rewrites_a_line_label_and_status(self, tmp_path: Path):
+        """`document` is a plain meta write: the label and status change now, no anchor needed."""
+        chan, manager, memento = self._channel(tmp_path)
+        async with chan.bootstrap() as runtime:
+            receipt = await runtime.execute_command(
+                "document", kwargs={"description": "a new label", "status": "parked"},
+            )
+            notice = await runtime.execute_command("branches")
+        assert "a new label" in receipt and "parked" in receipt
+        assert "a new label" in notice and "[parked]" in notice
+        meta = memento.get_branch("main").meta()
+        assert meta.description == "a new label"
+        assert meta.status == "parked"
+
+    @pytest.mark.asyncio
+    async def test_document_needs_something_to_change(self, tmp_path: Path):
+        chan, _, _ = self._channel(tmp_path)
+        async with chan.bootstrap() as runtime:
+            receipt = await runtime.execute_command("document")
+        assert "nothing to change" in receipt
 
     @pytest.mark.asyncio
     async def test_branches_pages_the_roster_and_marks_archived(self, tmp_path: Path):

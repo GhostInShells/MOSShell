@@ -204,7 +204,8 @@ async def test_as_channel_exposes_the_read_surface_only_by_default(tmp_path: Pat
         assert runtime.get_command("chat") is None
         assert runtime.get_command("fork") is None
         assert runtime.get_command("archive") is None
-        assert runtime.get_command("document") is None
+        # `document` is a plain metadata write, not a lifecycle verb: it is always mounted.
+        assert runtime.get_command("document") is not None
 
 
 @pytest.mark.asyncio
@@ -227,15 +228,14 @@ async def test_cross_owner_channel_lists_and_reads_another_owner(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_branch_admin_flag_mounts_the_lifecycle_writes(tmp_path: Path):
-    """fork / archive 改的是"有哪些线", 不需要锚点钩子; document 改的是"一条线怎么声称自己",
-    改完必须落得下那笔记录 —— 这个 control 没有钩子, 所以它不挂."""
+    """fork / archive 改的是"有哪些线", 归 branch_admin; document 只是改 meta, 一直都在."""
     mementos = _manager(tmp_path)
     control = mementos.control("emanation", "main", or_create=True)
     chan = control.as_channel(branch_admin=True)
     async with chan.bootstrap() as runtime:
         assert runtime.get_command("fork") is not None
         assert runtime.get_command("archive") is not None
-        assert runtime.get_command("document") is None
+        assert runtime.get_command("document") is not None
 
 
 @pytest.mark.asyncio

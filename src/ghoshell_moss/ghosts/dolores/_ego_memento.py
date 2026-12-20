@@ -64,6 +64,7 @@ from ghoshell_moss.ghosts.dolores.mindset.seeds import MEMENTO_CHAT_SEED
 from ghoshell_moss.memento.abcd import (
     MAIN,
     BranchAddr,
+    BranchMeta,
     BranchRef,
     BranchView,
     CommitRef,
@@ -1065,6 +1066,26 @@ class EgoMementoManager:
                 "it cannot be archived"
             )
         return await self._memento.async_archive_branch(name)
+
+    async def document_branch(
+            self,
+            name: str = "",
+            description: str = "",
+            status: str = "",
+    ) -> BranchMeta:
+        """Rewrite a line's label or its declared status; empty leaves that field alone.
+
+        A line's label is a claim about itself — changing it updates the meta (and its
+        catalog mirror) on the spot. The channel layer records the change as a ``describe``
+        anchor when it has a commit hook; this method only writes the claim.
+        """
+        if not description and not status:
+            raise ValueError("nothing to change: give a description or a status")
+        branch = await self._branch(name or None)
+        return await branch.adocument(
+            description=description or None,
+            status=status or None,
+        )
 
     async def branch_catalog(
             self,
