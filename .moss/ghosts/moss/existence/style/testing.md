@@ -15,6 +15,9 @@ description: how I run tests in this repo — touched suites first; the full sui
   signal.
 - If a full run is genuinely needed: launch it as a background job, don't block on it, and
   triage zenoh-caused failures separately from real regressions.
+- **Always run project tests as a background job — never block the interaction** (thirdgerb,
+  2026-12-20; after a ~10-minute foreground pytest run had to be interrupted). Or use the
+  `terminal` node when the screen is mounted, so the human watches the command stream.
 
 Why this file exists: a promise said in chat ("from now on I'll only …") is forgotten by the
 next epoch. A rule that will matter again is written down the moment it appears.

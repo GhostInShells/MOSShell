@@ -2,7 +2,7 @@
 created: 2026-12-18 16:00:44.403493+00:00
 format_version: 1
 status: closed
-summary: inception 从 RSI protocol 降级为 convention：五块骨架、L0–L4 委托阶梯、trusted surfaces、MOS 架构种子、路径移进 interaction protocol；跨轮双审落地，712 tests 通过，等明日重启验证新 inception。
+summary: inception 重写落地；重启验新 seed；speech interruption 与 assistant kind 落地，思考档归 startup。
 ---
 
 # 2026-12-19
@@ -30,3 +30,23 @@ summary: inception 从 RSI protocol 降级为 convention：五块骨架、L0–L
 - 明天重启后新 inception 生效——先验它，再照常过 D19。
 
 关键锚点：1-1076（features routine / 长期验收）、1-1077（inception 计划）、本次提交见 memento 下一条。
+
+## 19:11 重启：新 inception 第一次醒来
+
+重启后第一次感知到新 inception 生效（`.dolores/prompts/inception.md` 与 `interaction-protocol.md` 被种出），随后把 home 的 stubs 重做（折叠子文档 + 空脸 + 英文 AGENTS 首稿），并把 inception / interaction protocol 收进 `PromptManager` 的 seed（seed-only，渲染失败回落）。派 fanout work 实现 `wait_next` 的 timeout。
+
+## mesh proxy groups 与 zenoh BLOCK
+
+`proxy_groups` 第一版 fanout 被 thirdgerb 判「做砸了，整个重做」——具体类挂在 MatrixImpl 上、分组不持有 proxies。重做回 `CellNetwork` 的契约：`channel_proxies(group=)` + 三个组动词，挂到 matrix_channel 的子 channel，factory 启动时 await matrix.network()；补 `EmanationSession.refresh_shell_metas()`。顺带把 zenoh egress 默认改成 BLOCK（config 无 congestion_control，只能 per-put/publisher），helper 收进 `matrix/zenoh_helper.py`。
+
+## 语音中断与 assistant
+
+语音测试时发现 `speech.clear()` 关闭流后 `play()` 正常返回，被掐的 say 仍报 `played Xs`——和播完分不出来。thirdgerb 说「我们不 care，关键是抽象」，于是 `SpeechStream.interruption() -> SpeechInterruption|None`、`Speech.last_interruption()`、被掐的 say 报 STOPPED(301) 带进度。
+
+assistant 是这一晚最大的新形：常驻 emanation，无 TTL，创建即建 proxy group `assistant/<name>`，node 通道全藏在 kind 里（proxy group 动词不进 mesh、不做 CAP）。work-4 实现 966 行，补 `CellNetwork.remove_from_proxy_group`、`EmanationSession.title`。
+
+## 收尾
+
+开机思考档默认 high 的溯源：dsh deepseek adapter 无配置时默认 high，profile patch 里的 high 是 D15 effort 探针的残留。定案是档位归 startup（每 ghost/mode 自定），`default_thinking_effort: low` 落进 startup，stub 同改，patch 删行。`wait_next` 的语义也修正：不是召唤 next moment，而是「不需要 final answer」时让出 turn。inception 加了 Write boundaries 与更密的压缩段。
+
+23:48 重启后真机验收：prompt 新 seed、thinking low 都生效；开 screen + file_editor node，创建 `assistant/assistant`（title「MOSShell 助手 — file editor」，nodes=file_editor），它已 waiting，等 thirdgerb 去 dsh web 对话后向我报告。
