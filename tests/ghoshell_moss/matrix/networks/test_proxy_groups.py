@@ -64,8 +64,13 @@ async def test_channel_proxies_filters_by_group():
     net.add_to_proxy_group("g", "push_a")
 
     assert set(net.channel_proxies(group="g")) == {a}
-    assert set(net.channel_proxies()) == {a, b}
+    # A grouped proxy is claimed by the group and leaves the default (unclaimed) read.
+    assert set(net.channel_proxies()) == {b}
     assert net.channel_proxies(group="missing") == {}
+
+    net.remove_from_proxy_group("g", "push_a")
+    assert set(net.channel_proxies(group="g")) == set()
+    assert set(net.channel_proxies()) == {a, b}
 
 
 @pytest.mark.asyncio

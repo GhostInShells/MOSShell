@@ -55,7 +55,18 @@ class TestDoloresRun:
             def __init__(self, description):
                 self.description = description
 
+        class _Shell:
+            def __init__(self):
+                self.refreshes = 0
+
+            async def refresh_metas(self, timeout=None):
+                self.refreshes += 1
+                return True
+
         class _Facade:
+            def __init__(self):
+                self.shell = _Shell()
+
             def channel_metas(self, available_only=True):
                 return {"ghost.memento": _Meta("the memory"), "ghost.voice": _Meta("the voice")}
 
@@ -64,8 +75,9 @@ class TestDoloresRun:
 
         session = FakeRunSession()
         ego = FakeDispatchEgo(session)
+        facade = _Facade()
         run = DoloresRun(
-            ego=ego, thinking=FakeRunThinking(), thinking_event=asyncio.Event(), facade=_Facade(),
+            ego=ego, thinking=FakeRunThinking(), thinking_event=asyncio.Event(), facade=facade,
         )
         await run._handle_tool_use_event(
             dsh_tool_call("moss_channel_facade", '{"channel_path": "ghost"}', call_id="call_rec"), {},
@@ -78,6 +90,7 @@ class TestDoloresRun:
         assert "ghost.memento" in results["call_rec"]
         assert "the voice" in results["call_rec"]
         assert "full surface" in results["call_one"]
+        assert facade.shell.refreshes == 2, "the facade must refresh the shell before reading it"
 
     @pytest.mark.asyncio
     async def test_closing_tool_races_the_percept_push(self):
@@ -204,7 +217,13 @@ class TestDoloresRun:
         """未知 path (非 recursive) 报错不抛 (工具结果回给模型, 不烧整轮)."""
         from ghoshell_moss.ghosts.dolores._run import DoloresRun
 
+        class _Shell:
+            async def refresh_metas(self, timeout=None):
+                return True
+
         class _Facade:
+            shell = _Shell()
+
             def channel_metas(self, available_only=True):
                 return {}
 

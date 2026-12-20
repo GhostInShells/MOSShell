@@ -354,7 +354,18 @@ class ZenohCellNetwork(CellNetwork):
 
     def channel_proxies(self, group: str | None = None) -> dict[CellAddress, ChannelProxy]:
         if group is None:
-            return dict(self._accepted)
+            # 未组 (unclaimed) 读面: 进过任何 proxy group 的 proxy 归 group, 不再属于默认读.
+            with self._proxy_groups_lock:
+                claimed: set[str] = set()
+                for names in self._proxy_groups.values():
+                    claimed.update(names)
+            if not claimed:
+                return dict(self._accepted)
+            return {
+                address: proxy
+                for address, proxy in self._accepted.items()
+                if proxy.name() not in claimed
+            }
         with self._proxy_groups_lock:
             names = self._proxy_groups.get(group)
             if not names:

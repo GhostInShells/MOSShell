@@ -443,13 +443,16 @@ class _ToolPump:
         if call.name == "moss_shell_status":
             return self._body.facade.status().description(), False
         if call.name == "moss_channel_facade":
-            return self._channel_facade(args), False
+            return await self._channel_facade(args), False
         if call.name == "moss_shell_clear":
             await self._body.shell.clear()
             return "cleared the shell: every channel runtime reset, interpretation stopped", False
         return f"tool {call.name!r} is not mounted in this session", False
 
-    def _channel_facade(self, args: dict[str, Any]) -> str:
+    async def _channel_facade(self, args: dict[str, Any]) -> str:
+        # Fresh metas first: a proxy group's membership can change under a parked body (a
+        # channel handed in or out), and the facade must answer with the shell as it is now.
+        await self._emanation.refresh_shell_metas()
         path = str(args.get("channel_path", ""))
         recursive = args.get("recursive", True) is not False
         facade = self._body.facade

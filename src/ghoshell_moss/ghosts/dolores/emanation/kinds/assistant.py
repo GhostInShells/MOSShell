@@ -11,13 +11,17 @@ session under the title given at ``create`` (not the auto-generated ``Δ kind/na
 The node channels it holds are a **mesh proxy group** whose name is derived from the
 assistant name (``assistant/<name>``) — the group verbs live here, on this kind's own
 channel, never on ``matrix.mesh`` and never as a CAP. ``create`` makes the group and
-adds the named nodes; ``attach`` / ``detach`` edit membership later; the assistant's body
+adds the named nodes; ``regroup`` replaces the whole membership later; the assistant's body
 holds a proxy group channel whose virtual children are the group's proxies, refreshed
 by the emanation shell's meta refresh (before observe + per turn).
+
+A proxy belongs to one tree at a time: grouping it takes it off the ego's mesh at the
+next meta refresh, and the assistant's own refresh picks it up once the ego has let it go.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Callable
@@ -216,16 +220,28 @@ class AssistantLoop(EmanationLoop):
             async with session:
                 try:
                     self._known_members = await module.group_members(self._group)
-                    while True:
-                        output(self.new_output(EmanationLoopState.idled, self._park_text()))
-                        self._parked = True
-                        try:
-                            payload = await self._park(session)
-                        finally:
-                            self._parked = False
-                        if payload is None:
-                            return
-                        await self._run_turn(session, payload, module)
+                    end_reason = ""
+                    try:
+                        while True:
+                            output(self.new_output(EmanationLoopState.idled, self._park_text()))
+                            self._parked = True
+                            try:
+                                payload = await self._park(session)
+                            finally:
+                                self._parked = False
+                            if payload is None:
+                                break
+                            await self._run_turn(session, payload, module)
+                    except asyncio.CancelledError as exc:
+                        end_reason = (str(exc.args[0]).strip() if exc.args else "") or "stopped"
+                        raise
+                    except Exception as error:
+                        end_reason = f"error: {type(error).__name__}"
+                        raise
+                    finally:
+                        # A stopped or failed loop still ends a conversation: record the span
+                        # that no commit has covered yet, so the line never stops mid-span.
+                        await self._final_commit(module, control, output, end_reason)
                 finally:
                     await settle_session(session, label=f"assistant {self._info.name}")
         finally:
@@ -379,6 +395,27 @@ class AssistantLoop(EmanationLoop):
         index = await control.branch_index()
         return f"{index}-{ref.seq}" if index is not None else f"?-{ref.seq}"
 
+    async def _final_commit(
+            self,
+            module: AssistantModule,
+            control: MementoControl,
+            output: Callable[[EmanationOutput], None],
+            reason: str,
+    ) -> None:
+        """Leave the uncommitted span on the line when the loop ends (stop, error or return)."""
+        title = "session end" + (f" — {reason}" if reason else "")
+        try:
+            receipt = await self._record_commit(
+                module, control, output, title,
+                "Auto-committed when the assistant loop ended.",
+            )
+            if receipt.startswith("[assistant] committed"):
+                self._logger.info("assistant %s: %s", self.unique_name, receipt)
+        except Exception:
+            self._logger.warning(
+                "assistant: final commit failed for %s", self.unique_name, exc_info=True,
+            )
+
     def _act_attributes(self, *, coord: str = "") -> dict[str, str]:
         attributes = {
             "owner": ASSISTANT_OWNER,
@@ -437,7 +474,7 @@ class AssistantLoop(EmanationLoop):
                 "Answer with `send(room=…)` when a message needs one. Do not poll or sleep to "
                 "wait: end the turn with `wait_next` — the loop waits for the next message and "
                 "wakes you with it. A `<assistant_group>` input announces a change in the mesh "
-                "proxy group (a node was attached or detached)."
+                "proxy group (the ego regrouped it)."
             ),
             (
                 "`commit(title, text__=…)` records a span on your line whenever there is a "
@@ -777,44 +814,32 @@ class AssistantModule(AbsEmanationModule[AssistantLoop]):
         return f"[assistant] {receipt}; group `{group}`, title `{clean_title}`"
 
     async def _resolve_for_network(self, net: Any, items: list[str]) -> list[str]:
-        """Map the ego's mesh branch aliases to the proxy names ``channel_proxies`` matches."""
+        """Map the ego's mesh branch aliases to the proxy names ``channel_proxies`` matches.
+
+        A grouped proxy leaves the default ``channel_proxies()`` read, so an alias already
+        grouped elsewhere falls back to the proxy naming rule: ``address.replace('/', '_')``.
+        """
         matrix = self._matrix()
         aliases = self._alias_to_address(matrix)
-        proxy_index = self._proxy_name_index(net)  # address → proxy.name()
-        known_proxies = set(proxy_index.values())
+        proxy_index = self._proxy_name_index(net)  # address → proxy.name() (ungrouped proxies)
         resolved: list[str] = []
         for item in items:
             address = aliases.get(item)
-            proxy = proxy_index.get(address) if address is not None else None
-            if proxy is not None:
-                resolved.append(proxy)
-            elif item in known_proxies:
-                resolved.append(item)
+            if address is not None:
+                resolved.append(proxy_index.get(address) or address.replace("/", "_"))
             else:
-                resolved.append(item)
+                resolved.append(proxy_index.get(item) or item)
         return resolved
 
-    async def attach(self, name: str, nodes: str = "") -> str:
-        raw_name = (name or "").strip()
-        items = _split_nodes(nodes)
-        if not items:
-            return "[assistant] attach needs node names"
-        loop = self.live_for(raw_name)
-        if loop is None:
-            return f"[assistant] `{raw_name}` is not live"
-        net = await self._network()
-        if net is None:
-            return "[assistant] no mesh network is reachable"
-        resolved = await self._resolve_for_network(net, items)
-        net.add_to_proxy_group(loop.group, *resolved)
-        self._notify_inbox(raw_name, f"mesh proxy group `{loop.group}` changed — attached: {', '.join(items)}")
-        return f"[assistant] attached {', '.join(items)} to `{loop.group}`"
+    async def regroup(self, name: str, nodes: str = "") -> str:
+        """Replace a live assistant's proxy group membership — drop, recreate, add.
 
-    async def detach(self, name: str, nodes: str = "") -> str:
+        Grouped proxies leave the ego's mesh at the ego shell's next meta refresh; the
+        assistant picks the new membership up on its own next refresh and is told through
+        its inbox. Passing no nodes empties the group.
+        """
         raw_name = (name or "").strip()
         items = _split_nodes(nodes)
-        if not items:
-            return "[assistant] detach needs node names"
         loop = self.live_for(raw_name)
         if loop is None:
             return f"[assistant] `{raw_name}` is not live"
@@ -823,11 +848,17 @@ class AssistantModule(AbsEmanationModule[AssistantLoop]):
             return "[assistant] no mesh network is reachable"
         resolved = await self._resolve_for_network(net, items)
         try:
-            net.remove_from_proxy_group(loop.group, *resolved)
+            net.drop_proxy_group(loop.group)
+            net.create_proxy_group(loop.group)
+            if resolved:
+                net.add_to_proxy_group(loop.group, *resolved)
         except Exception as error:
-            return f"[assistant] could not detach from `{loop.group}`: {error}"
-        self._notify_inbox(raw_name, f"mesh proxy group `{loop.group}` changed — detached: {', '.join(items)}")
-        return f"[assistant] detached {', '.join(items)} from `{loop.group}`"
+            return f"[assistant] could not regroup `{loop.group}`: {error}"
+        now = ", ".join(items) or "(empty)"
+        self._notify_inbox(
+            raw_name, f"mesh proxy group `{loop.group}` regrouped — now: {now}",
+        )
+        return f"[assistant] `{loop.group}` is now: {now}"
 
     def facade(self, name: str) -> str:
         raw_name = (name or "").strip()
@@ -881,22 +912,18 @@ class AssistantModule(AbsEmanationModule[AssistantLoop]):
             return await self.create(name, title, description, prompt, nodes, workspace)
 
         @channel.build.command()
-        async def attach(name: str, nodes: str = "") -> str:
-            """Put more mesh nodes into a live assistant's proxy group.
+        async def regroup(name: str, nodes: str = "") -> str:
+            """Replace a live assistant's mesh node channels — the whole membership.
+
+            A regroup drops the group and recreates it with exactly these nodes (empty
+            empties it). The ego's mesh releases the proxies at its next meta refresh; the
+            assistant picks up the change on its own next refresh, and its inbox is told.
 
             :param name: the assistant's instance name.
-            :param nodes: comma-separated mesh branch names (e.g. `file_editor`).
+            :param nodes: comma-separated mesh branch names (e.g. `file_editor`); empty
+                means the assistant holds no node channel.
             """
-            return await self.attach(name, nodes)
-
-        @channel.build.command()
-        async def detach(name: str, nodes: str = "") -> str:
-            """Take mesh nodes out of a live assistant's proxy group.
-
-            :param name: the assistant's instance name.
-            :param nodes: comma-separated mesh branch names.
-            """
-            return await self.detach(name, nodes)
+            return await self.regroup(name, nodes)
 
         @channel.build.command()
         async def facade(name: str) -> str:
@@ -938,10 +965,12 @@ class AssistantEmanation(EmanationMeta):
             "the ending. `title` is required: it is what the human sees in the dsh session list. "
             "The node channels the assistant holds live in a mesh proxy group named "
             "`assistant/<name>` — `nodes` is a comma-separated list of mesh branch names "
-            "(e.g. `file_editor`); `attach` / `detach` edit membership later. `facade(name)` "
-            "reads the live shell facade. Send a message with `emanations:send`; the assistant "
-            "may also be spoken to by the human in dsh web. Commit titles are reported to the "
-            "message-box room `assistant-<name>`."
+            "(e.g. `file_editor`); `regroup(name, nodes)` replaces the whole membership "
+            "later. A grouped proxy leaves `matrix.mesh` at your next meta refresh (the "
+            "handover is a lifecycle event, not instant). `facade(name)` reads the live shell "
+            "facade. Send a message with `emanations:send`; the assistant may also be spoken "
+            "to by the human in dsh web. Commit titles are reported to the message-box room "
+            "`assistant-<name>`."
         ),
         description="How to use this kind's channel.",
     )

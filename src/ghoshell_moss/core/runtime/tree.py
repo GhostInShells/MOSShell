@@ -284,8 +284,8 @@ class ChannelRuntimeNode:
             if name in new_version_of_children_names:
                 continue
             _channel_id = child.id()
-            if _channel_id in self.virtual_children:
-                # 是已经注册过的.
+            if _channel_id in self.virtual_children and ctx.exists(_channel_id):
+                # 是已经注册过的. 上一轮 bootstrap/start 失败的节点不在运行里, 这一轮重试.
                 new_virtual_children.add(_channel_id)
                 existing_sub_channels.add(_channel_id)
                 new_version_of_children_names[_channel_id] = name
@@ -469,8 +469,13 @@ class BaseChannelTree(ChannelTree, ChannelTreeContext):
                     sub_task = self.remove(_id)
                     if sub_task:
                         removing_chain.append(sub_task)
-            # 等待自身 runtime 运行完毕.
-            await runtime.clear()
+            # 等待自身 runtime 运行完毕. 节点离开这棵树, 它的 runtime 也要关闭 ——
+            # 否则同一个 Channel 实例(如 ChannelProxy)会一直处于已启动状态, 无法再挂到别的树上.
+            try:
+                await runtime.clear()
+            finally:
+                with contextlib.suppress(Exception):
+                    await runtime.close()
 
         task = asyncio.create_task(_stop_runtime())
         self._add_task(task)

@@ -745,6 +745,9 @@ class DoloresRun:
 
     async def _handle_channel_facade(self, call: ChannelFacadeToolCall) -> str:
         """moss_channel_facade handler — recursive lists channels under the path prefix; otherwise one channel's full surface."""
+        # A channel handed over to a proxy group leaves the tree at the next refresh: the
+        # facade must describe the shell as it is now, not as it was before the handover.
+        await self._observe_metas()
         if not call.recursive:
             text = self._facade.get_channel_full_facade(call.channel_path)
             return text or f"no such channel: {call.channel_path!r}"

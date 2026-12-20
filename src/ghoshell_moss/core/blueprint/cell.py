@@ -1266,8 +1266,12 @@ class CellNetwork(ABC):
         """The channel proxies of the cells that are currently accepted and present.
 
         :param group: only the proxies whose channel name was put into this proxy group
-            (see ``add_to_proxy_group``); ``None`` returns every accepted proxy. An unknown
-            or empty group yields an empty mapping.
+            (see ``add_to_proxy_group``); ``None`` returns every accepted proxy that no
+            proxy group holds. An unknown or empty group yields an empty mapping.
+
+        A proxy is held by one place at a time: once its channel name is put into a group
+        it leaves the ``group=None`` read (the unclaimed surface — the ego's mesh); taking
+        it out of the group brings it back on the next refresh.
         """
         ...
 
