@@ -49,6 +49,7 @@ class GraphModel:
         self.db_path: str = ""
         self.topic_name: str = ""
         self._room_activity: dict[str, float] = {}
+        self.senders: dict[str, int] = {}
 
     # -- seed / incremental growth -----------------------------------------
 
@@ -91,6 +92,7 @@ class GraphModel:
         counts = snap.get("counts") or {}
         self.message_count = int(counts.get("messages") or 0)
         self.max_seq = int(snap.get("max_seq") or 0)
+        self.senders = {str(k): int(v) for k, v in (snap.get("senders") or {}).items()}
         self._room_activity.clear()
         for ev in snap.get("recent") or []:
             self._touch(ev, remember=False)
@@ -145,6 +147,8 @@ class GraphModel:
             self.message_count += seq - self.max_seq
             self.max_seq = seq
         if remember:
+            if sender:
+                self.senders[sender] = self.senders.get(sender, 0) + 1
             self.events.append(frame)
         return frame
 
@@ -184,6 +188,7 @@ class GraphModel:
             "events": list(self.events)[-120:],
             "selected": selected or {},
             "animation": animation,
+            "senders": dict(self.senders),
         }
 
     def recent_lines(self, limit: int = 3) -> Iterable[str]:

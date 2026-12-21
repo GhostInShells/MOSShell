@@ -151,6 +151,10 @@ class ReadOnlyMessageBox:
             message_count = int(count_rows[0]["n"] or 0)
             max_seq = max(max_seq, int(count_rows[0]["m"] or 0))
         recent_events = [self._message(r) for r in reversed(rows)]
+        senders = {
+            str(r["sender"]): int(r["n"] or 0)
+            for r in self._rows("SELECT sender, COUNT(*) AS n FROM messages GROUP BY sender")
+        }
         return {
             "exists": self.exists,
             "path": str(self.path),
@@ -158,6 +162,7 @@ class ReadOnlyMessageBox:
             "rooms": rooms,
             "views": views,
             "recent": recent_events,
+            "senders": senders,
             "max_seq": max_seq,
             "counts": {
                 "accounts": len(accounts),

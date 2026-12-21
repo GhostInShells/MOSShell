@@ -38,18 +38,18 @@
   button.toggle:hover { color: var(--fg); border-color: #36506c; }
   button.toggle.on { color: #0d1a12; background: #6fe3b0; border-color: #6fe3b0; font-weight: 600; }
 
-  .layout { flex: 1; display: grid; grid-template-columns: 280px 1fr 380px; min-height: 0; }
+  .layout { flex: 1; display: grid; grid-template-columns: 260px 1fr 1fr; min-height: 0; }
   aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   .tabs { display: flex; border-bottom: 1px solid var(--line); }
-  .tab { flex: 1; padding: 9px 6px; text-align: center; font-size: 12.5px; color: var(--dim); cursor: pointer; }
+  .tab { flex: 1; padding: 9px 6px; text-align: center; font-size: 13.5px; color: var(--dim); cursor: pointer; }
   .tab.active { color: var(--accent); background: rgba(116,169,255,.08); box-shadow: inset 0 -2px 0 var(--accent); }
   .side-body { flex: 1; overflow: auto; padding: 8px; }
-  .side-h { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin: 10px 6px 4px; }
+  .side-h { color: var(--faint); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; margin: 10px 6px 4px; }
   .row { padding: 7px 9px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; margin-bottom: 3px; }
   .row:hover { background: rgba(116,169,255,.07); }
   .row.sel { background: rgba(116,169,255,.13); border-color: rgba(116,169,255,.35); }
-  .row .name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .sub { color: var(--dim); font-size: 11.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .sub { color: var(--dim); font-size: 12.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot-kind { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 
   .stage { position: relative; min-width: 0; min-height: 0; background:
@@ -66,20 +66,23 @@
   .empty p { color: var(--dim); max-width: 520px; margin: 4px 0; font-size: 13px; line-height: 1.7; }
   .empty.hidden { display: none; }
 
-  .detail { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .detail { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   .detail-head { padding: 12px 14px; border-bottom: 1px solid var(--line); }
-  .detail-head .title { font-size: 14px; font-weight: 700; word-break: break-all; }
-  .detail-head .sub { color: var(--dim); font-size: 12px; margin-top: 3px; word-break: break-all; }
+  .detail-head .title { font-size: 16px; font-weight: 700; word-break: break-all; }
+  .detail-head .sub { color: var(--dim); font-size: 13px; margin-top: 3px; word-break: break-all; }
   .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
-  .chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line);
+  .chip { font-size: 12px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line);
     background: var(--bg-2); color: var(--dim); }
   .chip.b { color: var(--accent); border-color: rgba(116,169,255,.4); }
+  button.chip { cursor: pointer; background: var(--bg-2); }
+  .announce-body { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg-2); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
   .detail-body { flex: 1; overflow: auto; padding: 10px 12px; }
   .msg { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; background: var(--bg-2); }
   .msg.system { opacity: .78; font-style: italic; }
-  .msg .mhead { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--dim); }
+  .msg .mhead { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--dim); }
   .msg .sender { color: var(--accent); font-weight: 600; }
-  .msg .body { margin-top: 4px; white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+  .msg .body { margin-top: 4px; white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.55; }
   .msg .chips { margin-top: 6px; }
   .more { width: 100%; padding: 6px; margin-bottom: 8px; background: var(--bg-2); color: var(--dim);
     border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 12px; }
@@ -87,7 +90,7 @@
 
   .ticker { border-top: 1px solid var(--line); background: #0d141d; padding: 6px 14px; display: flex;
     flex-direction: column; gap: 2px; max-height: 86px; overflow: hidden; }
-  .tick { display: flex; gap: 8px; font-size: 12px; color: var(--dim); cursor: pointer; white-space: nowrap;
+  .tick { display: flex; gap: 8px; font-size: 13px; color: var(--dim); cursor: pointer; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; animation: slide .35s ease-out; }
   .tick:hover { color: var(--fg); }
   .tick .t { color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -96,7 +99,15 @@
   @keyframes slide { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
 
   .hidden { display: none !important; }
-  @media (max-width: 1100px) { .layout { grid-template-columns: 230px 1fr 320px; } .teach { display: none; } }
+  #graph-drawer { display: none; }
+  @media (max-width: 1100px) { .layout { grid-template-columns: 220px 1fr 1fr; } .teach { display: none; } }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 220px 1fr; }
+    .stage { display: none; }
+    .stage.drawer-open { display: block; position: fixed; right: 0; top: 50px; bottom: 0; width: min(86vw, 460px); z-index: 8;
+      border-left: 1px solid var(--line); box-shadow: -18px 0 40px rgba(0,0,0,.45); }
+    #graph-drawer { display: inline-flex; }
+  }
 </style>
 </head>
 <body>
@@ -104,6 +115,7 @@
   <div class="brand"><span class="brand-mark"></span><span>messagebox</span></div>
   <div class="teach">一条消息 = 一个账户向一个 room 的一次广播 · room 里的 view 按角色看 · inbox 是每个账户的默认房间</div>
   <div class="stats" id="stats"></div>
+  <button class="toggle" id="graph-drawer" title="show the graph">◧ graph</button>
   <button class="toggle on" id="anim-btn" title="toggle message-flow animation">✦ animation: on</button>
   <span class="conn" id="conn"><span class="dot"></span><span id="conn-text">connecting</span></span>
 </header>
@@ -117,6 +129,14 @@
     <div class="side-body" id="side-body"></div>
   </aside>
 
+  <section class="detail">
+    <div class="detail-head" id="detail-head">
+      <div class="title">Room / Account</div>
+      <div class="sub">点左边的 room 或账号，或者图上任意节点</div>
+    </div>
+    <div class="detail-body" id="detail-body"></div>
+  </section>
+
   <section class="stage">
     <canvas id="graph"></canvas>
     <div class="legend">
@@ -128,20 +148,13 @@
       <span><i class="dot-kind" style="background:var(--room)"></i>room</span>
       <span><i class="dot-kind" style="background:var(--inbox)"></i>inbox</span>
       <span>— 实线 owner · 淡线 member · 光点 = 消息流</span>
+      <span>hover 一个节点：亮出它的一圈邻居</span>
     </div>
     <div class="empty" id="empty">
       <h2>这里还没有消息</h2>
       <p>messagebox 是一张消息平面：每个账户（ghost、应身、agent…）有一个地址，每个 room 属于一个 owner，账户通过 view 参与 room。</p>
       <p>一条消息被广播进 room 后，会出现在这张图上的流动里——等第一个账户开口，这里就会亮起来。</p>
     </div>
-  </section>
-
-  <section class="detail">
-    <div class="detail-head" id="detail-head">
-      <div class="title">Room / Account</div>
-      <div class="sub">点左边的 room 或账号，或者图上任意节点</div>
-    </div>
-    <div class="detail-body" id="detail-body"></div>
   </section>
 </div>
 
@@ -155,9 +168,12 @@ const KIND_COLOR = {
 };
 const ROOM_COLOR = "#3d8bfd", INBOX_COLOR = "#566b80", HOT = "#ff9a4d";
 
-let STATE = { accounts: [], rooms: [], views: [], counts: {}, events: [], animation: true, exists: false, selected: {} };
+let STATE = { accounts: [], rooms: [], views: [], counts: {}, events: [], animation: true, exists: false, selected: {}, senders: {} };
+let ROOM_TOTAL = new Map();   // room address -> message count (max over views; bumped live)
+let ROOM_LAST = new Map();    // room address -> last message time
 let TAB = "rooms";
 let SELECTED = null; // {kind:"room"|"account", id}
+let HOVER = null;    // node key under the pointer (its neighbourhood lights up)
 let ANIMATION = true;
 let ws = null;
 
@@ -193,6 +209,7 @@ function applyState(msg) {
     accounts: msg.accounts || [], rooms: msg.rooms || [], views: msg.views || [],
     counts: msg.counts || {}, events: msg.events || [], exists: !!msg.exists,
     db_path: msg.db_path || "", animation: !!msg.animation, selected: msg.selected || {},
+    senders: msg.senders || {},
   };
   ANIMATION = STATE.animation !== false;
   updateAnimBtn();
@@ -232,8 +249,9 @@ function renderSide() {
   if (TAB === "rooms") {
     const rooms = [...STATE.rooms].sort((a, b) => (b.last_at || 0) - (a.last_at || 0));
     if (!rooms.length) { body.innerHTML = '<div class="side-h">no rooms yet</div>'; return; }
+    const pinned = (SELECTED && SELECTED.kind === "room") ? rooms.find((r) => r.address === SELECTED.id) || null : null;
     const groups = { hot: [], normal: [] };
-    for (const r of rooms) (r.active ? groups.hot : groups.normal).push(r);
+    for (const r of rooms) { if (r === pinned) continue; (r.active ? groups.hot : groups.normal).push(r); }
     let html = "";
     const row = (r) => {
       const sel = SELECTED && SELECTED.kind === "room" && SELECTED.id === r.address ? " sel" : "";
@@ -242,6 +260,7 @@ function renderSide() {
         <div class="name"><i class="dot-kind" style="background:${color}"></i>${esc(r.address)}${r.active ? ' <span class="chip b">active</span>' : ''}</div>
         <div class="sub">owner ${esc(shortAddr(r.owner))}${r.description ? " · " + esc(r.description) : ""}</div></div>`;
     };
+    if (pinned) html += row(pinned);
     if (groups.hot.length) { html += '<div class="side-h">active now</div>' + groups.hot.map(row).join(""); }
     if (groups.normal.length) { html += '<div class="side-h">rooms</div>' + groups.normal.map(row).join(""); }
     body.innerHTML = html;
@@ -250,9 +269,11 @@ function renderSide() {
     const byKind = {};
     for (const a of STATE.accounts) (byKind[a.kind] || (byKind[a.kind] = [])).push(a);
     let html = "";
+    const accSel = SELECTED && SELECTED.kind === "account" ? SELECTED.id : "";
     for (const kind of Object.keys(byKind).sort()) {
       html += `<div class="side-h">${esc(kind)}</div>`;
-      for (const a of byKind[kind].sort((x, y) => x.address.localeCompare(y.address))) {
+      for (const a of byKind[kind].sort((x, y) =>
+        (x.address === accSel ? -1 : y.address === accSel ? 1 : x.address.localeCompare(y.address)))) {
         const sel = SELECTED && SELECTED.kind === "account" && SELECTED.id === a.address ? " sel" : "";
         const nViews = STATE.views.filter((v) => v.account === a.address).length;
         html += `<div class="row${sel}" data-kind="account" data-id="${esc(a.address)}">
@@ -277,6 +298,7 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
 function selectNode(kind, id) {
   SELECTED = { kind, id };
   renderSide();
+  rebuildGraph();
   highlightSelection();
   if (kind === "room") { send("select_room", { room: id }); }
   else { send("select_account", { account: id }); }
@@ -293,19 +315,27 @@ function applyRoom(msg) {
   CURRENT_MSG_SEQS = new Set((msg.messages || []).map((m) => m.seq));
   const info = msg.info;
   const head = $("#detail-head");
+  const membersHtml = msg.members && msg.members.length
+    ? `<div class="chips">` + msg.members.map((m) =>
+        `<span class="chip" title="${esc((m.roles || []).join(","))}">${esc(m.alias || shortAddr(m.account))}${m.roles && m.roles.length ? " · " + esc(m.roles.join(",")) : ""}</span>`
+      ).join("") + `</div>`
+    : "";
   head.innerHTML = `
     <div class="title">${esc(msg.room)}</div>
     <div class="sub">${info ? `owner ${esc(info.owner)}${info.description ? " · " + esc(info.description) : ""}` : "room"}</div>
     <div class="chips">
-      ${info && info.announcement ? `<span class="chip b">announcement: ${esc(info.announcement)}</span>` : ""}
+      ${info && info.announcement ? `<button class="chip b" id="ann-toggle">announcement ▸</button>` : ""}
       <span class="chip">${msg.members ? msg.members.length : 0} members</span>
       <span class="chip">${CURRENT_TOTAL} messages</span>
-    </div>`;
-  if (msg.members && msg.members.length) {
-    head.innerHTML += `<div class="chips">` + msg.members.map((m) =>
-      `<span class="chip" title="${esc((m.roles || []).join(","))}">${esc(m.alias || shortAddr(m.account))}${m.roles && m.roles.length ? " · " + esc(m.roles.join(",")) : ""}</span>`
-    ).join("") + `</div>`;
-  }
+    </div>
+    ${info && info.announcement ? `<div class="announce-body hidden" id="ann-body">${esc(info.announcement)}</div>` : ""}
+    ${membersHtml}`;
+  const annToggle = $("#ann-toggle");
+  if (annToggle) annToggle.addEventListener("click", () => {
+    const body = $("#ann-body");
+    body.classList.toggle("hidden");
+    annToggle.textContent = body.classList.contains("hidden") ? "announcement ▸" : "announcement ▾";
+  });
   const body = $("#detail-body");
   const firstSeq = msg.messages && msg.messages.length ? msg.messages[0].seq : 0;
   body.innerHTML = (firstSeq > 1 ? `<button class="more" id="load-more">↑ load older history</button>` : "") +
@@ -412,44 +442,98 @@ function rebuildGraph() {
     const angle = Math.random() * Math.PI * 2;
     const n = {
       key, kind, id,
-      x: prev ? prev.x : W / 2 + Math.cos(angle) * (80 + Math.random() * 220),
-      y: prev ? prev.y : H / 2 + Math.sin(angle) * (80 + Math.random() * 180),
-      vx: 0, vy: 0,
-      r: kind === "room" ? 15 : 9,
+      x: prev ? prev.x : W / 2 + Math.cos(angle) * (80 + Math.random() * 260),
+      y: prev ? prev.y : H / 2 + Math.sin(angle) * (80 + Math.random() * 200),
+      vx: 0, vy: 0, r: 8, weight: 0,
     };
     next.set(key, n);
     return n;
   };
+
+  // Room totals: the widest view sees the room's message count. Empty rooms and
+  // empty inboxes are not drawn at all — the plane is about where messages went.
+  ROOM_TOTAL = new Map();
+  ROOM_LAST = new Map();
+  for (const v of STATE.views) {
+    ROOM_TOTAL.set(v.room, Math.max(ROOM_TOTAL.get(v.room) || 0, v.total || 0));
+    ROOM_LAST.set(v.room, Math.max(ROOM_LAST.get(v.room) || 0, v.last_at || 0));
+  }
+  const rooms = STATE.rooms.filter((r) => (ROOM_TOTAL.get(r.address) || 0) > 0 || r.active || (r.last_at || 0) > 0);
+  const roomIds = new Set(rooms.map((r) => r.address));
+
+  const accountIds = new Set();
+  for (const v of STATE.views) if (roomIds.has(v.room)) accountIds.add(v.account);
+  for (const r of rooms) accountIds.add(r.owner);
+  for (const a of STATE.accounts) if ((STATE.senders || {})[a.address]) accountIds.add(a.address);
+  for (const ev of STATE.events || []) if (roomIds.has(ev.room)) accountIds.add(ev.sender);
+
   nodes = [];
-  for (const a of STATE.accounts) nodes.push(place("account", a.address));
-  for (const r of STATE.rooms) {
+  for (const a of STATE.accounts) {
+    if (!accountIds.has(a.address)) continue;
+    const n = place("account", a.address);
+    n.weight = (STATE.senders || {})[a.address] || 0;
+    n.r = Math.min(20, 6 + 2.2 * Math.sqrt(n.weight));
+    nodes.push(n);
+  }
+  for (const r of rooms) {
     const n = place("room", r.address);
-    n.r = r.kind === "inbox" ? 11 : 16;
+    const total = ROOM_TOTAL.get(r.address) || 0;
     n.kindName = r.kind;
     n.active = !!r.active;
     n.owner = r.owner;
+    n.weight = total;
+    n.r = Math.min(28, 7 + 2.8 * Math.sqrt(total));
     nodes.push(n);
   }
   nodeByKey = next;
 
   edges = [];
-  for (const r of STATE.rooms) {
+  for (const r of rooms) {
     const rn = nodeByKey.get(keyRoom(r.address));
     const owner = nodeByKey.get(keyAccount(r.owner));
     if (rn && owner) edges.push({ a: owner, b: rn, kind: "owner" });
   }
   const seen = new Set();
   for (const v of STATE.views) {
+    if (!roomIds.has(v.room)) continue;
     const an = nodeByKey.get(keyAccount(v.account));
     const rn = nodeByKey.get(keyRoom(v.room));
     if (!an || !rn) continue;
     const k = v.account + "→" + v.room;
     if (seen.has(k)) continue; seen.add(k);
-    const owner = STATE.rooms.find((r) => r.address === v.room && r.owner === v.account);
+    const owner = rooms.find((r) => r.address === v.room && r.owner === v.account);
     if (owner) continue; // already drawn as ownership
     edges.push({ a: an, b: rn, kind: "member" });
   }
   if (nodes.length) simAlpha = Math.max(simAlpha, 0.85);
+
+  // Focused view: a selected room/account turns the graph into its own small
+  // neighbourhood — centred on it, neighbours on a ring. The rest is out of view.
+  if (SELECTED) {
+    const fkey = SELECTED.kind === "room" ? keyRoom(SELECTED.id) : keyAccount(SELECTED.id);
+    const fnode = nodeByKey.get(fkey);
+    if (fnode && nodes.includes(fnode)) {
+      const hood = new Set([fkey]);
+      for (const e of edges) {
+        if (e.a.key === fkey) hood.add(e.b.key);
+        if (e.b.key === fkey) hood.add(e.a.key);
+      }
+      nodes = nodes.filter((n) => hood.has(n.key));
+      edges = edges.filter((e) => hood.has(e.a.key) && hood.has(e.b.key));
+      const cx = W / 2, cy = H / 2;
+      const ring = Math.max(56, Math.min(W, H) * 0.34);
+      const others = nodes.filter((n) => n.key !== fkey).sort((a, b) => b.weight - a.weight);
+      fnode.x = cx; fnode.y = cy; fnode.vx = fnode.vy = 0;
+      others.forEach((n, i) => {
+        const step = Math.PI * 2 / Math.max(1, others.length);
+        const ang = -Math.PI / 2 + step / 2 + i * step + (Math.random() - 0.5) * 0.12;
+        n.x = cx + Math.cos(ang) * ring;
+        n.y = cy + Math.sin(ang) * ring;
+        n.vx = n.vy = 0;
+      });
+      simAlpha = 0; // fixed ring layout — no physics drift
+    }
+  }
 }
 
 function hitTest(mx, my) {
@@ -508,20 +592,26 @@ function stepPhysics(W, H) {
     n.vx *= 0.86; n.vy *= 0.86;
     n.x += n.vx * simAlpha * 2.2;
     n.y += n.vy * simAlpha * 2.2;
-    const pad = 28;
-    n.x = Math.max(pad, Math.min(W - pad, n.x));
-    n.y = Math.max(pad, Math.min(H - pad, n.y));
+    // A soft ellipse well inside the stage — a rectangle clamp piles nodes into the corners.
+    const pad = 34;
+    const rx = Math.max(60, W / 2 - pad), ry = Math.max(60, H / 2 - pad);
+    const ox = (n.x - cx) / rx, oy = (n.y - cy) / ry;
+    const od = Math.hypot(ox, oy);
+    if (od > 1) { n.x = cx + (ox / od) * rx; n.y = cy + (oy / od) * ry; }
   }
   simAlpha *= 0.985;
 }
 
-function drawNode(n, t) {
+function drawNode(n, t, dim) {
   const isRoom = n.kind === "room";
   const col = isRoom ? (n.kindName === "inbox" ? INBOX_COLOR : ROOM_COLOR) :
     (KIND_COLOR[(STATE.accounts.find((a) => a.address === n.id) || {}).kind] || KIND_COLOR.other);
   const pulse = roomPulse.get(n.key);
   const active = pulse && pulse.until > t;
   const spinning = ANIMATION && pulse && pulse.spinUntil > t;
+
+  ctx.save();
+  if (dim) ctx.globalAlpha = 0.14;
 
   if (isRoom && (n.active || active)) {
     const glow = 5 + (active ? 5 * Math.sin((t / 120) * Math.PI) : 0);
@@ -552,26 +642,70 @@ function drawNode(n, t) {
     ctx.save(); ctx.strokeStyle = "#fff"; ctx.globalAlpha = 0.85; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 6, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   }
+  ctx.restore();
+}
 
-  ctx.font = isRoom ? "600 11.5px ui-sans-serif, system-ui" : "11px ui-sans-serif, system-ui";
-  ctx.fillStyle = isRoom ? "#cfe3ff" : "#a9bacd";
+/* the node whose neighbourhood is highlighted: hover wins over selection */
+function focusNode() {
+  if (HOVER && nodeByKey.has(HOVER)) return nodeByKey.get(HOVER);
+  if (!SELECTED) return null;
+  return nodeByKey.get(SELECTED.kind === "room" ? keyRoom(SELECTED.id) : keyAccount(SELECTED.id)) || null;
+}
+function focusSet() {
+  const f = focusNode();
+  if (!f) return null;
+  const s = new Set([f.key]);
+  for (const e of edges) {
+    if (e.a.key === f.key) s.add(e.b.key);
+    if (e.b.key === f.key) s.add(e.a.key);
+  }
+  return s;
+}
+
+function drawLabels(focus) {
+  const cands = [];
+  if (focus) {
+    for (const n of nodes) if (focus.has(n.key)) cands.push(n);
+  } else {
+    // No focus: only the heaviest nodes are named — the rest are texture.
+    const top = [...nodes].sort((a, b) => b.weight - a.weight).slice(0, 14);
+    const set = new Set(top.map((n) => n.key));
+    for (const n of nodes) if (n.active) set.add(n.key);
+    for (const n of nodes) if (set.has(n.key)) cands.push(n);
+  }
+  cands.sort((a, b) => b.weight - a.weight);
+  const boxes = [];
   ctx.textAlign = "center";
-  ctx.fillText(isRoom ? shortAddr(n.id) : shortAddr(n.id), n.x, n.y + n.r + 14);
+  for (const n of cands) {
+    const isRoom = n.kind === "room";
+    ctx.font = isRoom ? "600 12px ui-sans-serif, system-ui" : "11.5px ui-sans-serif, system-ui";
+    const text = shortAddr(n.id);
+    const w = ctx.measureText(text).width;
+    const x = n.x, y = n.y + n.r + 14;
+    const box = { x: x - w / 2 - 2, y: y - 12, w: w + 4, h: 15 };
+    if (boxes.some((b) => !(box.x + box.w < b.x || box.x > b.x + b.w || box.y + box.h < b.y || box.y > b.y + b.h))) continue;
+    boxes.push(box);
+    ctx.fillStyle = isRoom ? "#cfe3ff" : "#a9bacd";
+    ctx.fillText(text, x, y);
+  }
 }
 
 function draw(t) {
   const W = canvas.clientWidth, H = canvas.clientHeight;
   ctx.clearRect(0, 0, W, H);
   stepPhysics(W, H);
+  const focus = focusSet();
 
   for (const e of edges) {
     ctx.beginPath();
     const mx = (e.a.x + e.b.x) / 2, my = (e.a.y + e.b.y) / 2 - 18;
     ctx.moveTo(e.a.x, e.a.y); ctx.quadraticCurveTo(mx, my, e.b.x, e.b.y);
+    ctx.globalAlpha = focus ? ((focus.has(e.a.key) || focus.has(e.b.key)) ? 1 : 0.05) : 1;
     if (e.kind === "owner") { ctx.strokeStyle = "rgba(116,169,255,.34)"; ctx.lineWidth = 1.5; }
     else { ctx.strokeStyle = "rgba(140,160,185,.16)"; ctx.lineWidth = 1; }
     ctx.stroke();
   }
+  ctx.globalAlpha = 1;
 
   if (ANIMATION) {
     const now = performance.now();
@@ -599,13 +733,18 @@ function draw(t) {
     }
   }
 
-  for (const n of nodes) drawNode(n, t);
+  for (const n of nodes) drawNode(n, t, focus && !focus.has(n.key));
+  drawLabels(focus);
   requestAnimationFrame(draw);
 }
 
 function onEvent(ev) {
   // append ticker / room message / particle / room pulse
   addTick(ev, true);
+  ROOM_TOTAL.set(ev.room, (ROOM_TOTAL.get(ev.room) || 0) + 1);
+  ROOM_LAST.set(ev.room, Math.max(ROOM_LAST.get(ev.room) || 0, ev.sent_at || 0));
+  STATE.senders = STATE.senders || {};
+  if (ev.sender) STATE.senders[ev.sender] = (STATE.senders[ev.sender] || 0) + 1;
   const r = STATE.rooms.find((x) => x.address === ev.room);
   if (r) { r.active = true; r.last_at = Math.max(r.last_at || 0, ev.sent_at || 0); }
   const senderNode = nodeFor("account", ev.sender);
@@ -647,11 +786,26 @@ function guessKind(a) {
 }
 
 /* ---------- canvas interactions ---------- */
+canvas.addEventListener("mousemove", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const n = hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+  const key = n ? n.key : null;
+  if (key !== HOVER) {
+    HOVER = key;
+    canvas.style.cursor = n ? "pointer" : "grab";
+  }
+});
+canvas.addEventListener("mouseleave", () => { HOVER = null; });
 canvas.addEventListener("click", (ev) => {
   const rect = canvas.getBoundingClientRect();
   const n = hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
   if (!n) return;
   selectNode(n.kind, n.id);
+});
+$("#graph-drawer").addEventListener("click", () => {
+  document.querySelector(".stage").classList.toggle("drawer-open");
+  resize();
+  simAlpha = Math.max(simAlpha, 0.3);
 });
 $("#anim-btn").addEventListener("click", () => {
   ANIMATION = !ANIMATION;
