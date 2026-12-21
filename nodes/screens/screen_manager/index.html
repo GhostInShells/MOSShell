@@ -308,6 +308,13 @@
   }
   body.rail-collapsed #rail:hover #rail-hint { color: #fff; }
   @keyframes rail-hint-pulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+
+  /* 悬停那一秒：亮的不只是箭头，整条边都亮起来 —— 告诉人"松手就到" */
+  body.rail-collapsed #rail:hover {
+    background: linear-gradient(180deg, rgba(155, 140, 255, .30), rgba(155, 140, 255, .14));
+    border-right-color: #9b8cff;
+    box-shadow: inset -1px 0 0 var(--sheen), 0 0 22px rgba(155, 140, 255, .45);
+  }
   #rail.idle { opacity: .42; }
   #rail.idle:hover { opacity: 1; }
   #rail-idle { display: none; }
