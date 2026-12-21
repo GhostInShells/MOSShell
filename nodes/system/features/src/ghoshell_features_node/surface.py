@@ -58,7 +58,8 @@ class FeaturesSurface:
     async def _handler(self, connection: ServerConnection) -> None:
         self._clients.add(connection)
         try:
-            await connection.send(self._encode({"type": "state", **self.get_state()}))
+            state = await asyncio.to_thread(self.get_state)
+            await connection.send(self._encode({"type": "state", **state}))
             async for raw in connection:
                 try:
                     frame = json.loads(raw)

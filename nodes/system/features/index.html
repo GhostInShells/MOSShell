@@ -2,491 +2,1031 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>dyson · features</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>features — moss</title>
 <style>
-  :root{
-    --bg:#03060d; --panel:#070d17; --ink:#dfe8ff; --ink2:#8fa4cf; --ink3:#40507a;
-    --cool:#79c8ff; --warm:#ffb454; --ok:#6fe3ac; --bad:#ff6b8a; --star:#fff2cf;
-    --line:#1a2440;
-    --ease:cubic-bezier(.22,1,.36,1);
+  :root {
+    --bg: #0f1115;
+    --panel: #151a21;
+    --panel-2: #1a2029;
+    --line: #252c37;
+    --line-soft: #1d232c;
+    --fg: #dde3ed;
+    --fg-dim: #8b95a8;
+    --fg-faint: #5c6676;
+    --accent: #74a9ff;
+    --accent-bg: rgba(116, 169, 255, 0.12);
+    --ok: #5bc489;
+    --bad: #e0706a;
+    --warn: #d8a35f;
+    --st-draft: #5f6b7c;
+    --radius: 6px;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
-  body[data-theme="blueprint"]{
-    --bg:#061323; --panel:#0a1c30; --ink:#d8f2ff; --ink2:#7fb2d0; --ink3:#2f5e7d;
-    --cool:#4fd2ff; --warm:#ffd166; --ok:#5ee0a8; --bad:#ff7a8a; --star:#eaf8ff; --line:#123a55;
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; display: flex; flex-direction: column;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--sans); font-size: 13px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }
-  body[data-theme="ember"]{
-    --bg:#0b0605; --panel:#150d0a; --ink:#ffe9d6; --ink2:#c9a189; --ink3:#6b4636;
-    --cool:#ffb454; --warm:#ff7a45; --ok:#8fd694; --bad:#ff5b6e; --star:#fff0c9; --line:#2e1a12;
+  .hidden { display: none !important; }
+  button, select, input { font: inherit; }
+
+  /* -- header ---------------------------------------------------------- */
+  body > header {
+    display: flex; align-items: center; gap: 12px; flex: none;
+    height: 48px; padding: 0 18px;
+    background: var(--panel); border-bottom: 1px solid var(--line);
   }
-  *{box-sizing:border-box}
-  html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);
-    font:13px/1.6 ui-sans-serif,-apple-system,"PingFang SC","Noto Sans SC",sans-serif;
-    -webkit-font-smoothing:antialiased}
-  svg{position:absolute;inset:0;width:100%;height:100%;display:block}
-  #grain{position:absolute;inset:-10%;pointer-events:none;opacity:.02;
-    background-image:radial-gradient(#fff 1px,transparent 1px);background-size:3px 3px}
-  #vig{position:absolute;inset:0;pointer-events:none;
-    background:radial-gradient(115% 85% at 50% 48%,transparent 50%,rgba(0,0,0,.72) 100%)}
+  .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; letter-spacing: .01em; }
+  .brand-mark { width: 9px; height: 9px; border-radius: 2px; background: var(--accent); }
+  .workspace { font-size: 12px; color: var(--fg-dim); }
+  .conn { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-faint); }
+  .conn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fg-faint); }
+  .conn.live { color: var(--ok); }
+  .conn.live .dot { background: var(--ok); }
+  .spacer { flex: 1; }
+  .stats { display: flex; gap: 14px; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+  .stats b { color: var(--fg); font-weight: 600; }
+  .stats .s-run b { color: var(--accent); }
+  .stats .s-ok b { color: var(--ok); }
 
-  .ring{fill:none;stroke:var(--line);stroke-width:1}
-  .panel{stroke-width:1}
-  .cell{fill:none;stroke:var(--line);stroke-width:1}
-  .cell.feat{stroke-width:1.2;transition:stroke-width .15s,fill-opacity .15s}
-  .cell.hot{stroke-width:2.2;stroke-opacity:1}
-  .cell.feat.building{stroke:var(--warm);fill:var(--warm)}
-  .cell.feat.done{stroke:var(--ok);fill:var(--ok);stroke-width:2;
-    filter:drop-shadow(0 0 4px var(--ok))}
-  .cell.feat.draft{stroke:var(--ink3);fill:var(--ink3)}
-  .cell.feat.bad{stroke:var(--bad);fill:var(--bad)}
-  .lbl{fill:var(--ink);font-size:11px}
-  .lbl.sm{fill:var(--ink2);font-size:9.5px;letter-spacing:.06em}
-  .lbl.xs{fill:var(--ink3);font-size:9px;letter-spacing:.16em}
+  /* -- toolbar --------------------------------------------------------- */
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; flex: none; flex-wrap: wrap;
+    padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--bg);
+  }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chip {
+    height: 26px; padding: 0 10px; border-radius: var(--radius);
+    border: 1px solid transparent; background: transparent; color: var(--fg-dim);
+    font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .chip b { font-weight: 500; font-family: var(--mono); font-size: 11px; color: var(--fg-faint); margin-left: 2px; }
+  .chip:hover { color: var(--fg); background: var(--panel-2); }
+  .chip.active { color: var(--accent); background: var(--accent-bg); border-color: rgba(116, 169, 255, 0.25); }
+  .chip.active b { color: var(--accent); }
+  .toolbar-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .select {
+    height: 26px; padding: 0 8px; border-radius: var(--radius);
+    border: 1px solid var(--line); background: var(--panel); color: var(--fg-dim);
+    font-size: 12px; outline: none; cursor: pointer;
+  }
+  .select:hover, .select:focus { color: var(--fg); border-color: #35404e; }
+  .search {
+    width: 240px; height: 26px; padding: 0 10px; border-radius: var(--radius);
+    border: 1px solid var(--line); background: var(--panel); color: var(--fg);
+    font-size: 12px; outline: none;
+  }
+  .search::placeholder { color: var(--fg-faint); }
+  .search:focus { border-color: rgba(116, 169, 255, 0.5); }
 
-  #hud{position:absolute;left:40px;top:34px;pointer-events:none}
-  #hud .k{font-size:9.5px;letter-spacing:.24em;text-transform:uppercase;color:var(--ink3)}
-  #hud .t{font-size:14px;margin-top:6px}
-  #hud .s{font-size:10px;margin-top:8px;color:var(--ink2);letter-spacing:.05em}
+  /* -- layout ---------------------------------------------------------- */
+  .layout {
+    flex: 1; min-height: 0; display: grid;
+    grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  }
+  .list-panel {
+    min-height: 0; overflow-y: auto; background: var(--panel);
+    border-right: 1px solid var(--line);
+  }
+  .list-head {
+    position: sticky; top: 0; z-index: 2;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 9px 16px; background: var(--panel);
+    border-bottom: 1px solid var(--line-soft);
+    font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-faint);
+  }
+  .features { list-style: none; margin: 0; padding: 0; }
+  .list-empty { padding: 28px 16px; text-align: center; color: var(--fg-faint); font-size: 12px; }
+  .feature-row {
+    display: grid; grid-template-columns: 7px minmax(0, 1fr); column-gap: 10px;
+    align-items: start; padding: 8px 14px 9px 12px;
+    border-left: 2px solid transparent; border-bottom: 1px solid var(--line-soft);
+    cursor: pointer;
+  }
+  .feature-row:hover { background: rgba(255, 255, 255, 0.035); }
+  .feature-row.selected { background: var(--accent-bg); border-left-color: var(--accent); }
+  .st-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-dim); flex: none; }
+  .feature-row .st-dot { margin-top: 5px; }
+  .st-dot.st-in-progress { background: var(--accent); }
+  .st-dot.st-completed { background: var(--ok); }
+  .st-dot.st-draft { background: var(--st-draft); }
+  .st-dot.st-dropped { background: var(--bad); }
+  .st-dot.st-parked { background: var(--warn); }
+  .st-dot.st-other { background: var(--fg-dim); }
+  .row-line1 { display: flex; align-items: baseline; gap: 8px; }
+  .row-title {
+    flex: 1; min-width: 0; font-size: 13px; color: var(--fg); font-weight: 560;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .row-date { font-family: var(--mono); font-size: 10.5px; color: var(--fg-faint); flex: none; font-variant-numeric: tabular-nums; }
+  .pri {
+    font-family: var(--mono); font-size: 10px; line-height: 1; padding: 2px 5px;
+    border-radius: 3px; border: 1px solid var(--line); color: var(--fg-dim); flex: none;
+  }
+  .pri.pri-P0 { color: var(--bad); border-color: rgba(224, 112, 106, 0.35); }
+  .pri.pri-P1 { color: var(--accent); border-color: rgba(116, 169, 255, 0.35); }
+  .pri.pri-P3 { color: var(--fg-faint); }
+  .row-line2 { display: flex; gap: 8px; align-items: baseline; margin-top: 1px; min-width: 0; }
+  .row-name { font-family: var(--mono); font-size: 10.5px; color: var(--fg-dim); white-space: nowrap; flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; }
+  .row-desc { font-size: 11.5px; color: var(--fg-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 
-  #legend{position:absolute;left:40px;bottom:30px;font-size:10px;color:var(--ink3);line-height:1.9;
-    letter-spacing:.04em}
-  #legend b{color:var(--ink2);font-weight:400}
-  #themes{position:absolute;right:40px;bottom:30px;display:flex;gap:6px;z-index:5}
-  #themes button{font:9.5px/1 ui-monospace,monospace;letter-spacing:.1em;color:var(--ink2);
-    background:transparent;border:1px solid var(--line);border-radius:4px;padding:5px 9px;cursor:pointer}
-  #themes button[aria-pressed="true"]{color:var(--cool);border-color:var(--cool)}
-  #themes button:hover{color:var(--ink)}
+  /* -- detail / overview panel ------------------------------------------ */
+  .detail-panel { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .overview { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 30px 40px; }
+  .ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 360px); gap: 34px; align-items: start; }
+  .kicker { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--fg-faint); }
+  .ov-left h1 { margin: 6px 0 4px; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+  .ov-sub { margin: 0 0 18px; color: var(--fg-dim); font-size: 12.5px; }
+  .ov-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-bottom: 26px; }
+  .ov-stat {
+    background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius);
+    padding: 10px 12px 9px;
+  }
+  .ov-stat .v { display: block; font-family: var(--mono); font-size: 19px; color: var(--fg); font-variant-numeric: tabular-nums; }
+  .ov-stat .k { display: block; margin-top: 2px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-faint); }
+  .ov-stat.accent .v { color: var(--accent); }
+  .ov-stat.ok .v { color: var(--ok); }
+  .ov-stat.bad .v { color: var(--bad); }
+  .ov-section h2 {
+    margin: 18px 0 8px; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--fg-faint); font-weight: 500;
+  }
+  .mini-list { list-style: none; margin: 0; padding: 0; }
+  .mini-list li {
+    display: flex; align-items: baseline; gap: 10px; padding: 6px 0;
+    border-bottom: 1px solid var(--line-soft); font-size: 12.5px;
+  }
+  .mini-list .mini-name { color: var(--fg); }
+  .mini-list .mini-status { font-family: var(--mono); font-size: 10.5px; color: var(--fg-dim); }
+  .mini-list .mini-desc { color: var(--fg-faint); font-size: 11.5px; margin-left: auto; text-align: right; }
 
-  #detail{position:absolute;top:0;right:0;bottom:0;width:420px;max-width:46vw;
-    background:var(--panel);border-left:1px solid var(--line);
-    transform:translateX(102%);transition:transform 420ms var(--ease);
-    display:flex;flex-direction:column;z-index:10}
-  #detail.open{transform:translateX(0)}
-  #detail header{padding:18px 20px 10px;border-bottom:1px solid var(--line);position:relative}
-  #detail .name{font-size:15px;letter-spacing:.02em}
-  #detail .meta{font-size:10px;color:var(--ink2);letter-spacing:.06em;margin-top:6px}
-  #detail .desc{font-size:11px;color:var(--ink2);margin-top:8px;white-space:pre-wrap}
-  #detail .close{position:absolute;right:14px;top:14px;background:transparent;border:0;
-    color:var(--ink3);font-size:16px;cursor:pointer}
-  #detail .close:hover{color:var(--ink)}
-  #detail .actions{display:flex;gap:8px;padding:10px 20px;border-bottom:1px solid var(--line);align-items:center}
-  #detail select,#detail button.act{background:transparent;color:var(--ink2);
-    border:1px solid var(--line);border-radius:4px;font:10px/1 ui-monospace,monospace;
-    padding:6px 8px;cursor:pointer}
-  #detail button.act:hover{color:var(--cool);border-color:var(--cool)}
-  #detail .files{padding:10px 20px;font-size:10px;color:var(--ink3);letter-spacing:.04em;
-    border-bottom:1px solid var(--line);max-height:120px;overflow:auto}
-  #detail .files span{color:var(--ink2);margin-right:10px;cursor:pointer}
-  #detail pre{flex:1;margin:0;padding:16px 20px;overflow:auto;white-space:pre-wrap;
-    font:11px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink2)}
-  #detail .hint{padding:8px 20px;font-size:9.5px;color:var(--ink3);letter-spacing:.04em;
-    border-top:1px solid var(--line)}
+  /* -- dyson shell card ------------------------------------------------ */
+  .shell-card { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 12px 12px 10px; }
+  .shell-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 2px; }
+  .shell-head span:first-child { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--fg-dim); }
+  .shell-head .hint { font-size: 10.5px; color: var(--fg-faint); }
+  .shell-wrap { position: relative; width: 100%; aspect-ratio: 1 / 1; max-height: 330px; }
+  #shell { width: 100%; height: 100%; display: block; cursor: pointer; }
+  .shell-tip {
+    display: none; position: absolute; z-index: 5; pointer-events: none;
+    max-width: 220px; padding: 7px 9px; border-radius: 5px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+  }
+  .shell-tip strong { display: block; font-size: 12px; font-weight: 600; color: var(--fg); }
+  .shell-tip span { display: block; font-size: 11px; color: var(--fg-dim); margin-top: 2px; }
+  .shell-tip em { display: block; font-style: normal; font-family: var(--mono); font-size: 10.5px; color: var(--fg-faint); margin-top: 2px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-top: 6px; font-size: 11px; color: var(--fg-dim); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; font-style: normal; }
+
+  /* -- detail view ----------------------------------------------------- */
+  .detail { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 30px 40px; }
+  .detail-top { margin-bottom: 4px; }
+  .link-btn {
+    border: 0; background: transparent; color: var(--fg-dim); font-size: 12px;
+    padding: 4px 0; cursor: pointer;
+  }
+  .link-btn:hover { color: var(--accent); }
+  .detail-head { padding-bottom: 14px; border-bottom: 1px solid var(--line-soft); }
+  .detail-titleline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .detail-titleline h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+    border-radius: 999px; border: 1px solid var(--line); color: var(--fg-dim); font-size: 11px;
+  }
+  .badge .st-dot { width: 6px; height: 6px; }
+  .detail-meta { margin-top: 7px; font-family: var(--mono); font-size: 11px; color: var(--fg-faint); }
+  .detail-desc { margin: 10px 0 0; font-size: 13px; color: var(--fg-dim); white-space: pre-wrap; }
+  .detail-note {
+    margin-top: 10px; padding: 8px 10px; border-left: 2px solid var(--line);
+    background: var(--panel); border-radius: 0 4px 4px 0;
+    font-size: 12px; color: var(--fg-dim); white-space: pre-wrap;
+  }
+  .detail-actions {
+    display: flex; align-items: center; gap: 8px; padding: 12px 0;
+    border-bottom: 1px solid var(--line-soft); flex-wrap: wrap;
+  }
+  .detail-actions label { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-faint); }
+  .btn {
+    height: 26px; padding: 0 10px; border-radius: var(--radius);
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--fg-dim);
+    font-size: 12px; cursor: pointer;
+  }
+  .btn:hover { color: var(--accent); border-color: rgba(116, 169, 255, 0.4); }
+  .detail-actions .hint { font-size: 11px; color: var(--fg-faint); }
+  .detail-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+  .files-label { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--fg-faint); margin-right: 2px; }
+  .files-empty { font-size: 11px; color: var(--fg-faint); }
+  .file-chip {
+    padding: 3px 8px; border-radius: 4px; border: 1px solid transparent;
+    background: transparent; color: var(--fg-dim); font-family: var(--mono); font-size: 11px; cursor: pointer;
+  }
+  .file-chip:hover { color: var(--fg); background: var(--panel-2); }
+  .file-chip.active { color: var(--accent); background: var(--accent-bg); border-color: rgba(116, 169, 255, 0.25); }
+  .content-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0 4px; }
+  .content-file { font-family: var(--mono); font-size: 11px; color: var(--fg-faint); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .seg button {
+    height: 24px; padding: 0 9px; border: 0; background: transparent; color: var(--fg-dim);
+    font-size: 11px; cursor: pointer;
+  }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button:hover { color: var(--fg); }
+  .seg button.active { color: var(--accent); background: var(--accent-bg); }
+  .detail-content { padding: 8px 0 20px; }
+  .content-note { padding: 18px 0; color: var(--fg-faint); font-size: 12px; }
+  .content-note.error { color: var(--bad); }
+  .raw {
+    margin: 0; padding: 12px 14px; border-radius: var(--radius);
+    background: var(--panel); border: 1px solid var(--line-soft);
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.65; color: var(--fg-dim);
+    white-space: pre-wrap; word-break: break-word;
+  }
+
+  /* -- rendered markdown ------------------------------------------------ */
+  .md { font-size: 13px; line-height: 1.7; color: #c8d0dc; max-width: 860px; }
+  .md h1 { font-size: 19px; margin: 22px 0 8px; color: var(--fg); font-weight: 650; }
+  .md h2 { font-size: 16px; margin: 20px 0 6px; color: var(--fg); font-weight: 620; letter-spacing: -.005em; }
+  .md h3 { font-size: 14px; margin: 16px 0 4px; color: var(--fg); font-weight: 600; }
+  .md h4, .md h5, .md h6 { font-size: 13px; margin: 14px 0 4px; color: var(--fg-dim); font-weight: 600; }
+  .md h1:first-child, .md h2:first-child { margin-top: 6px; }
+  .md p { margin: 8px 0; }
+  .md ul, .md ol { margin: 6px 0 10px; padding-left: 20px; }
+  .md li { margin: 3px 0; }
+  .md a { color: var(--accent); text-decoration: none; }
+  .md a:hover { text-decoration: underline; }
+  .md strong { color: var(--fg); font-weight: 600; }
+  .md code {
+    font-family: var(--mono); font-size: 11.5px; padding: 1px 4px;
+    background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 3px; color: #c9d4e4;
+  }
+  .md pre.md-code {
+    margin: 10px 0; padding: 11px 13px; overflow-x: auto;
+    background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius);
+  }
+  .md pre.md-code code { padding: 0; border: 0; background: transparent; font-size: 11.5px; line-height: 1.6; }
+  .md blockquote {
+    margin: 10px 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--line); color: var(--fg-dim);
+  }
+  .md hr { border: 0; border-top: 1px solid var(--line-soft); margin: 16px 0; }
+  .md-table-wrap { overflow-x: auto; margin: 10px 0; }
+  .md table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+  .md th, .md td { border: 1px solid var(--line-soft); padding: 5px 9px; text-align: left; vertical-align: top; }
+  .md th { background: var(--panel); color: var(--fg); font-weight: 600; white-space: nowrap; }
+  .md td { color: var(--fg-dim); }
+
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 42%) minmax(0, 58%); }
+    .list-panel { border-right: 0; border-bottom: 1px solid var(--line); }
+    .ov-grid { grid-template-columns: 1fr; }
+    .search { width: 170px; }
+  }
 </style>
 </head>
-<body data-theme="deep">
-<svg id="scene" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
-  <g id="cam" style="transition:transform 900ms cubic-bezier(.22,1,.36,1)">
-    <g id="stars"></g>
-    <g id="orbitPath"></g>
-    <g id="shell"></g>
-    <g id="star"></g>
-    <g id="tip" style="opacity:0;transition:opacity .2s"></g>
-    <path id="arc" fill="none" stroke-linecap="round" opacity="0"></path>
-  </g>
-  <g id="ruler"></g>
-</svg>
-<div id="grain"></div><div id="vig"></div>
-<div id="hud">
-  <div class="k">dyson · features</div>
-  <div class="t" id="hud-title">…</div>
-  <div class="s" id="hud-sub"></div>
-</div>
-<div id="legend">
-  <div><b>恒星</b> = workspace（被建设的那颗）</div>
-  <div><b>球壳面板</b> = 一个 feature / workstream</div>
-  <div><b>亮弧</b> = completed 占比（真实总量）</div>
-</div>
-<div id="themes">
-  <button data-layout="feature" aria-pressed="true">按 feature</button>
-  <button data-layout="time">按时间</button>
-  <span style="width:10px"></span>
-  <button data-theme="deep" aria-pressed="true">深空</button>
-  <button data-theme="blueprint">蓝图</button>
-  <button data-theme="ember">余烬</button>
-</div>
-
-<aside id="detail">
-  <header>
-    <button class="close" id="detail-close">×</button>
-    <div class="name" id="detail-name"></div>
-    <div class="meta" id="detail-meta"></div>
-    <div class="desc" id="detail-desc"></div>
-  </header>
-  <div class="actions">
-    <select id="status-select"></select>
-    <button class="act" id="request-status">请求 set_status</button>
+<body>
+<header>
+  <div class="brand"><span class="brand-mark"></span><span>features</span></div>
+  <span class="workspace" id="workspace"></span>
+  <span class="conn" id="conn"><span class="dot"></span><span id="conn-text">connecting</span></span>
+  <span class="spacer"></span>
+  <div class="stats" id="stats"></div>
+</header>
+<div class="toolbar">
+  <div class="chips" id="status-chips"></div>
+  <div class="toolbar-tools">
+    <select id="priority-filter" class="select" title="priority"></select>
+    <select id="month-filter" class="select" title="month"></select>
+    <select id="sort-select" class="select" title="sort"></select>
+    <input id="search" class="search" type="search" placeholder="search features…" autocomplete="off">
   </div>
-  <div class="files" id="detail-files"></div>
-  <pre id="detail-content"></pre>
-  <div class="hint">页面只读；select / confirm / set_status 经 signal 回 ghost，由它调 channel 生效。</div>
-</aside>
+</div>
+<main class="layout">
+  <aside class="list-panel">
+    <div class="list-head"><span>workstreams</span><span id="list-count">loading…</span></div>
+    <ul id="feature-list" class="features"></ul>
+  </aside>
+  <section class="detail-panel">
+    <div id="overview" class="overview">
+      <div class="ov-grid">
+        <div class="ov-left">
+          <div class="kicker">overview</div>
+          <h1 id="ov-title">features</h1>
+          <p class="ov-sub" id="ov-sub">loading…</p>
+          <div class="ov-stats" id="ov-stats"></div>
+          <section class="ov-section">
+            <h2>stages</h2>
+            <ul class="mini-list" id="ov-stages"></ul>
+          </section>
+          <section class="ov-section">
+            <h2>regressions</h2>
+            <ul class="mini-list" id="ov-regressions"></ul>
+          </section>
+        </div>
+        <div class="ov-right">
+          <div class="shell-card">
+            <div class="shell-head"><span>dyson shell</span><span class="hint">each cell = a workstream</span></div>
+            <div class="shell-wrap">
+              <canvas id="shell"></canvas>
+              <div id="shell-tip" class="shell-tip"></div>
+            </div>
+            <div class="legend" id="shell-legend"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <article id="detail-view" class="detail hidden"></article>
+  </section>
+</main>
 
 <script>
 /* ============================================================
-   投影：一个被压扁的球（正交 + 倾斜），面板按 Fibonacci 球面铺开
+   helpers & state
    ============================================================ */
-const NS = "http://www.w3.org/2000/svg";
-const svg = document.getElementById("scene");
-const el = (t,a={},txt)=>{const n=document.createElementNS(NS,t);for(const k in a)n.setAttribute(k,a[k]);
-  if(txt!=null)n.textContent=txt;return n;};
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
+  {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]
+));
 
-const CX = 800, CY = 470, R = 340;
-const TILT = 24 * Math.PI / 180;
+const STATUS_ORDER = ["in-progress", "draft", "parked", "completed", "dropped"];
+const STATUS_LABEL = {
+  "in-progress": "in progress", "draft": "draft", "parked": "parked",
+  "completed": "completed", "dropped": "dropped",
+};
+const STATUS_OPTS = ["draft", "in-progress", "parked", "completed", "dropped"];
 
-/* ---------- 星尘 ---------- */
-const rnd = (s=>()=>(s=s*1664525+1013904223>>>0)/4294967296)(20261028);
-const starsG = document.getElementById("stars");
-for (let i=0;i<260;i++){
-  starsG.appendChild(el("circle",{cx:(rnd()*1600).toFixed(1),cy:(rnd()*1000).toFixed(1),
-    r:(rnd()*1.1+.2).toFixed(2),fill:"#c9d8ff",opacity:(.05+rnd()*.18).toFixed(3)}));
+let STATE = { workspace: "", dir: "", features: [], stages: [], regressions: [], counts: {}, parse_errors: [] };
+let FILTER = { status: "all", priority: "all", month: "all", sort: "updated", q: "" };
+let SELECTED = null;      // { name, file }
+let DETAIL = null;        // last detail frame for SELECTED
+let VIEW = "overview";    // overview | detail
+let DETAIL_MODE = "doc";  // doc | raw
+
+function statusKey(s) { return STATUS_ORDER.includes(s) ? s : "other"; }
+function featureMonth(f) {
+  const p = String(f.path || "").split("/");
+  return p.length >= 2 ? `${p[0]}-${p[1]}` : "";
+}
+function shortDate(v) {
+  const s = String(v || "");
+  return s.length >= 10 ? s.slice(5, 10) : s;
 }
 
-/* ---------- 恒星（workspace） ---------- */
-const defs = el("defs"); svg.insertBefore(defs, svg.firstChild);
-const starGrad = el("radialGradient",{id:"starGrad"});
-starGrad.appendChild(el("stop",{offset:"0%","stop-color":"#fffdf2","stop-opacity":"1"}));
-starGrad.appendChild(el("stop",{offset:"28%","stop-color":"#fff2cf","stop-opacity":".95"}));
-starGrad.appendChild(el("stop",{offset:"70%","stop-color":"#ffcf87","stop-opacity":".35"}));
-starGrad.appendChild(el("stop",{offset:"100%","stop-color":"#ffb454","stop-opacity":"0"}));
-defs.appendChild(starGrad);
+function matches(f) {
+  if (FILTER.status !== "all" && (f.status || "") !== FILTER.status) return false;
+  if (FILTER.priority !== "all" && (f.priority || "") !== FILTER.priority) return false;
+  if (FILTER.month !== "all" && featureMonth(f) !== FILTER.month) return false;
+  const q = FILTER.q.trim().toLowerCase();
+  if (q) {
+    const hay = `${f.name || ""} ${f.title || ""} ${f.description || ""}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
 
-const starG = document.getElementById("star");
-starG.appendChild(el("circle",{cx:CX,cy:CY,r:150,fill:"url(#starGrad)",opacity:".42",
-  style:"animation:breath 7.5s ease-in-out infinite"}));
-starG.appendChild(el("circle",{cx:CX,cy:CY,r:26,fill:"#fffdf2",opacity:".95"}));
-starG.appendChild(el("circle",{cx:CX,cy:CY,r:34,fill:"none",stroke:"#ffd79a","stroke-width":"1",opacity:".5"}));
-const starLbl = el("text",{x:CX,y:CY+62,class:"lbl","text-anchor":"middle","font-size":"12px"}, "");
-starG.appendChild(starLbl);
+const PRI_RANK = { P0: 0, P1: 1, P2: 2, P3: 3 };
+function sortFeatures(list) {
+  const byUpdated = (a, b) => String(b.updated || "").localeCompare(String(a.updated || ""));
+  const cmp = {
+    updated: byUpdated,
+    created: (a, b) => String(b.created || "").localeCompare(String(a.created || "")),
+    priority: (a, b) => (PRI_RANK[a.priority] ?? 9) - (PRI_RANK[b.priority] ?? 9) || byUpdated(a, b),
+    name: (a, b) => String(a.name || "").localeCompare(String(b.name || "")),
+  }[FILTER.sort] || byUpdated;
+  return list.slice().sort(cmp);
+}
 
-const style = document.createElement("style");
-style.textContent = "@keyframes breath{0%,100%{opacity:.42;transform:scale(.985)}50%{opacity:.66;transform:scale(1.02)}}";
-document.head.appendChild(style);
+/* ============================================================
+   header, chips, toolbar
+   ============================================================ */
+function countStatuses() {
+  const out = {};
+  STATE.features.forEach((f) => { const k = statusKey(f.status); out[k] = (out[k] || 0) + 1; });
+  return out;
+}
 
-/* ---------- 球壳：二十面体细分成的晶格（戴森壳的“脚手架”） ---------- */
-const shellG = document.getElementById("shell");
+function renderHeader() {
+  $("#workspace").textContent = STATE.workspace || "";
+  const counts = countStatuses();
+  const parts = [`<span><b>${STATE.features.length}</b> workstreams</span>`];
+  if (counts["in-progress"]) parts.push(`<span class="s-run"><b>${counts["in-progress"]}</b> in progress</span>`);
+  if (counts["completed"]) parts.push(`<span class="s-ok"><b>${counts["completed"]}</b> completed</span>`);
+  $("#stats").innerHTML = parts.join("");
+}
+
+function renderChips() {
+  const counts = countStatuses();
+  const keys = ["all", ...STATUS_ORDER.filter((k) => counts[k]),
+    ...Object.keys(counts).filter((k) => !STATUS_ORDER.includes(k))];
+  const box = $("#status-chips");
+  box.innerHTML = keys.map((k) => {
+    const n = k === "all" ? STATE.features.length : counts[k];
+    const label = k === "all" ? "All" : (STATUS_LABEL[k] || k);
+    return `<button class="chip${FILTER.status === k ? " active" : ""}" data-status="${esc(k)}">${esc(label)} <b>${n}</b></button>`;
+  }).join("");
+}
+
+function buildFilterSelects() {
+  const priValues = Array.from(new Set(STATE.features.map((f) => f.priority).filter(Boolean)))
+    .sort((a, b) => (PRI_RANK[a] ?? 9) - (PRI_RANK[b] ?? 9) || a.localeCompare(b));
+  const months = Array.from(new Set(STATE.features.map(featureMonth).filter(Boolean))).sort().reverse();
+
+  $("#priority-filter").innerHTML =
+    `<option value="all">all priorities</option>` +
+    priValues.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  $("#priority-filter").value = priValues.includes(FILTER.priority) ? FILTER.priority : "all";
+  if (!priValues.includes(FILTER.priority)) FILTER.priority = "all";
+
+  $("#month-filter").innerHTML =
+    `<option value="all">all months</option>` +
+    months.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+  $("#month-filter").value = months.includes(FILTER.month) ? FILTER.month : "all";
+  if (!months.includes(FILTER.month)) FILTER.month = "all";
+
+  $("#sort-select").innerHTML = [
+    ["updated", "sort: updated"], ["created", "sort: created"],
+    ["priority", "sort: priority"], ["name", "sort: name"],
+  ].map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
+  $("#sort-select").value = FILTER.sort;
+}
+
+/* ============================================================
+   list
+   ============================================================ */
+function renderList() {
+  const list = sortFeatures(STATE.features.filter(matches));
+  const ul = $("#feature-list");
+  $("#list-count").textContent = `${list.length} of ${STATE.features.length}`;
+  if (!list.length) {
+    ul.innerHTML = `<li class="list-empty">no workstreams match these filters</li>`;
+    return;
+  }
+  ul.innerHTML = list.map((f) => {
+    const sel = SELECTED && SELECTED.name === f.name;
+    const key = statusKey(f.status);
+    return `<li class="feature-row${sel ? " selected" : ""}" data-name="${esc(f.name)}">
+      <span class="st-dot st-${key}"></span>
+      <div class="row-main">
+        <div class="row-line1">
+          <span class="row-title">${esc(f.title || f.name)}</span>
+          ${f.priority ? `<span class="pri pri-${esc(f.priority)}">${esc(f.priority)}</span>` : ""}
+          <span class="row-date">${esc(shortDate(f.updated))}</span>
+        </div>
+        <div class="row-line2">
+          <span class="row-name">${esc(f.name)}</span>
+          <span class="row-desc">${esc(f.description || "")}</span>
+        </div>
+      </div>
+    </li>`;
+  }).join("");
+}
+
+/* ============================================================
+   markdown → html
+   ============================================================ */
+function inlineMd(s) {
+  let t = esc(s);
+  t = t.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
+  t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  t = t.replace(/\*([^*\s][^*]*?)\*/g, "<em>$1</em>");
+  t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return t;
+}
+function stripFrontmatter(text) {
+  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(text);
+  return m ? text.slice(m[0].length) : text;
+}
+function splitRow(row) {
+  let s = row.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  return s.split("|").map((c) => c.trim());
+}
+function mdToHtml(src) {
+  const lines = stripFrontmatter(src || "").split(/\r?\n/);
+  const out = [];
+  let inList = null;
+  const closeList = () => { if (inList) { out.push(`</${inList}>`); inList = null; } };
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line.trim())) {
+      closeList();
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) { buf.push(lines[i]); i++; }
+      i++;
+      out.push(`<pre class="md-code"><code>${esc(buf.join("\n"))}</code></pre>`);
+      continue;
+    }
+    if (/^\s*$/.test(line)) { closeList(); i++; continue; }
+    // table: header row followed by a separator row
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length &&
+        /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      closeList();
+      const header = splitRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { rows.push(splitRow(lines[i])); i++; }
+      out.push(`<div class="md-table-wrap"><table><thead><tr>${
+        header.map((h) => `<th>${inlineMd(h)}</th>`).join("")
+      }</tr></thead><tbody>${
+        rows.map((r) => `<tr>${r.map((c) => `<td>${inlineMd(c)}</td>`).join("")}</tr>`).join("")
+      }</tbody></table></div>`);
+      continue;
+    }
+    let m;
+    if ((m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) {
+      closeList();
+      const lvl = Math.min(6, m[1].length);
+      out.push(`<h${lvl}>${inlineMd(m[2])}</h${lvl}>`);
+      i++; continue;
+    }
+    if (/^\s*(---|\*\*\*|___)\s*$/.test(line)) { closeList(); out.push("<hr>"); i++; continue; }
+    if ((m = /^\s*[-*+]\s+(.*)$/.exec(line))) {
+      if (inList !== "ul") { closeList(); out.push("<ul>"); inList = "ul"; }
+      out.push(`<li>${inlineMd(m[1])}</li>`);
+      i++; continue;
+    }
+    if ((m = /^\s*\d+[.)]\s+(.*)$/.exec(line))) {
+      if (inList !== "ol") { closeList(); out.push("<ol>"); inList = "ol"; }
+      out.push(`<li>${inlineMd(m[1])}</li>`);
+      i++; continue;
+    }
+    if ((m = /^\s*>\s?(.*)$/.exec(line))) {
+      closeList();
+      const buf = [m[1]];
+      i++;
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+      out.push(`<blockquote>${mdToHtml(buf.join("\n"))}</blockquote>`);
+      continue;
+    }
+    const para = [line];
+    i++;
+    while (i < lines.length && lines[i].trim() &&
+           !/^(#{1,6})\s|^\s*[-*+]\s|^\s*\d+[.)]\s|^```|^\s*>|^\s*(---|\*\*\*|___)\s*$/.test(lines[i]) &&
+           !/^\s*\|.*\|\s*$/.test(lines[i])) {
+      para.push(lines[i]); i++;
+    }
+    out.push(`<p>${inlineMd(para.join("\n"))}</p>`);
+  }
+  closeList();
+  return out.join("\n");
+}
+
+/* ============================================================
+   overview + dyson shell
+   ============================================================ */
+function renderOverview() {
+  const counts = countStatuses();
+  const n = STATE.features.length;
+  const months = new Set(STATE.features.map(featureMonth).filter(Boolean)).size;
+  $("#ov-title").textContent = "features";
+  $("#ov-sub").textContent = `${STATE.workspace ? STATE.workspace + " · " : ""}${n} workstreams across ${months} months · ${STATE.stages.length} stages · ${STATE.regressions.length} regressions`;
+
+  const stat = (v, k, cls = "") =>
+    `<div class="ov-stat ${cls}"><span class="v">${v}</span><span class="k">${k}</span></div>`;
+  $("#ov-stats").innerHTML = [
+    stat(n, "workstreams"),
+    stat(counts["in-progress"] || 0, "in progress", "accent"),
+    stat(counts["completed"] || 0, "completed", "ok"),
+    stat(counts["draft"] || 0, "draft"),
+    stat(counts["dropped"] || 0, "dropped", "bad"),
+    stat(STATE.stages.length, "stages"),
+    stat(STATE.regressions.length, "regressions"),
+  ].join("");
+
+  $("#ov-stages").innerHTML = STATE.stages.length
+    ? STATE.stages.map((s) => `<li><span class="mini-name">${esc(s.name)}</span>
+        <span class="mini-status">${esc(s.status || "")}</span>
+        <span class="mini-desc">${esc([s.period, s.delivery].filter(Boolean).join(" · "))}</span></li>`).join("")
+    : `<li><span class="mini-desc">none</span></li>`;
+  $("#ov-regressions").innerHTML = STATE.regressions.length
+    ? STATE.regressions.map((r) => `<li><span class="mini-name">${esc(r.name)}</span>
+        <span class="mini-status">${esc(r.status || "")}</span>
+        <span class="mini-desc">${esc(r.description || "")}</span></li>`).join("")
+    : `<li><span class="mini-desc">none</span></li>`;
+
+  const legendKeys = ["in-progress", "completed", "draft", "dropped", "parked"].filter((k) => counts[k]);
+  $("#shell-legend").innerHTML = legendKeys.map((k) =>
+    `<span><i style="background:${statusColor(k)}"></i>${esc(STATUS_LABEL[k])} ${counts[k]}</span>`
+  ).join("");
+  drawShell();
+}
+
+/* ---- shell geometry: a Dyson sphere lattice (icosahedron, 320 faces) ---- */
 const PHI = (1 + Math.sqrt(5)) / 2;
-let V = [
+const _V = [
   [-1, PHI, 0], [1, PHI, 0], [-1, -PHI, 0], [1, -PHI, 0],
   [0, -1, PHI], [0, 1, PHI], [0, -1, -PHI], [0, 1, -PHI],
-  [PHI, 0, -1], [PHI, 0, 1], [-PHI, 0, -1], [-PHI, 0, 1]
-].map(v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0]/l, v[1]/l, v[2]/l]; });
-
-const T0 = [
-  [0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],
-  [1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],
-  [3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],
-  [4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]
+  [PHI, 0, -1], [PHI, 0, 1], [-PHI, 0, -1], [-PHI, 0, 1],
+].map((v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; });
+const _T0 = [
+  [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+  [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+  [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+  [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
 ];
-const mid = (a,b) => { const m = [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
-  const l = Math.hypot(m[0],m[1],m[2]); return [m[0]/l, m[1]/l, m[2]/l]; };
-function subdivide(faces){
+const _mid = (a, b) => {
+  const m = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const l = Math.hypot(m[0], m[1], m[2]);
+  return [m[0] / l, m[1] / l, m[2] / l];
+};
+function _subdivide(faces) {
   const out = [];
-  for (const [A,B,C] of faces){
-    const AB = mid(A,B), BC = mid(B,C), CA = mid(C,A);
-    out.push([A,AB,CA],[B,BC,AB],[C,CA,BC],[AB,BC,CA]);
+  for (const [A, B, C] of faces) {
+    const AB = _mid(A, B), BC = _mid(B, C), CA = _mid(C, A);
+    out.push([A, AB, CA], [B, BC, AB], [C, CA, BC], [AB, BC, CA]);
   }
   return out;
 }
-let FACES = T0.map(([a,b,c])=>[V[a],V[b],V[c]]);
-FACES = subdivide(subdivide(FACES));   // 20 → 80 → 320 个三角面
-
-// 每个面的中心方向（面板法向）
-const CENTERS = FACES.map(tri => {
-  const m = [tri[0][0]+tri[1][0]+tri[2][0],
-             tri[0][1]+tri[1][1]+tri[2][1],
-             tri[0][2]+tri[1][2]+tri[2][2]];
-  const l = Math.hypot(m[0],m[1],m[2]); return [m[0]/l, m[1]/l, m[2]/l];
+const FACES = _subdivide(_subdivide(_T0.map(([a, b, c]) => [_V[a], _V[b], _V[c]])));
+const CENTERS = FACES.map((tri) => {
+  const m = [tri[0][0] + tri[1][0] + tri[2][0],
+             tri[0][1] + tri[1][1] + tri[2][1],
+             tri[0][2] + tri[1][2] + tri[2][2]];
+  const l = Math.hypot(m[0], m[1], m[2]);
+  return [m[0] / l, m[1] / l, m[2] / l];
 });
-
-const faceEls = FACES.map(()=>{
-  const p = el("path",{class:"cell"}); shellG.appendChild(p); return p;
-});
-
-/* ---------- 数据（来自 channel 的 state frame） ---------- */
-let FEATURES = [];
-let WORKSPACE = "";
-let STAGE_COUNT = 0, REG_COUNT = 0;
+function seededOrder(n, seed) {
+  const a = [...Array(n).keys()];
+  let s = seed >>> 0;
+  for (let i = n - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+const FACE_ORDER = seededOrder(FACES.length, 20261028);
 let faceFeature = new Array(FACES.length).fill(null);
-let layoutMode = "feature";
-
-function shuffleSeeded(arr, seed0){
-  let seed = seed0;
-  const out = arr.slice();
-  for (let i=out.length-1;i>0;i--){
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    const j = seed % (i+1);
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
-
-function assign(mode){
+function assignShell() {
   faceFeature = new Array(FACES.length).fill(null);
-  FEATURES.forEach(f => { f.face = -1; });
-  if (!FEATURES.length) return;
+  STATE.features.forEach((f, i) => { if (i < FACE_ORDER.length) faceFeature[FACE_ORDER[i]] = f; });
+}
 
-  let order;
-  if (mode === "time"){
-    const idx = [...FACES.keys()].sort((a,b)=>CENTERS[a][1]-CENTERS[b][1]);
-    order = idx;
-    const feats = FEATURES.slice().sort((a,b)=>(a.month||"").localeCompare(b.month||""));
-    feats.forEach((f,i)=>{ f.face = order[Math.floor(i * order.length / feats.length) % order.length]; });
-  } else {
-    order = shuffleSeeded([...FACES.keys()], 20261028);
-    FEATURES.forEach((f,i)=>{ f.face = order[i % order.length]; });
+/* ---- shell colours / canvas ---- */
+let SHELL_COLORS = null;
+function shellColors() {
+  if (SHELL_COLORS) return SHELL_COLORS;
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n) => cs.getPropertyValue(n).trim();
+  SHELL_COLORS = {
+    accent: v("--accent"), ok: v("--ok"), bad: v("--bad"), warn: v("--warn"),
+    dim: v("--fg-dim"), faint: v("--fg-faint"), draft: v("--st-draft"),
+  };
+  return SHELL_COLORS;
+}
+function statusColor(s) {
+  const c = shellColors();
+  return { "in-progress": c.accent, "completed": c.ok, "draft": c.draft, "dropped": c.bad, "parked": c.warn }[s] || c.dim;
+}
+function hexA(hex, a) {
+  const h = String(hex || "").replace("#", "");
+  const full = h.length === 3 ? h.split("").map((x) => x + x).join("") : h;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return `rgba(140,150,170,${a})`;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+const shellCanvas = $("#shell");
+const shellCtx = shellCanvas.getContext("2d");
+const shellTip = $("#shell-tip");
+const TILT = 24 * Math.PI / 180;
+let shellW = 0, shellH = 0, shellDpr = 1;
+let shellLon = 0, shellLast = 0, shellAcc = 0, shellHover = -1;
+let shellPts = [];
+
+function fitShell() {
+  const r = shellCanvas.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return false;
+  const dpr = window.devicePixelRatio || 1;
+  if (Math.abs(r.width - shellW) < 1 && Math.abs(r.height - shellH) < 1 && dpr === shellDpr) return true;
+  shellW = r.width; shellH = r.height; shellDpr = dpr;
+  shellCanvas.width = Math.round(shellW * dpr);
+  shellCanvas.height = Math.round(shellH * dpr);
+  shellCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return true;
+}
+
+function drawShell() {
+  if (!shellW || !shellH) return;
+  const ctx = shellCtx, w = shellW, h = shellH;
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.40;
+
+  // the workspace star: a quiet glow at the centre
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 0.55);
+  glow.addColorStop(0, "rgba(255,240,210,.28)");
+  glow.addColorStop(0.4, "rgba(255,220,160,.07)");
+  glow.addColorStop(1, "rgba(255,220,160,0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(cx, cy, R * 0.55, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "rgba(255,250,235,.8)";
+  ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fill();
+
+  const c0 = Math.cos(shellLon), s0 = Math.sin(shellLon);
+  const cT = Math.cos(TILT), sT = Math.sin(TILT);
+  const proj = (v) => {
+    const x1 = v[0] * c0 + v[2] * s0;
+    const z1 = -v[0] * s0 + v[2] * c0;
+    const y1 = v[1];
+    const y2 = y1 * cT - z1 * sT;
+    const z2 = y1 * sT + z1 * cT;
+    return [cx + R * x1, cy - R * y2, z2];
+  };
+  shellPts = new Array(FACES.length);
+  for (let fi = 0; fi < FACES.length; fi++) {
+    const tri = FACES[fi];
+    const p0 = proj(tri[0]), p1 = proj(tri[1]), p2 = proj(tri[2]);
+    const zsum = p0[2] + p1[2] + p2[2];
+    const front = zsum > 0;
+    const f = faceFeature[fi];
+    const px = (p0[0] + p1[0] + p2[0]) / 3;
+    const py = (p0[1] + p1[1] + p2[1]) / 3;
+    shellPts[fi] = { x: px, y: py, z: zsum / 3, front };
+    ctx.beginPath();
+    ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]);
+    ctx.closePath();
+    if (f) {
+      const on = matches(f);
+      const col = statusColor(f.status);
+      const hover = shellHover === fi;
+      ctx.fillStyle = hexA(col, !on ? (front ? 0.025 : 0.008) : (front ? (hover ? 0.62 : 0.20) : 0.04));
+      ctx.fill();
+      ctx.strokeStyle = hexA(col, !on ? 0.10 : (front ? (hover ? 1 : 0.55) : 0.12));
+      ctx.lineWidth = hover ? 1.5 : 0.8;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = `rgba(221,227,237,${front ? 0.05 : 0.016})`;
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+    }
   }
-  FEATURES.forEach(f => { if (f.face >= 0) faceFeature[f.face] = f; });
 }
 
-function stateClass(f){
-  if (f.status === "completed") return "done";
-  if (f.status === "draft" || f.status === "parked" || f.status === "dropped") return "draft";
-  return "building";
+function shellFrame(t) {
+  requestAnimationFrame(shellFrame);
+  if (VIEW !== "overview" || document.hidden) { shellLast = t; return; }
+  if (!fitShell()) return;
+  const dt = Math.min(100, t - shellLast || 16);
+  shellLast = t;
+  shellAcc += dt;
+  if (shellAcc < 33) return;   // ~30 fps
+  shellLon += 0.00007 * shellAcc;   // ~90 s per turn
+  shellAcc = 0;
+  drawShell();
+}
+requestAnimationFrame(shellFrame);
+
+function shellHit(ev) {
+  const r = shellCanvas.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  let best = -1, bd = 1e9;
+  for (let fi = 0; fi < shellPts.length; fi++) {
+    const p = shellPts[fi];
+    if (!p || !p.front) continue;
+    const d = Math.hypot(p.x - mx, p.y - my);
+    if (d < bd) { bd = d; best = fi; }
+  }
+  return bd < 16 ? best : -1;
 }
 
-/* ---------- 提示卡 ---------- */
-const tipG = document.getElementById("tip");
-function trunc(s,n){ s = s || ""; return s.length > n ? s.slice(0, n-1) + "…" : s; }
-function showTip(f){
-  if (f._sx == null) return;
-  tipG.innerHTML = "";
-  const w = 236, h = 74;
-  const x = Math.min(Math.max(20, f._sx - w/2), 1600 - w - 20);
-  const y = Math.max(20, f._sy - h - 18);
-  tipG.appendChild(el("rect",{x,y,width:w,height:h,rx:7,fill:"var(--panel)",
-    stroke:"var(--line)","stroke-width":"1",opacity:".97"}));
-  tipG.appendChild(el("text",{x:x+14,y:y+22,class:"lbl","font-size":"11px"}, trunc(f.name, 30)));
-  tipG.appendChild(el("text",{x:x+14,y:y+40,class:"lbl sm"}, `${f.status}${f.priority ? " · " + f.priority : ""}`));
-  tipG.appendChild(el("text",{x:x+14,y:y+58,class:"lbl sm","font-size":"9px"},
-    trunc(f.description || "—", 42)));
-  tipG.style.opacity = 1;
+function updateShellTip(ev, fi) {
+  if (fi < 0 || !faceFeature[fi]) { shellTip.style.display = "none"; return; }
+  const f = faceFeature[fi];
+  shellTip.innerHTML =
+    `<strong>${esc(f.title || f.name)}</strong>` +
+    `<span>${esc(STATUS_LABEL[f.status] || f.status || "")}${f.priority ? " · " + esc(f.priority) : ""}</span>` +
+    `<em>${esc(f.name)}</em>`;
+  shellTip.style.display = "block";
+  const wrap = shellCanvas.parentElement.getBoundingClientRect();
+  const tw = shellTip.offsetWidth || 180, th = shellTip.offsetHeight || 50;
+  let x = ev.clientX - wrap.left + 12, y = ev.clientY - wrap.top + 12;
+  if (x + tw > wrap.width) x = Math.max(4, ev.clientX - wrap.left - tw - 12);
+  if (y + th > wrap.height) y = Math.max(4, ev.clientY - wrap.top - th - 12);
+  shellTip.style.left = x + "px";
+  shellTip.style.top = y + "px";
 }
-function hideTip(){ tipG.style.opacity = 0; }
 
-/* ---------- 交互 ---------- */
-faceEls.forEach((elp, fi)=>{
-  elp.style.pointerEvents = "all";
-  elp.addEventListener("mouseenter", ()=>{
-    const f = faceFeature[fi];
-    if (!f) return;
-    elp.classList.add("hot"); showTip(f);
-  });
-  elp.addEventListener("mouseleave", ()=>{ elp.classList.remove("hot"); hideTip(); });
-  elp.addEventListener("click", ev=>{
-    const f = faceFeature[fi];
-    if (!f) return;
-    ev.stopPropagation(); zoomTo(f); selectFeature(f);
-  });
+shellCanvas.addEventListener("pointermove", (ev) => {
+  const fi = shellHit(ev);
+  shellHover = fi;
+  updateShellTip(ev, fi);
+});
+shellCanvas.addEventListener("pointerleave", () => {
+  shellHover = -1;
+  shellTip.style.display = "none";
+});
+shellCanvas.addEventListener("click", (ev) => {
+  const fi = shellHit(ev);
+  if (fi >= 0 && faceFeature[fi]) showFeature(faceFeature[fi].name);
 });
 
-/* ---------- 相机 ---------- */
-const cam = document.getElementById("cam");
-const arcEl = document.getElementById("arc");
-let zoomed = null;
-function zoomTo(f){
-  zoomed = f;
-  const s = 2.1;
-  if (f._sx == null) return;
-  cam.setAttribute("transform", `translate(${800 - f._sx*s} ${500 - f._sy*s}) scale(${s})`);
-}
-function resetCam(){ zoomed = null; cam.setAttribute("transform", ""); }
-svg.addEventListener("click", resetCam);
-
-/* ---------- 主循环 ---------- */
-let lon0 = 0, lastT = 0, acc = 0;
-function frame(t){
-  requestAnimationFrame(frame);
-  if (document.hidden) return;
-  const dt = Math.min(80, t - lastT || 16); lastT = t;
-  acc += dt;
-  if (acc < 45) return;            // ≈22fps
-  const step = acc; acc = 0;
-
-  lon0 += 0.00035 * step;          // 缓慢自转 ≈ 80s 一圈
-
-  const c0 = Math.cos(lon0), sn0 = Math.sin(lon0);
-  const cT = Math.cos(TILT), sT = Math.sin(TILT);
-  const project = (v) => {
-    const x1 = v[0]*c0 + v[2]*sn0, z1 = -v[0]*sn0 + v[2]*c0, y1 = v[1];
-    const y2 = y1*cT - z1*sT, z2 = y1*sT + z1*cT;
-    return { x: CX + R*x1, y: CY - R*y2, z: z2 };
-  };
-
-  for (let fi=0; fi<FACES.length; fi++){
-    const tri = FACES[fi];
-    let d = "", zsum = 0;
-    for (let k=0;k<3;k++){
-      const p = project(tri[k]);
-      zsum += p.z;
-      d += (k ? "L" : "M") + p.x.toFixed(1) + " " + p.y.toFixed(1);
-    }
-    d += "Z";
-    const f = faceFeature[fi];
-    const elp = faceEls[fi];
-    elp.setAttribute("d", d);
-    const front = zsum > 0;
-    if (f){
-      elp.setAttribute("class", "cell feat " + stateClass(f));
-      const prog = Math.max(0, Math.min(100, f.progress || 0)) / 100;
-      elp.setAttribute("fill-opacity", (front ? .05 + .26*prog : .015).toFixed(2));
-      elp.setAttribute("stroke-opacity", front ? ".95" : ".2");
-      const cp = project(CENTERS[fi]);
-      f._sx = cp.x; f._sy = cp.y; f._z = cp.z;
-    } else {
-      elp.setAttribute("class", "cell");
-      elp.setAttribute("fill-opacity", front ? ".02" : "0");
-      elp.setAttribute("stroke-opacity", front ? (zsum > .35 ? ".26" : ".14") : ".05");
-    }
-  }
-
-  // 外壳完成度：completed 占比（诚实的总量）
-  if (arcEl && FEATURES.length){
-    const done = FEATURES.filter(f=>f.status === "completed").length;
-    const pct = done / FEATURES.length;
-    const rx = 440, ry = 440*Math.sin(TILT+0.55);
-    const a0 = -Math.PI/2, a1 = a0 + Math.PI*2*Math.max(.02, pct);
-    const p0 = [CX + rx*Math.cos(a0), CY + ry*Math.sin(a0)];
-    const p1 = [CX + rx*Math.cos(a1), CY + ry*Math.sin(a1)];
-    const large = (a1-a0) > Math.PI ? 1 : 0;
-    arcEl.setAttribute("d", `M ${p0[0]} ${p0[1]} A ${rx} ${ry} 0 ${large} 1 ${p1[0]} ${p1[1]}`);
-    arcEl.setAttribute("stroke", "var(--cool)");
-    arcEl.setAttribute("stroke-width", "2");
-    arcEl.setAttribute("opacity", ".35");
-  }
-}
-requestAnimationFrame(frame);
-
-/* ---------- 底部标尺：像仪器，不像仪表盘 ---------- */
-function drawRuler(){
-  const gEl = document.getElementById("ruler");
-  gEl.innerHTML = "";
-  const y = 930, x0 = 520, x1 = 1220;
-  gEl.appendChild(el("line",{x1:x0,y1:y,x2:x1,y2:y,stroke:"var(--line)","stroke-width":"1"}));
-  for (let i=0;i<=60;i++){
-    const x = x0 + (x1-x0)*i/60;
-    const major = i % 10 === 0;
-    gEl.appendChild(el("line",{x1:x,y1:y,x2:x,y2:y-(major?9:4),
-      stroke:"var(--line)","stroke-width":"1",opacity:major?".9":".5"}));
-  }
-  const months = [...new Set(FEATURES.map(f=>f.month).filter(Boolean))].sort();
-  if (months.length){
-    months.forEach((m,i)=>{
-      const x = x0 + (x1-x0)*i/Math.max(1, months.length-1 || 1);
-      gEl.appendChild(el("text",{x,y:y+16,"text-anchor":"middle","font-size":"9px",
-        fill:"var(--ink2)","letter-spacing":".14em"}, "MO " + m));
-    });
-  }
-  gEl.appendChild(el("text",{x:x0,y:y+32,"font-size":"9px",fill:"var(--ink3)","letter-spacing":".14em"},
-    "2026 · " + FEATURES.length + " WORKSTREAMS"));
+/* ============================================================
+   detail view
+   ============================================================ */
+function statusOptions(current) {
+  return STATUS_OPTS.map((o) =>
+    `<option value="${o}"${o === current ? " selected" : ""}>${o}</option>`
+  ).join("");
 }
 
-/* ---------- HUD ---------- */
-function subText(){
-  const total = FEATURES.length;
-  const building = FEATURES.filter(f=>stateClass(f)==="building").length;
-  const done = FEATURES.filter(f=>f.status==="completed").length;
-  return `${total} WORKSTREAMS · ${building} BUILDING · ${done} COMPLETED · ${STAGE_COUNT} STAGES · ${REG_COUNT} REGRESSIONS`;
+function renderDetail() {
+  if (!SELECTED) return;
+  const f = STATE.features.find((x) => x.name === SELECTED.name) || {};
+  const selFile = SELECTED.file || "FEATURE.md";
+  const d = (DETAIL && DETAIL.name === SELECTED.name && (DETAIL.file || "FEATURE.md") === selFile) ? DETAIL : null;
+  const meta = (d && d.meta) ? d.meta : f;
+  const status = f.status || "";
+  const title = f.title || f.name || SELECTED.name || "";
+
+  let contentHtml;
+  if (!d) contentHtml = `<div class="content-note">loading…</div>`;
+  else if (d.exists === false) contentHtml = `<div class="content-note">workstream not found</div>`;
+  else if (d.file_error) contentHtml = `<div class="content-note error">${esc(d.file_error)}</div>`;
+  else if (DETAIL_MODE === "raw") contentHtml = `<pre class="raw">${esc(d.content || "")}</pre>`;
+  else contentHtml = `<div class="md">${mdToHtml(d.content || "")}</div>`;
+
+  const files = (d && Array.isArray(d.files)) ? d.files : [];
+  const filesHtml = files.length
+    ? `<span class="files-label">files</span>` + files.map((fn) =>
+        `<button class="file-chip${fn === selFile ? " active" : ""}" data-file="${esc(fn)}">${esc(fn)}</button>`
+      ).join("")
+    : `<span class="files-empty">${d ? "no files" : "…"}</span>`;
+
+  $("#detail-view").innerHTML = `
+    <div class="detail-top"><button class="link-btn" data-act="back">← Overview</button></div>
+    <header class="detail-head">
+      <div class="detail-titleline">
+        <h1>${esc(title)}</h1>
+        <span class="badge"><span class="st-dot st-${statusKey(status)}"></span>${esc(STATUS_LABEL[status] || status)}</span>
+        ${f.priority ? `<span class="pri pri-${esc(f.priority)}">${esc(f.priority)}</span>` : ""}
+      </div>
+      <div class="detail-meta">${esc(f.name || "")}${
+        meta.created ? ` · created ${esc(meta.created)}` : ""
+      }${meta.updated ? ` · updated ${esc(meta.updated)}` : ""}${
+        f.path ? ` · ${esc(f.path)}` : ""
+      }</div>
+      ${meta.description ? `<p class="detail-desc">${esc(meta.description)}</p>` : ""}
+      ${meta.status_note ? `<div class="detail-note">${esc(meta.status_note)}</div>` : ""}
+    </header>
+    <div class="detail-actions">
+      <label for="d-status-select">status</label>
+      <select id="d-status-select" class="select">${statusOptions(status)}</select>
+      <button class="btn" data-act="request-status">Request status change</button>
+      <span class="hint" id="d-hint"></span>
+    </div>
+    <div class="detail-files">${filesHtml}</div>
+    <div class="content-toolbar">
+      <span class="content-file">${esc(selFile)}</span>
+      <div class="seg">
+        <button data-md="doc" class="${DETAIL_MODE === "doc" ? "active" : ""}">Document</button>
+        <button data-md="raw" class="${DETAIL_MODE === "raw" ? "active" : ""}">Raw</button>
+      </div>
+    </div>
+    <div class="detail-content">${contentHtml}</div>
+  `;
 }
 
-/* ---------- WebSocket ---------- */
-let selectedName = null;
+/* ============================================================
+   view / selection
+   ============================================================ */
+function updateView() {
+  $("#overview").classList.toggle("hidden", VIEW !== "overview");
+  $("#detail-view").classList.toggle("hidden", VIEW !== "detail");
+  if (VIEW === "detail") renderDetail();
+}
+
+function showFeature(name, file) {
+  if (!name) return;
+  SELECTED = { name, file: file || "FEATURE.md" };
+  DETAIL = null;
+  VIEW = "detail";
+  DETAIL_MODE = "doc";
+  send("select", { name, file: SELECTED.file });
+  renderList();
+  updateView();
+}
+
+function applyDetail(msg) {
+  if (!msg || !msg.name) return;
+  const file = msg.file || "FEATURE.md";
+  const target = SELECTED && SELECTED.name === msg.name && (SELECTED.file || "FEATURE.md") === file;
+  if (!target) {
+    // A detail frame pushed by the model points the page at that workstream.
+    SELECTED = { name: msg.name, file };
+    DETAIL_MODE = "doc";
+    const el = $("#detail-view");
+    if (el) el.scrollTop = 0;
+  }
+  DETAIL = msg;
+  VIEW = "detail";
+  renderList();
+  updateView();
+}
+
+/* ============================================================
+   websocket
+   ============================================================ */
 let ws = null;
-function connect(){
+function setConn(live, text) {
+  const c = $("#conn");
+  c.classList.toggle("live", live);
+  $("#conn-text").textContent = text;
+}
+function connect() {
+  setConn(false, "connecting");
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
-  ws.onmessage = (ev)=>{
+  ws.onopen = () => setConn(true, "live");
+  ws.onclose = () => { setConn(false, "offline"); setTimeout(connect, 1500); };
+  ws.onerror = () => {};
+  ws.onmessage = (ev) => {
     let msg;
-    try { msg = JSON.parse(ev.data); } catch(e){ return; }
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
     if (msg.type === "state") applyState(msg);
     else if (msg.type === "detail") applyDetail(msg);
   };
-  ws.onclose = ()=>{ setTimeout(connect, 1500); };
 }
-function applyState(msg){
-  FEATURES = msg.features || [];
-  WORKSPACE = msg.workspace || "";
-  STAGE_COUNT = (msg.stages || []).length;
-  REG_COUNT = (msg.regressions || []).length;
-  assign(layoutMode);
-  document.getElementById("hud-title").textContent = WORKSPACE || "features";
-  document.getElementById("hud-sub").textContent = subText();
-  starLbl.textContent = WORKSPACE || "";
-  drawRuler();
-  if (zoomed && !FEATURES.includes(zoomed)) resetCam();
-}
-function send(action, extra){
+function send(action, extra) {
   if (!ws || ws.readyState !== 1) return;
-  ws.send(JSON.stringify({type:"user.action", action, ...extra}));
+  ws.send(JSON.stringify({ type: "user.action", action, ...(extra || {}) }));
 }
-function selectFeature(f){
-  selectedName = f.name;
-  send("select", {name: f.name});
+
+/* ============================================================
+   state application
+   ============================================================ */
+function applyState(msg) {
+  STATE = {
+    workspace: msg.workspace || "",
+    dir: msg.dir || "",
+    features: Array.isArray(msg.features) ? msg.features : [],
+    stages: Array.isArray(msg.stages) ? msg.stages : [],
+    regressions: Array.isArray(msg.regressions) ? msg.regressions : [],
+    counts: msg.counts || {},
+    parse_errors: Array.isArray(msg.parse_errors) ? msg.parse_errors : [],
+  };
+  assignShell();
+  buildFilterSelects();
+  renderHeader();
+  renderChips();
+  renderList();
+  renderOverview();
+  if (SELECTED && !STATE.features.some((f) => f.name === SELECTED.name)) {
+    SELECTED = null; VIEW = "overview";
+  }
+  updateView();
 }
-function applyDetail(msg){
-  const panel = document.getElementById("detail");
-  if (!msg.exists){
-    panel.classList.remove("open");
+
+/* ============================================================
+   events
+   ============================================================ */
+$("#status-chips").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-status]");
+  if (!btn) return;
+  FILTER.status = btn.dataset.status;
+  renderChips();
+  renderList();
+});
+$("#priority-filter").addEventListener("change", (ev) => { FILTER.priority = ev.target.value; renderList(); });
+$("#month-filter").addEventListener("change", (ev) => { FILTER.month = ev.target.value; renderList(); });
+$("#sort-select").addEventListener("change", (ev) => { FILTER.sort = ev.target.value; renderList(); });
+$("#search").addEventListener("input", (ev) => { FILTER.q = ev.target.value; renderList(); });
+
+$("#feature-list").addEventListener("click", (ev) => {
+  const li = ev.target.closest(".feature-row");
+  if (li) showFeature(li.dataset.name);
+});
+
+$("#detail-view").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-act], [data-file], [data-md]");
+  if (!btn) return;
+  if (btn.dataset.act === "back") {
+    SELECTED = null; VIEW = "overview"; renderList(); updateView(); return;
+  }
+  if (btn.dataset.act === "request-status" && SELECTED) {
+    const status = $("#d-status-select") ? $("#d-status-select").value : "";
+    send("set_status", { name: SELECTED.name, status });
+    const hint = $("#d-hint");
+    if (hint) hint.textContent = `requested: set_status → ${status}`;
     return;
   }
-  document.getElementById("detail-name").textContent = msg.name || "";
-  const meta = msg.meta || {};
-  document.getElementById("detail-meta").textContent =
-    `${meta.status || ""}${meta.priority ? " · " + meta.priority : ""}${meta.updated ? " · " + meta.updated : ""}`;
-  document.getElementById("detail-desc").textContent = meta.description || "";
-  const files = document.getElementById("detail-files");
-  files.innerHTML = "";
-  (msg.files || []).forEach(fn=>{
-    const s = document.createElement("span");
-    s.textContent = fn;
-    s.onclick = ()=>{ send("select", {name: msg.name, file: fn}); };
-    files.appendChild(s);
-  });
-  document.getElementById("detail-content").textContent = msg.content || "";
-  const sel = document.getElementById("status-select");
-  const opts = ["draft","in-progress","completed","dropped","parked"];
-  if (meta.status && !opts.includes(meta.status)) opts.unshift(meta.status);
-  sel.innerHTML = "";
-  opts.forEach(o=>{
-    const opt = document.createElement("option");
-    opt.value = o; opt.textContent = o;
-    if (o === meta.status) opt.selected = true;
-    sel.appendChild(opt);
-  });
-  panel.classList.add("open");
-  send("confirm", {name: msg.name || ""});
-}
-document.getElementById("detail-close").onclick = ()=>{
-  document.getElementById("detail").classList.remove("open");
-  resetCam();
-};
-document.getElementById("request-status").onclick = ()=>{
-  if (!selectedName) return;
-  send("set_status", {name: selectedName, status: document.getElementById("status-select").value});
-};
-
-/* ---------- 主题 / 铺法 ---------- */
-document.querySelectorAll("#themes button").forEach(b=>{
-  b.addEventListener("click", e=>{
-    e.stopPropagation();
-    if (b.dataset.layout){
-      layoutMode = b.dataset.layout;
-      assign(layoutMode);
-      document.querySelectorAll("[data-layout]").forEach(x=>
-        x.setAttribute("aria-pressed", x===b ? "true":"false"));
-      return;
-    }
-    document.body.dataset.theme = b.dataset.theme;
-    document.querySelectorAll("[data-theme]").forEach(x=>
-      x.setAttribute("aria-pressed", x===b ? "true":"false"));
-  });
+  if (btn.dataset.file !== undefined && SELECTED) {
+    SELECTED.file = btn.dataset.file;
+    DETAIL = null;
+    send("select", { name: SELECTED.name, file: SELECTED.file });
+    renderDetail();
+    return;
+  }
+  if (btn.dataset.md) {
+    DETAIL_MODE = btn.dataset.md;
+    renderDetail();
+  }
 });
 
 connect();

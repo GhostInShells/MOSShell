@@ -59,7 +59,7 @@ async def test_channel_exposes_commands(features_dir):
     chan, _, _ = _channel(features_dir)
     async with chan.bootstrap() as runtime:
         for name in (
-            "list", "get", "read", "stages", "regressions",
+            "list", "get", "read", "show", "stages", "regressions",
             "check", "surface", "create", "set_status",
         ):
             assert runtime.get_command(name) is not None, name
@@ -155,3 +155,36 @@ async def test_surface_actions_read_the_selected_file(features_dir):
     d = surf.of("detail")[-1]
     assert d["content"] == ""
     assert "escapes" in (d.get("file_error") or "")
+
+
+@pytest.mark.asyncio
+async def test_show_points_the_surface_at_a_workstream(features_dir):
+    chan, surf, _ = _channel(features_dir)
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command("show", args=("alpha",))
+        assert out == "showing alpha / FEATURE.md on the web surface"
+        d = surf.of("detail")[-1]
+        assert d["name"] == "alpha"
+        assert d["file"] == "FEATURE.md"
+        assert "body text" in d["content"]
+
+        out = await runtime.execute_command("show", args=("alpha", "design/notes.md"))
+        assert out == "showing alpha / design/notes.md on the web surface"
+        d = surf.of("detail")[-1]
+        assert d["file"] == "design/notes.md"
+        assert "design notes" in d["content"]
+
+        out = await runtime.execute_command("show", args=("missing",))
+        assert "not found" in out
+        assert surf.of("detail")[-1]["exists"] is False
+
+        out = await runtime.execute_command("show", args=("alpha", "../beta/FEATURE.md"))
+        assert "escapes" in out
+
+
+@pytest.mark.asyncio
+async def test_show_without_surface(features_dir):
+    chan = build_features_channel(features_dir)
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command("show", args=("alpha",))
+        assert "no web surface" in out

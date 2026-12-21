@@ -2,12 +2,15 @@
 
 Verbs mirror the `moss features` CLI; the data layer is the core module
 ``ghoshell_moss.core.codex.features`` (the CLI is only a shell around it).
-The web surface is the human's view: the Dyson shell (a panel per workstream)
-and a detail pane; human clicks come back as signals for the model to act on.
+The web surface is the human's view: a workstream list and a detail pane that
+renders FEATURE.md (with the Dyson shell as auxiliary overview); human clicks
+come back as signals for the model to act on, and `show(name, file)` points the
+page at a workstream.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import deque
 from pathlib import Path
@@ -107,7 +110,7 @@ def _find_feature_dir(features_dir: Path, name: str) -> Path | None:
     workstreams = features_dir / "workstreams"
     if not workstreams.is_dir():
         return None
-    for fm in workstreams.glob("**/FEATURE.md"):
+    for fm in workstreams.glob(f"**/{name}/FEATURE.md"):
         if fm.parent.name == name:
             return fm.parent
     return None
@@ -124,20 +127,32 @@ def build_features_channel(
     chan = new_channel(
         name="features",
         description=(
-            "a features directory as a channel + a Dyson-shell view — lists workstreams, "
-            "stages and regressions; reads FEATURE.md; creates workstreams and sets status. "
-            "The web surface draws each workstream as a shell panel and points the human back."
+            "a features directory as a channel + a content-first web view — lists workstreams, "
+            "stages and regressions; reads FEATURE.md; creates workstreams and sets status; "
+            "show(name, file) points the web page at one workstream. The web surface draws "
+            "each workstream as a shell panel and points the human back."
         ),
     )
 
     recent: deque[str] = deque(maxlen=20)
+    snap_cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+    def _snapshot() -> dict[str, Any]:
+        """snapshot() with a short TTL — a full re-scan of ~200 workstreams is ~0.8s."""
+        cached = snap_cache["value"]
+        if cached is None or time.monotonic() - snap_cache["at"] > 15.0:
+            cached = snapshot(features_dir)
+            snap_cache["value"] = cached
+            snap_cache["at"] = time.monotonic()
+        return cached
 
     def _note(text: str) -> None:
         recent.append(f"[{time.strftime('%H:%M:%S')}] {text}")
 
     async def _refresh() -> None:
+        snap_cache["value"] = None
         if surface is not None:
-            await surface.broadcast({"type": "state", **snapshot(features_dir)})
+            await surface.broadcast({"type": "state", **_snapshot()})
 
     def _notify(text: str) -> None:
         if signaler is None:
@@ -148,13 +163,14 @@ def build_features_channel(
         )
         signaler(signal)
 
-    async def _push_detail(name: str, file: str = "FEATURE.md") -> None:
+    async def _push_detail(name: str, file: str = "FEATURE.md") -> dict[str, Any] | None:
         if surface is None:
-            return
+            return None
         feat_dir = _find_feature_dir(features_dir, name)
         if feat_dir is None:
-            await surface.broadcast({"type": "detail", "name": name, "exists": False})
-            return
+            frame: dict[str, Any] = {"type": "detail", "name": name, "exists": False}
+            await surface.broadcast(frame)
+            return frame
         file = (file or "FEATURE.md").strip() or "FEATURE.md"
         target = (feat_dir / file).resolve()
         file_error: str | None = None
@@ -170,8 +186,19 @@ def build_features_channel(
             except OSError as exc:
                 content = ""
                 file_error = str(exc)
-        meta, err = features_core.get_feature(features_dir, name)
-        await surface.broadcast({
+        meta: dict[str, Any] | None = None
+        err: Any = None
+        fm_path = feat_dir / "FEATURE.md"
+        if fm_path.is_file():
+            raw, parse_err = features_core.parse_frontmatter_with_error(fm_path)
+            if parse_err is not None:
+                err = parse_err
+            elif raw is not None:
+                raw = dict(raw)
+                raw["_feature_dir"] = name
+                raw["_feature_path"] = str(feat_dir.relative_to(features_dir / "workstreams"))
+                meta = raw
+        frame = {
             "type": "detail",
             "name": name,
             "exists": True,
@@ -182,7 +209,9 @@ def build_features_channel(
             "files": _feature_files(feat_dir),
             "meta": _feature_row(meta) if meta else None,
             "error": err,
-        })
+        }
+        await surface.broadcast(frame)
+        return frame
 
     async def _on_action(frame: dict[str, Any]) -> None:
         action = str(frame.get("action") or "")
@@ -209,8 +238,13 @@ def build_features_channel(
             )
 
     if surface is not None:
-        surface.get_state = lambda: snapshot(features_dir)
+        surface.get_state = _snapshot
         surface.on_action = _on_action
+
+    @chan.build.startup
+    async def _warm_snapshot() -> None:
+        # Warm the read model so the first page connect gets its state at once.
+        await asyncio.to_thread(_snapshot)
 
     # -- instruction / notice ----------------------------------------------
 
@@ -223,6 +257,7 @@ def build_features_channel(
             "- list(status_filter='', all_months=False) — list workstreams with status/description.\n"
             "- get(name) — one workstream's frontmatter, description and directory files.\n"
             "- read(name, file='FEATURE.md') — read FEATURE.md or a file inside that workstream.\n"
+            "- show(name, file='FEATURE.md') — point the web page at that workstream (select + render).\n"
             "- stages() / regressions() / check() / surface() — the other axes.\n"
             "- create(name) — create a workstream from TEMPLATE.md.\n"
             "- set_status(name, status, note='') — update a workstream's status in place.\n"
@@ -241,7 +276,7 @@ def build_features_channel(
 
     @chan.build.notice
     def notice() -> str:
-        snap = snapshot(features_dir)
+        snap = _snapshot()
         counts = ", ".join(f"{k}={v}" for k, v in sorted(snap["counts"].items()))
         lines = [
             f"dir: {features_dir}",
@@ -311,6 +346,20 @@ def build_features_channel(
         if not target.is_file():
             return f"file not found: {name}/{file}"
         return target.read_text(encoding="utf-8")
+
+    @chan.build.command()
+    async def show(name: str, file: str = "FEATURE.md") -> str:
+        """Point the web surface at one workstream: select it and render file (default FEATURE.md)."""
+        file = (file or "FEATURE.md").strip() or "FEATURE.md"
+        frame = await _push_detail(name, file)
+        if frame is None:
+            return "no web surface attached to this channel"
+        if not frame.get("exists"):
+            return f"workstream '{name}' not found"
+        if frame.get("file_error"):
+            return f"showing {name}: {frame['file_error']}"
+        _note(f"show {name} ({frame.get('file')})")
+        return f"showing {name} / {frame.get('file')} on the web surface"
 
     @chan.build.command()
     async def stages() -> str:
