@@ -13,14 +13,22 @@ a **card** on their surface; `export()` is the only step that touches the disk,
 so it is the only step that asks.
 
 ```
-<file_editor:open thread="readme" path="./README.md" label="README"/>
-<file_editor:find thread="readme" pattern="^## "/>
-<file_editor:read thread="readme" region="12-40" label="the usage section"/>
-<file_editor:edit thread="readme" region="12-20" label="rewrite usage"><![CDATA[## Usage
+<file_editor:mount_child name="edit"/>
+<file_editor.edit:open thread="readme" path="./README.md" label="README"/>
+<file_editor.edit:find thread="readme" pattern="^## "/>
+<file_editor.edit:read thread="readme" region="12-40" label="the usage section"/>
+<file_editor.edit:edit thread="readme" region="12-20" label="rewrite usage"><![CDATA[## Usage
 
-Run `moss --ai start`.]]></file_editor:edit>
-<file_editor:export thread="readme"/>
+Run `moss --ai start`.]]></file_editor.edit:edit>
+<file_editor.edit:export thread="readme"/>
 ```
+
+The channel is **gated into faces** — `edit` (open / read / find / edit /
+write / append / str_replace / rewind / export / reload / diff / point /
+close), `render` (format / preview / renderings / show / renderers) and `view`
+(view / layout / threads / orphans / discard / clear / history). They ride the
+notice catalog as `gated_children`; `mount_child(name)` opens a face and its
+commands are usable from the next CTML frame on.
 
 A thread is an editable object: it can come from a file, from a working copy a
 previous session left behind (`open(draft=...)`; `orphans()` lists them, `discard`

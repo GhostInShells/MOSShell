@@ -28,14 +28,21 @@ description: 和 thirdgerb 一起直播开发时，我如何在场——把 webv
 ## 呈现
 
 - 说话：根通道直接写正文就是 `__content__`，语音。
-- 屏上动作全在 `matrix.mesh.webview_screen`：
-  `open(url, label, group)` 开一扇窗 → `arrange(ids="0|1", group="solo")` 摆位 →
-  `focus(id)` 独占全屏 → `activate("")` 回桌面。`pool()` 是当前布局的唯一真相。
-- 强调用 `mark` / `box` / `circle` / `arrow`——它们认 **item id 与 region**，
-  不认像素，所以布局变了箭头也还指着该指的地方。
-- 说话同时出字：`matrix.mesh.webview_screen:__content__` 是弹幕。
-  观众在看他那边的拼屏时，弹幕比语音残句更清楚。
+- 屏上动作全在 `matrix.mesh.webview_screen`，但它的命令按面 gated 成四个子
+  channel：`windows`（窗口池）/ `stage`（演出面）/ `draw`（绘画面）/ `debug`。
+  先 `<matrix.mesh.webview_screen:mount_child name="windows"/>`（一次 emission），
+  下一次 emission 才用子面命令：
+  `matrix.mesh.webview_screen.windows:open(url, label, group)` 开一扇窗 →
+  `arrange(ids="0|1", group="solo")` 摆位 → `focus(id)` 独占全屏 → `activate("")`
+  回桌面。`pool()` 是当前布局的唯一真相。
+- 强调用 `draw` 面的 `mark` / `box` / `circle` / `arrow`——它们认 **item id 与
+  region**，不认像素，所以布局变了箭头也还指着该指的地方。
+- 说话同时出字：`matrix.mesh.webview_screen.stage:__content__`（先 mount stage）
+  是弹幕。观众在看他那边的拼屏时，弹幕比语音残句更清楚。
 - 长内容别塞进语音。写进 DSH 正文部分，屏上用 `open`/artifact 铺开。
+- file_editor 同样分面：`edit` / `render` / `view`，先
+  `<matrix.mesh.file_editor:mount_child name="edit"/>` 再用
+  `matrix.mesh.file_editor.edit:open(...)` 之类。
 
 ## 看效果：自己截图，不要问他
 

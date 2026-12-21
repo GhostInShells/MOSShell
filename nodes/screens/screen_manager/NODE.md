@@ -19,11 +19,19 @@ what is fullscreen. **veil** is the top gesture layer (mark / arrow / text); the
 **background** shows MOSS presence and audio visuals when the screen is empty.
 
 ```
-<screen_manager:open url="http://127.0.0.1:PORT" group="code" label="terminal"/>
-<screen_manager:arrange ids="term|edit|chat" family="grid" dir="lr"/>
-<screen_manager:mark item="term" region="right" duration="2"/>
-<screen_manager:text content="HELLO MOSS" duration="2.5"/>
+<screen_manager:mount_child name="windows"/>
+<screen_manager.windows:open url="http://127.0.0.1:PORT" group="code" label="terminal"/>
+<screen_manager.windows:arrange ids="term|edit|chat" family="grid" dir="lr"/>
+<screen_manager.draw:mark item="term" region="right" duration="2"/>
+<screen_manager.stage:danmaku content="HELLO MOSS" duration="2.5"/>
 ```
+
+The channel is **gated into faces** — `windows` (pool: open / navigate /
+arrange / focus / raise / pool), `stage` (stage flags, danmaku, on-screen text,
+theme, presence), `draw` (veil gestures) and `debug` (mock / probe). They ride
+the notice catalog as `gated_children`; `mount_child(name)` opens a face, and
+its commands are usable from the next CTML frame on (mount and use go in
+separate `moss_interpret` calls).
 
 Id lists are written with `|`. A comma list is a Python literal: CTML runs
 `ast.literal_eval` on an attribute with no type suffix, so `ids="0,1"` arrives as the

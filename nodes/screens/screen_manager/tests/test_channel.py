@@ -17,10 +17,58 @@ def _channel(model=None, audio=None, rec=None):
     return chan, rec
 
 
+_FACES = ("windows", "stage", "draw", "debug")
+
+
+class _Mounted:
+    """A runtime proxy that routes commands to the gated face channel holding them."""
+
+    def __init__(self, runtime):
+        self._runtime = runtime
+        self._by_cmd = {}
+
+    async def _mount_all(self):
+        for face in _FACES:
+            await self._runtime.execute_command("mount_child", args=(face,))
+        for face in _FACES:
+            sub = self._runtime.fetch_sub_runtime(face)
+            await sub.refresh_metas()
+            for c in sub.self_meta().commands:
+                self._by_cmd[c.name] = sub
+        return self
+
+    async def execute_command(self, name, *args, **kwargs):
+        sub = self._by_cmd.get(name)
+        if sub is None:
+            return await self._runtime.execute_command(name, *args, **kwargs)
+        return await sub.execute_command(name, *args, **kwargs)
+
+    def get_command(self, name):
+        sub = self._by_cmd.get(name)
+        if sub is None:
+            return self._runtime.get_command(name)
+        return sub.get_command(name)
+
+    def __getattr__(self, item):
+        return getattr(self._runtime, item)
+
+
+async def _mounted(runtime):
+    return await _Mounted(runtime)._mount_all()
+
+
 @pytest.mark.asyncio
-async def test_channel_exposes_the_command_set():
+async def test_channel_gates_its_faces_and_mounts_them():
+    """The root is thin: the faces are a catalog until mounted."""
     chan, _ = _channel()
     async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        meta = runtime.self_meta()
+        assert "open" not in {c.name for c in meta.commands}
+        catalog = meta.named_notices["gated_children"]
+        for face in _FACES:
+            assert f"- {face} (closed):" in catalog
+        runtime = await _mounted(runtime)
         for name in (
             "open", "navigate", "arrange", "activate", "dismiss", "destroy",
             "focus", "float", "raise", "pool", "mark", "box", "circle", "arrow",
@@ -35,6 +83,7 @@ async def test_open_emits_open_then_state():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://x",))
         item_id = rec.of("open")[-1]["item"]["id"]
         state = rec.of("state")[-1]
@@ -47,6 +96,7 @@ async def test_open_assigns_monotonic_handles():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         await runtime.execute_command("open", args=("http://b",))
         ids = [f["item"]["id"] for f in rec.of("open")]
@@ -58,6 +108,7 @@ async def test_arrange_emits_state_with_order_and_layout():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         await runtime.execute_command("open", args=("http://b",))
         a, b = [f["item"]["id"] for f in rec.of("open")]
@@ -85,6 +136,7 @@ async def test_id_lists_accept_pipe_comma_and_a_real_sequence():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         await runtime.execute_command("open", args=("http://b",))
         a, b = [f["item"]["id"] for f in rec.of("open")]
@@ -98,6 +150,7 @@ async def test_dismiss_emits_state():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         a = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command("arrange", args=(a,), kwargs={"group": "code"})
@@ -112,6 +165,7 @@ async def test_destroy_emits_close_then_state():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         a = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command("destroy", args=(a,))
@@ -125,6 +179,7 @@ async def test_focus_emits_a_focus_frame_for_any_pooled_item():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         a = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command("focus", args=(a,))
@@ -136,6 +191,7 @@ async def test_activate_frame_carries_the_desktop():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("activate", args=("",))
         assert rec.of("activate")[-1]["arena"] == ""
 
@@ -145,6 +201,7 @@ async def test_mark_emits_a_veil_frame():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://x",))
         item_id = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command(
@@ -163,6 +220,7 @@ async def test_every_gesture_carries_an_id_and_a_place():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         await runtime.execute_command("open", args=("http://b",))
         a, b = [f["item"]["id"] for f in rec.of("open")]
@@ -200,6 +258,7 @@ async def test_content_says_it_on_the_screen_instead_of_in_the_voice():
     chan, rec = _channel()
 
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         async def chunks():
             yield "一"
             yield "句话"
@@ -229,6 +288,7 @@ async def test_content_of_nothing_draws_nothing():
     chan, rec = _channel()
 
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         async def blank():
             yield "  "
             yield "\n"
@@ -243,6 +303,7 @@ async def test_veil_reads_back_what_is_still_drawn():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         item_id = rec.of("open")[-1]["item"]["id"]
         assert "clear" in await runtime.execute_command("veil")
@@ -282,6 +343,7 @@ async def test_a_region_can_be_a_measured_fraction_of_the_item():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         item_id = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command(
@@ -305,6 +367,7 @@ async def test_navigate_repoints_a_hand_opened_item():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         item_id = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command("navigate", args=(item_id, "http://b"))
@@ -318,6 +381,7 @@ async def test_navigate_rejects_a_webview_item():
     item = model.adopt("cell/a/webview", "http://x", label="A")
     chan, _ = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         with pytest.raises(Exception):
             await runtime.execute_command("navigate", args=(item.id, "http://y"))
 
@@ -327,6 +391,7 @@ async def test_raise_emits_state_with_the_new_order():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         await runtime.execute_command("open", args=("http://b",))
         a, b = [f["item"]["id"] for f in rec.of("open")]
@@ -342,6 +407,7 @@ async def test_raise_rejects_an_unknown_id():
     model = ScreenModel()
     chan, _ = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         with pytest.raises(Exception):
             await runtime.execute_command("raise", args=("nope",))
 
@@ -351,6 +417,7 @@ async def test_notice_carries_the_pool_order():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         await runtime.execute_command("open", args=("http://b",))
         a, b = [f["item"]["id"] for f in rec.of("open")]
@@ -366,6 +433,7 @@ async def test_notice_carries_active_group_and_layout():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://x",))
         item_id = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command("arrange", args=(item_id,), kwargs={"group": "code"})
@@ -382,6 +450,7 @@ async def test_notices_separate_adopted_and_opened_windows():
     model.adopt("cell/a/webview", "http://x", label="Terminal")
     chan, _ = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a", "hand"))
         await runtime.refresh_metas()
         notices = runtime.self_meta().named_notices
@@ -396,6 +465,7 @@ async def test_mock_scene_populates_groups():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("mock_scene")
         assert len(model.groups()) >= 3
         assert rec.types()[-1] == "snapshot"
@@ -408,6 +478,7 @@ async def test_notice_carries_the_human_side_rail_state():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.refresh_metas()
         assert "rail" not in runtime.self_meta().named_notices
 
@@ -430,6 +501,7 @@ async def test_notice_carries_the_view_and_who_moved_it():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         a = rec.of("open")[-1]["item"]["id"]
 
@@ -455,6 +527,7 @@ async def test_notice_carries_the_surface_url_when_provided():
         surface_url=lambda: "http://127.0.0.1:54321",
     )
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.refresh_metas()
         assert runtime.self_meta().named_notices["url"] == "http://127.0.0.1:54321"
 
@@ -471,6 +544,7 @@ async def test_a_numeric_handle_reaches_the_store_as_a_string():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("http://a",))
         a = rec.of("open")[-1]["item"]["id"]
         await runtime.execute_command("focus", args=(int(a),))
@@ -515,6 +589,7 @@ async def test_stage_talk_mirrors_the_conversation_legibly():
     )
 
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         # 默认就是开着的, 而且 bootstrap 时走的是与命令同一条路 —— 一块屏不该因为
         # 没人记得去拨开关而沉默, 那从观众那边看就是一块坏掉的屏. 默认档是 both:
         # 这块屏是我和人共用的一扇窗, 两边的话都在上面, 一段对话才读得懂;
@@ -557,6 +632,7 @@ async def test_stage_talk_ghost_mode_leaves_his_words_out():
         ScreenModel(), surface=rec, audio=MockAudioSource(), clauses=feed
     )
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("stage", kwargs={"talk": "ghost"})
         await feed.handler(_Clause("他说的这句", "user"))
         rejected = None
@@ -583,6 +659,7 @@ async def test_stage_size_is_one_knob_for_both_voices():
     )
 
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         # 默认那一档是给直播用的: 页面在数 px, 这里只断言这个旋钮存在且够大.
         assert "size=" in await runtime.execute_command("stage")
 
@@ -613,6 +690,7 @@ async def test_presence_clear_emits_state_carrying_an_empty_presence():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("presence", args=("",))
         state = rec.of("state")[-1]
         assert state["presence"] == ""
@@ -625,6 +703,7 @@ async def test_presence_needs_a_surface_that_serves_local_pages():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         with pytest.raises(Exception):
             await runtime.execute_command("presence", args=("works/x.html",))
     assert model.presence() == ""
@@ -658,6 +737,7 @@ async def test_a_tool_call_is_the_heartbeat_of_a_turn_under_dsh():
         model, surface=rec, audio=MockAudioSource(), clauses=_Feed(), events=feed,
     )
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("stage", args=("both",))
         await feed.cb(SimpleNamespace(event="dsh/tool/call", content="bash: ls"))
         states = [f for f in rec.of("state") if "thinking" in f]
@@ -670,6 +750,7 @@ async def test_theme_switches_and_reports():
     model = ScreenModel()
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("theme", args=("moss",))
         assert model.theme() == "moss"
         assert rec.of("theme")[-1]["name"] == "moss"
@@ -685,6 +766,7 @@ async def test_theme_reads_back_when_name_is_empty():
     model.set_theme("moss")
     chan, rec = _channel(model)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         out = await runtime.execute_command("theme", args=("",))
         assert "moss" in str(out)
         assert model.theme() == "moss"
@@ -704,6 +786,7 @@ async def test_a_theme_can_bring_its_own_occupant():
     model = ScreenModel()
     chan = build_screen_channel(model, surface=surface, audio=MockAudioSource())
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("theme", args=("violet",))
         assert model.presence() == "/local/works/who.html"
         # 页面是"收到一帧才画"的：换人这件事必须随帧走，不能只留在模型的脑子里。
@@ -722,6 +805,7 @@ async def test_leaving_a_theme_that_lent_an_occupant_gives_the_desk_its_own_back
     model.set_presence_default("/local/me.html")
     chan = build_screen_channel(model, surface=surface, audio=MockAudioSource())
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("theme", args=("violet",))
         assert model.presence() == "/local/works/who.html"
         await runtime.execute_command("theme", args=("moss",))
@@ -740,6 +824,7 @@ async def test_a_colour_only_theme_does_not_churn_the_desk():
     model.set_presence_default("/local/me.html")
     chan = build_screen_channel(model, surface=surface, audio=MockAudioSource())
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         before = len(surface.of("state"))
         await runtime.execute_command("theme", args=("plain",))
         assert model.presence() == "/local/me.html"

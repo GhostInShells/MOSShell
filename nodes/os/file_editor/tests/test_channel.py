@@ -67,10 +67,58 @@ def test_parse_ops_refuses_garbage():
             parse_ops(raw)
 
 
+_FACES = ("edit", "render", "view")
+
+
+class _Mounted:
+    """A runtime proxy that routes commands to the gated face channel holding them."""
+
+    def __init__(self, runtime):
+        self._runtime = runtime
+        self._by_cmd = {}
+
+    async def _mount_all(self):
+        for face in _FACES:
+            await self._runtime.execute_command("mount_child", args=(face,))
+        for face in _FACES:
+            sub = self._runtime.fetch_sub_runtime(face)
+            await sub.refresh_metas()
+            for c in sub.self_meta().commands:
+                self._by_cmd[c.name] = sub
+        return self
+
+    async def execute_command(self, name, *args, **kwargs):
+        sub = self._by_cmd.get(name)
+        if sub is None:
+            return await self._runtime.execute_command(name, *args, **kwargs)
+        return await sub.execute_command(name, *args, **kwargs)
+
+    def get_command(self, name):
+        sub = self._by_cmd.get(name)
+        if sub is None:
+            return self._runtime.get_command(name)
+        return sub.get_command(name)
+
+    def __getattr__(self, item):
+        return getattr(self._runtime, item)
+
+
+async def _mounted(runtime):
+    return await _Mounted(runtime)._mount_all()
+
+
 @pytest.mark.asyncio
-async def test_channel_exposes_the_command_set(store):
+async def test_channel_gates_its_faces_and_mounts_them(store):
+    """The root is thin: the faces are a catalog until mounted."""
     chan, _ = _channel(store)
     async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        meta = runtime.self_meta()
+        assert "open" not in {c.name for c in meta.commands}
+        catalog = meta.named_notices["gated_children"]
+        for face in _FACES:
+            assert f"- {face} (closed):" in catalog
+        runtime = await _mounted(runtime)
         for name in (
             "open", "close", "read", "write", "append", "str_replace",
             "rewind", "export", "threads", "history", "layout", "point", "format",
@@ -83,6 +131,7 @@ async def test_disabled_gate_flips_command_availability(store):
     gate = [True]
     chan, _ = _channel(store, enabled=lambda: gate[0])
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.refresh_metas()
         assert runtime.get_command("open").meta().available is True
         gate[0] = False
@@ -94,6 +143,7 @@ async def test_disabled_gate_flips_command_availability(store):
 async def test_open_registers_a_thread_and_broadcasts_it(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         out = await runtime.execute_command("open", args=("t",), kwargs={"label": "doc"})
         assert "t" in out
         threads = rec.of("threads")
@@ -104,6 +154,7 @@ async def test_open_registers_a_thread_and_broadcasts_it(store):
 async def test_read_returns_immediately_and_leaves_a_card(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["hello\n"])))
         out = await runtime.execute_command("read", args=("t",))
@@ -117,6 +168,7 @@ async def test_read_returns_immediately_and_leaves_a_card(store):
 async def test_write_and_append_land_in_memory(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("write", args=("t", chunks(["all\n"])))
         assert store.get("t").content == "all\n"
@@ -130,6 +182,7 @@ async def test_write_and_append_land_in_memory(store):
 async def test_str_replace_emits_one_card_per_op(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["a b\n"])))
         out = await runtime.execute_command(
@@ -146,6 +199,7 @@ async def test_str_replace_emits_one_card_per_op(store):
 async def test_str_replace_rejects_bad_json(store):
     chan, _ = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         with pytest.raises(Exception):
             await runtime.execute_command("str_replace", args=("t", "not json"))
@@ -156,6 +210,7 @@ async def test_export_returns_a_receipt_and_waits_for_approval(store, tmp_path):
     chan, rec = _channel(store)
     target = tmp_path / "out.md"
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["final\n"])))
         out = await runtime.execute_command(
@@ -184,6 +239,7 @@ async def test_auto_export_writes_without_asking(store, tmp_path):
     target.write_text("base\n")
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",), kwargs={"path": str(target)})
         await runtime.execute_command("append", args=("t", chunks(["x\n"])))
         store.set_thread_auto("t", True)
@@ -202,6 +258,7 @@ async def test_auto_does_not_cover_a_new_target(store, tmp_path):
     other = tmp_path / "other.md"
     chan, _ = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",), kwargs={"path": str(target)})
         await runtime.execute_command("append", args=("t", chunks(["x\n"])))
         store.set_thread_auto("t", True)
@@ -216,6 +273,7 @@ async def test_auto_does_not_cover_a_new_target(store, tmp_path):
 async def test_export_deny_marks_rejected(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["final\n"])))
         await runtime.execute_command("export", args=("t", "x.md"))
@@ -230,6 +288,7 @@ async def test_export_deny_marks_rejected(store):
 async def test_history_is_an_index(store):
     chan, _ = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["x\n"])))
         out = await runtime.execute_command("history", args=("t",))
@@ -241,6 +300,7 @@ async def test_history_is_an_index(store):
 async def test_notice_carries_the_current_version(store):
     chan, _ = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",), kwargs={"label": "readme"})
         await runtime.execute_command("append", args=("t", chunks(["x\n"])))
         await runtime.refresh_metas()
@@ -253,6 +313,7 @@ async def test_notice_carries_the_current_version(store):
 async def test_layout_is_readable_and_settable(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         # reading it back says who chose: the default is stated, never implied
         out = await runtime.execute_command("layout", args=())
         assert "page" in out and "default" in out
@@ -272,6 +333,7 @@ async def test_a_card_carries_the_motive_and_the_mechanics(store):
     """
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",), kwargs={"label": "doc"})
         await runtime.execute_command("write", args=("t", chunks(["alpha\n", "beta\n"])))
 
@@ -305,6 +367,7 @@ async def test_a_big_file_reads_as_metadata_not_text(store):
     """
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command(
             "append", args=("t", chunks(["line %d\n" % i for i in range(2500)]))
@@ -320,6 +383,7 @@ async def test_a_big_file_reads_as_metadata_not_text(store):
 async def test_a_region_read_on_a_big_file_is_capped(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command(
             "append", args=("t", chunks(["line %d\n" % i for i in range(2500)]))
@@ -333,6 +397,7 @@ async def test_a_region_read_on_a_big_file_is_capped(store):
 async def test_find_returns_line_numbers_not_excerpts(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command(
             "append", args=("t", chunks(["alpha\n", "beta needle\n", "gamma\n"]))
@@ -349,6 +414,7 @@ async def test_reading_a_region_moves_the_cursor_onto_it(store):
     of the file the sentence is about."""
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command(
             "append", args=("t", chunks([f"line {i}\n" for i in range(1, 40)]))
@@ -362,6 +428,7 @@ async def test_reading_a_region_moves_the_cursor_onto_it(store):
 async def test_format_reads_back_and_refuses_an_unknown_renderer(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         assert "auto" in await runtime.execute_command("format", args=("",))
         assert "markdown" in await runtime.execute_command("format", args=("markdown",))
         assert rec.fmt == ("markdown", "model")
@@ -373,6 +440,7 @@ async def test_format_reads_back_and_refuses_an_unknown_renderer(store):
 async def test_point_moves_the_cursor_without_reading(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["a\n", "b\n", "c\n"])))
         before = len(rec.of("action"))
@@ -390,6 +458,7 @@ async def test_point_with_no_thread_reads_the_cursor_back(store):
     can pull, not a signal that has to win my attention to arrive."""
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["a\n", "b\n", "c\n"])))
         empty = await runtime.execute_command("point", args=("",))
@@ -406,6 +475,7 @@ async def test_point_with_no_thread_reads_the_cursor_back(store):
 async def test_find_puts_the_cursor_on_the_first_hit(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command(
             "append", args=("t", chunks(["alpha\n", "beta needle\n", "gamma\n"]))
@@ -419,6 +489,7 @@ async def test_find_puts_the_cursor_on_the_first_hit(store):
 async def test_edit_replaces_the_named_lines_without_quoting_them(store):
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command(
             "append", args=("t", chunks(["one\n", "two\n", "three\n"]))
@@ -446,6 +517,7 @@ async def test_orphans_lists_unclaimed_copies_and_discard_clears_them(store, tmp
 
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         listed = await runtime.execute_command("orphans")
         assert "old-probe.txt" in listed and "bytes" in listed
 
@@ -463,6 +535,7 @@ async def test_discard_refuses_a_live_threads_working_copy(store):
     crash net under an edit in progress."""
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",), kwargs={"label": "doc"})
         name = store.get("t").draft
         with pytest.raises(Exception) as err:
@@ -483,6 +556,7 @@ async def test_the_notice_carries_a_count_not_the_names(store, tmp_path):
 
     chan, _ = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",), kwargs={"label": "doc"})
         await runtime.refresh_metas()
         notice = runtime.self_meta().named_notices.get("drafts", "")
@@ -503,6 +577,7 @@ async def test_a_trusted_directory_exports_without_asking(store, tmp_path):
     target = work / "out.md"
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["final\n"])))
 
@@ -543,6 +618,7 @@ async def test_the_notice_reports_which_directories_are_trusted(store, tmp_path)
     store.set_dir_trust(str(work), True)
     chan, _ = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.refresh_metas()
         notice = runtime.self_meta().named_notices.get("trust", "")
     assert str(work) in notice
@@ -554,6 +630,7 @@ async def test_preview_pushes_a_draft_and_renderers_lists_the_library(store):
     pushed. Neither writes a file — that is what `export`/the file path is for."""
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         out = await runtime.execute_command(
             "preview", args=("t", "return '<b>x</b>'", "只看标题")
         )
@@ -570,6 +647,7 @@ async def test_a_write_waits_while_the_human_holds_the_pen(store):
     """The refusal is the state, in one sentence — not a bare 'busy'."""
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t",))
         await runtime.execute_command("append", args=("t", chunks(["a\n", "b\n"])))
         rec.locks["t"] = {"start": 1, "end": 2, "since": "12:20:00"}
@@ -587,6 +665,7 @@ async def test_a_file_changed_underneath_us_is_visible_and_reloadable(store, tmp
     doc.write_text("one\n", encoding="utf-8")
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t", str(doc), "note"))
         thread = store.get("t")
         assert store.disk_drift(thread) == ""
@@ -608,6 +687,7 @@ async def test_diff_against_the_file_is_an_action(store, tmp_path):
     doc.write_text("one\ntwo\n", encoding="utf-8")
     chan, rec = _channel(store)
     async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
         await runtime.execute_command("open", args=("t", str(doc), "note"))
         out = await runtime.execute_command("diff", args=("t",))
         assert "identical" in out, "nothing has changed yet"

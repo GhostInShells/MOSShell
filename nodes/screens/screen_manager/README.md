@@ -2,7 +2,8 @@
 
 MOSS 的屏幕躯体 —— window 语义（item / group / arrange / fullscreen / veil /
 background）的零依赖 webview 合成器。一个进程、两张脸共享一个 store：channel
-（ghost 的控制面）和 web surface（人类的观看与操控面）。
+（ghost 的控制面，按面 gated 成 windows / stage / draw / debug，用 `mount_child`
+挂载）和 web surface（人类的观看与操控面）。
 
 语义与设计见
 `.ai_partners/features/workstreams/2026/07/screen-manager/web_manager.md`。

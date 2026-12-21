@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, new_channel
+from ghoshell_moss.core.blueprint.states_channel import new_prime_channel
 from ghoshell_moss.core.blueprint.mindflow import Priority
 from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.message import Message
@@ -331,13 +332,29 @@ def build_file_editor_channel(
             )
         return thread
 
-    chan = new_channel(
+    # The faces are gated so the root stays thin: the notice lists them and
+    # `mount_child(name)` opens one.
+    chan = new_prime_channel(
         name=name,
         description=description
         or (
             "a shared working copy of some text: every action becomes a card the "
             "human watches, and export is the only step that touches the disk"
         ),
+        gate=True,
+    )
+
+    edit_chan = new_channel(
+        name="edit",
+        description="file editor editing — open / read / find / edit / write / append / str_replace / rewind / export / reload / diff / point / close",
+    )
+    render_chan = new_channel(
+        name="render",
+        description="file editor renderers — format / preview / renderings / show / renderers",
+    )
+    view_chan = new_channel(
+        name="view",
+        description="file editor threads and view — view / layout / threads / orphans / discard / clear / history",
     )
 
     @chan.build.instruction
@@ -355,12 +372,14 @@ def build_file_editor_channel(
             "(which region, how many lines) which the node fills in itself, and "
             "the label — your motive, which only you can give. Write it: a card "
             "that says only 'read all' leaves the human unable to tell whether it "
-            "is worth opening."
+            "is worth opening. Commands are grouped into gated faces (edit / "
+            "render / view) — mount a face with mount_child(name) before using "
+            "its commands."
         )
 
     # -- lifecycle ----------------------------------------------------------
 
-    @chan.build.command(name="open", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="open", always_observe=True, available=enabled)
     async def open_thread(
         thread: str, path: str = "", label: str = "", draft: str = ""
     ) -> str:
@@ -383,7 +402,7 @@ def build_file_editor_channel(
             f"{line_count(opened.content)} lines. read({opened.id!r}) to see it."
         )
 
-    @chan.build.command(name="close", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="close", always_observe=True, available=enabled)
     async def close_thread(thread: str) -> str:
         """End a thread: nothing is written to disk, and its slot is freed.
 
@@ -401,7 +420,7 @@ def build_file_editor_channel(
 
     # -- reading ------------------------------------------------------------
 
-    @chan.build.command(name="read", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="read", always_observe=True, available=enabled)
     async def read(thread: str, region: str = "", label: str = "") -> str:
         """Return a thread's text to you, and leave a card showing the same text.
 
@@ -470,7 +489,7 @@ def build_file_editor_channel(
             )
         return text
 
-    @chan.build.command(name="format", always_observe=True, available=enabled)
+    @render_chan.build.command(name="format", always_observe=True, available=enabled)
     async def format(mode: str = "") -> str:
         """Which renderer draws the document.
 
@@ -495,7 +514,7 @@ def build_file_editor_channel(
             CommandUtil.raise_observe(str(e))
         return f"[{name}] format: {chosen} (chosen by model)"
 
-    @chan.build.command(name="preview")
+    @render_chan.build.command(name="preview")
     async def preview(thread: str, text__: str, label: str = "") -> str:
         """Push a draft renderer for one thread and look at the document through it.
 
@@ -517,7 +536,7 @@ def build_file_editor_channel(
             f"— the page shows it under 临时"
         )
 
-    @chan.build.command(name="renderings")
+    @render_chan.build.command(name="renderings")
     async def renderings(thread: str = "") -> str:
         """List the drafts pushed on a thread, and which face the page is showing.
 
@@ -545,7 +564,7 @@ def build_file_editor_channel(
                 lines.append(f"    #{d['seq']:<3} {d['label']}")
         return "\n".join(lines)
 
-    @chan.build.command(name="show")
+    @render_chan.build.command(name="show")
     async def show(thread: str, seq: int) -> str:
         """Draw one of the drafts already pushed — go back to an earlier view.
 
@@ -559,7 +578,7 @@ def build_file_editor_channel(
             CommandUtil.raise_observe(str(e))
         return f"[{name}] showing draft #{item['seq']} '{item['label']}' on {thread!r}"
 
-    @chan.build.command(name="renderers")
+    @render_chan.build.command(name="renderers")
     async def renderers() -> str:
         """List the renderer library — the cold read.
 
@@ -580,7 +599,7 @@ def build_file_editor_channel(
             )
         return "\n".join(lines)
 
-    @chan.build.command(name="reload", always_observe=True)
+    @edit_chan.build.command(name="reload", always_observe=True)
     async def reload_file(thread: str, label: str = "") -> str:
         """Read the file again into the working copy — one action, no merge.
 
@@ -605,7 +624,7 @@ def build_file_editor_channel(
             f"[{name}] {thread!r} reloaded to v{target.version} ({drift}) — {action.fact}"
         )
 
-    @chan.build.command(name="diff")
+    @edit_chan.build.command(name="diff")
     async def diff(thread: str, label: str = "") -> str:
         """Compare the working copy with the file on disk — as an action.
 
@@ -628,7 +647,7 @@ def build_file_editor_channel(
             return f"[{name}] {thread!r} is identical to the file on disk — nothing to merge"
         return f"[{name}] {thread!r} — {action.fact}\n{text}"
 
-    @chan.build.command(name="point", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="point", always_observe=True, available=enabled)
     async def point(thread: str, region: str = "", label: str = "") -> str:
         """Put the reading point on these lines — without reading them out.
 
@@ -682,7 +701,7 @@ def build_file_editor_channel(
         tail = f" — {label}" if label else ""
         return f"[{name}] cursor on {thread!r} lines {start}-{end}{tail}"
 
-    @chan.build.command(name="find", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="find", always_observe=True, available=enabled)
     async def find(
         thread: str,
         pattern: str,
@@ -737,7 +756,7 @@ def build_file_editor_channel(
             f"{found['lines']} lines\n{body}"
         )
 
-    @chan.build.command(name="edit", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="edit", always_observe=True, available=enabled)
     async def edit(thread: str, region: str, text__: str = "", label: str = "") -> str:
         """Replace the lines a region names — the edit that follows a ``find``.
 
@@ -765,7 +784,7 @@ def build_file_editor_channel(
 
     # -- mutations ----------------------------------------------------------
 
-    @chan.build.command(name="write", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="write", always_observe=True, available=enabled)
     async def write(thread: str, chunks__: str, label: str = "") -> str:
         """Replace the whole working copy with what you write.
 
@@ -775,7 +794,7 @@ def build_file_editor_channel(
         _guard_lock(thread)
         return await _stream(thread, "write", chunks__, label or "rewrite")
 
-    @chan.build.command(name="append", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="append", always_observe=True, available=enabled)
     async def append(thread: str, chunks__: str, label: str = "") -> str:
         """Add what you write to the end of the working copy.
 
@@ -818,7 +837,7 @@ def build_file_editor_channel(
             f"({line_count(target.content)} lines)"
         )
 
-    @chan.build.command(name="str_replace", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="str_replace", always_observe=True, available=enabled)
     async def str_replace(
             thread: str,
             text__: str,
@@ -861,7 +880,7 @@ def build_file_editor_channel(
             f"{line_count(target.content)} lines"
         )
 
-    @chan.build.command(name="rewind", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="rewind", always_observe=True, available=enabled)
     async def rewind(thread: str, n: int, label: str = "") -> str:
         """Put the working copy back where action ``n`` left it (``0`` = baseline).
 
@@ -883,7 +902,7 @@ def build_file_editor_channel(
 
     # -- the one side effect ------------------------------------------------
 
-    @chan.build.command(name="export", always_observe=True, available=enabled)
+    @edit_chan.build.command(name="export", always_observe=True, available=enabled)
     async def export(thread: str, path: str = "", label: str = "") -> str:
         """Propose writing the working copy to ``path`` (default: the file it was
         opened from).
@@ -992,7 +1011,7 @@ def build_file_editor_channel(
 
     # -- queries ------------------------------------------------------------
 
-    @chan.build.command(name="threads", always_observe=True, available=enabled)
+    @view_chan.build.command(name="threads", always_observe=True, available=enabled)
     async def threads() -> str:
         """List the threads you have, with their current version."""
         out = []
@@ -1013,7 +1032,7 @@ def build_file_editor_channel(
             return f"{int(seconds // 3600)}h"
         return f"{int(seconds // 86400)}d"
 
-    @chan.build.command(name="orphans", always_observe=True, available=enabled)
+    @view_chan.build.command(name="orphans", always_observe=True, available=enabled)
     async def orphans() -> str:
         """List the working copies nobody owns — what a crash left behind.
 
@@ -1036,7 +1055,7 @@ def build_file_editor_channel(
             lines.append(f"- {draft} | {st.st_size} bytes | {_age(now - st.st_mtime)} old")
         return "\n".join(lines)
 
-    @chan.build.command(name="discard", always_observe=True, available=enabled)
+    @view_chan.build.command(name="discard", always_observe=True, available=enabled)
     async def discard(draft: str) -> str:
         """Throw an unclaimed working copy away.
 
@@ -1054,7 +1073,7 @@ def build_file_editor_channel(
             if gone else f"[{name}] draft {draft} was already gone"
         )
 
-    @chan.build.command(name="clear", always_observe=True, available=enabled)
+    @view_chan.build.command(name="clear", always_observe=True, available=enabled)
     async def clear(drafts: bool = True, threads: bool = False) -> str:
         """Throw away what has piled up — the debris, not the work.
 
@@ -1083,7 +1102,7 @@ def build_file_editor_channel(
         await _threads()
         return f"[{name}] cleared {gone} draft(s), closed {closed} thread(s)"
 
-    @chan.build.command(name="history", always_observe=True, available=enabled)
+    @view_chan.build.command(name="history", always_observe=True, available=enabled)
     async def history(thread: str) -> str:
         """The index of a thread: every action with its verdict, and the head.
 
@@ -1118,7 +1137,7 @@ def build_file_editor_channel(
 
     # -- presentation -------------------------------------------------------
 
-    @chan.build.command(name="view", always_observe=True, available=enabled)
+    @view_chan.build.command(name="view", always_observe=True, available=enabled)
     async def view(mode: str = "") -> str:
         """Switch the page between the readings of a thread — or read it back.
 
@@ -1141,7 +1160,7 @@ def build_file_editor_channel(
             CommandUtil.raise_observe(str(e))
         return f"[{name}] view: {chosen} (chosen by model)"
 
-    @chan.build.command(name="layout", always_observe=True, available=enabled)
+    @view_chan.build.command(name="layout", always_observe=True, available=enabled)
     async def layout(mode: str = "") -> str:
         """How an open card is shown — my half of the presentation contract.
 
@@ -1213,5 +1232,13 @@ def build_file_editor_channel(
             # 不该持续推给我看。
             out["drafts"] = f"{len(drafts)} unclaimed working copies — orphans() lists them"
         return out
+
+    chan.build.virtual_children(
+        lambda: {
+            "edit": edit_chan,
+            "render": render_chan,
+            "view": view_chan,
+        }
+    )
 
     return chan

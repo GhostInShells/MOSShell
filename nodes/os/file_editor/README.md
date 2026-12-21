@@ -8,8 +8,10 @@ The only step that asks for approval is `export` — writing to disk.
 
 One process, two faces over one store (`src/ghoshell_file_editor/`):
 
-- **channel** — the model's side: `open` / `read` / `write` / `append` /
-  `str_replace` / `rewind` / `export` / `close` / `threads` / `history`.
+- **channel** — the model's side, gated into faces: `edit` (open / read /
+  write / append / str_replace / rewind / export / close…), `render`
+  (format / preview / renderers…), `view` (view / layout / threads / history…).
+  `mount_child(name)` opens a face.
 - **surface** — the human's side, a card stream on an ephemeral port (the node
   prints the URL and reports it in the channel's `url` notice). Cards carry the
   action kind, the thread, and a state; clicking one opens the three tabs:

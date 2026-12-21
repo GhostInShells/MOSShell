@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, new_channel
+from ghoshell_moss.core.blueprint.states_channel import new_prime_channel
 from ghoshell_moss.core.concepts.channel import Channel
 
 from . import projection as P
@@ -186,7 +187,9 @@ def build_screen_channel(
             CommandUtil.raise_observe(f"no item {item_id!r} — pool() lists them")
         return item_id
 
-    chan = new_channel(
+    # The faces are gated so the root stays thin: the notice lists them and
+    # `mount_child(name)` opens one.
+    chan = new_prime_channel(
         name=name,
         description=description
         or (
@@ -194,6 +197,24 @@ def build_screen_channel(
             "into groups on a stage; unarranged items float on a desktop. Gestures "
             "ride a veil; MOSS presence rides the background."
         ),
+        gate=True,
+    )
+
+    windows = new_channel(
+        name="windows",
+        description="screen windows — the pool of items: open / navigate / arrange / focus / raise / pool",
+    )
+    stage_chan = new_channel(
+        name="stage",
+        description="screen stage — what is shown over it: stage flags, danmaku, on-screen text, theme, presence",
+    )
+    draw = new_channel(
+        name="draw",
+        description="screen veil — draw on it: mark / box / circle / arrow / paint / veil / clear_veil",
+    )
+    debug = new_channel(
+        name="debug",
+        description="screen debug aids — mock_scene / mock_audio / probe_audio",
     )
 
     @chan.build.instruction
@@ -206,12 +227,14 @@ def build_screen_channel(
             "they switch groups. Two kinds of windows share the pool: ones a node "
             "adopted (its url belongs to that node and cannot be re-pointed) and ones "
             "you opened yourself. A group's shape is derived from how many ids it "
-            "holds — sizes are never yours to give."
+            "holds — sizes are never yours to give. Commands are grouped into gated "
+            "faces (windows / stage / draw / debug) — mount a face with "
+            "mount_child(name) before using its commands."
         )
 
     # -- materialization ---------------------------------------------------
 
-    @chan.build.command(name="open")
+    @windows.build.command(name="open")
     async def open_window(url: str, label: str = "", group: str = "", icon: str = "") -> str:
         """Materialize a window. By default it floats on the desktop.
 
@@ -229,7 +252,7 @@ def build_screen_channel(
         where = f"#{item.group}" if item.group else "desktop"
         return f"[screen] opened #{item.id} → {where}"
 
-    @chan.build.command(name="open_file")
+    @windows.build.command(name="open_file")
     async def open_file(path: str, label: str = "", group: str = "", icon: str = "") -> str:
         """Materialize a window from a local html file.
 
@@ -264,7 +287,7 @@ def build_screen_channel(
         where = f"#{item.group}" if item.group else "desktop"
         return f"[screen] opened #{item.id} → {where} ({url})"
 
-    @chan.build.command(name="navigate")
+    @windows.build.command(name="navigate")
     async def navigate(id: str, url: str) -> str:
         """Point a hand-opened item at a new url — a ``page.goto``-style move.
 
@@ -279,7 +302,7 @@ def build_screen_channel(
         await _emit(P.open_frame(item))
         return f"[screen] #{item.id} → {url}"
 
-    @chan.build.command(name="arrange")
+    @windows.build.command(name="arrange")
     async def arrange(ids: str, group: str, family: str = "grid", dir: str = "lr") -> str:
         """Pull items into a group, in order, and show it. Your main move.
 
@@ -310,7 +333,7 @@ def build_screen_channel(
             f"{family} {dir} ({layout.cols}x{layout.rows})"
         )
 
-    @chan.build.command(name="activate")
+    @windows.build.command(name="activate")
     async def activate(group: str = "") -> str:
         """Show a group, or the desktop (empty ``group``). You may switch too."""
         try:
@@ -321,7 +344,7 @@ def build_screen_channel(
         where = f"#{group}" if group else "desktop"
         return f"[screen] showing {where}"
 
-    @chan.build.command(name="dismiss")
+    @windows.build.command(name="dismiss")
     async def dismiss(id: str) -> str:
         """Send an item back to the desktop — off its group, still in the pool."""
         id = _require(id)
@@ -329,7 +352,7 @@ def build_screen_channel(
         await _emit(P.state_frame(model))
         return f"[screen] #{id} → desktop" if item else f"[screen] #{id} is already floating"
 
-    @chan.build.command(name="destroy")
+    @windows.build.command(name="destroy")
     async def destroy(id: str) -> str:
         """Remove an item from the pool. An adopted item is tombstoned, not revived."""
         id = _require(id)
@@ -338,7 +361,7 @@ def build_screen_channel(
         await _emit(P.state_frame(model))
         return f"[screen] removed #{id}"
 
-    @chan.build.command(name="overlay")
+    @windows.build.command(name="overlay")
     async def overlay(id: str = "") -> str:
         """Let one item stand on the screen — no frame, no title bar, no background.
 
@@ -355,7 +378,7 @@ def build_screen_channel(
         await _emit(P.state_frame(model))
         return f"[screen] overlay {'#' + id if id else 'clear'}"
 
-    @chan.build.command(name="presence")
+    @stage_chan.build.command(name="presence")
     async def presence(path: str = "") -> str:
         """Put a page on the desk as whoever *lives* here — the ghost itself.
 
@@ -428,7 +451,7 @@ def build_screen_channel(
             model.restore_presence()
         return model.presence() != before
 
-    @chan.build.command(name="theme")
+    @stage_chan.build.command(name="theme")
     async def theme(name: str = "") -> str:
         """Wear a palette — the desk's colours come from ``themes/<name>.json``.
 
@@ -461,7 +484,7 @@ def build_screen_channel(
             await _emit(P.state_frame(model))
         return f"[screen] theme {model.theme()}"
 
-    @chan.build.command(name="focus")
+    @windows.build.command(name="focus")
     async def focus(id: str = "") -> str:
         """Show one item alone, full stage; ``id`` empty leaves the focus.
 
@@ -476,14 +499,14 @@ def build_screen_channel(
         await _emit(P.focus_frame(target))
         return f"[screen] focus #{target}" if target else "[screen] focus exited"
 
-    @chan.build.command(name="float")
+    @windows.build.command(name="float")
     async def float_group() -> str:
         """Send the whole active group back to the desktop."""
         freed = model.float_all()
         await _emit(P.state_frame(model))
         return f"[screen] {len(freed)} item(s) → desktop" if freed else "[screen] nothing to float"
 
-    @chan.build.command(name="raise")
+    @windows.build.command(name="raise")
     async def raise_items(ids: str) -> str:
         """Pull items to the front of the pool — nearest the eye.
 
@@ -502,7 +525,7 @@ def build_screen_channel(
         await _emit(P.state_frame(model))
         return f"[screen] front: {' '.join(order[: len(wanted)])}"
 
-    @chan.build.command(name="pool", always_observe=True)
+    @windows.build.command(name="pool", always_observe=True)
     async def pool() -> str:
         """List the whole pool — the desktop, and every group in order.
 
@@ -795,7 +818,7 @@ def build_screen_channel(
             await _emit({"type": "state", "thinking": False})
         stage_flags["talk"] = mode
 
-    @chan.build.command(name="stage")
+    @stage_chan.build.command(name="stage")
     async def stage(talk: str | None = None, size: float | None = None) -> str:
         """What the stage mirrors of the conversation itself.
 
@@ -839,7 +862,7 @@ def build_screen_channel(
         shown = ", ".join(f"{k}={v}" for k, v in stage_flags.items())
         return f"[{name}] stage: {shown}"
 
-    @chan.build.command(name="mark", blocking=False)
+    @draw.build.command(name="mark", blocking=False)
     async def mark(item: str, region: str = "full", duration: float = 2.0,
                    color: str = "", width: float = 3) -> str:
         """Fill-highlight a region of an item. Resolves after ``duration``.
@@ -854,7 +877,7 @@ def build_screen_channel(
                        color=color, width=width)
         return f"[screen] mark #{item}.{region} ({_dur_txt(duration)})"
 
-    @chan.build.command(name="box", blocking=False)
+    @draw.build.command(name="box", blocking=False)
     async def box(item: str, region: str = "full", duration: float = 2.0,
                   color: str = "", width: float = 3) -> str:
         """Draw a rectangle around a region of an item — the screenshot-tool box.
@@ -869,7 +892,7 @@ def build_screen_channel(
                        color=color, width=width)
         return f"[screen] box #{item}.{region} ({_dur_txt(duration)})"
 
-    @chan.build.command(name="circle", blocking=False)
+    @draw.build.command(name="circle", blocking=False)
     async def circle(item: str, region: str = "full", duration: float = 2.0,
                      color: str = "", width: float = 3) -> str:
         """Draw an ellipse inside a region of an item — a circled detail.
@@ -882,7 +905,7 @@ def build_screen_channel(
                        color=color, width=width)
         return f"[screen] circle #{item}.{region} ({_dur_txt(duration)})"
 
-    @chan.build.command(name="arrow", blocking=False)
+    @draw.build.command(name="arrow", blocking=False)
     async def arrow(src: str, dst: str, duration: float = 2.0, color: str = "",
                     width: float = 3, src_region: str = "full",
                     dst_region: str = "full") -> str:
@@ -900,7 +923,7 @@ def build_screen_channel(
         )
         return f"[screen] arrow #{src}.{src_region} → #{dst}.{dst_region} ({_dur_txt(duration)})"
 
-    @chan.build.command(name="paint", blocking=False)
+    @draw.build.command(name="paint", blocking=False)
     async def paint(script: str, item: str = "", duration: float = 3.0,
                     color: str = "") -> str:
         """Hand-draw on the veil: ``script`` is JavaScript, called once per frame.
@@ -926,7 +949,7 @@ def build_screen_channel(
         where = f"#{item}" if item else "the stage"
         return f"[screen] paint over {where} ({_dur_txt(duration)}) — {first[:48]}"
 
-    @chan.build.command(name="danmaku", blocking=False)
+    @stage_chan.build.command(name="danmaku", blocking=False)
     async def danmaku(content: str, duration: float = 6.0, motion: str = "",
                       color: str = "", size: float = 30, lane: int = 0,
                       item: str = "", turns: float = 1.0,
@@ -974,7 +997,7 @@ def build_screen_channel(
     # ChannelRuntime.__content__ 那张模板, 反射给模型的签名因此只剩一行, 我写的说明
     # 会丢. 内容是靠名字认的 (Command.is_magic_command), 所以叫 __content__ 的普通命令
     # 一样会被当成 content 口.
-    @chan.build.command(name="__content__")
+    @stage_chan.build.command(name="__content__")
     async def content(chunks__) -> str | None:
         """Say it on the screen: the text becomes a danmaku bullet.
 
@@ -990,7 +1013,7 @@ def build_screen_channel(
             return None
         return await _send_danmaku(text)
 
-    @chan.build.command(name="veil", blocking=False)
+    @draw.build.command(name="veil", blocking=False)
     async def veil() -> str:
         """Read back what is on the veil right now — gesture, address, time left.
 
@@ -1008,7 +1031,7 @@ def build_screen_channel(
             parts.append(f"#{gid} {g['gesture']} {_where(g)} ({left})")
         return "[screen] veil: " + "; ".join(parts)
 
-    @chan.build.command(name="clear_veil", blocking=False)
+    @draw.build.command(name="clear_veil", blocking=False)
     async def clear_veil(duration: float = 0.0) -> str:
         """Take every veil gesture off the screen — now, or after ``duration`` seconds.
 
@@ -1029,7 +1052,7 @@ def build_screen_channel(
 
     # -- mock / debug -------------------------------------------------------
 
-    @chan.build.command(name="mock_scene")
+    @debug.build.command(name="mock_scene")
     async def mock_scene() -> str:
         """Materialize the demo scene into groups. Debug aid — not the product."""
         for spec in demo_items():
@@ -1039,7 +1062,7 @@ def build_screen_channel(
         await _emit(P.snapshot(model))
         return f"[screen] demo scene: {', '.join(model.groups())}"
 
-    @chan.build.command(name="probe_audio")
+    @debug.build.command(name="probe_audio")
     async def probe_audio() -> str:
         """这帧音频的原始读数：桶数、各桶分贝、到达延迟。
 
@@ -1050,7 +1073,7 @@ def build_screen_channel(
             CommandUtil.raise_observe("audio source has no stats")
         return json.dumps(audio.stats(), ensure_ascii=False)
 
-    @chan.build.command(name="mock_audio")
+    @debug.build.command(name="mock_audio")
     async def mock_audio(role: str = "idle") -> str:
         """Set the demo audio feed's mode — idle / ghost / user. Debug aid; only the
         mock source has modes. On the live source the bus decides — speak and it shows."""
@@ -1129,5 +1152,14 @@ def build_screen_channel(
         to switch it on — which nobody watching can tell apart from a broken screen.
         """
         await _apply_stage(stage_flags["talk"])
+
+    chan.build.virtual_children(
+        lambda: {
+            "windows": windows,
+            "stage": stage_chan,
+            "draw": draw,
+            "debug": debug,
+        }
+    )
 
     return chan
