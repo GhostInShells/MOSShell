@@ -322,13 +322,33 @@ def new_nodes_channel(
         show_running: int = _DEFAULT_SHOW_RUNNING,
         show_dead: int = _DEFAULT_SHOW_DEAD,
         show_installed: int = _DEFAULT_SHOW_INSTALLED,
+        roots: list[Path] | None = None,
 ) -> Channel:
-    """本地 node 治理 channel. 五动词全 nonblocking, 数据源来自 matrix."""
+    """本地 node 治理 channel. 五动词全 nonblocking, 数据源来自 matrix.
+
+    ``roots``: 把这张 channel 的视野限定到这些目录 (一个 router node 用它管
+    自己这一窝子 node — list 只扫这些根, read/run 只接受根下的 target).
+    None = 全项目默认根.
+    """
 
     default_desc = (
         'Local node governance — list/read/run/stop/status/read_output.'
     )
     chan = new_channel(name=name, description=description or default_desc)
+
+    def _check_scope(target: str) -> None:
+        if roots is None:
+            return
+        p = Path(target).expanduser()
+        if not p.is_absolute():
+            p = (matrix.project.root / p).resolve()
+        p = p.resolve()
+        allowed = any(p == r.resolve() or r.resolve() in p.parents for r in roots)
+        if not allowed:
+            CommandUtil.raise_observe(
+                f"target {target!r} is outside this channel's roots "
+                f"({', '.join(str(r) for r in roots)})"
+            )
 
     # -- list ---------------------------------------------------------
 
@@ -347,6 +367,8 @@ def new_nodes_channel(
             if not p.is_absolute():
                 p = (matrix.project.root / p).resolve()
             scan_paths = [p]
+        elif roots:
+            scan_paths = list(roots)
         found = await asyncio.to_thread(
             nodes_mgr.list_nodes,
             refresh=refresh, paths=scan_paths, installed=installed,
@@ -389,6 +411,7 @@ def new_nodes_channel(
             CommandUtil.raise_observe(
                 "target required. Use list() to discover paths."
             )
+        _check_scope(target)
         manifest = await asyncio.to_thread(matrix.project.nodes.get_node, target)
         if manifest is None:
             CommandUtil.raise_observe(
@@ -435,6 +458,7 @@ def new_nodes_channel(
             CommandUtil.raise_observe(
                 "target required. list() to discover paths."
             )
+        _check_scope(target)
         argv = shlex.split(extra_args) if extra_args else None
         try:
             handle = await matrix.run_node(
@@ -645,7 +669,9 @@ def new_nodes_channel(
         # cannot ask for what it does not know exists, and the run target is exactly what
         # run() takes while the description says what the organ is for. Bounded by
         # show_installed; everything past the bound is a pull via list().
-        found = matrix.project.nodes.list_nodes(refresh=False, installed=True)
+        found = matrix.project.nodes.list_nodes(
+            refresh=False, installed=True, paths=list(roots) if roots else None,
+        )
         if found:
             catalog = sorted(found.items())
             lines = [f'installed nodes ({len(catalog)}):']

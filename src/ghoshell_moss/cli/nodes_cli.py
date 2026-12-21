@@ -75,6 +75,56 @@ exec:
 ---
 """
 
+# --router <STEM>: a node whose children are the nodes under its directory. The
+# nodes channel already exists; the template only mounts it with `roots` scoped to
+# this node's directory — list/read/run see the child nodes and nothing else.
+_ROUTER_NODE_MANIFEST = """\
+---
+name: '{name}'
+description: 'router — a node whose children are the nodes under its own directory'
+category: router
+exec:
+  command: python
+  args: {script}
+---
+"""
+
+_ROUTER_NODE_MAIN = '''"""MOSS node router — a node whose children are the nodes under its directory.
+
+Run:   moss nodes run <path>
+
+It mounts the standard nodes channel, scoped by `roots` to this node's own
+directory: `list` shows the child nodes (any directory below it holding a
+NODE.md — recursively), `read` reads one and `run` starts it as its own cell on
+the mesh. Children are not started on boot — they are loaded on demand.
+"""
+
+from pathlib import Path
+
+from ghoshell_moss.channels.matrix_channel import new_nodes_channel
+from ghoshell_moss.core.blueprint.matrix import Matrix
+
+_NODE_DIR = Path(__file__).resolve().parent
+# Which sub-directories of this node hold child nodes, relative to this file.
+# "." = the whole directory; narrow it when only some directories are routers,
+# e.g. _ROOT_DIRS = ["games", "tools"].
+_ROOT_DIRS = ["."]
+
+
+async def main(matrix: Matrix):
+    channel = new_nodes_channel(
+        matrix,
+        name=Path(__file__).stem,
+        description='router — the child nodes under this directory (list / read / run / stop)',
+        roots=[(_NODE_DIR / d).resolve() for d in _ROOT_DIRS],
+    )
+    await matrix.provide_channel(channel)
+
+
+if __name__ == "__main__":
+    Matrix.discover().run(main)
+'''
+
 
 # ===========================================================================
 # target resolve — path only, three-in-one (no name lookup)
@@ -237,18 +287,33 @@ def create_node(
              "(no README / INSTALL.md / .gitignore). STEM is a python identifier; "
              "it becomes both the node name and the module filename.",
     ),
+    router: str = typer.Option(
+        "", "--router",
+        help="Router node: '<STEM>.py' + NODE.md only. The generated node mounts the "
+             "standard nodes channel scoped to its own directory — it lists the child "
+             "nodes below it (any NODE.md dir) and runs them on demand.",
+    ),
 ):
     """Create a new node from the stub template at the given path.
 
-    Two shapes. Default: the full stub (NODE.md + README.md + INSTALL.md + main.py);
+    Three shapes. Default: the full stub (NODE.md + README.md + INSTALL.md + main.py);
     the directory's last component becomes the node name. `--simple <STEM>`: only
     '<STEM>.py' + a minimal NODE.md, both named by STEM — for scratch nodes that need
-    no docs and no install steps. All other commands (run, show, install, link)
-    already use path — this one does too.
+    no docs and no install steps. `--router <STEM>`: the same two files, but the node
+    mounts the nodes channel scoped to its own directory, so it owns the child nodes
+    under it (a container / router — list them, run one on demand). All other commands
+    (run, show, install, link) already use path — this one does too.
     """
+    if simple and router:
+        print_error("--simple and --router are two shapes — pick one.")
+        raise typer.Exit(code=1)
     if simple and not _PYTHON_STEM_RE.fullmatch(simple):
         print_error(f"--simple expects a python identifier, got {simple!r}.")
         print_info("  e.g. --simple my_node  ->  my_node.py + NODE.md")
+        raise typer.Exit(code=1)
+    if router and not _PYTHON_STEM_RE.fullmatch(router):
+        print_error(f"--router expects a python identifier, got {router!r}.")
+        print_info("  e.g. --router game_center  ->  game_center.py + NODE.md")
         raise typer.Exit(code=1)
 
     target_dir = path.resolve()
@@ -266,6 +331,15 @@ def create_node(
         print_success(f"Node '{simple}' created at {target_dir}")
         echo("")
         print_info(f"  Files: {script} + {NodeManifest.MANIFEST_FILENAME}")
+        print_info(f"  Run: moss nodes run {path}")
+        return
+
+    if router:
+        script = _copy_router_node(target_dir, stem=router)
+        print_success(f"Router node '{router}' created at {target_dir}")
+        echo("")
+        print_info(f"  Files: {script} + {NodeManifest.MANIFEST_FILENAME}")
+        print_info("  Put child nodes under this directory (each with its own NODE.md).")
         print_info(f"  Run: moss nodes run {path}")
         return
 
@@ -291,6 +365,19 @@ def _copy_simple_node(stub_node, target_dir: Path, *, stem: str) -> str:
     # The stub docstring names the file 'main.py'; rename it to match this node.
     target_dir.joinpath(script).write_text(text.replace('main.py', script), encoding='utf-8')
     manifest = _SIMPLE_NODE_MANIFEST.format(name=stem, script=script)
+    target_dir.joinpath(NodeManifest.MANIFEST_FILENAME).write_text(manifest, encoding='utf-8')
+    return script
+
+
+def _copy_router_node(target_dir: Path, *, stem: str) -> str:
+    """--router: the router template + a minimal NODE.md. Returns the script filename.
+
+    The router mounts the standard nodes channel with its roots scoped to this
+    directory — the child-node machinery is the same one matrix.nodes uses.
+    """
+    script = f'{stem}.py'
+    target_dir.joinpath(script).write_text(_ROUTER_NODE_MAIN, encoding='utf-8')
+    manifest = _ROUTER_NODE_MANIFEST.format(name=stem, script=script)
     target_dir.joinpath(NodeManifest.MANIFEST_FILENAME).write_text(manifest, encoding='utf-8')
     return script
 
