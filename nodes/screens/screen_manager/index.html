@@ -302,9 +302,12 @@
   #rail-hint { display: none; }
   body.rail-collapsed #rail-hint {
     display: flex; flex: 1; align-items: center; justify-content: center;
-    color: #5c6a76; font-size: 12px; user-select: none;
+    color: #9b8cff; font-size: 14px; user-select: none;
+    text-shadow: 0 0 10px rgba(155, 140, 255, .55);
+    animation: rail-hint-pulse 2.4s ease-in-out infinite;
   }
-  body.rail-collapsed #rail:hover #rail-hint { color: #9b8cff; }
+  body.rail-collapsed #rail:hover #rail-hint { color: #fff; }
+  @keyframes rail-hint-pulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
   #rail.idle { opacity: .42; }
   #rail.idle:hover { opacity: 1; }
   #rail-idle { display: none; }
@@ -2986,6 +2989,18 @@ rail.addEventListener('pointerenter', railPoke);
 rail.addEventListener('pointermove', railPoke);
 rail.addEventListener('pointerleave', railPoke);
 railPoke();
+
+// 收起后，指针停在边条上约 1 秒自动展开。计时挂在 pointerenter 上：刚点完
+// 「收起」时指针已经在栏上了，不会再来一次 pointerenter —— 栏不会当场弹回来。
+let railExpandTimer = null;
+rail.addEventListener('pointerenter', () => {
+  if (!railCollapsed()) return;
+  clearTimeout(railExpandTimer);
+  railExpandTimer = setTimeout(() => {
+    if (railCollapsed()) setRailCollapsed(false);
+  }, 1000);
+});
+rail.addEventListener('pointerleave', () => { clearTimeout(railExpandTimer); });
 
 function setRailCollapsed(v) {
   document.body.classList.toggle('rail-collapsed', v);
