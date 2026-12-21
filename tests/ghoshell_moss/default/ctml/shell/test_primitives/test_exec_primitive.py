@@ -302,3 +302,38 @@ async def test_a_mock_speech_channel_speaks_the_string_passed_to_say():
 
     assert result == "said"
     assert speech.outputted() == ["hello mock voice"]
+
+
+@pytest.mark.asyncio
+async def test_exec_reaches_a_virtual_child_behind_a_proxy_channel():
+    """A virtual child (no runtime node of its own) is still reachable by its path."""
+    from ghoshell_moss.core.duplex.thread_channel import create_thread_bridge
+
+    provider_main = PyChannel(name="provider")
+    sub = PyChannel(name="sub")
+
+    @sub.build.command()
+    async def ping() -> str:
+        return "pong"
+
+    provider, proxy = create_thread_bridge("proxy")
+    shell = new_ctml_shell("test")
+    shell.main_channel.import_channels(proxy)
+
+    async with provider.arun(provider_main):
+        async with shell:
+            await shell.wait_connected("proxy")
+            provider_main.add_virtual_channel(sub)
+            await shell.refresh_metas()
+            async with await shell.interpreter() as interpreter:
+                interpreter.feed(
+                    "<exec><![CDATA[\n"
+                    "async def run(channels) -> str:\n"
+                    "    return await channels['proxy.sub'].ping()\n"
+                    "]]></exec>"
+                )
+                interpreter.commit()
+                tasks = await interpreter.wait_tasks()
+                task = next(iter(tasks.values()))
+                assert task.success(), task.errmsg
+                assert task.result() == "pong"

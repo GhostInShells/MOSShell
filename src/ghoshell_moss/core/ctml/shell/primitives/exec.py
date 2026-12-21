@@ -61,18 +61,50 @@ async def _as_tokens(shell: MOSShell, text: str):
         yield token
 
 
+def _locate_runtime(shell: MOSShell, path: str) -> tuple[ChannelRuntime | None, list[str]]:
+    """The nearest runtime at or above ``path``, plus the remaining path names.
+
+    A virtual child (a gated face, or a face behind a proxy channel) has no runtime
+    of its own — its commands live in the shell's channel meta table, and its task
+    is pushed down the nearest runtime above it carrying the rest of the path.
+    """
+    runtime = shell.runtime.fetch_sub_runtime(path)
+    if runtime is not None:
+        return runtime, []
+    names = list(Channel.split_channel_path_to_names(path))
+    for i in range(len(names) - 1, 0, -1):
+        prefix = Channel.join_channel_path("", *names[:i])
+        runtime = shell.runtime.fetch_sub_runtime(prefix)
+        if runtime is not None:
+            return runtime, names[i:]
+    return None, names
+
+
 class _ChannelCommands:
     """One channel of the live tree — ``await channels['path'].cmd(*args, **kwargs)``."""
 
-    def __init__(self, runtime: ChannelRuntime, path: str, shell: MOSShell) -> None:
-        self._runtime = runtime
-        self._path = path
+    def __init__(self, shell: MOSShell, path: str) -> None:
         self._shell = shell
+        self._path = path
+        self._runtime, self._rest = _locate_runtime(shell, path)
+        self._commands: dict[str, Any] | None = None
+
+    def _command(self, name: str):
+        if self._runtime is not None and not self._rest:
+            command = self._runtime.get_own_command(name)
+            if command is not None:
+                return command
+        if self._commands is None:
+            # The flattened command table (what the interpreter reads) also covers the
+            # virtual children that never got a runtime node of their own.
+            commands = self._shell.runtime.commands(available_only=False)
+            self._commands = commands.get(self._path, {})
+        return self._commands.get(name)
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError(name)
-        command = self._runtime.get_own_command(name)
+        command = self._command(name)
         if command is None:
             raise CommandErrorCode.NOT_FOUND.error(
                 f"exec: channel `{self._path}` has no command `{name}`"
@@ -83,9 +115,12 @@ class _ChannelCommands:
             task = BaseCommandTask.from_command(
                 command, chan_=self._path, args=args, kwargs=kwargs,
             )
-            # Push straight into the channel's own queue: going through the shell's main
-            # queue would deadlock behind this exec command waiting on that very task.
-            self._runtime.push_task_with_paths([], task)
+            # Push straight into the owning channel's queue: going through the shell's
+            # main queue would deadlock behind this exec command waiting on that very task.
+            if self._runtime is None:
+                self._shell.push_task(task)
+            else:
+                self._runtime.push_task_with_paths(list(self._rest), task)
             return task
 
         return call
@@ -119,10 +154,10 @@ class _Channels:
             raise CommandErrorCode.INVALID_USAGE.error(
                 f"exec: channel path must be a non-main channel, got {path!r}"
             )
-        runtime = self._shell.runtime.fetch_sub_runtime(path)
-        if runtime is None:
+        commands = self._shell.runtime.commands(available_only=False)
+        if path not in commands and self._shell.runtime.fetch_sub_runtime(path) is None:
             raise CommandErrorCode.NOT_FOUND.error(f"exec: no channel `{path}`")
-        return _ChannelCommands(runtime, path, self._shell)
+        return _ChannelCommands(self._shell, path)
 
 
 async def exec(text__: str) -> str:
