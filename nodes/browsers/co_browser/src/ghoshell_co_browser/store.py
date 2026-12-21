@@ -39,9 +39,9 @@ class FrameStore:
 
     # -- frames -------------------------------------------------------------
 
-    def new_frame(self, kind: FrameKind, source: str) -> Frame:
+    def new_frame(self, kind: FrameKind, source: str, desc: str = "") -> Frame:
         self._counter += 1
-        frame = Frame(id=self._counter, kind=kind, source=source)
+        frame = Frame(id=self._counter, kind=kind, source=source, desc=desc)
         self._frames[frame.id] = frame
         self._order.append(frame.id)
         self._trim()

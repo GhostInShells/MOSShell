@@ -3,226 +3,397 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>moss co_browser</title>
+<title>co_browser — moss</title>
 <style>
   :root {
-    --bg: #14161a;
-    --panel: #1b1f26;
-    --line: #2b313b;
-    --fg: #d8dee9;
-    --dim: #8b95a5;
-    --accent: #6ea8fe;
-    --run: #48b884;
-    --bad: #d9645f;
-    --done: #5c6675;
+    --bg: #0f1115;
+    --panel: #151a21;
+    --panel-2: #1a2029;
+    --line: #252c37;
+    --line-soft: #1d232c;
+    --fg: #dde3ed;
+    --fg-dim: #8b95a8;
+    --fg-faint: #5c6676;
+    --accent: #74a9ff;
+    --accent-bg: rgba(116, 169, 255, 0.12);
+    --ok: #5bc489;
+    --bad: #e0706a;
+    --radius: 6px;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
-    margin: 0; height: 100vh; display: flex; flex-direction: column;
+    margin: 0; display: flex; flex-direction: column;
     background: var(--bg); color: var(--fg);
-    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--sans); font-size: 13px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }
+
+  /* -- header ---------------------------------------------------------- */
   header {
-    display: flex; align-items: center; gap: 12px;
-    padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel);
+    display: flex; align-items: center; gap: 14px; flex: none;
+    height: 48px; padding: 0 18px;
+    background: var(--panel); border-bottom: 1px solid var(--line);
   }
-  .brand { color: var(--accent); font-weight: 600; }
+  .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; letter-spacing: .01em; }
+  .brand-mark { width: 9px; height: 9px; border-radius: 2px; background: var(--accent); }
+  .conn { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-dim); }
+  .conn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fg-faint); }
+  .conn.live { color: var(--ok); }
+  .conn.live .dot { background: var(--ok); }
   .spacer { flex: 1; }
+  .stats { display: flex; gap: 12px; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+  .stats .s-run { color: var(--accent); }
+  .stats .s-err { color: var(--bad); }
   .toggle {
-    display: flex; align-items: center; gap: 8px;
-    padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px;
-    cursor: pointer; user-select: none;
+    display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px;
+    border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2);
+    color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer;
   }
-  .toggle .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--done); }
-  .toggle.on .dot { background: var(--run); }
+  .toggle:hover { border-color: #35404e; color: var(--fg); }
+  .toggle .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-faint); }
+  .toggle.on { color: var(--ok); border-color: rgba(91, 196, 137, 0.35); }
+  .toggle.on .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(91, 196, 137, 0.15); }
+  .toggle.off { color: var(--bad); border-color: rgba(224, 112, 106, 0.35); }
   .toggle.off .dot { background: var(--bad); }
-  .conn { font-size: 12px; color: var(--dim); }
-  .conn.live { color: var(--run); }
 
-  main { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
-  .frame {
-    border: 1px solid var(--line); border-radius: 4px; background: var(--panel);
-    overflow: hidden;
-    /* 列表是竖向 flex：卡片默认会收缩，帧一多就被压成一条一条，滚动条永远不出现。
-       定死不收缩，高度不够时交给 main 的滚动条。 */
-    flex: 0 0 auto;
+  /* -- toolbar --------------------------------------------------------- */
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; flex: none;
+    padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--bg);
   }
-  .frame.state-running { border-left: 3px solid var(--accent); }
-  .frame.state-done { border-left: 3px solid var(--run); }
-  .frame.state-error { border-left: 3px solid var(--bad); }
-  .frame.latest {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px rgba(110, 168, 254, 0.3);
+  .filters { display: flex; gap: 4px; }
+  .chip {
+    height: 26px; padding: 0 10px; border-radius: var(--radius);
+    border: 1px solid transparent; background: transparent; color: var(--fg-dim);
+    font: inherit; font-size: 12px; cursor: pointer;
   }
+  .chip:hover { color: var(--fg); background: var(--panel-2); }
+  .chip.active { color: var(--accent); background: var(--accent-bg); border-color: rgba(116, 169, 255, 0.25); }
+  .search {
+    flex: 1; max-width: 340px; margin-left: auto; height: 26px; padding: 0 10px;
+    border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel);
+    color: var(--fg); font: inherit; font-size: 12px; outline: none;
+  }
+  .search::placeholder { color: var(--fg-faint); }
+  .search:focus { border-color: rgba(116, 169, 255, 0.5); }
 
-  .divider {
+  /* -- layout ---------------------------------------------------------- */
+  .layout {
+    flex: 1; min-height: 0; display: grid;
+    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  }
+  .list-panel {
+    min-height: 0; overflow-y: auto; padding: 6px 0;
+    border-right: 1px solid var(--line); background: var(--panel);
+  }
+  .frames { list-style: none; margin: 0; padding: 0; }
+  .list-empty { display: none; color: var(--fg-faint); font-size: 12px; text-align: center; padding: 28px 0; }
+
+  /* -- list rows (compact, never piled) -------------------------------- */
+  .frame-row {
+    display: grid; grid-template-columns: 7px 34px 78px minmax(0, 1fr) auto;
+    align-items: center; column-gap: 8px;
+    height: 30px; padding: 0 14px 0 10px;
+    border-left: 2px solid transparent; cursor: pointer; font-size: 12px;
+  }
+  .frame-row:hover { background: rgba(255, 255, 255, 0.035); }
+  .frame-row.selected { background: var(--accent-bg); border-left-color: var(--accent); }
+  .state-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-faint); flex: none; }
+  .state-running .state-dot { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+  .state-done .state-dot { background: var(--ok); }
+  .state-error .state-dot { background: var(--bad); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .frame-row .id { font-family: var(--mono); font-size: 11px; color: var(--fg-faint); }
+  .frame-row .kind { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+  .frame-row .snippet {
+    font-family: var(--mono); font-size: 12px; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .frame-row .elapsed { font-family: var(--mono); font-size: 11px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
+
+  /* -- detail pane ----------------------------------------------------- */
+  .detail-panel { min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
+  .detail-head {
     display: flex; align-items: center; gap: 10px;
-    color: var(--done); font-size: 11px; letter-spacing: .08em;
-    text-transform: uppercase; margin: 10px 0 4px;
+    padding: 18px 0 14px; margin-bottom: 18px; border-bottom: 1px solid var(--line-soft);
   }
-  .divider::before, .divider::after {
-    content: ''; flex: 1; height: 1px; background: var(--line);
+  .detail-head .big-id { font-family: var(--mono); font-size: 15px; font-weight: 600; }
+  .kind-badge {
+    padding: 2px 7px; border: 1px solid var(--line); border-radius: 4px;
+    font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--fg-dim);
   }
-  .new-dot {
-    width: 8px; height: 8px; border-radius: 50%; flex: none;
-    background: var(--run); box-shadow: 0 0 6px var(--run);
+  .state-text { font-size: 12px; }
+  .state-text.state-running { color: var(--accent); }
+  .state-text.state-done { color: var(--ok); }
+  .state-text.state-error { color: var(--bad); }
+  .detail-head .elapsed, .detail-head .at { font-family: var(--mono); font-size: 11px; color: var(--fg-faint); }
+  .follow-btn {
+    margin-left: auto; height: 24px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid rgba(116, 169, 255, 0.35); background: transparent;
+    color: var(--accent); font: inherit; font-size: 11px; cursor: pointer;
   }
-  .new-dot.hidden { background: transparent; box-shadow: none; }
+  .follow-btn:hover { background: var(--accent-bg); }
 
-  .row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 4px 10px; cursor: pointer; user-select: none;
-    font-size: 12px;
+  .detail-desc {
+    margin: -6px 0 18px; padding: 9px 12px;
+    border-left: 2px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0;
+    background: var(--panel); color: var(--fg); font-size: 13px;
   }
-  .row:hover { background: rgba(110, 168, 254, 0.08); }
-  .row .id { color: var(--dim); min-width: 3em; }
-  .row .kind { color: var(--accent); min-width: 4em; }
-  .row .state { min-width: 5em; }
-  .row.state-running .state { color: var(--accent); }
-  .row.state-done .state { color: var(--run); }
-  .row.state-error .state { color: var(--bad); }
-  .row .snippet {
-    flex: 1; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    opacity: 0.85;
+  .section { margin-bottom: 16px; }
+  .section-label {
+    margin-bottom: 6px; font-size: 10.5px; font-weight: 600;
+    letter-spacing: .09em; text-transform: uppercase; color: var(--fg-faint);
   }
-  .row .elapsed { color: var(--dim); font-size: 11px; min-width: 4em; text-align: right; }
-  .row .caret { color: var(--dim); font-size: 11px; width: 1em; text-align: center; transition: transform 0.15s; }
-  .frame.open .row .caret { transform: rotate(90deg); }
+  .code {
+    margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius);
+    background: var(--panel); color: var(--fg);
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
+    white-space: pre-wrap; word-break: break-word;
+    max-height: 44vh; overflow: auto;
+  }
+  .code.result { color: var(--fg-dim); }
+  .placeholder { padding: 10px 2px; font-family: var(--mono); font-size: 12px; color: var(--fg-faint); }
+  .detail-empty {
+    height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; color: var(--fg-dim); font-size: 13px;
+  }
+  .detail-empty .hint { font-size: 12px; color: var(--fg-faint); }
 
-  .body {
-    display: none;
-    border-top: 1px solid var(--line);
+  @media (max-width: 720px) {
+    .layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 38vh) minmax(0, 1fr); }
+    .list-panel { border-right: 0; border-bottom: 1px solid var(--line); }
   }
-  .frame.open .body { display: block; }
-  pre {
-    margin: 0; padding: 8px 12px; white-space: pre-wrap; word-break: break-word;
-    font: inherit; color: var(--fg);
-  }
-  pre.source { background: #0f1114; }
-  pre.result { color: var(--dim); border-top: 1px solid var(--line); }
-  pre.result:empty { display: none; }
-
-  .empty { color: var(--dim); text-align: center; padding: 40px 0; }
 </style>
 </head>
 <body>
 <header>
-  <span class="brand">moss co_browser</span>
-  <span class="conn" id="conn">connecting…</span>
+  <div class="brand"><span class="brand-mark"></span>co_browser</div>
+  <div class="conn" id="conn"><span class="dot"></span><span id="conn-label">connecting…</span></div>
   <span class="spacer"></span>
-  <div class="toggle" id="toggle" title="Master switch — off makes the channel disappear from the model's interface">
-    <span class="dot"></span>
-    <span id="toggle-label">enabled</span>
-  </div>
+  <div class="stats" id="stats"></div>
+  <button class="toggle on" id="toggle" type="button" aria-pressed="true"
+          title="Master switch — off removes these commands from the model's interface">
+    <span class="dot"></span><span id="toggle-label">enabled</span>
+  </button>
 </header>
-<main id="stream"><div class="empty">no frames yet</div></main>
+
+<div class="toolbar">
+  <div class="filters" role="group" aria-label="filter frames">
+    <button class="chip active" type="button" data-filter="all">All</button>
+    <button class="chip" type="button" data-filter="running">Running</button>
+    <button class="chip" type="button" data-filter="error">Errors</button>
+  </div>
+  <input class="search" id="search" type="search" placeholder="search source or result…"
+         autocomplete="off" spellcheck="false">
+</div>
+
+<main class="layout">
+  <section class="list-panel" aria-label="frames">
+    <ul class="frames" id="list"></ul>
+    <div class="list-empty" id="list-empty">no frames yet</div>
+  </section>
+  <section class="detail-panel" id="detail" aria-label="frame detail"></section>
+</main>
 
 <script>
 (() => {
-  const stream = document.getElementById('stream');
-  const conn = document.getElementById('conn');
-  const toggle = document.getElementById('toggle');
-  const toggleLabel = document.getElementById('toggle-label');
+  const $ = (id) => document.getElementById(id);
+  const listEl = $('list');
+  const listEmpty = $('list-empty');
+  const detailEl = $('detail');
+  const statsEl = $('stats');
+  const connEl = $('conn');
+  const connLabel = $('conn-label');
+  const toggleEl = $('toggle');
+  const toggleLabel = $('toggle-label');
+  const searchEl = $('search');
+  const chips = Array.from(document.querySelectorAll('.chip'));
 
   let ws = null;
   let enabled = true;
   const frames = new Map();
-  const openIds = new Set();
-  // 指针在面上 = 人正在读，自动滚动让位给他。
-  let hovering = false;
-  stream.addEventListener('mouseenter', () => { hovering = true; });
-  stream.addEventListener('mouseleave', () => { hovering = false; });
+  let selectedId = null;      // null = follow the latest frame
+  let stateFilter = 'all';
+  let query = '';
+  let lastDetailId = null;
 
   function setEnabled(val) {
     enabled = !!val;
-    toggle.classList.toggle('on', enabled);
-    toggle.classList.toggle('off', !enabled);
+    toggleEl.classList.toggle('on', enabled);
+    toggleEl.classList.toggle('off', !enabled);
+    toggleEl.setAttribute('aria-pressed', String(enabled));
     toggleLabel.textContent = enabled ? 'enabled' : 'disabled';
   }
 
-  toggle.addEventListener('click', () => {
+  function setConn(live, label) {
+    connEl.classList.toggle('live', live);
+    connLabel.textContent = label;
+  }
+
+  toggleEl.addEventListener('click', () => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'toggle', enabled: !enabled }));
     }
   });
 
-  function elapsed(f) {
-    const end = f.ended ?? (Date.now() / 1000);
-    return (end - f.created).toFixed(2) + 's';
+  chips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      stateFilter = chip.dataset.filter;
+      chips.forEach((c) => c.classList.toggle('active', c === chip));
+      render();
+    });
+  });
+
+  searchEl.addEventListener('input', () => {
+    query = searchEl.value.trim().toLowerCase();
+    render();
+  });
+
+  const fmtElapsed = (f) => {
+    const end = f.ended ?? Date.now() / 1000;
+    const s = Math.max(0, end - f.created);
+    return s < 60 ? s.toFixed(2) + 's' : (s / 60).toFixed(1) + 'm';
+  };
+  const fmtTime = (ts) => {
+    const d = new Date(ts * 1000);
+    const p = (n) => String(n).padStart(2, '0');
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  };
+  const snippetOf = (src) => (src.split('\n').find((l) => l.trim()) || '').trim();
+  const labelOf = (f) => ((f.desc || '').trim() ? f.desc.trim() : snippetOf(f.source));
+
+  function latestId() {
+    let max = null;
+    for (const id of frames.keys()) if (max === null || id > max) max = id;
+    return max;
   }
 
-  function snippet(source) {
-    const first = source.split('\n').find(l => l.trim()) || '';
-    return first.trim();
+  function visibleFrames() {
+    const sorted = Array.from(frames.values()).sort((a, b) => b.id - a.id);
+    return sorted.filter((f) => {
+      if (stateFilter === 'running' && f.state !== 'running') return false;
+      if (stateFilter === 'error' && f.state !== 'error') return false;
+      if (query) {
+        const hay = ('#' + f.id + ' ' + f.kind + ' ' + f.state + ' ' + (f.desc || '') + ' ' + f.source + ' ' + (f.result || '')).toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function renderStats() {
+    statsEl.textContent = '';
+    let running = 0;
+    let errors = 0;
+    for (const f of frames.values()) {
+      if (f.state === 'running') running += 1;
+      if (f.state === 'error') errors += 1;
+    }
+    const total = frames.size;
+    statsEl.appendChild(el('span', '', total + (total === 1 ? ' frame' : ' frames')));
+    if (running) statsEl.appendChild(el('span', 's-run', running + ' running'));
+    if (errors) statsEl.appendChild(el('span', 's-err', errors + (errors === 1 ? ' error' : ' errors')));
+  }
+
+  function renderList(visible, selected) {
+    const top = listEl.scrollTop;
+    listEl.textContent = '';
+    for (const f of visible) {
+      const li = el('li', 'frame-row state-' + f.state + (selected && selected.id === f.id ? ' selected' : ''));
+      li.dataset.id = String(f.id);
+      li.appendChild(el('span', 'state-dot'));
+      li.appendChild(el('span', 'id', '#' + f.id));
+      li.appendChild(el('span', 'kind', f.kind));
+      const snip = el('span', 'snippet', labelOf(f));
+      snip.title = labelOf(f);
+      li.appendChild(snip);
+      li.appendChild(el('span', 'elapsed', fmtElapsed(f)));
+      li.addEventListener('click', () => {
+        // Clicking the latest row re-enters follow-latest; clicking the same row unpins.
+        if (f.id === latestId() || selectedId === f.id) selectedId = null;
+        else selectedId = f.id;
+        render();
+      });
+      listEl.appendChild(li);
+    }
+    listEmpty.style.display = visible.length ? 'none' : 'block';
+    listEl.scrollTop = top;
+  }
+
+  function renderDetail(f) {
+    detailEl.textContent = '';
+    if (!f) {
+      const empty = el('div', 'detail-empty');
+      empty.appendChild(el('div', '', frames.size ? 'no frames match this filter' : 'no frames yet'));
+      empty.appendChild(el('div', 'hint', 'commands run through co_browser appear here, newest first'));
+      detailEl.appendChild(empty);
+      return;
+    }
+
+    const head = el('div', 'detail-head');
+    head.appendChild(el('span', 'state-dot'));
+    head.appendChild(el('span', 'big-id', '#' + f.id));
+    head.appendChild(el('span', 'kind-badge', f.kind));
+    head.appendChild(el('span', 'state-text state-' + f.state, f.state));
+    head.appendChild(el('span', 'elapsed', fmtElapsed(f)));
+    head.appendChild(el('span', 'at', fmtTime(f.created)));
+    if (selectedId !== null && selectedId === f.id) {
+      const btn = el('button', 'follow-btn', 'follow latest');
+      btn.type = 'button';
+      btn.addEventListener('click', () => { selectedId = null; render(); });
+      head.appendChild(btn);
+    }
+    detailEl.appendChild(head);
+
+    if (f.desc && f.desc.trim()) {
+      detailEl.appendChild(el('div', 'detail-desc', f.desc.trim()));
+    }
+
+    const sourceSection = el('section', 'section');
+    sourceSection.appendChild(el('div', 'section-label', 'source'));
+    sourceSection.appendChild(el('pre', 'code source', f.source));
+    detailEl.appendChild(sourceSection);
+
+    const resultSection = el('section', 'section');
+    resultSection.appendChild(el('div', 'section-label', 'result'));
+    if (f.result) {
+      resultSection.appendChild(el('pre', 'code result', f.result));
+    } else if (f.state === 'running') {
+      resultSection.appendChild(el('div', 'placeholder', 'running — waiting for the result…'));
+    } else {
+      resultSection.appendChild(el('div', 'placeholder', '(no output)'));
+    }
+    detailEl.appendChild(resultSection);
   }
 
   function render() {
-    // 指针停在面上时，人正在读 —— 不抢他的位置；否则跟着最新一条走到底部。
-    const keepTop = hovering ? stream.scrollTop : null;
-    if (frames.size === 0) {
-      stream.innerHTML = '<div class="empty">no frames yet</div>';
-      return;
-    }
-    // 日志顺序：老的在上，新的在下。跟着底部就是跟着最新，和终端一个手感。
-    const sorted = Array.from(frames.values()).sort((a, b) => a.id - b.id);
-    const latestId = sorted[sorted.length - 1].id;
-    stream.innerHTML = '';
-
-    for (const f of sorted) {
-      if (f.id === latestId && sorted.length > 1) {
-        const divider = document.createElement('div');
-        divider.className = 'divider';
-        divider.innerHTML = '<span class="new-dot"></span><span>latest</span>';
-        stream.appendChild(divider);
-      }
-      stream.appendChild(renderFrame(f, f.id === latestId));
+    const visible = visibleFrames();
+    let selected = null;
+    if (selectedId !== null && visible.some((f) => f.id === selectedId)) {
+      selected = visible.find((f) => f.id === selectedId);
+    } else if (visible.length) {
+      selected = visible[0];
     }
 
-    if (keepTop !== null) stream.scrollTop = keepTop;
-    else stream.scrollTop = stream.scrollHeight;
-  }
+    const sameDetail = selected && selected.id === lastDetailId;
+    const detailTop = sameDetail ? detailEl.scrollTop : 0;
 
-  function renderFrame(f, isLatest) {
-    const el = document.createElement('div');
-    el.className = 'frame state-' + f.state + (openIds.has(f.id) ? ' open' : '')
-                   + (isLatest ? ' latest' : '');
-    const row = document.createElement('div');
-    row.className = 'row state-' + f.state;
-    row.innerHTML = `
-      <span class="new-dot${isLatest ? '' : ' hidden'}"></span>
-      <span class="id">#${f.id}</span>
-      <span class="kind">${f.kind}</span>
-      <span class="state">${f.state}</span>
-      <span class="snippet">${escapeHtml(snippet(f.source))}</span>
-      <span class="elapsed">${elapsed(f)}</span>
-      <span class="caret">▸</span>
-    `;
-    row.addEventListener('click', () => {
-      if (openIds.has(f.id)) openIds.delete(f.id);
-      else openIds.add(f.id);
-      render();
-    });
-    el.appendChild(row);
-    const body = document.createElement('div');
-    body.className = 'body';
-    const src = document.createElement('pre');
-    src.className = 'source';
-    src.textContent = f.source;
-    body.appendChild(src);
-    if (f.result) {
-      const res = document.createElement('pre');
-      res.className = 'result';
-      res.textContent = f.result;
-      body.appendChild(res);
-    }
-    el.appendChild(body);
-    return el;
-  }
+    renderStats();
+    renderList(visible, selected);
+    renderDetail(selected);
 
-  function escapeHtml(s) {
-    return s.replace(/[&<>"']/g, c => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
+    lastDetailId = selected ? selected.id : null;
+    detailEl.scrollTop = detailTop;
   }
 
   function apply(frame) {
@@ -232,9 +403,9 @@
   function connect() {
     const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
     ws = new WebSocket(url);
-    ws.onopen = () => { conn.textContent = 'live'; conn.classList.add('live'); };
+    ws.onopen = () => setConn(true, 'live');
     ws.onclose = () => {
-      conn.textContent = 'disconnected'; conn.classList.remove('live');
+      setConn(false, 'disconnected');
       setTimeout(connect, 1000);
     };
     ws.onmessage = (ev) => {
@@ -253,6 +424,15 @@
       }
     };
   }
+
+  // Keep the elapsed clock moving while something is running.
+  setInterval(() => {
+    for (const f of frames.values()) {
+      if (f.state === 'running') { render(); break; }
+    }
+  }, 250);
+
+  render();
   connect();
 })();
 </script>

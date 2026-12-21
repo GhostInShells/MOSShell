@@ -18,6 +18,7 @@ __all__ = ["Frame", "FrameKind", "FrameState", "TERMINAL_STATES"]
 class FrameKind(str, Enum):
     EXEC = "exec"
     AEXEC = "aexec"
+    SCREENSHOT = "screenshot"
 
 
 class FrameState(str, Enum):
@@ -33,6 +34,7 @@ class Frame(BaseModel):
     id: int
     kind: FrameKind
     source: str
+    desc: str = ""
     state: FrameState = FrameState.RUNNING
     result: str = ""
     created: float = Field(default_factory=time.time)

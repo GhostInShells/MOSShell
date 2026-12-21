@@ -67,9 +67,14 @@ def build_co_browser_channel(
     async def _full(frame: Frame) -> None:
         await surface.broadcast({"type": "frame.full", "frame": frame.view()})
 
-    async def _run_frame(frame: Frame, timeout: float | None) -> str:
+    async def _run_frame(frame: Frame, timeout: float | None, code: str | None = None) -> str:
         try:
-            result = await eval.exec(frame.source, timeout=timeout if timeout else 600.0)
+            # ``code`` lets a frame show the human a readable summary while the
+            # runtime receives the fully-expanded call (e.g. screenshot's temp path).
+            result = await eval.exec(
+                frame.source if code is None else code,
+                timeout=timeout if timeout else 600.0,
+            )
         except asyncio.CancelledError:
             # ``clear``/``interrupt`` cancelled the channel-layer task. The child
             # keeps running the code — but this await is gone, so the result can
@@ -118,7 +123,7 @@ def build_co_browser_channel(
         await eval.shutdown()
 
     @chan.build.command(name="exec", always_observe=True, available=enabled)
-    async def exec_code(text__: str, timeout: float = 30.0) -> str:
+    async def exec_code(text__: str, timeout: float = 30.0, desc: str = "") -> str:
         """Execute Python code in the live browser runtime. Blocks until done.
 
         Wrap the body in CDATA so CTML doesn't chew it:
@@ -129,19 +134,26 @@ def build_co_browser_channel(
 
         Variables persist across calls. The source and the result show on the
         human's surface.
+
+        :param timeout: seconds before the call raises TimeoutError.
+        :param desc: one line saying why this call is made — the human sees it as
+            the frame's title on the surface; empty falls back to the source summary.
         """
-        frame = store.new_frame(FrameKind.EXEC, text__)
+        frame = store.new_frame(FrameKind.EXEC, text__, desc=desc)
         await _head(frame)
         return await _run_frame(frame, timeout=timeout)
 
     @chan.build.command(name="aexec", always_observe=False, available=enabled)
-    async def exec_async(text__: str) -> str:
+    async def exec_async(text__: str, desc: str = "") -> str:
         """Fire Python code in the background. Returns a receipt id immediately.
 
         The frame streams onto the surface as it runs; the result is recorded
         into ``history`` when it finishes.
+
+        :param desc: one line saying why this call is made — the frame's title on
+            the surface; empty falls back to the source summary.
         """
-        frame = store.new_frame(FrameKind.AEXEC, text__)
+        frame = store.new_frame(FrameKind.AEXEC, text__, desc=desc)
         await _head(frame)
         asyncio.create_task(_run_frame(frame, timeout=None))
         return f"[{name} #{frame.id}] queued"
@@ -155,7 +167,7 @@ def build_co_browser_channel(
         return eval.history(n)
 
     @chan.build.command(name="screenshot", always_observe=True, available=enabled)
-    async def screenshot(full_page: bool = False, timeout: float = 30.0) -> str:
+    async def screenshot(full_page: bool = False, timeout: float = 30.0, desc: str = "") -> str:
         """Capture the current page into TMP and return it as an image observation.
 
         Saves a PNG under the system temp directory, reads it back and returns
@@ -164,12 +176,14 @@ def build_co_browser_channel(
 
         :param full_page: capture the whole scrollable page instead of the viewport.
         :param timeout: seconds before the capture raises TimeoutError.
+        :param desc: one line saying why this capture is made — the frame's title on
+            the surface; empty falls back to the source summary.
         """
         path = pathlib.Path(tempfile.gettempdir()) / f"co-browser-shot-{int(time.time() * 1000)}.png"
         code = f"screenshot(path={str(path)!r}, full_page={bool(full_page)!r})"
-        frame = store.new_frame(FrameKind.EXEC, code)
+        frame = store.new_frame(FrameKind.SCREENSHOT, f"screenshot(full_page={bool(full_page)!r})", desc=desc)
         await _head(frame)
-        result = await _run_frame(frame, timeout=timeout)
+        result = await _run_frame(frame, timeout=timeout, code=code)
         if not path.is_file():
             return f"screenshot failed: {result}"
         with Image.open(path) as image:
