@@ -221,3 +221,30 @@ async def test_action_and_awaiting_ride_a_face_frame_and_clear_again():
     item.state = FakeState()
     await client.fire()
     assert rec.frames[-1]["awaiting"] is None
+
+
+
+@pytest.mark.asyncio
+async def test_watch_sends_state_when_activity_changes():
+    """While watch is on, a status change re-sends the state — the screen follows."""
+    model = ScreenModel()
+    rec = Recorder()
+    item = FakeItem("cell/a/webview", FakeDeclaration("http://x/a", "a"))
+    client = FakeClient([item])
+    bridge = WebViewBridge(model, client, emit=rec.broadcast)
+    await bridge.start()
+    model.set_watch(True)
+    rec.frames.clear()
+
+    item.state = FakeState(action="drawing")
+    await client.fire()
+    states = rec.of("state")
+    assert states and states[-1]["watch"] is True
+    assert states[-1]["arena"] == "@watch"
+    assert states[-1]["ids"] == [model.adopted()["cell/a/webview"]]
+
+    item.state = FakeState()
+    await client.fire()
+    # activity ending does not retract the watched item
+    assert rec.of("state")[-1]["arena"] == "@watch"
+    assert rec.of("state")[-1]["ids"] == [model.adopted()["cell/a/webview"]]

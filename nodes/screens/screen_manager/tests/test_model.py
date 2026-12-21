@@ -1,7 +1,13 @@
 import pytest
 
-from ghoshell_screen_manager.model import ScreenModel, compute_layout, grid_template
 
+from ghoshell_screen_manager.model import (
+    WATCH_ARENA,
+    Awaiting,
+    ScreenModel,
+    compute_layout,
+    grid_template,
+)
 
 def test_grid_layout_sizes():
     assert (compute_layout(1, "grid", "lr").cols, compute_layout(1, "grid", "lr").rows) == (1, 1)
@@ -468,3 +474,42 @@ def test_presence_survives_a_snapshot_without_becoming_an_item():
     f = snapshot(m)
     assert f["presence"] == "http://ghost"
     assert f["items"] == []
+
+
+
+# -- watch (auto-follow) -----------------------------------------------------
+
+
+def test_watch_folds_active_items_into_the_base_arena():
+    m = ScreenModel()
+    a = m.open("http://a", group="g")
+    b = m.open("http://b", group="g")
+    m.activate("g")
+    c = m.open("http://c")
+    m.set_watch(True)
+    assert m.arena() == "g", "nothing active yet — the base group shows as is"
+
+    m.set_status(c.id, "working", None)
+    assert m.arena() == WATCH_ARENA
+    assert m.arena_items() == [c.id, a.id, b.id]
+
+    # activity ending does not retract the item; a newer awaiting takes the front.
+    m.set_status(c.id, None, None)
+    assert m.arena_items() == [c.id, a.id, b.id]
+    d = m.open("http://d")
+    m.set_status(d.id, None, Awaiting(description="approve"))
+    assert m.arena_items() == [d.id, c.id, a.id, b.id]
+    assert m.layout() is not None and m.layout().family == "stack"
+
+    m.set_watch(False)
+    assert m.arena() == "g"
+    assert m.arena_items() == [a.id, b.id]
+
+
+def test_set_watch_clears_focus_and_reports_change():
+    m = ScreenModel()
+    a = m.open("http://a")
+    m.set_focus(a.id)
+    assert m.set_watch(True) is True
+    assert m.focus() is None
+    assert m.set_watch(True) is False

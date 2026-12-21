@@ -37,7 +37,9 @@ __all__ = [
     "ScreenModel",
     "Layout",
     "Cell",
+
     "LayoutError",
+    "WATCH_ARENA",
     "compute_layout",
     "grid_template",
 ]
@@ -48,7 +50,12 @@ PIP_CORNERS = ("br", "bl", "tr", "tl", "rail")
 """pip 的 dir 说的是"小窗待在哪"，不是轴方向: 四个角，或 ``rail`` ——
 左侧栏的底部。``rail`` 不占舞台的格子: 它落在栏里, 所以不挡正在被展示的东西。"""
 
+
 DEFAULT_LAYOUT = ("grid", "lr")
+WATCH_ARENA = "@watch"
+"""The pseudo-arena watch mode presents while something is active — never a real group."""
+WATCH_LIMIT = 8
+"""How many watched tiles the wall keeps before the oldest quiet one is squeezed out."""
 """A group that was never arranged: equal split, left-to-right."""
 
 DEFAULT_THEME = "moss"
@@ -95,9 +102,11 @@ class Item:
     """A still image for the tile, when the node offers one."""
     action: str | None = None
     """The node is doing something right now — an optional label (tile spins)."""
+
     awaiting: Awaiting | None = None
     """The node is waiting for a human decision (tile turns yellow)."""
-
+    status_at: float = 0.0
+    """When action/awaiting last changed — watch puts the most recent first."""
 
 @dataclass(frozen=True)
 class Cell:
@@ -225,7 +234,15 @@ class ScreenModel:
         while the ghost is busy, and then "who did it" silently disappears. A field
         cannot be dropped.
         """
+
         self._focus: str | None = None
+        self._watch: bool = False
+        """Auto-follow: while on, active items fold into the projected view on top of
+        the chosen arena (awaiting first, newest first). The base arena is untouched,
+        so switching watch off returns exactly where the view was."""
+        self._watch_added: list[str] = []
+        """Ids that have become active while watch is on — newest first.
+        Never retracted when the activity ends: a newer one takes the main slot."""
         self._presence: str = ""
         self._presence_default: str = ""
         """The occupant the node was configured with — ``--presence`` or a ``presence``
@@ -290,14 +307,22 @@ class ScreenModel:
         g = self._groups.get(group)
         return list(g.ids) if g is not None else []
 
+
     def arena(self) -> str:
-        """What the screen shows: a group name, or ``DESKTOP`` (empty string)."""
+        """What the screen shows: a group name, or ``DESKTOP`` (empty string).
+
+        In watch mode the presented view is the base arena with watch-added
+        items folded in; the chosen arena stays underneath.
+        """
+        if self._watch and self._watch_added:
+            return WATCH_ARENA
         return self._arena
 
     def arena_items(self) -> list[str]:
         """The ids laid out on the stage — the active group's, or empty on the desktop."""
+        if self._watch and self._watch_added:
+            return self.watch_presentation()
         return self.group_items(self._arena) if self._arena else []
-
     def active_group(self) -> Group | None:
         """The active group object, or None when the desktop is showing."""
         return self._groups.get(self._arena) if self._arena else None
@@ -310,10 +335,54 @@ class ScreenModel:
         """Every pooled item, front → back — the order the pool spirals through."""
         return [i for i in self._order if i in self._items]
 
+
+    def watch_on(self) -> bool:
+        """Auto-follow mode — active tiles fold into the projected view on their own."""
+        return self._watch
+
+    def set_watch(self, on: bool) -> bool:
+        """Turn watch on/off; returns whether it actually changed."""
+        on = bool(on)
+        if self._watch == on:
+            return False
+        self._watch = on
+        if on:
+            self._focus = None
+            seed = [i for i in self._items.values()
+                    if i.awaiting is not None or i.action is not None]
+            seed.sort(key=lambda i: (i.awaiting is None, -i.status_at))
+            self._watch_added = [i.id for i in seed]
+        else:
+            self._watch_added = []
+        self._view_by = "model"
+        return True
+
+    def watch_presentation(self) -> list[str]:
+        """The watch wall: awaiting lane first, then the gallery, then the base arena.
+
+        Watched items are never retracted when their activity ends — a newer one
+        simply takes the main slot and pushes them along; only when the wall is
+        over WATCH_LIMIT does the oldest quiet one get squeezed out.
+        """
+        base = self.group_items(self._arena) if self._arena else []
+        watched = [i for i in self._watch_added if i in self._items]
+        waiting = [i for i in watched if self._items[i].awaiting is not None]
+        gallery = [i for i in watched if i not in waiting]
+        kept = (waiting + gallery)[:WATCH_LIMIT]
+        rest = [i for i in base if i not in kept]
+        return kept + rest
+
+    def _note_watch(self, item_id: str) -> None:
+        """Record that an item became active — newest wins the main slot."""
+        if not self._watch or item_id not in self._items:
+            return
+        if item_id in self._watch_added:
+            self._watch_added.remove(item_id)
+        self._watch_added.insert(0, item_id)
+
     def focus(self) -> str | None:
         """The single item shown full stage, or None. Orthogonal to groups."""
         return self._focus
-
     def view_by(self) -> str:
         """Who moved the view last: ``human`` / ``model`` / ``""`` (nobody yet)."""
         return self._view_by
@@ -411,8 +480,17 @@ class ScreenModel:
         g = self.active_group()
         return g.dir if g is not None else DEFAULT_LAYOUT[1]
 
+
     def layout(self) -> Layout | None:
         """The active group's resolved layout, or None on the desktop."""
+        if self._watch and self._watch_added:
+            ids = self.watch_presentation()
+            if ids:
+                waiting = any(self._items[i].awaiting is not None
+                              for i in ids if i in self._items)
+                if waiting and len(ids) >= 2:
+                    return compute_layout(len(ids), "stack", "lr")
+                return compute_layout(len(ids), "grid", "lr")
         g = self.active_group()
         if g is None or not g.ids:
             return None
@@ -570,12 +648,15 @@ class ScreenModel:
         item = self._items.get(item_id)
         if item is None:
             return None
+
         if item.action == action and item.awaiting == awaiting:
             return None
         item.action = action
         item.awaiting = awaiting
+        item.status_at = time.time()
+        if action is not None or awaiting is not None:
+            self._note_watch(item_id)
         return item
-
     def release(self, address: str) -> Item | None:
         """Drop the item adopted from a service that went away.
 

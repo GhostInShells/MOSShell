@@ -860,3 +860,18 @@ async def test_say_splits_speech_into_queued_rtl_bullets():
     assert all(b["motion"] == "rtl" for b in bullets)
     assert all(b.get("overlap") is True for b in bullets)
     assert elapsed >= 0.2, "the command blocks until the last piece has flown"
+
+
+
+@pytest.mark.asyncio
+async def test_stage_watch_toggles_auto_follow_and_emits_state():
+    model = ScreenModel()
+    chan, rec = _channel(model)
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        assert "watch=False" in await runtime.execute_command("stage")
+        await runtime.execute_command("stage", kwargs={"watch": True})
+        assert rec.of("state")[-1]["watch"] is True
+        assert "watch=True" in await runtime.execute_command("stage")
+        await runtime.execute_command("stage", kwargs={"watch": False})
+        assert rec.of("state")[-1]["watch"] is False

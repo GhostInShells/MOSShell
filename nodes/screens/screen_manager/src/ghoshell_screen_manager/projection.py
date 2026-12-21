@@ -89,7 +89,9 @@ def _state(model: ScreenModel) -> dict:
         "overlay": model.overlay(),
         "presence": model.presence(),
         "theme": model.theme(),
+
         "view_by": model.view_by(),
+        "watch": model.watch_on(),
         "desktop": model.desktop_items(),
         "groups": model.groups(),
         # The pool order travels with the state rather than being re-derived on the

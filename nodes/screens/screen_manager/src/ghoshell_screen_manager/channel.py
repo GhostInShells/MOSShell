@@ -840,8 +840,10 @@ def build_screen_channel(
             await _emit({"type": "state", "thinking": False})
         stage_flags["talk"] = mode
 
+
     @stage_chan.build.command(name="stage")
-    async def stage(talk: str | None = None, size: float | None = None) -> str:
+    async def stage(talk: str | None = None, size: float | None = None,
+                    watch: bool | None = None) -> str:
         """What the stage mirrors of the conversation itself.
 
         ``talk`` mirrors the conversation itself as danmaku, in three values:
@@ -859,9 +861,15 @@ def build_screen_channel(
         default leans large; ``size`` is how that judgement is corrected without
         touching the page.
 
+
         Empty = read the flags back. More flags land here as the stage learns to
         show more; they arrive as arguments, never as new commands.
-        """
+
+        ``watch`` is the auto-follow switch: while on, a tile that becomes
+        active folds into the projected view (awaiting first, newest first)
+        even if it is not in the shown group; it is never retracted when its
+        activity ends — a newer one takes the main slot. Off restores the
+        chosen arena untouched.        """
         if talk is not None:
             mode = str(talk).strip().lower()
             if mode not in ("off", "both", "ghost"):
@@ -881,9 +889,12 @@ def build_screen_channel(
             # 不带文字的 talk 帧: 页面把它当字号本身, 不画新的一行. 已经挂在屏上的
             # 旧行也跟着变 —— 改字号是"这块屏现在多大", 不是"下一句多大".
             await _emit({"type": "talk", "size": stage_flags["size"]})
-        shown = ", ".join(f"{k}={v}" for k, v in stage_flags.items())
-        return f"[{name}] stage: {shown}"
 
+        if watch is not None:
+            if model.set_watch(bool(watch)):
+                await _emit(P.state_frame(model))
+        shown = ", ".join(f"{k}={v}" for k, v in stage_flags.items())
+        return f"[{name}] stage: {shown}, watch={model.watch_on()}"
     @draw.build.command(name="mark", blocking=False)
     async def mark(item: str, region: str = "full", duration: float = 2.0,
                    color: str = "", width: float = 3) -> str:

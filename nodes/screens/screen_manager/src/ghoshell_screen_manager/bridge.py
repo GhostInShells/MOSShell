@@ -72,9 +72,10 @@ class WebViewBridge:
     # -- reconcile ---------------------------------------------------------
 
     async def _on_change(self) -> None:
+
         live = {item.address: item for item in self._client.items()}
         changed = False
-
+        status_changed = False
         for address, item in live.items():
             existing = self._model.item_of_service(address)
             if existing is not None:
@@ -85,9 +86,12 @@ class WebViewBridge:
                 faced = self._model.set_face(
                     existing.id, item.state.face_line, item.state.face_art
                 )
+
                 statused = self._model.set_status(
                     existing.id, item.state.action, _awaiting(item.state)
                 )
+                if statused is not None:
+                    status_changed = True
                 if faced is not None or statused is not None:
                     await self._emit(P.face_frame(faced or statused))
                 continue
@@ -101,9 +105,11 @@ class WebViewBridge:
                 face = self._model.set_face(
                     adopted.id, item.state.face_line, item.state.face_art
                 ) or adopted
-                self._model.set_status(
+
+                if self._model.set_status(
                     face.id, item.state.action, _awaiting(item.state)
-                )
+                ) is not None:
+                    status_changed = True
                 await self._emit(P.open_frame(face))
                 changed = True
 
@@ -114,5 +120,6 @@ class WebViewBridge:
                 await self._emit(P.close_frame(item_id))
                 changed = True
 
-        if changed:
+
+        if changed or (self._model.watch_on() and status_changed):
             await self._emit(P.state_frame(self._model))

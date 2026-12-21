@@ -399,6 +399,9 @@
   /* accent 只留给"这个窗口正在被放大"这一个状态：颜色表达状态，不做装饰。 */
   .slot.focused .slot-bar button { color: var(--accent); }
   .slot.hidden { display: none; }
+  /* 新上舞台的窗口淡入一点：切上来是"来了"，不是硬闪。 */
+  .slot.enter { animation: slot-enter .32s ease both; }
+  @keyframes slot-enter { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: scale(1); } }
 
   /* 醒（awake）：把**已经物化**的那些 slot 原地点亮 —— 不新建 iframe、不搬父节点（WD1）。
      指针一进场，**整片一起**从画像变屏幕；它是"场活了"，不是"多开了十个窗口"。
@@ -497,11 +500,14 @@
     z-index: 2; display: none; pointer-events: none;
   }
   #pool.on { display: block; }
+
   .tile {
-    position: absolute; left: 0; top: 0; width: 264px; height: 164px;
+    position: absolute; left: 0; top: 0;
+    width: calc(264px * var(--ts, 1)); height: calc(164px * var(--ts, 1));
     /* 没有画像的时候，标签就是瓷砖的"脸" —— 所以它居中，不是页脚。 */
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 7px; padding: 10px; box-sizing: border-box; text-align: center;
+    gap: calc(7px * var(--ts, 1)); padding: calc(10px * var(--ts, 1));
+    box-sizing: border-box; text-align: center;
     /* 圆一点：瓷砖是手感，不是表格。方角读起来像控件，圆角才像"一块东西。
        圆多少归主题管：moss 那一版就是 6px。 */
     border: 1px solid transparent; border-radius: var(--tile-radius);
@@ -509,7 +515,8 @@
     background:
       linear-gradient(165deg, var(--tile-bg-a), var(--tile-bg-b)) padding-box,
       linear-gradient(135deg, var(--tile-border-1), var(--tile-border-2) 45%, var(--tile-border-3)) border-box;
-    color: var(--tile-text); font-size: 12.5px; letter-spacing: .02em;
+
+    color: var(--tile-text); font-size: calc(12.5px * var(--ts, 1)); letter-spacing: .02em;
     pointer-events: auto; cursor: pointer; transform-origin: 50% 50%;
     box-shadow: var(--tile-shadow);
   }
@@ -534,17 +541,20 @@
   }
   .tile .tile-name {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    max-width: 100%; font-size: 16px; font-weight: 500;
+
+    max-width: 100%; font-size: calc(16px * var(--ts, 1)); font-weight: 500;
     color: var(--tile-name); transition: color .18s;
   }
   .tile.lit .tile-name { color: var(--tile-lit); }
   /* 脸：一行字是主面，名字退成底下的小字。有图的时候图铺满，字压在图上。 */
   .tile .tile-line {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    max-width: 100%; font-size: 14px; font-weight: 500;
+
+    max-width: 100%; font-size: calc(14px * var(--ts, 1)); font-weight: 500;
     color: var(--tile-line); letter-spacing: .01em;
   }
-  .tile.faced .tile-name { font-size: 11px; opacity: .62; }
+
+  .tile.faced .tile-name { font-size: calc(11px * var(--ts, 1)); opacity: .62; }
   .tile .tile-art {
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: cover; border-radius: var(--tile-art-radius); opacity: .92;
@@ -579,7 +589,17 @@
   .slot.acting::after { inset: 0; }
   @keyframes acting-spin { to { --acting-angle: 360deg; } }
   .tile.awaiting, .slot.awaiting { border-color: var(--awaiting, #f5c542); }
+
   .tile.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35), var(--tile-shadow); }
+  /* 在跑 / 等人点头的砖自己亮起来：状态不是一圈藏在边缘的细线，
+     而是这一屏里"现在是谁在动"的注意力。等审批的黄高于在跑的绿。 */
+  .tile.acting {
+    box-shadow: 0 0 0 1px rgba(74, 222, 128, .55), 0 0 30px rgba(74, 222, 128, .28), var(--tile-shadow);
+  }
+  .tile.awaiting {
+    box-shadow: 0 0 0 2px rgba(245, 197, 66, .55), 0 0 34px rgba(245, 197, 66, .32), var(--tile-shadow);
+  }
+  .tile.acting .tile-name, .tile.awaiting .tile-name { color: var(--tile-lit); }
   .slot.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35); }
   .tile .tile-status, .slot-bar .slot-status { display: none; }
 
@@ -1089,7 +1109,15 @@ function renderStage(ids, layout) {
     }
     // 正亮着活页的那块不走这条：它此刻摆在砖的位置上，不是"没上舞台所以要藏"。
     const awaking = awakeIds.includes(it.id);
-    it.slot.classList.toggle('hidden', !awaking && !stood && !ids.includes(it.id) && !focused);
+    const willHide = !awaking && !stood && !ids.includes(it.id) && !focused;
+    const wasHidden = it.slot.classList.contains('hidden');
+    it.slot.classList.toggle('hidden', willHide);
+    if (wasHidden && !willHide) {
+      it.slot.classList.remove('enter');
+      void it.slot.offsetWidth;
+      it.slot.classList.add('enter');
+      setTimeout(() => it.slot.classList.remove('enter'), 340);
+    }
     it.slot.classList.toggle('focused', focused);
     // 标题栏跟着 item 的 label 走 —— 名字只有一处真相（node 的声明），这里只是读它。
     if (it.barName) it.barName.textContent = it.label || it.id;
@@ -2556,8 +2584,9 @@ function hideAwake() {
 //                    看到的是**它真的变小之后长什么样**（响应式布局的真实结果）。
 const PEEK_SCALE = true;
 const PEEK_BASE = 4;         // 光学缩小时，页面按瓷砖的几倍尺寸渲染
-const TILE_W = 264, TILE_H = 164;
 
+let tileW = 264, tileH = 164;   // 由 layoutPool 随视口短边重算
+let poolTs = 0;                 // 当前瓷砖缩放系数（写到 #pool 的 --ts 上）
 function syncAwakeRects() {
   awakeIds.forEach((id) => {
     const it = items.get(id), t = tiles.get(id);
@@ -2567,7 +2596,8 @@ function syncAwakeRects() {
     s.classList.toggle('pointed', id === poolHover);   // 框加粗=指针正停在这块
     s.style.left = `${r.left}px`; s.style.top = `${r.top}px`;
     if (PEEK_SCALE) {
-      const bw = TILE_W * PEEK_BASE, bh = TILE_H * PEEK_BASE;
+
+      const bw = tileW * PEEK_BASE, bh = tileH * PEEK_BASE;
       s.style.width = `${bw}px`; s.style.height = `${bh}px`;
       s.style.transformOrigin = '0 0';
       s.style.transform = `scale(${(r.width / bw).toFixed(4)})`;
@@ -2583,7 +2613,12 @@ function layoutPool(dt = 0.016) {
   // 旋心略低于中线、偏左三分：正中是墓碑位，偏一点才像有人在构图。
   const cx = x0 + w * 0.46, cy = viewH * 0.60;
   const RY = 0.56;                       // 竖直压扁 = 伪透视（把圆摊成一片"地"）
+
   const rmax = Math.min(w * 0.50, viewH * 0.50);
+  // 瓷砖尺寸随视口短边等比：小屏不撑满，大屏不缩成邮票，字跟着一起长。
+  const ts = Math.max(0.75, Math.min(1.6, Math.min(w, viewH) / 1000));
+  if (poolTs !== ts) { poolTs = ts; poolEl.style.setProperty('--ts', ts.toFixed(3)); }
+  tileW = 264 * ts; tileH = 164 * ts;
   const ids = poolOrder().slice(0, POOL_MAX);
   const n = Math.max(1, ids.length);
   // hover 系数逐帧缓动（不用 CSS transition：位置本来每帧都在写，两套动画会打架）。
@@ -2648,21 +2683,29 @@ function layoutPool(dt = 0.016) {
     const dry = (Math.cos(poolPhase * .6 + s * .7) * .7 + Math.cos(poolPhase * 1.7 + s * 1.9) * .3) * amp * .6 * motion;
     const x = t.bx + drx;
     const y = t.by + dry;
+
     const sel = false;
     const hk = t.hk || 0;
+    // 状态也点亮：在跑 = 绿圈、等审批 = 黄边，亮度和悬停同级（黄色优先）。
+    // 悬停仍只是"人正看着"——两种亮共存，各说各的。
+    const it0 = items.get(id);
+    const waiting = !!(it0 && it0.awaiting);
+    const acting = !!(it0 && !waiting && it0.action !== null && it0.action !== undefined);
+    const lift = Math.max(hk, waiting ? 1 : (acting ? 0.8 : 0));
     // 焦点拉伸**原地**放大：transform-origin 是中心，所以光标永远还在它里面。
     // 一旦平移，光标会掉出边界 → enter/leave 互相打架 → 画面抽搐。
     // 邻居不让位，只降一点亮度："退到后面"用明暗说，不用位移说。
-    const sc2 = sc * (1 + 0.26 * hk);
+
+    const sc2 = sc * (1 + 0.26 * lift);
     el.style.transform = `translate(-50%,-50%) translate3d(${x}px, ${y}px, 0) scale(${sel ? sc2 * 1.16 : sc2})`;
-    el.style.opacity = (sel ? 1 : (1 - t.bu * 0.28)) * (1 - 0.20 * anyHover * (1 - hk));
-    el.style.zIndex = String(200 - k + (sel ? 50 : 0) + Math.round(hk * 400));
+    el.style.opacity = (sel ? 1 : (1 - t.bu * 0.28)) * (1 - 0.20 * anyHover * (1 - lift));
+    el.style.zIndex = String(200 - k + (sel ? 50 : 0) + Math.round(lift * 400));
     // 模糊只做"一点点霜"：瓷砖是**可点的目标**，糊到认不出字就等于没做交互。
     // 远近的感觉主要交给缩放、压暗和漂移幅度，不是交给失焦。
-    const bl = +((sel ? 0 : t.bu * 1.1) * (1 - hk)).toFixed(2);
+    const bl = +((sel ? 0 : t.bu * 1.1) * (1 - lift)).toFixed(2);
     if (t.bl !== bl) { el.style.filter = bl ? `blur(${bl}px)` : ''; t.bl = bl; }
     el.classList.toggle('sel', sel);
-    el.classList.toggle('lit', hk > 0.4);
+    el.classList.toggle('lit', lift > 0.4);
   });
 }
 
