@@ -564,13 +564,16 @@ class VolcengineTTS(TTS):
                 await asyncio.sleep(0)
                 msg = await receive_message(connection)
                 self.logger.debug("%s session %s receive message %s", self._log_prefix, batch_id, msg)
-                if msg.session_id != batch_id:
+                if msg.session_id and msg.session_id != batch_id:
+                    # 长连接会被复用: 上一个 session 的尾包可能此刻才到, 不能拼进当前 batch.
                     self.logger.info(
-                        "%s new batch %s receive old batch message %s",
+                        "%s batch %s drop stale message from session %s (type=%s)",
                         self._log_prefix,
                         batch_id,
-                        msg,
+                        msg.session_id,
+                        msg.type,
                     )
+                    continue
                 if msg.type == MsgType.Error:
                     self.logger.error(
                         "%s batch %s received error message %s",
