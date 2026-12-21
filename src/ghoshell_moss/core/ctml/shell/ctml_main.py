@@ -45,6 +45,8 @@ experimental_primitives = ['wait', 'wait_idle', 'sample', 'branch']
 default_primitive_map: dict[str, PyCommand] = {
     func.__name__: PyCommand(func) for func in default_primitives
 }
+# exec returns the script's result — a value the model plans on, not just a receipt.
+default_primitive_map['exec'] = PyCommand(exec, always_observe=True)
 default_primitive_map['interrupt'] = interrupt_command
 default_primitive_map['thinking'] = thinking_command
 
@@ -67,7 +69,7 @@ def inject_system_primitives(main: PrimeChannel, *, extended: bool = False) -> N
     main.build.add_command(new_command(clear))
     main.build.add_command(new_command(noop))
     main.build.add_command(new_command(loop))
-    main.build.add_command(new_command(exec))
+    main.build.add_command(new_command(exec, always_observe=True))
     main.build.add_command(interrupt_command)  # interrupt 已经是 PyCommand
     main.build.add_command(new_command(observe))
 
