@@ -127,7 +127,45 @@
   #bg       { position: fixed; inset: 0; z-index: 0; }
   #moss     { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
   #desktop  { position: fixed; inset: 0; z-index: 2; }
-  #stage    { position: fixed; left: var(--rail-w); right: 0; top: 0; bottom: 0; z-index: 4; }
+  :root { --nav-h: 34px; }
+  #stage    { position: fixed; left: var(--rail-w); right: 0; top: var(--nav-h); bottom: 0; z-index: 4; }
+  /* ===== navbar：顶部的窄条导航栏，widget 的家 ===== */
+  #navbar {
+    position: fixed; left: var(--rail-w); right: 0; top: 0; height: var(--nav-h);
+    z-index: 8; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+    box-sizing: border-box;
+    background: linear-gradient(180deg, rgba(16, 14, 30, .88), rgba(16, 14, 30, .66));
+    border-bottom: 1px solid var(--rail-border);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    font-size: 11.5px; color: #9fb0c0; user-select: none;
+  }
+  #navbar .sp { flex: 1; }
+  .nav-widget {
+    display: inline-flex; align-items: center; justify-content: center; height: 26px;
+    padding: 0 7px; border-radius: 999px; border: 1px solid transparent; cursor: pointer;
+    background: transparent; color: #6b7885; font: inherit; line-height: 0;
+    transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+  }
+  .nav-widget:hover { background: rgba(255,255,255,.07); color: #dfe9f2; }
+  .nav-widget svg { display: block; }
+  /* 状态全交给颜色：开着是 accent 的绿光，关着是灰的。 */
+  .nav-widget.on {
+    color: var(--accent);
+    background: rgba(74, 222, 128, .12);
+    border-color: rgba(74, 222, 128, .45);
+    box-shadow: 0 0 16px rgba(74, 222, 128, .32);
+  }
+  /* 悬停说明做成顶部居中的一行弹幕，不用浏览器原生的小 tooltip。 */
+  #nav-hint {
+    position: fixed; top: calc(var(--nav-h) + 12px); right: 18px;
+    z-index: 11; pointer-events: none; display: none; white-space: nowrap;
+    font: 700 22px/1.3 -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+    color: #f1eeff; letter-spacing: .04em;
+    text-shadow: 0 0 18px rgba(155, 140, 255, .75), 0 2px 8px rgba(0, 0, 0, .85);
+  }
+  #nav-hint.on { display: block; animation: nav-hint-fly .42s cubic-bezier(.2, .8, .25, 1) both; }
+  @keyframes nav-hint-fly { from { opacity: 0; transform: translateX(140px); } to { opacity: 1; transform: translateX(0); } }
   #scrim    { position: fixed; inset: 0; z-index: 3; display: none; background: rgba(0,0,0,.55); }
   #scrim-exit { position: fixed; top: 12px; right: 12px; z-index: 6; }  /* 按钮必须在页面之上 */
   /* The state light: 2px on the top edge, moving only while I am thinking.
@@ -481,7 +519,7 @@
   }
   .slot.overlay .slot-bar { display: none; }
   .slot.overlay iframe { background: transparent; }
-  .slot.focused { position: fixed; left: var(--rail-w); right: 0; top: 0; bottom: 0; z-index: 5; border: 0; }
+  .slot.focused { position: fixed; left: var(--rail-w); right: 0; top: var(--nav-h); bottom: 0; z-index: 5; border: 0; }
   #scrim-exit {
     background: #222; color: #ddd; border: 1px solid #555;
     border-radius: 4px; padding: 6px 12px; cursor: pointer;
@@ -496,7 +534,7 @@
      深度里只放"画像"（标签 + 状态点），**不放 iframe** —— 活体在深处会把帧率吃掉，
      而且它接收指针，会和"谁在焦点"这件事打架。 */
   #pool {
-    position: fixed; top: 0; right: 0; bottom: 0; left: var(--rail-w);
+    position: fixed; top: var(--nav-h); right: 0; bottom: 0; left: var(--rail-w);
     z-index: 2; display: none; pointer-events: none;
   }
   #pool.on { display: block; }
@@ -703,6 +741,11 @@
   <p id="mask-line">another window is the screen</p>
   <button id="mask-claim">use this window</button>
 </div></div>
+<nav id="navbar">
+  <div class="sp"></div>
+  <button id="nav-watch" class="nav-widget" data-hint="watch — 自动跟随正在活动的屏" aria-label="watch"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg></button>
+</nav>
+<div id="nav-hint"></div>
 <aside id="rail">
   <div id="rail-hint" title="expand">›</div>
   <div id="rail-dot" class="dot"></div>
@@ -1662,7 +1705,9 @@ function veilDanmaku(id, content, motion, durMs, color, size, lane, item, turns,
   // 字；它若从顶端一直落到最下面，就压住了正在被看的东西（thirdgerb 定的，D19）。
   const reg = REG[region] || [0, 0, 1, 0.3];
   const box0 = item ? geometry()[item] : null;
-  const h0 = (box0 ? box0.h : viewH) * reg[3];
+  // 顶部导航条是屏幕的家具：整屏弹幕从它下面起，不从它底下穿过去。
+  const stageTop = box0 ? 0 : (document.getElementById('navbar')?.offsetHeight || 0);
+  const h0 = (box0 ? box0.h : viewH - stageTop) * reg[3];
   const lanes = Math.max(1, Math.floor(h0 / laneH));
   const now = performance.now();
   // at_x / at_y（0..1 的比例，两个数）把这行钉在那个点上：不排队、不横穿，
@@ -1700,7 +1745,7 @@ function veilDanmaku(id, content, motion, durMs, color, size, lane, item, turns,
     // 每帧现查几何：窗口一动，这条弹幕跟着它那块砖走（和 mark/box 同一条规矩）。
     const g = item ? geometry()[item] : null;
     const box = g ? { x: g.x, y: g.y, w: g.w, h: g.h }
-                  : { x: 0, y: 0, w: viewW, h: viewH };
+                  : { x: 0, y: stageTop, w: viewW, h: viewH - stageTop };
     const p = hold ? 1 : Math.min(1, t / travel);
     c.globalAlpha = hold ? 1 : fade(t / (delay + travel));
     c.fillStyle = veilColor('danmaku', color);
@@ -2758,7 +2803,33 @@ addEventListener('pointermove', (e) => {
 });
 
 // ===== 帧路由 =====
+let watchOn = false;
+function syncWatchWidget() {
+  const b = document.getElementById('nav-watch');
+  if (!b) return;
+  b.classList.toggle('on', watchOn);
+  b.dataset.hint = watchOn ? 'watch 已开 — 点击关闭自动跟随' : 'watch — 点击开启自动跟随';
+  const h = document.getElementById('nav-hint');
+  if (h && b.matches(':hover')) h.textContent = b.dataset.hint;
+}
+document.getElementById('nav-watch')?.addEventListener('click', () => {
+  send({ type: 'watch', on: !watchOn });
+});
+document.querySelectorAll('.nav-widget').forEach((b) => {
+  const hint = document.getElementById('nav-hint');
+  const show = () => {
+    hint.textContent = b.dataset.hint || '';
+    hint.classList.remove('on'); void hint.offsetWidth; hint.classList.add('on');
+  };
+  const hide = () => hint.classList.remove('on');
+  b.addEventListener('mouseenter', show);
+  b.addEventListener('mouseleave', hide);
+  b.addEventListener('focus', show);
+  b.addEventListener('blur', hide);
+});
+
 function applyState(f) {
+  if ('watch' in f) { watchOn = !!f.watch; syncWatchWidget(); }
   arena = f.arena || '';
   if (f.groups) groupNames = f.groups;
   if (f.order) poolIds = f.order;
