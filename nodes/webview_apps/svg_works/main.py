@@ -51,17 +51,18 @@ NOTE_SUFFIX = ".md"
 _OP_KINDS = {"insert", "set", "remove", "style", "frame"}
 
 
-def work_path(path: str) -> Path:
+def work_path(path: str, suffix: str = WORK_SUFFIX) -> Path:
     """Resolve an export/import target.
 
     A relative path lands in ``WORKS_DIR`` (which is gitignored — a shared example is
-    committed on purpose, not by accident). The suffix is normalised to ``.jsonl`` so
-    the same handle can be used for both halves of a work.
+    committed on purpose, not by accident). The suffix defaults to ``.jsonl`` so the
+    same handle can be used for both halves of a work; picture exports pass their own
+    suffix (``.html`` / ``.svg``) instead of being normalised to ``.jsonl`` first.
     """
     raw = Path(path).expanduser()
     base = raw if raw.is_absolute() else WORKS_DIR / raw
-    if not base.name.endswith(WORK_SUFFIX):
-        base = base.with_name(base.name + WORK_SUFFIX)
+    if not base.name.endswith(suffix):
+        base = base.with_name(base.name + suffix)
     if not raw.is_absolute():
         root = WORKS_DIR.resolve()
         try:
@@ -657,7 +658,7 @@ def new_svg_works_channel(store: WorkStore, server: SurfaceServer, matrix: Matri
         work = store.get(name)
         if work is None:
             return "no work open"
-        target = work_path(path or work.name).with_suffix(".html")
+        target = work_path(path or work.name, ".html")
         target.parent.mkdir(parents=True, exist_ok=True)
         rows = store.dump(work.name)
         title = work.description or work.name
@@ -694,7 +695,7 @@ def new_svg_works_channel(store: WorkStore, server: SurfaceServer, matrix: Matri
         markup = await server.request_svg()
         if not markup:
             return "no page connected — nothing to serialize (open the node's url first)"
-        target = work_path(path or work.name).with_suffix(".svg")
+        target = work_path(path or work.name, ".svg")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(markup, encoding="utf-8")
         return f"'{work.name}' → {target} ({len(markup)} chars)"
