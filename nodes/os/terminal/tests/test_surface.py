@@ -313,7 +313,7 @@ async def test_ground_view_renders_the_field(store, signals, stops, tmp_path):
     root.mkdir()
     (root / "GROUND.md").write_text("---\nname: p\n---\n\nwelcome field\n")
     store2 = CardStore(root=root, outputs_dir=tmp_path / "out2")
-    groundset = DefaultGroundSet(workspace_root=root, materialize=False)
+    groundset = DefaultGroundSet(root=root) 
     surface = await _surface(store2, signals, stops, groundset=groundset)
     try:
         async with connect(f"ws://127.0.0.1:{surface.port}/ws") as ws:

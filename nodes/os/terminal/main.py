@@ -61,7 +61,7 @@ async def main(matrix: Matrix) -> None:
     # directory so a restart cannot inherit one (and the directory cannot grow
     # without bound). The audit trail in runtime/cards is left alone.
     store.clear_outputs()
-    groundset = DefaultGroundSet(workspace_root=matrix.project_home, materialize=False)
+    groundset = DefaultGroundSet(root=matrix.project_home)
 
     def get_llm_funcs():
         """Lazy — resolve LLMFuncs only when an analyze request actually arrives."""

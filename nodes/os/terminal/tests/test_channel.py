@@ -466,7 +466,7 @@ async def test_ground_renders_the_thread_cognitive_field(tmp_path):
     (root / "GROUND.md").write_text("---\nname: project\n---\n\nwelcome field\n")
 
     store = CardStore(root=root, outputs_dir=tmp_path / "out")
-    groundset = DefaultGroundSet(workspace_root=root, materialize=False)
+    groundset = DefaultGroundSet(root=root) 
 
     chan, _ = _channel(store, FakeSubprocesses(), groundset=groundset)
     async with chan.bootstrap() as runtime:
@@ -481,7 +481,7 @@ async def test_ground_reports_when_there_is_no_field(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     store = CardStore(root=root, outputs_dir=tmp_path / "out")
-    groundset = DefaultGroundSet(workspace_root=root, materialize=False)
+    groundset = DefaultGroundSet(root=root) 
 
     chan, _ = _channel(store, FakeSubprocesses(), groundset=groundset)
     async with chan.bootstrap() as runtime:
