@@ -1037,6 +1037,7 @@ class ListenerController(ListenLifecycle):
             interrupt=onset.interrupt,
             complete=False,
             priority=onset.priority,
+            hint=self._speaking_hint(result.text),
             description="listener:onset",
         ))
         self._notify_signal(f"onset interrupt={onset.interrupt} priority={onset.priority.name}")
@@ -1061,12 +1062,13 @@ class ListenerController(ListenLifecycle):
                 "%s clause packet %s #%s len=%d revised=%s",
                 self._log_prefix, packet.segment_id, packet.index, len(body), packet.revised,
             )
+            boost, cut = self._barge_in(deliver, body)
             self._broadcast(new_listener_signal(
                 body,
                 impulse_id=f"{packet.segment_id}#c{packet.index}",
                 paused=False,
                 interrupt=deliver.interrupt,
-                boost=self._barge_in(deliver, body),
+                boost=boost,
                 mode=deliver.mode,
                 low_conf=self._low_confidence_chars(
                     deliver.low_confidence,
@@ -1075,6 +1077,7 @@ class ListenerController(ListenLifecycle):
                 strength=strength,
                 complete=True,
                 priority=deliver.priority,
+                hint=self._speaking_hint(body, cut=cut),
                 description="listener:clause",
             ))
 
@@ -1108,23 +1111,50 @@ class ListenerController(ListenLifecycle):
                 )
                 self._notify_signal("deliver tail skipped (nothing new after clauses)")
                 return
+        boost, cut = self._barge_in(deliver, body)
         self._broadcast(new_listener_signal(
             body,
             segment_id=result.segment_id,
             impulse_id=self._utterance_id(result.segment_id),
             paused=True,
             interrupt=deliver.interrupt,
-            boost=self._barge_in(deliver, body),
+            boost=boost,
             mode=deliver.mode,
             low_conf=self._low_confidence_chars(deliver.low_confidence),
             db=db,
             strength=strength,
             complete=True,
             priority=deliver.priority,
+            hint=self._speaking_hint(body, cut=cut),
             description="listener:deliver",
         ))
         self._notify_signal(
             f"deliver mode={deliver.mode or 'notify'} priority={deliver.priority.name}"
+        )
+
+    def _is_speaking(self) -> bool:
+        """说侧此刻在不在出声; 探针缺席或挂掉都按"没在说"处理."""
+        if self._speaking_probe is None:
+            return False
+        try:
+            return bool(self._speaking_probe())
+        except Exception:  # 探针挂掉不该影响交付 — 退回"没在说话"
+            self._logger.debug("%s speaking probe failed", self._log_prefix, exc_info=True)
+            return False
+
+    def _speaking_hint(self, body: str, *, cut: bool = False) -> str:
+        """这一包要不要附一句"我正说着, 他打断了我"的提示?
+
+        与 ``barge_in_while_speaking`` 正交: 那一档会自动掐语音 (``cut=True``), 已经
+        掐过了就不必再提示; 没开那一档 (比如 duplex) 时, 提示把"要不要 clear_speech"
+        的判断推到模型眼前, 由模型决定, 而不是替它掐.
+        空内容的包不给(空尾包说的是"他停了", 不是"他在说"); 探针缺席或没在说也不给.
+        """
+        if cut or not body.strip() or not self._is_speaking():
+            return ""
+        return (
+            "ghost is speaking right now — if this packet is the human interrupting you, "
+            "consider clear_speech (or say replace=True) before replying."
         )
 
     def _barge_in_boost(self, deliver: DeliverSpec) -> Priority | None:
@@ -1137,21 +1167,14 @@ class ListenerController(ListenLifecycle):
         返回的是**提权**而不是 ``interrupt``: 提权让这一包在仲裁里按档位赢下当前注意力
         (只赢一局, nucleus 抢到后降回运行档), 不硬掐整轮.
         """
-        if not deliver.barge_in_while_speaking or self._speaking_probe is None:
-            return None
-        try:
-            speaking = bool(self._speaking_probe())
-        except Exception:  # 探针挂掉不该影响交付 — 退回"没在说话"
-            self._logger.debug("%s speaking probe failed", self._log_prefix, exc_info=True)
-            return None
-        if not speaking:
+        if not deliver.barge_in_while_speaking or not self._is_speaking():
             return None
         self._notify_signal(
             f"deliver boosted to {deliver.barge_in_boost.name} (ghost is speaking)"
         )
         return deliver.barge_in_boost
 
-    def _barge_in(self, deliver: DeliverSpec, body: str) -> Priority | None:
+    def _barge_in(self, deliver: DeliverSpec, body: str) -> tuple[Priority | None, bool]:
         """出声即让路: 提权一档, 并且掐掉正在播的那条语音流.
 
         两件事一起做, 因为它们是同一个判断的两半 —— "我在说, 他又说了". 提权赢的是
@@ -1160,11 +1183,14 @@ class ListenerController(ListenLifecycle):
 
         掐的判据里多一条 ``body``: 空内容的包不掐. 空尾包说的是"他停了", 不是"他在
         说" —— 拿它当剪子, 等于每次该我接话时先把自己的话剪掉. 有字的包才是他真说了什么.
+
+        返回 ``(boost, cut)``: ``cut`` 告诉调用者这一包是不是已经被自动掐过了.
         """
         boost = self._barge_in_boost(deliver)
-        if boost is not None and body:
+        cut = boost is not None and bool(body.strip())
+        if cut:
             self._cut_speech()
-        return boost
+        return boost, cut
 
     def _cut_speech(self) -> None:
         """掐掉正在播的语音流 — 只清说侧, 不动全身动作.

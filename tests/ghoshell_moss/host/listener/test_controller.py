@@ -1286,6 +1286,83 @@ def test_barge_in_does_not_touch_speech_while_not_speaking():
     assert cuts == []
 
 
+# ── speech-cancel hint: 我在说、他打断我 → 提示考虑 clear_speech ───────────────
+
+
+def _hint_controller(emitted: list, *, speaking: bool | None = True,
+                     barge_in: bool = False, per_clause: bool = False):
+    listener = _MockListener()
+    controller = ListenerController(
+        listener=listener,
+        asr=_MockASR(),
+        signal_broadcast=emitted.append,
+        speaking_probe=(None if speaking is None else (lambda: speaking)),
+    )
+    spec = always.model_copy(deep=True)
+    spec.deliver = spec.deliver.model_copy(
+        update={"per_clause": per_clause, "barge_in_while_speaking": barge_in},
+    )
+    controller.set_etiquette_spec(spec)
+    controller._set_active_etiquette(spec)
+    controller._cb = listener.result_observers[0]
+    return controller
+
+
+def test_speaking_hint_is_attached_to_a_content_packet_while_speaking():
+    """我在说、他来了有内容的一句 → 包上附 hint, 提示考虑 clear_speech."""
+    emitted = []
+    controller = _hint_controller(emitted, speaking=True)
+
+    controller._cb(_tail("你好", segment_id="g"))
+
+    assert len(emitted) == 1
+    sig = emitted[-1]
+    assert "clear_speech" in sig.hint
+    assert ListenerSignal.from_signal(sig).boost is None, "提示不是提权, 更不是自动掐"
+
+
+def test_speaking_hint_is_empty_when_not_speaking():
+    """没在出声 → 不附 hint."""
+    emitted = []
+    controller = _hint_controller(emitted, speaking=False)
+
+    controller._cb(_tail("你好", segment_id="g"))
+
+    assert emitted and emitted[-1].hint == ""
+
+
+def test_speaking_hint_is_empty_without_a_probe():
+    """没有说侧探针 (独立 listener node) → 不附 hint."""
+    emitted = []
+    controller = _hint_controller(emitted, speaking=None)
+
+    controller._cb(_tail("你好", segment_id="g"))
+
+    assert emitted and emitted[-1].hint == ""
+
+
+def test_speaking_hint_is_empty_on_an_empty_tail():
+    """空尾包说的是"他停了", 不是"他在说" → 不附 hint."""
+    emitted = []
+    controller = _hint_controller(emitted, speaking=True)
+
+    controller._cb(_tail("", segment_id="g"))
+
+    assert emitted and emitted[-1].hint == ""
+
+
+def test_speaking_hint_is_skipped_when_barge_in_already_cut_speech():
+    """礼仪已经自动掐掉了语音 (barge_in_while_speaking) → 不再提示同一件事."""
+    emitted, cuts = [], []
+    controller = _hint_controller(emitted, speaking=True, barge_in=True)
+    controller._speech_cutter = lambda: cuts.append("cut")
+
+    controller._cb(_tail("你好", segment_id="g"))
+
+    assert cuts == ["cut"], "自动掐照旧"
+    assert emitted and emitted[-1].hint == "", "已经掐过, 不再让模型考虑 clear_speech"
+
+
 def test_no_builtin_but_cue_yields_to_speech_by_default():
     """出声即让路是「这一档」的选择: 内建礼仪里只有 cue 打开它.
 
