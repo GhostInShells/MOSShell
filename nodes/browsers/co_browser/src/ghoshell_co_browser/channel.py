@@ -11,11 +11,16 @@ disappears from the model's interface entirely.
 from __future__ import annotations
 
 import asyncio
+import pathlib
+import tempfile
+import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from PIL import Image
+
 from ghoshell_moss.contracts.subprocesses import Subprocesses
-from ghoshell_moss.core.blueprint.channel_builder import new_channel
+from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, new_channel
 from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.tools.module_eval import ModuleEval
 
@@ -148,6 +153,27 @@ def build_co_browser_channel(
         :param n: how many entries to show.
         """
         return eval.history(n)
+
+    @chan.build.command(name="screenshot", always_observe=True, available=enabled)
+    async def screenshot(full_page: bool = False, timeout: float = 30.0) -> str:
+        """Capture the current page into TMP and return it as an image observation.
+
+        Saves a PNG under the system temp directory, reads it back and returns
+        it as an image observation, so the model sees the page without touching
+        files. The call also streams onto the human's surface as a frame.
+
+        :param full_page: capture the whole scrollable page instead of the viewport.
+        :param timeout: seconds before the capture raises TimeoutError.
+        """
+        path = pathlib.Path(tempfile.gettempdir()) / f"co-browser-shot-{int(time.time() * 1000)}.png"
+        code = f"screenshot(path={str(path)!r}, full_page={bool(full_page)!r})"
+        frame = store.new_frame(FrameKind.EXEC, code)
+        await _head(frame)
+        result = await _run_frame(frame, timeout=timeout)
+        if not path.is_file():
+            return f"screenshot failed: {result}"
+        with Image.open(path) as image:
+            return CommandUtil.observe_image(f"screenshot saved at {path}", image, format="PNG")
 
     @chan.build.named_notices
     def notices() -> dict[str, str]:

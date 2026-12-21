@@ -6,7 +6,10 @@ pre-loaded objects; the model drives them via exec/aexec.
 """
 
 import json
+import tempfile
+import time
 import urllib.parse
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
@@ -21,3 +24,11 @@ playwright = sync_playwright().start()
 browser = playwright.chromium.launch(headless=False, args=["--start-maximized"])
 context = browser.new_context(no_viewport=True)
 page = context.new_page()
+
+
+def screenshot(path=None, *, full_page=False):
+    """Capture the current page to a PNG under TMP; returns the file path."""
+    if path is None:
+        path = str(Path(tempfile.gettempdir()) / f"co-browser-shot-{int(time.time() * 1000)}.png")
+    page.screenshot(path=path, full_page=full_page)
+    return path
