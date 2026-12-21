@@ -1326,7 +1326,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
 
         channel.build.named_notices(_notices)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def create(name: str, description: str, anchor: str | None = None) -> str:
             """Create a research line — a name, a description, and its desk.
 
@@ -1346,7 +1346,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             """
             return await self.create(name, description, anchor)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def explore(
                 name: str,
                 text__: str,
@@ -1384,7 +1384,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             """
             return await self.explore(name, text__, provider, model, effort, ttl)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def archive(name: str) -> str:
             """Close a research line — the explicit ending.
 
@@ -1396,7 +1396,7 @@ class ExplorerModule(AbsEmanationModule[ExplorerLoop]):
             """
             return await self.archive(name)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def meta(limit: int = 12) -> str:
             """List every explorer line — the pull-only pointer surface.
 

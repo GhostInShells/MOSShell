@@ -2658,7 +2658,7 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
 
         channel.build.named_notices(_notices)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def create(name: str, path: str, description: str, works: int = 0) -> str:
             """Create a directory-governing commune on an existing directory.
 
@@ -2679,7 +2679,7 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
             """
             return await self.create_commune(name, path, description, works=works)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def goal(name: str, text__: str, anchor: str | None = None) -> str:
             """Assign a goal to a commune and start its run.
 
@@ -2700,7 +2700,7 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
             """
             return await self.assign_goal(name, text__, anchor=anchor)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def retire(name: str) -> str:
             """Retire a commune recursively — its works, sub-communes, claim and branch.
 
@@ -2718,7 +2718,7 @@ class CommuneModule(AbsEmanationModule[CommuneLoop | CommuneWorkLoop]):
                 )
             return await self.retire_commune(name)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def meta(limit: int = 12) -> str:
             """List top-level communes — the pull-only pointer surface.
 

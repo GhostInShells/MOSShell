@@ -477,7 +477,7 @@ class LocalEmanationsManager(EmanationsManager):
 
         channel.build.virtual_children(_virtual_children)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def instances(
             kind: str = "",
             state: str = "",
@@ -566,7 +566,7 @@ class LocalEmanationsManager(EmanationsManager):
                 )
             return "\n".join(lines)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def stop(unique_name: str, reason: str = "") -> str:
             """Stop one instance, queued or running.
 
@@ -575,7 +575,7 @@ class LocalEmanationsManager(EmanationsManager):
             """
             return await self.stop_emanation(unique_name, reason)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def stop_kind(kind: str, reason: str = "") -> str:
             """Stop every instance of one kind, queued ones included.
 
@@ -604,7 +604,7 @@ class LocalEmanationsManager(EmanationsManager):
             """
             return await self.load_spec(text__)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def unload(kind: str) -> str:
             """Close a loaded kind — its module stops; the declaration stays listed until `load`.
 
@@ -612,7 +612,7 @@ class LocalEmanationsManager(EmanationsManager):
             """
             return await self.unload(kind)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def mount(kind: str) -> str:
             """Mount a loaded kind's channel — its instruction, notice and verbs become visible.
 
@@ -625,7 +625,7 @@ class LocalEmanationsManager(EmanationsManager):
             """
             return await self.mount(kind)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def unmount(kind: str) -> str:
             """Unmount a kind's channel — it goes back to a one-line hint on the notice.
 

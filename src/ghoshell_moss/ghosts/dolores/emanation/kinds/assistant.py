@@ -881,7 +881,7 @@ class AssistantModule(AbsEmanationModule[AssistantLoop]):
     # ── the channel ──────────────────────────────────────────────────────────
 
     def build_ego_channel(self, channel: PrimeChannel) -> PrimeChannel:
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def create(
                 name: str,
                 title: str,
@@ -911,7 +911,7 @@ class AssistantModule(AbsEmanationModule[AssistantLoop]):
             """
             return await self.create(name, title, description, prompt, nodes, workspace)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def regroup(name: str, nodes: str = "") -> str:
             """Replace a live assistant's mesh node channels — the whole membership.
 
@@ -925,7 +925,7 @@ class AssistantModule(AbsEmanationModule[AssistantLoop]):
             """
             return await self.regroup(name, nodes)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def facade(name: str) -> str:
             """Read a live assistant's shell facade — its channels and what they are.
 

@@ -746,7 +746,7 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
     # ── the channel ──────────────────────────────────────────────────────────
 
     def build_ego_channel(self, channel: PrimeChannel) -> PrimeChannel:
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def open(path: str, description: str = "") -> str:
             """Open an engram on an existing directory — a long-lived governance field.
 
@@ -762,7 +762,7 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
             """
             return await self.open_engram(path, description)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def read(path: str, text__: str = "") -> str:
             """Zero-context read — ask the engram's directory a question.
 
@@ -776,7 +776,7 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
             """
             return await self.read(path, text__)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def write(path: str, text__: str = "", anchor: str | None = None) -> str:
             """Ego-projected write — update an engram's directory; returns the answer later.
 
@@ -793,7 +793,7 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
             """
             return await self.write(path, text__, anchor)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def meta(limit: int = 12) -> str:
             """List every opened engram — address, directory, description and last update.
 

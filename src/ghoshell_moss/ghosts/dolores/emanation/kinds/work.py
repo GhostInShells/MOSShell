@@ -1263,7 +1263,7 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
 
         channel.build.named_notices(_notices)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def create_task(
                 task: str,
                 description: str,
@@ -1283,7 +1283,7 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
             """
             return await self.create_task(task, description, text__, verification)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def enter(
                 name: str,
                 task: str,
@@ -1320,7 +1320,7 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
             """
             return await self.enter(name, task, text__, workspace, anchor, ttl)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def set_status(name: str, status: str) -> str:
             """Set a task's status (one natural-language line); `archived` retires it.
 
@@ -1334,7 +1334,7 @@ class WorkModule(AbsEmanationModule[WorkLoop]):
             """
             return await self.set_status(name, status)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def meta(limit: int = 12) -> str:
             """List work tasks — the pull-only pointer surface.
 

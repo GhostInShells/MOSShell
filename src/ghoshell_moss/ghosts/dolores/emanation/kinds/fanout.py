@@ -515,7 +515,7 @@ class FanoutModule(AbsEmanationModule[FanoutLoop]):
     # ── the channel ──────────────────────────────────────────────────────────
 
     def build_ego_channel(self, channel: PrimeChannel) -> PrimeChannel:
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def think(text__: str = "") -> str:
             """One-shot side thought — ask a question, get one answer later.
 
@@ -535,7 +535,7 @@ class FanoutModule(AbsEmanationModule[FanoutLoop]):
             """
             return await self.think(text__)
 
-        @channel.build.command()
+        @channel.build.command(always_observe=True)
         async def work(path: str, text__: str = "") -> str:
             """One-shot parallel write — give a path and a task, get one answer later.
 
