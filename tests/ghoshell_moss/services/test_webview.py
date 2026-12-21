@@ -232,3 +232,55 @@ async def test_focusing_a_view_clears_it_for_everyone(
             converged = two.items()[0].state
             assert converged.unread_count == 0
             assert converged.focused_at is not None
+
+
+# -- action / awaiting ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_action_runs_until_its_last_token_ends(server_operator, client_operator):
+    """``action`` marks the view as running while a token is held, and clears
+    when the last one ends — set from the command lifecycle, not from CTML."""
+    server = WebViewServer.from_operator(server_operator, _declaration())
+    async with server, WebViewClient.from_operator(client_operator) as client:
+        await asyncio.sleep(0.6)
+        assert client.items()[0].state.action is None
+
+        first = server.begin_action('exec ls')
+        await asyncio.sleep(0.4)
+        assert client.items()[0].state.action == 'exec ls'
+
+        second = server.begin_action('exec pwd')
+        await asyncio.sleep(0.4)
+        assert client.items()[0].state.action == 'exec pwd'
+
+        server.end_action(second)
+        await asyncio.sleep(0.4)
+        assert client.items()[0].state.action == 'exec ls'
+
+        server.end_action(first)
+        await asyncio.sleep(0.4)
+        assert client.items()[0].state.action is None
+
+
+@pytest.mark.asyncio
+async def test_awaiting_carries_description_and_url_and_clears(
+        server_operator, client_operator,
+):
+    server = WebViewServer.from_operator(server_operator, _declaration())
+    async with server, WebViewClient.from_operator(client_operator) as client:
+        await asyncio.sleep(0.6)
+        assert client.items()[0].state.awaiting is None
+
+        server.set_awaiting(
+            description='card #12 awaiting approval', url='http://x/terminal',
+        )
+        await asyncio.sleep(0.4)
+        waiting = client.items()[0].state.awaiting
+        assert waiting is not None
+        assert waiting.description == 'card #12 awaiting approval'
+        assert waiting.url == 'http://x/terminal'
+
+        server.clear_awaiting()
+        await asyncio.sleep(0.4)
+        assert client.items()[0].state.awaiting is None

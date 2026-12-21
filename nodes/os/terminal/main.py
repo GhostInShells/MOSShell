@@ -96,11 +96,45 @@ async def main(matrix: Matrix) -> None:
     print(f"[terminal] cards at {surface.url} — root {store.root}", flush=True)
     # Announce this node's page on the mesh so any screen adopts it as a window.
     # The url is runtime data (an ephemeral port), so the declaration is built here.
-    await WebViewServer.serve(
+    server = await WebViewServer.serve(
         matrix,
         WebViewDeclaration(url=surface.url, title="terminal", icon="terminal"),
     )
+    _mirror_store_to_webview(store, server, surface.url)
     await matrix.provide_channel(channel)
+
+
+def _mirror_store_to_webview(store: CardStore, server, url: str) -> None:
+    """Mirror the store's doing onto the webview condition — no CTML involved.
+
+    awaiting: a card is waiting for the human's verdict → yellow tile with the
+    card's title, and a click lands on this node's page.  action: a card's
+    process is running → the tile spins green.
+    """
+    action_tokens: dict[int, str] = {}
+
+    def _sync() -> None:
+        waiting = store.awaiting()
+        if waiting:
+            card = waiting[-1]
+            what = card.title or card.type.value
+            server.set_awaiting(
+                description=f"terminal #{card.id} awaiting approval: {what}",
+                url=url,
+            )
+        else:
+            server.clear_awaiting()
+
+        running = {c.id: c for c in store.running()}
+        for cid in [cid for cid in action_tokens if cid not in running]:
+            server.end_action(action_tokens.pop(cid))
+        for cid, card in running.items():
+            if cid not in action_tokens:
+                label = card.title or card.content.strip().splitlines()[0][:60] or "command"
+                action_tokens[cid] = server.begin_action(f"terminal: {label}")
+
+    store.add_listener(_sync)
+    _sync()
 
 
 if __name__ == "__main__":

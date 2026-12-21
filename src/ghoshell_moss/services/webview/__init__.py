@@ -25,6 +25,7 @@ from .declaration import (
     ACTIVATE_KEY,
     KIND,
     STATE_KEY,
+    WebViewAwaiting,
     WebViewDeclaration,
     WebViewState,
 )
@@ -37,6 +38,7 @@ __all__ = [
     'ACTIVATE_KEY',
     'WebViewDeclaration',
     'WebViewState',
+    'WebViewAwaiting',
     'WebViewServer',
     'WebViewClient',
     'WebViewItem',

@@ -25,11 +25,22 @@ from typing import Any
 from ghoshell_moss.services.webview import WebViewClient
 
 from . import projection as P
-from .model import ScreenModel
+from .model import Awaiting, ScreenModel
 
 __all__ = ["WebViewBridge"]
 
 FrameSink = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+def _awaiting(state: Any) -> Awaiting | None:
+    """The webview condition's awaiting → the screen model's own gate record."""
+    waiting = getattr(state, "awaiting", None)
+    if waiting is None:
+        return None
+    return Awaiting(
+        description=getattr(waiting, "description", ""),
+        url=getattr(waiting, "url", None),
+    )
 
 
 class WebViewBridge:
@@ -67,14 +78,18 @@ class WebViewBridge:
         for address, item in live.items():
             existing = self._model.item_of_service(address)
             if existing is not None:
-                # Already here: the only thing a change can carry now is its face.
-                # Faces change on their own clock, so they travel as their own delta
-                # instead of dragging the whole arrangement along.
+                # Already here: the only thing a change can carry now is its face
+                # and its doing (action/awaiting). Faces change on their own clock,
+                # so they travel as their own delta instead of dragging the whole
+                # arrangement along.
                 faced = self._model.set_face(
                     existing.id, item.state.face_line, item.state.face_art
                 )
-                if faced is not None:
-                    await self._emit(P.face_frame(faced))
+                statused = self._model.set_status(
+                    existing.id, item.state.action, _awaiting(item.state)
+                )
+                if faced is not None or statused is not None:
+                    await self._emit(P.face_frame(faced or statused))
                 continue
             adopted = self._model.adopt(
                 address,
@@ -86,6 +101,9 @@ class WebViewBridge:
                 face = self._model.set_face(
                     adopted.id, item.state.face_line, item.state.face_art
                 ) or adopted
+                self._model.set_status(
+                    face.id, item.state.action, _awaiting(item.state)
+                )
                 await self._emit(P.open_frame(face))
                 changed = True
 

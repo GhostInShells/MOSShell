@@ -24,11 +24,19 @@ class FakeDeclaration:
 
 
 @dataclass
+class FakeAwaiting:
+    description: str = ""
+    url: str | None = None
+
+
+@dataclass
 class FakeState:
     """The condition fields the bridge reads. Defaults mirror the real ones."""
 
     face_line: str | None = None
     face_art: str | None = None
+    action: str | None = None
+    awaiting: FakeAwaiting | None = None
 
 
 @dataclass
@@ -182,3 +190,34 @@ async def test_the_same_face_again_sends_nothing():
     await client.fire()
 
     assert rec.frames == []
+
+
+@pytest.mark.asyncio
+async def test_action_and_awaiting_ride_a_face_frame_and_clear_again():
+    """A node's doing (running / waiting on a human) is a delta like its face."""
+    model = ScreenModel()
+    rec = Recorder()
+    item = FakeItem("cell/a/webview", FakeDeclaration("http://x/a", "a"))
+    client = FakeClient([item])
+    bridge = WebViewBridge(model, client, emit=rec.broadcast)
+    await bridge.start()
+    rec.frames.clear()
+
+    item.state = FakeState(action="exec ls")
+    await client.fire()
+    assert rec.types() == ["face"]
+    assert rec.frames[-1]["action"] == "exec ls"
+
+    item.state = FakeState(
+        action=None, awaiting=FakeAwaiting(description="card #12 awaiting approval",
+                                           url="http://x/terminal"),
+    )
+    await client.fire()
+    assert rec.frames[-1]["action"] is None
+    assert rec.frames[-1]["awaiting"] == {
+        "description": "card #12 awaiting approval", "url": "http://x/terminal",
+    }
+
+    item.state = FakeState()
+    await client.fire()
+    assert rec.frames[-1]["awaiting"] is None

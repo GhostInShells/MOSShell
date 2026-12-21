@@ -56,6 +56,14 @@ What the condition is, and what it deliberately is not:
     the cost the pool exists to avoid.
   - **A summary beats a screenshot** — text inside a thumbnail is unreadable at
     tile size, one line is not.  That is why the line is the primary face.
+
+* **Two more conditions say what the view is *doing*.**  ``action`` marks a
+  view that is running something right now (a spinner on the tile; the optional
+  string is its label, shown on hover).  ``awaiting`` marks a view that cannot
+  go on until a human decides (a gate — a terminal card needing a verdict, an
+  export needing acceptance): a description plus the ``url`` where the decision
+  lives.  Both are set from the node's own command lifecycle — never from the
+  model's CTML — and both clear when the thing they describe ends.
 """
 
 import time
@@ -65,7 +73,7 @@ from ghoshell_moss.core.blueprint.service import ServiceDeclaration
 
 __all__ = [
     'KIND', 'STATE_KEY', 'ACTIVATE_KEY',
-    'WebViewDeclaration', 'WebViewState',
+    'WebViewDeclaration', 'WebViewState', 'WebViewAwaiting',
 ]
 
 KIND = 'webview'
@@ -109,6 +117,22 @@ class WebViewDeclaration(ServiceDeclaration):
         return KIND
 
 
+class WebViewAwaiting(BaseModel):
+    """What a view is waiting for the human to decide — the fact, not the question.
+
+    A view that cannot go on until a human acts (a terminal card asking for a
+    verdict, an editor export waiting to be accepted) publishes this as part of
+    its condition: the screen marks the tile, and clicking it lands the human on
+    ``url`` — the page where the decision is made.
+    """
+
+    description: str = ""
+    """What is being waited for — one line, shown on hover."""
+
+    url: str | None = None
+    """Where the human goes to decide it.  ``None`` = the view's own ``url``."""
+
+
 class WebViewState(BaseModel):
     """Condition of a web view.  Replaced wholesale, never merged in place."""
 
@@ -147,6 +171,22 @@ class WebViewState(BaseModel):
     decoders and N contenders for attention, which is the cost a pool exists to
     avoid. A summary beats a screenshot: text in a thumbnail is unreadable,
     one line is not.
+    """
+
+    action: str | None = None
+    """The view is doing something right now — an optional label, or ``""``.
+
+    ``None`` = idle.  Set from the command lifecycle (begin/end), never by the
+    model from CTML: a consumer reads it as "this view is running" (a spinner on
+    the tile).  The label is what it is doing, shown on hover when there is one.
+    """
+
+    awaiting: WebViewAwaiting | None = None
+    """The view is waiting for a human decision — ``None`` = not waiting.
+
+    Set while a human gate is open (a card awaiting a verdict, an export
+    awaiting acceptance) and cleared when it resolves.  The label says what is
+    being waited for; ``url`` says where the human decides it.
     """
 
     def encode(self) -> bytes:

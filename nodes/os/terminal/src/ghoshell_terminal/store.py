@@ -14,6 +14,7 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -100,6 +101,7 @@ class CardStore:
         self._waiters: dict[int, asyncio.Future] = {}
         self._verdicts: dict[int, str] = {}
         self._counter = 0
+        self._listeners: list[Callable[[], None]] = []
 
     def _trim(self) -> None:
         """Evict the oldest settled cards past the cap, never a running one.
@@ -274,6 +276,22 @@ class CardStore:
         card.updated = time.time()
         return card
 
+    def add_listener(self, callback: Callable[[], None]) -> None:
+        """Fire ``callback`` whenever a card's state changes.
+
+        The node uses this to mirror the store's doing onto its webview
+        condition (action / awaiting); the store itself knows nothing of webviews.
+        A listener that raises does not fail the state change.
+        """
+        self._listeners.append(callback)
+
+    def _notify_listeners(self) -> None:
+        for callback in list(self._listeners):
+            try:
+                callback()
+            except Exception:
+                pass
+
     def set_state(
         self, card_id: int, state: CardState, *, exit_code: int | None = None
     ) -> Card:
@@ -289,6 +307,7 @@ class CardStore:
             if self._log is not None:
                 self._log.append(card)
             self._trim()
+        self._notify_listeners()
         return card
 
     def append_output(self, card_id: int, lines: list[str]) -> Card:

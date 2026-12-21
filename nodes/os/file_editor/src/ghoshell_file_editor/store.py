@@ -34,6 +34,7 @@ import re
 import secrets
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .structure import (
@@ -113,6 +114,23 @@ class DocStore:
         # approvals over" — so they are two different pieces of state.
         self._trusted: list[str] = []
         self._global_trust = False
+        self._listeners: list[Callable[[], None]] = []
+
+    def add_listener(self, callback: Callable[[], None]) -> None:
+        """Fire ``callback`` whenever an action is added or changes state.
+
+        The node uses this to mirror the store's doing onto its webview
+        condition (action / awaiting); the store itself knows nothing of webviews.
+        A listener that raises does not fail the action.
+        """
+        self._listeners.append(callback)
+
+    def _notify_listeners(self) -> None:
+        for callback in list(self._listeners):
+            try:
+                callback()
+            except Exception:
+                pass
 
     @property
     def drafts_dir(self) -> Path:
@@ -434,6 +452,7 @@ class DocStore:
             payload=payload,
         )
         thread.actions.append(action)
+        self._notify_listeners()
         return action
 
     def action(self, thread_id: str, n: int) -> Action:
@@ -503,12 +522,14 @@ class DocStore:
         action.effect = effect_of(before, after)
         action.state = "applied"
         self._mirror(thread)
+        self._notify_listeners()
         return action
 
     def cancel(self, thread_id: str, n: int) -> Action:
         action = self.action(thread_id, n)
         if action.state == "streaming":
             action.state = "cancelled"
+            self._notify_listeners()
         return action
 
     # -- atomic mutations ---------------------------------------------------
@@ -706,6 +727,7 @@ class DocStore:
         thread = self._require(thread_id)
         action = self.action(thread_id, n)
         action.state = state
+        self._notify_listeners()
         return action
 
     # -- dialogue -----------------------------------------------------------

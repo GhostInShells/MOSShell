@@ -31,7 +31,13 @@ from ghoshell_moss.core.blueprint.service import (
     ServiceServer,
 )
 
-from .declaration import ACTIVATE_KEY, STATE_KEY, WebViewDeclaration, WebViewState
+from .declaration import (
+    ACTIVATE_KEY,
+    STATE_KEY,
+    WebViewAwaiting,
+    WebViewDeclaration,
+    WebViewState,
+)
 
 class _Unset:
     """Sentinel type for "leave this field alone".
@@ -72,6 +78,11 @@ class WebViewServer(ServiceServer):
         # A view is born active: its activity stamp starts at its birth, so it
         # has a defined place in a recency-ordered region before anything happens.
         self._state = WebViewState(last_activity_at=declaration.created)
+        # Concurrent actions / awaitings can overlap (two terminal cards running
+        # at once); each caller holds its own token and the condition carries
+        # the latest claim of each kind while at least one is open.
+        self._actions: dict[str, str] = {}
+        self._next_token = 0
 
     # -- ServiceServer interface -----------------------------------------
 
@@ -185,6 +196,57 @@ class WebViewServer(ServiceServer):
         self._state.unread_count += 1
         self._state.last_message = message
         self._publish()
+
+    def begin_action(self, label: str | None = None) -> str:
+        """Mark the view as doing something right now; returns a token.
+
+        The caller holds the token and hands it to ``end_action`` when the work
+        ends.  Overlapping actions are fine: the condition carries the latest
+        claim until the last one ends, then ``action`` clears.  This is called
+        from the command lifecycle, never by the model through CTML.
+        """
+        self._require_running()
+        self._next_token += 1
+        token = f"action:{self._next_token}"
+        self._actions[token] = label or ""
+        self._sync_action()
+        self._publish()
+        return token
+
+    def end_action(self, token: str) -> None:
+        """Release one action token; an unknown or already-ended token is a no-op."""
+        self._require_running()
+        if self._actions.pop(token, None) is None:
+            return
+        self._sync_action()
+        self._publish()
+
+    def set_awaiting(self, description: str = "", url: str | None = None) -> None:
+        """Mark the view as waiting on a human decision.
+
+        ``description`` is what is being waited for (shown on hover); ``url`` is
+        where the human decides it (``None`` = the view's own url).  A view has
+        at most one gate the screen shows: a second call replaces the first, and
+        ``clear_awaiting`` takes it away.  Like ``begin_action``, this belongs to
+        the node's own lifecycle — the model never calls it through CTML.
+        """
+        self._require_running()
+        self._state.awaiting = WebViewAwaiting(description=description, url=url)
+        self._state.last_activity_at = time.time()
+        self._publish()
+
+    def clear_awaiting(self) -> None:
+        """Take the waiting mark off the view (a no-op when it was not waiting)."""
+        self._require_running()
+        if self._state.awaiting is None:
+            return
+        self._state.awaiting = None
+        self._state.last_activity_at = time.time()
+        self._publish()
+
+    def _sync_action(self) -> None:
+        self._state.action = list(self._actions.values())[-1] if self._actions else None
+        self._state.last_activity_at = time.time()
 
     # -- operator handlers -----------------------------------------------
 

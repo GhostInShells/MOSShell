@@ -86,11 +86,50 @@ async def main(matrix: Matrix) -> None:
     await surface.start()
     print(f"[file_editor] cards at {surface.url} — drafts {store.drafts_dir}", flush=True)
     # Announce this node's page on the mesh so any screen adopts it as a window.
-    await WebViewServer.serve(
+    server = await WebViewServer.serve(
         matrix,
         WebViewDeclaration(url=surface.url, title="file editor", icon="editor"),
     )
+    _mirror_store_to_webview(store, server, surface.url)
     await matrix.provide_channel(channel)
+
+
+def _mirror_store_to_webview(store: DocStore, server, url: str) -> None:
+    """Mirror the store's doing onto the webview condition — no CTML involved.
+
+    awaiting: an export is waiting for the human to accept → yellow tile with
+    its label, a click lands on this node's page.  action: an action is still
+    streaming (write/append) → the tile spins green.
+    """
+    action_tokens: dict[str, str] = {}
+
+    def _sync() -> None:
+        pending = store.pending_exports()
+        if pending:
+            _thread_id, action = pending[-1]
+            what = action.label or action.kind
+            server.set_awaiting(
+                description=f"file editor export awaiting acceptance: {what}",
+                url=url,
+            )
+        else:
+            server.clear_awaiting()
+
+        streaming = {
+            f"{t.id}:{a.n}": a
+            for t in store.threads()
+            for a in t.actions
+            if a.state == "streaming"
+        }
+        for key in [k for k in action_tokens if k not in streaming]:
+            server.end_action(action_tokens.pop(key))
+        for key, action in streaming.items():
+            if key not in action_tokens:
+                label = action.label or action.kind
+                action_tokens[key] = server.begin_action(f"file editor: {label}")
+
+    store.add_listener(_sync)
+    _sync()
 
 
 if __name__ == "__main__":

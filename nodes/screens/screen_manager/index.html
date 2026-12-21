@@ -551,6 +551,36 @@
   }
   .tile.sel::before { border-color: var(--sheen-strong); animation: none; opacity: 1; }
 
+
+  /* ===== 状态：action = 在跑（绿圈），awaiting = 等人点头（黄边） =====
+     颜色是状态，不做装饰。字符串（在跑什么 / 等什么）只在悬停时露出来：
+     它是说明，不该抢砖的名字。 */
+  .tile.acting::after, .slot.acting::after {
+    content: ''; position: absolute; border-radius: inherit; pointer-events: none;
+    padding: 2px;
+    background: conic-gradient(from 0deg, transparent 0 55%, var(--acting, #4ade80) 92%, transparent 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: acting-spin 1.2s linear infinite;
+    z-index: 1;
+  }
+  .tile.acting::after { inset: -3px; }
+  .slot.acting::after { inset: 0; }
+  @keyframes acting-spin { to { transform: rotate(1turn); } }
+  .tile.awaiting, .slot.awaiting { border-color: var(--awaiting, #f5c542); }
+  .tile.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35), var(--tile-shadow); }
+  .slot.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35); }
+  .tile .tile-status, .slot-bar .slot-status {
+    display: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; font-size: 11px; opacity: .9;
+  }
+  .tile .tile-status { color: #9fe0b0; }
+  .tile.awaiting .tile-status { color: var(--awaiting, #f5c542); }
+  .tile:hover .tile-status { display: block; }
+  .slot-bar .slot-status { margin-left: 6px; font-size: 11px; color: #9fe0b0; }
+  .slot.awaiting .slot-status { color: var(--awaiting, #f5c542); }
+  .slot:hover .slot-status { display: inline-block; }
+
   /* ===== background：MOSS 文字（遮罩，等宽反解） ===== */
   #moss span {
     font-weight: 900; letter-spacing: .02em;
@@ -968,6 +998,8 @@ function makeSlot(it) {
   const name = document.createElement('span');
   name.className = 'name';
   name.textContent = it.label || it.id;
+  const status = document.createElement('span');
+  status.className = 'slot-status';
   const sp = document.createElement('span');
   sp.className = 'sp';
   const btn = document.createElement('button');
@@ -977,12 +1009,14 @@ function makeSlot(it) {
     e.stopPropagation();
     send({ type: 'focus', id: focusId === it.id ? '' : it.id });
   });
-  bar.append(name, sp, btn);
+  bar.append(name, status, sp, btn);
   const fr = document.createElement('iframe');
   fr.src = it.url;
   slot.append(bar, fr);
   stage.appendChild(slot);
   it.slot = slot; it.iframe = fr; it.barName = name; it.barBtn = btn;
+  it.barStatus = status;
+  itemStatus(it.id);
 }
 
 function destroySlot(id) {
@@ -2348,6 +2382,29 @@ function tileFace(id) {
     t.art.removeAttribute('src'); t.art.style.display = 'none';
     t.el.classList.remove('arted');
   }
+  itemStatus(id);
+}
+
+// action（在跑）与 awaiting（等人）是砖面上的两种状态；文字只在悬停时露出来。
+function itemStatus(id) {
+  const it = items.get(id); if (!it) return;
+  const acting = it.action !== null && it.action !== undefined;
+  const waiting = it.awaiting || null;
+  const text = waiting ? (waiting.description || 'awaiting') : (acting ? (it.action || 'working') : '');
+  const t = tiles.get(id);
+  if (t) {
+    t.el.classList.toggle('acting', acting && !waiting);
+    t.el.classList.toggle('awaiting', !!waiting);
+    if (t.status) el_setText(t.status, text);
+    if (text) t.el.title = text; else t.el.removeAttribute('title');
+  }
+  const s = it.slot;
+  if (s) {
+    s.classList.toggle('acting', acting && !waiting);
+    s.classList.toggle('awaiting', !!waiting);
+    if (it.barStatus) el_setText(it.barStatus, text);
+    if (text) s.title = text; else s.removeAttribute('title');
+  }
 }
 
 function el_setText(el, text) { if (el.textContent !== text) el.textContent = text; }
@@ -2358,9 +2415,10 @@ function makeTile(it) {
   const art = document.createElement('img'); art.className = 'tile-art';
   art.alt = ''; art.style.display = 'none';
   const line = document.createElement('span'); line.className = 'tile-line';
+  const status = document.createElement('span'); status.className = 'tile-status';
   const name = document.createElement('span'); name.className = 'tile-name';
   const caption = document.createElement('div'); caption.className = 'tile-caption';
-  caption.append(line, name);
+  caption.append(line, status, name);
   el.append(art, caption);
   // hover = 焦点拉伸的入口，也是"醒"的计时器起点。只做"变大变清"，**绝不移动**
   // （理由见 layoutPool）。亮不亮由"停够没有"决定，不由"碰到了没有"决定。
@@ -2376,7 +2434,7 @@ function makeTile(it) {
   poolEl.appendChild(el);
   // seed 是这块砖的**稳定**身份，不随池序变 —— 漂移的相位若挂在序号 k 上，
   // 每次重排所有卡片的抖动会同时跳一下，看着像全屏抽筋。
-  tiles.set(it.id, { el, bl: -1, hk: 0, line, name, art, seed: tileSeed++,
+  tiles.set(it.id, { el, bl: -1, hk: 0, line, status, name, art, seed: tileSeed++,
                      bx: null, by: null, bu: null });
   tileFace(it.id);
 }
@@ -2771,10 +2829,12 @@ function route(f) {
           const cur = items.get(it.id);
           cur.label = it.label; cur.group = it.group; cur.url = it.url;
           cur.face_line = it.face_line; cur.face_art = it.face_art;
-          tileFace(it.id);
+          cur.action = it.action ?? null; cur.awaiting = it.awaiting || null;
+          tileFace(it.id); itemStatus(it.id);
         } else {
           const entry = { id: it.id, url: it.url, label: it.label, group: it.group, icon: it.icon,
-                          face_line: it.face_line, face_art: it.face_art };
+                          face_line: it.face_line, face_art: it.face_art,
+                          action: it.action ?? null, awaiting: it.awaiting || null };
           items.set(it.id, entry); makeSlot(entry);
         }
       });
@@ -2786,7 +2846,8 @@ function route(f) {
       const it = f.item;
       if (!items.has(it.id)) {
         const entry = { id: it.id, url: it.url, label: it.label, group: it.group, icon: it.icon,
-                        face_line: it.face_line, face_art: it.face_art };
+                        face_line: it.face_line, face_art: it.face_art,
+                        action: it.action ?? null, awaiting: it.awaiting || null };
         items.set(it.id, entry); makeSlot(entry);
       } else {
         // navigate：已存在的 item 换 url，iframe 原地重载（不 reparent）。
@@ -2808,7 +2869,8 @@ function route(f) {
     case 'face': {
       const it = items.get(f.id); if (!it) break;
       it.face_line = f.face_line; it.face_art = f.face_art;
-      tileFace(f.id);
+      it.action = f.action ?? null; it.awaiting = f.awaiting || null;
+      tileFace(f.id); itemStatus(f.id);
       break;
     }
     case 'veil': {

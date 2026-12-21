@@ -526,11 +526,17 @@ def build_screen_channel(
             if item is None:
                 continue
             face = (item.face_line or "").strip()
+            doing = ""
+            if item.awaiting is not None:
+                doing += f" [awaiting: {item.awaiting.description or '?'}]"
+            if item.action is not None:
+                doing += f" [action: {item.action or 'running'}]"
             origin = f"service {item.service}" if item.service else "hand-opened"
             group = f"group {item.group}" if item.group else "desktop"
             lines.append(
                 f"  #{iid} {item.label or iid}"
                 + (f" ({face})" if face else "")
+                + doing
                 + f" — {origin}, {group}, {item.url}"
             )
         return "\n".join(lines)

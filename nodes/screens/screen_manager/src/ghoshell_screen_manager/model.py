@@ -33,6 +33,7 @@ from math import ceil
 
 __all__ = [
     "Item",
+    "Awaiting",
     "ScreenModel",
     "Layout",
     "Cell",
@@ -64,6 +65,16 @@ class LayoutError(ValueError):
 
 
 @dataclass
+class Awaiting:
+    """A view waiting on a human decision — the screen marks its tile yellow."""
+
+    description: str = ""
+    """What is being waited for — shown on hover."""
+    url: str | None = None
+    """Where the human decides it; None = the item's own url."""
+
+
+@dataclass
 class Item:
     """A windowable thing in the materialization pool.
 
@@ -82,6 +93,10 @@ class Item:
     """What the tile says about itself right now — a node's own words, when it has any."""
     face_art: str | None = None
     """A still image for the tile, when the node offers one."""
+    action: str | None = None
+    """The node is doing something right now — an optional label (tile spins)."""
+    awaiting: Awaiting | None = None
+    """The node is waiting for a human decision (tile turns yellow)."""
 
 
 @dataclass(frozen=True)
@@ -538,6 +553,27 @@ class ScreenModel:
             return None
         item.face_line = line
         item.face_art = art
+        return item
+
+    def set_status(
+        self,
+        item_id: str,
+        action: str | None,
+        awaiting: Awaiting | None,
+    ) -> Item | None:
+        """Record what an item is *doing* right now — running, or waiting on a human.
+
+        Same pool-identity rule as ``set_face``: the status belongs to the item,
+        not to any arrangement. Returns the item when it actually changed, else
+        None, so callers know whether a frame is worth sending.
+        """
+        item = self._items.get(item_id)
+        if item is None:
+            return None
+        if item.action == action and item.awaiting == awaiting:
+            return None
+        item.action = action
+        item.awaiting = awaiting
         return item
 
     def release(self, address: str) -> Item | None:

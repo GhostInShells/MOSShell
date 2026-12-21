@@ -39,6 +39,10 @@ __all__ = [
 ]
 
 
+def _awaiting_view(item: Item) -> dict | None:
+    return asdict(item.awaiting) if item.awaiting is not None else None
+
+
 def item_view(item: Item) -> dict:
     return {
         "id": item.id,
@@ -50,6 +54,8 @@ def item_view(item: Item) -> dict:
         # line in every view, so it is not a property of an arrangement.
         "face_line": item.face_line,
         "face_art": item.face_art,
+        "action": item.action,
+        "awaiting": _awaiting_view(item),
     }
 
 
@@ -139,17 +145,20 @@ def audio_frame(sample: AudioSampleTopic) -> dict:
 
 
 def face_frame(item: Item) -> dict:
-    """A tile's own line / picture changed — a delta, not a whole state.
+    """A tile's own line / picture / status changed — a delta, not a whole state.
 
     Faces change on their own clock (a card appears, a stream starts), so they
     get their own frame: re-sending the arrangement to deliver one line would
-    make every node's idle chatter repaint the stage.
+    make every node's idle chatter repaint the stage.  ``action`` and
+    ``awaiting`` ride in the same delta: they are the view's doing, not its place.
     """
     return {
         "type": "face",
         "id": item.id,
         "face_line": item.face_line,
         "face_art": item.face_art,
+        "action": item.action,
+        "awaiting": _awaiting_view(item),
     }
 
 
