@@ -6,7 +6,7 @@ status_note: >-
   os-control 可视化。实装排队中，尚未接线到任何运行时。
 priority: P1
 created: 2026-06-03
-updated: 2026-10-17
+updated: '2026-12-21'
 depends: [ai-terminal, moss-os-control]
 milestone:
 description: >-
@@ -289,3 +289,30 @@ secret 不出现在模型上下文与审计里。
 - `nodes/os/file_editor/` — 共享感知与审批边界的产品化先例
 - `deepseek_harness/channel.py` — 平表多会话感知面（notice 计数 + watched named notices）
 - `channels/module_channel.py` — As Channel (L0) 的反射姿态
+
+
+## 2026-12-21 — 并回 os-shell-node 的设计 v2
+
+2026-12-21 thirdgerb 重新提了 shell node 的需求，先开了 `os-shell-node` 一个独立的 workstream
+做设计（work/design，15-3）；self-review 后（v2）发现它与本 workstream 完全重叠，按第三条
+设计原则（features 密度）**并回本 workstream 并删掉 os-shell-node**。设计稿在
+[design/2026-12-21-os-shell-node-design.md](design/2026-12-21-os-shell-node-design.md)。
+
+v2 相对 2026-10-17 定稿的主要修订：
+
+- **人类代输入 vs secret 边界**：PTY 会回显，所以「普通人类输入不进模型上下文」不可实现；
+  普通人类输入 = 共写（进 exchange/audit，UI 高亮）；**只有 secret 输入**永不进模型上下文、
+  日志、signal——脱敏关口前移到 reader ingestion（跨 chunk），覆盖 buffer/raw.log/audit/
+  notice/signal/selected/export/WS snapshot。
+- **继承 env 泄漏**：默认最小 env 白名单（PATH/HOME/TERM/LANG…），`inherit_env` 在审批卡显式勾。
+- **pause = 真冻结**：tcgetpgrp 取前台 pgrp + SIGSTOP；`paused_by` 记录发起方，人类 pause 模型
+  不可撤销；paused 下急停仍可用（interrupt 先 SIGCONT）；ssh 远端不随本地冻结，UI 明示。
+- **signal 判据**：只在 waiting input / waiting_secret / 退出 / 审批决定时发；waiting epoch
+  只发一次；send timeout 默认 0；不做 idle 回退；列全「不发 signal」清单。
+- **数据模型**：state 与 paused_by/input_owner 正交；waiting_secret 与 tombstone；raw offset
+  与 clean-line cursor 两套坐标；内存窗口 2MiB + raw.log spool；会话上限 16（侧栏 5–10）；
+  export 限 node exports 目录。
+- **与 terminal 的边界**：shell 不设 cwd 根（审批卡是边界，默认 project_home）；无 rule /
+  global trust；独立 store；signal 前缀区分；instruction 写明何时用 shell vs terminal。
+- **前端**：v1 行流渲染 + alt-screen 提示 + 增量 UTF-8/ANSI；raw offset 协议不变以便 v2 换
+  xterm；不做 VT100。

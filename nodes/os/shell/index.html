@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shell</title>
+<style>
+  :root {
+    --bg: #0e131b; --panel: #151c27; --panel2: #1b2432; --line: #2a3647;
+    --fg: #e6edf6; --dim: #93a4b8; --accent: #74a9ff; --warn: #ffd166;
+    --bad: #ff6b6b; --ok: #6be39a; --human: #ffb37b; --secret: #ff9f6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 15px/1.5 ui-sans-serif, system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+  button, input, textarea { font: inherit; color: inherit; }
+  .app { display: grid; grid-template-columns: 280px 1fr; grid-template-rows: 48px 1fr; height: 100%; }
+  header { grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 0 18px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  .brand { font-weight: 700; letter-spacing: .02em; }
+  .brand span { color: var(--accent); }
+  .spacer { flex: 1; }
+  .pill { font-size: 12px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+  .pill.live { color: var(--ok); border-color: #2f5d46; }
+  header button { background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px; cursor: pointer; }
+  header button:hover { border-color: var(--accent); color: var(--accent); }
+  header button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  aside.sessions { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 14px; min-height: 0; }
+  .side-title { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 4px 4px 10px; }
+  .session { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; cursor: pointer; background: var(--panel2); user-select: none; }
+  .session:hover { border-color: #3d536d; }
+  .session.focused { border-color: var(--accent); box-shadow: 0 0 0 1px #74a9ff33 inset; }
+  .s-row { display: flex; align-items: center; gap: 8px; }
+  .s-name { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.ready { background: var(--ok); } .dot.running { background: var(--accent); }
+  .dot.waiting { background: var(--warn); } .dot.waiting_secret { background: var(--secret); }
+  .dot.starting { background: var(--dim); }
+  .dot.exited, .dot.closed, .dot.failed { background: #5a6678; }
+  .s-meta { color: var(--dim); font-size: 12.5px; margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag { font-size: 11.5px; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+  .tag.warn { color: var(--warn); border-color: #6b5a25; } .tag.human { color: var(--human); border-color: #7a4c29; }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .approvals { padding: 10px 14px 0; }
+  .approval { border: 1px solid #6b5a25; background: #1c1a12; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .approval h3 { margin: 0 0 8px; font-size: 15px; color: var(--warn); }
+  .approval label { display: block; font-size: 12px; color: var(--dim); margin: 6px 0 2px; }
+  .approval input[type=text], .approval textarea { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-family: var(--mono); font-size: 12px; }
+  .approval .row { display: flex; gap: 10px; } .approval .row > div { flex: 1; }
+  .approval .actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  .approval .actions button { border-radius: 7px; padding: 5px 12px; cursor: pointer; border: 1px solid var(--line); background: transparent; }
+  .approval .actions .ok { border-color: #2f6d4b; color: var(--ok); } .approval .actions .no { border-color: #6d2f2f; color: var(--bad); }
+  .term-head { display: flex; align-items: center; gap: 10px; padding: 12px 18px 10px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .term-head h2 { margin: 0; font-size: 16px; }
+  .term-head .controls { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .term-head button { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12.5px; }
+  .term-head button:hover { border-color: var(--accent); color: var(--accent); }
+  .term-head button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  .term-head button.active { border-color: var(--accent); color: var(--accent); }
+  .term-head input[type=search] { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font-size: 12.5px; width: 180px; }
+  .search-count { font-size: 12px; color: var(--dim); min-width: 34px; }
+  .banners { padding: 0 18px; }
+  .banner { margin: 0 0 8px; padding: 6px 12px; border-radius: 7px; font-size: 12.5px; }
+  .banner.paused { background: #2a2412; color: var(--warn); border: 1px solid #6b5a25; }
+  .banner.owner { background: #241b12; color: var(--human); border: 1px solid #7a4c29; }
+  .banner.reason { background: #182331; color: var(--dim); border: 1px solid var(--line); }
+  .banner.secret { background: #2a1c14; color: var(--secret); border: 1px solid #7a4c29; }
+  .workspace { display: flex; flex: 1; min-height: 0; padding: 0 18px 14px; gap: 14px; }
+  .stream-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .out-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
+  .out { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px; background: #0a0e14; border: 1px solid var(--line); border-radius: 10px;
+    font-family: var(--mono); font-size: 13.5px; white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+  .new-out { position: absolute; right: 12px; bottom: 10px; border: 1px solid #2f4a6d; border-radius: 999px; padding: 4px 12px;
+    background: #17263a; color: var(--accent); cursor: pointer; font-size: 12px; display: none; box-shadow: 0 2px 10px #0008; }
+  .seg.prelude { color: var(--dim); }
+  .seg pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-word; }
+  .ex { border-top: 1px solid #1d2633; padding: 8px 0 12px; }
+  .ex:first-child { border-top: 0; }
+  .ex.running { background: #101a27; }
+  .ex.interrupted { background: #201318; }
+  .cmdline { display: flex; align-items: baseline; gap: 8px; background: #121a25; border-radius: 6px; padding: 4px 8px; }
+  .gutter { flex: none; width: 54px; text-align: center; font-size: 10px; letter-spacing: .04em; text-transform: uppercase;
+    border-radius: 4px; padding: 1px 0; border: 1px solid var(--line); user-select: none; }
+  .gutter.model { color: var(--ok); border-color: #2f5d46; background: #132a20; }
+  .gutter.human { color: var(--human); border-color: #7a4c29; background: #2a1c12; }
+  .gutter.system { color: var(--dim); }
+  .cmdtext { flex: 1; white-space: pre-wrap; color: var(--fg); }
+  .exst { flex: none; font-size: 10px; border-radius: 4px; padding: 0 5px; border: 1px solid var(--line); color: var(--dim); }
+  .exst.running { color: var(--accent); border-color: #2f4a6d; }
+  .exst.complete { color: var(--ok); border-color: #2f5d46; }
+  .exst.interrupted { color: var(--warn); border-color: #6b5a25; }
+  .exst.exited { color: var(--dim); }
+  .exout { margin-top: 6px; }
+  .exout pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-word; }
+  /* .out sets white-space: pre-wrap; keep template whitespace inside the blocks from rendering as blank lines. */
+  .ex, .cmdline, .exout, .seg, .more { white-space: normal; }
+  .more { margin-top: 2px; background: transparent; border: 1px dashed var(--line); border-radius: 5px; padding: 1px 8px;
+    color: var(--dim); cursor: pointer; font-size: 11px; }
+  .more:hover { color: var(--accent); border-color: var(--accent); }
+  mark.sr { background: #7a5c12; color: #fff; border-radius: 2px; padding: 0 1px; }
+  mark.sr.cur { background: #d8a21b; color: #111; }
+  .side-panel { width: 300px; flex: none; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel); padding: 8px 10px; display: none; }
+  .side-panel.open { display: block; }
+  .lrow { display: flex; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #1e2735; font-family: var(--mono); font-size: 12px; align-items: baseline; cursor: pointer; }
+  .lrow:last-child { border-bottom: 0; }
+  .lrow:hover { background: #1c2635; }
+  .lrow .lt { color: var(--dim); flex: none; }
+  .lrow .lx { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lrow .ls { flex: none; color: var(--dim); }
+  .src { font-size: 10px; border-radius: 4px; padding: 0 5px; border: 1px solid var(--line); color: var(--dim); flex: none; }
+  .src.model { color: var(--accent); } .src.human { color: var(--human); } .src.secret { color: var(--bad); }
+  .inputs { display: flex; gap: 10px; padding: 12px 0 0; }
+  .inputs input { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: var(--mono); font-size: 14px; }
+  .inputs input:disabled { opacity: .45; }
+  .inputs .main-in { flex: 1; }
+  .inputs .secret-in { width: 190px; }
+  .inputs .secret-in.attention { border-color: var(--secret); box-shadow: 0 0 0 2px #ff9f6b33; }
+  .inputs button { border: 1px solid #2f4a6d; border-radius: 8px; padding: 0 14px; cursor: pointer; background: #17263a; color: var(--accent); }
+  .empty { color: var(--dim); padding: 40px; text-align: center; }
+  .toast { position: fixed; right: 16px; bottom: 16px; background: #1c2431; border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; font-size: 12px; max-width: 420px; z-index: 10; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><span>■</span> shell</div>
+    <span class="pill" id="conn">connecting</span>
+    <span class="spacer"></span>
+    <button id="btn-stop-all" class="danger" title="stop every session">stop all</button>
+  </header>
+  <aside class="sessions">
+    <div class="side-title">sessions</div>
+    <div id="sessions"></div>
+  </aside>
+  <main>
+    <div class="approvals" id="approvals"></div>
+    <div id="term" class="empty">no session — open one with <code>shell:open</code></div>
+    <div id="term-body" style="display:none; flex:1; min-height:0; flex-direction:column;">
+      <div class="term-head">
+        <h2 id="t-name"></h2>
+        <div class="controls" id="t-controls"></div>
+        <input type="search" id="search" placeholder="search output" autocomplete="off">
+        <span class="search-count" id="search-count"></span>
+        <button id="btn-search-next" title="next match">↓</button>
+        <button id="btn-copy" title="copy raw output">copy</button>
+        <button id="btn-ledger" title="exchange ledger">exchanges</button>
+      </div>
+      <div class="banners">
+        <div class="banner paused" id="b-paused" style="display:none"></div>
+        <div class="banner secret" id="b-secret" style="display:none">waiting for secret — type it in the masked box (never shown or logged)</div>
+        <div class="banner owner" id="b-owner" style="display:none">input handed to you — model input is blocked; type below</div>
+        <div class="banner reason" id="b-reason" style="display:none"></div>
+      </div>
+      <div class="workspace">
+        <div class="stream-col">
+          <div class="out-wrap">
+            <div class="out" id="out"></div>
+            <button class="new-out" id="btn-new-out">↓ new output</button>
+          </div>
+          <div class="inputs">
+            <input class="main-in" id="in-main" placeholder="type a line, Enter to send" autocomplete="off">
+            <input class="secret-in" id="in-secret" type="password" placeholder="secret (masked)" autocomplete="off">
+            <button id="btn-send">send</button>
+          </div>
+        </div>
+        <div class="side-panel" id="ledger-panel">
+          <div class="side-title">exchanges</div>
+          <div id="ledger"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast" style="display:none"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+let ws = null;
+let STATE = { sessions: [], approvals: [], focus: "" };
+let FOCUS = "";
+const RAW = {};        // session name -> { start, text }
+const EXPANDED = new Set();
+const LAST_STATE = {};
+let sessionsSig = "";
+let ledgerOpen = false;
+
+const PALETTE = ["#0e131b","#ff6b6b","#6be39a","#ffd166","#74a9ff","#c792ea","#56c8d8","#e6edf6",
+                 "#5a6678","#ff8787","#8ef0b8","#ffe08a","#93b8ff","#d7a8ff","#8be0ee","#ffffff"];
+
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function toast(text) { const el = $("#toast"); el.textContent = text; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 3200); }
+function send(action, extra) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "user.action", action, ...(extra || {}) })); }
+function sessName(x) { return x && (x.name || x.session) || ""; }
+function findSession(name) { return STATE.sessions.find((s) => sessName(s) === name); }
+function fmtTime(ts) { if (!ts) return ""; const d = new Date(ts * 1000); return d.toTimeString().slice(0, 8); }
+
+// -- ANSI -> HTML -----------------------------------------------------------
+function xterm256(n) {
+  n = Number(n);
+  if (n < 16) return PALETTE[n];
+  if (n < 232) {
+    const i = n - 16, r = Math.floor(i / 36), g = Math.floor((i % 36) / 6), b = i % 6;
+    const v = (x) => (x === 0 ? 0 : 55 + x * 40);
+    return `rgb(${v(r)},${v(g)},${v(b)})`;
+  }
+  const v = 8 + (n - 232) * 10;
+  return `rgb(${v},${v},${v})`;
+}
+function ansiToHtml(input) {
+  if (!input) return "";
+  input = input.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  let cleaned = "";
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "\b") { if (cleaned.length && cleaned[cleaned.length - 1] !== "\n") cleaned = cleaned.slice(0, -1); continue; }
+    cleaned += ch;
+  }
+  let html = "", buf = "", fg = null, bg = null;
+  let bold = false, dim = false, italic = false, underline = false;
+  const styleFor = () => {
+    const p = [];
+    if (fg) p.push("color:" + fg);
+    if (bg) p.push("background:" + bg);
+    if (bold) p.push("font-weight:700");
+    if (dim) p.push("opacity:.65");
+    if (italic) p.push("font-style:italic");
+    if (underline) p.push("text-decoration:underline");
+    return p.join(";");
+  };
+  const flush = () => {
+    if (!buf) return;
+    const st = styleFor();
+    html += st ? `<span style="${st}">${esc(buf)}</span>` : esc(buf);
+    buf = "";
+  };
+  const setSgr = (ps) => {
+    if (!ps.length) ps = [0];
+    for (let k = 0; k < ps.length; k++) {
+      const p = ps[k];
+      if (p === 0) { fg = null; bg = null; bold = dim = italic = underline = false; }
+      else if (p === 1) bold = true;
+      else if (p === 2) dim = true;
+      else if (p === 3) italic = true;
+      else if (p === 4) underline = true;
+      else if (p === 22) { bold = false; dim = false; }
+      else if (p === 23) italic = false;
+      else if (p === 24) underline = false;
+      else if (p >= 30 && p <= 37) fg = PALETTE[p - 30];
+      else if (p === 39) fg = null;
+      else if (p >= 40 && p <= 47) bg = PALETTE[p - 40];
+      else if (p === 49) bg = null;
+      else if (p >= 90 && p <= 97) fg = PALETTE[8 + (p - 90)];
+      else if (p >= 100 && p <= 107) bg = PALETTE[8 + (p - 100)];
+      else if (p === 38 || p === 48) {
+        const isFg = p === 38;
+        if (ps[k + 1] === 5 && ps[k + 2] != null) {
+          const c = xterm256(ps[k + 2]); if (isFg) fg = c; else bg = c; k += 2;
+        } else if (ps[k + 1] === 2 && ps[k + 4] != null) {
+          const c = `rgb(${ps[k + 2]},${ps[k + 3]},${ps[k + 4]})`; if (isFg) fg = c; else bg = c; k += 4;
+        }
+      }
+    }
+  };
+  let i = 0;
+  while (i < cleaned.length) {
+    const c = cleaned[i];
+    if (c === "\x1b") {
+      flush();
+      const n = cleaned[i + 1];
+      if (n === "[") {
+        let j = i + 2;
+        while (j < cleaned.length && /[0-9;?]/.test(cleaned[j])) j++;
+        const params = cleaned.slice(i + 2, j).split(";").filter((x) => x !== "").map(Number);
+        if (cleaned[j] === "m") setSgr(params);
+        i = j + 1;
+        continue;
+      }
+      if (n === "]") {
+        let j = i + 2;
+        while (j < cleaned.length && cleaned[j] !== "\x07" && !(cleaned[j] === "\x1b" && cleaned[j + 1] === "\\")) j++;
+        i = (cleaned[j] === "\x07") ? j + 1 : j + 2;
+        continue;
+      }
+      i += 2; continue;
+    }
+    if (c === "\x07" || c === "\x00") { i++; continue; }
+    buf += c; i++;
+  }
+  flush();
+  return html;
+}
+
+// -- session store ----------------------------------------------------------
+function normExchange(ex) {
+  if (!ex) return ex;
+  const id = ex.id != null ? ex.id : ex.exchange;
+  return { ...ex, id, exchange: id, input: ex.input != null ? ex.input : (ex.text != null ? ex.text : "") };
+}
+function normSession(s) {
+  if (!s) return s;
+  const name = sessName(s);
+  const out = { ...s, name };
+  if (s.raw != null) {
+    out.raw_start = s.raw_start != null ? s.raw_start : 0;
+    RAW[name] = { start: out.raw_start, text: s.raw };
+  }
+  if (Array.isArray(s.exchanges)) out.exchanges = s.exchanges.map(normExchange);
+  return out;
+}
+function upsertSession(msg) {
+  const norm = normSession(msg);
+  const name = norm.name;
+  if (!name) return null;
+  const i = STATE.sessions.findIndex((x) => sessName(x) === name);
+  if (i >= 0) STATE.sessions[i] = { ...STATE.sessions[i], ...norm, name };
+  else STATE.sessions.push(norm);
+  return findSession(name);
+}
+
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onopen = () => { $("#conn").textContent = "live"; $("#conn").classList.add("live"); };
+  ws.onclose = () => { $("#conn").textContent = "offline"; $("#conn").classList.remove("live"); setTimeout(connect, 1200); };
+  ws.onmessage = (ev) => {
+    let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (msg.type === "snapshot") applySnapshot(msg);
+    else if (msg.type === "session.state") applyState(msg);
+    else if (msg.type === "session.output") applyOutput(msg);
+    else if (msg.type === "session.input") addInput(msg);
+    else if (msg.type === "approval.pending") upsertApproval(msg.approval);
+    else if (msg.type === "approval.resolved") { STATE.approvals = STATE.approvals.filter(a => a.name !== msg.name); renderApprovals(); }
+    else if (msg.type === "focus") applyFocus(msg);
+    else if (msg.type === "result") { if (msg.text && (msg.text.startsWith("[shell] no") || msg.text.includes("failed") || msg.text.includes("cannot"))) toast(msg.text); }
+    else if (msg.type === "error") toast(msg.text);
+  };
+}
+
+function applySnapshot(msg) {
+  STATE.sessions = (msg.sessions || []).map(normSession).filter(s => s && s.name);
+  STATE.approvals = msg.approvals || [];
+  if (msg.focus && findSession(msg.focus)) FOCUS = msg.focus;
+  if (!FOCUS && STATE.sessions.length) FOCUS = STATE.sessions[0].name;
+  if (!FOCUS) FOCUS = "";
+  renderApprovals(); renderSessions(); renderFocus(); renderOut(true);
+}
+
+function applyState(msg) {
+  const s = upsertSession(msg);
+  if (!s) return;
+  renderSessions();
+  if (s.name === FOCUS) renderFocus();
+}
+
+function applyOutput(msg) {
+  const name = msg.session || msg.name;
+  if (!name) return;
+  RAW[name] = { start: msg.window_start != null ? msg.window_start : 0, text: msg.raw != null ? msg.raw : "" };
+  const s = findSession(name);
+  if (s && msg.window_start != null) s.raw_start = msg.window_start;
+  if (name === FOCUS) {
+    const out = $("#out");
+    const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 30;
+    renderOut(false);
+    if (!atBottom) $("#btn-new-out").style.display = "block";
+  }
+}
+
+function applyFocus(msg) {
+  const name = msg.session || msg.name;
+  if (name && findSession(name)) FOCUS = name;
+  $("#btn-new-out").style.display = "none";
+  renderSessions(); renderFocus();
+  renderOut(true);
+}
+
+function addInput(msg) {
+  const s = findSession(msg.session || msg.name); if (!s) return;
+  s.exchanges = s.exchanges || [];
+  const ex = normExchange(msg);
+  const i = s.exchanges.findIndex((x) => x.id === ex.id);
+  if (i >= 0) s.exchanges[i] = { ...s.exchanges[i], ...ex };
+  else s.exchanges.push(ex);
+  renderSessions();
+  if (s.name === FOCUS) { renderLedger(); renderOut(false); renderSearchCount(); }
+}
+
+// -- session list -----------------------------------------------------------
+function sessionItemHtml(s) {
+  const tags = [];
+  // ``unread`` is the model's read cursor — it says nothing to the human watching the stream.
+  if (s.paused_by) tags.push(`<span class="tag warn">paused:${esc(s.paused_by)}</span>`);
+  if (s.input_owner === "human") tags.push('<span class="tag human">human input</span>');
+  if (s.state === "waiting_secret") tags.push('<span class="tag warn">secret?</span>');
+  return `<div class="session ${s.name === FOCUS ? "focused" : ""}" data-name="${esc(s.name)}">
+      <div class="s-row"><span class="dot ${esc(s.state)}"></span><span class="s-name">${esc(s.name)}</span></div>
+      <div class="s-meta"><span>${esc(s.state)}</span>${tags.join("")}</div>
+      <div class="s-meta"><span>${esc((s.preview || "").slice(0, 80))}</span></div>
+    </div>`;
+}
+function renderSessions() {
+  const el = $("#sessions");
+  if (!STATE.sessions.length) {
+    if (sessionsSig !== "empty") { sessionsSig = "empty"; el.innerHTML = '<div class="empty" style="padding:18px 6px">no sessions yet</div>'; }
+    return;
+  }
+  const sig = JSON.stringify([FOCUS, STATE.sessions.map(s => [s.name, s.state, s.unread, s.paused_by, s.input_owner, s.preview, s.exchanges ? s.exchanges.length : 0])]);
+  if (sig === sessionsSig) return;
+  sessionsSig = sig;
+  el.innerHTML = STATE.sessions.map(sessionItemHtml).join("");
+}
+$("#sessions").addEventListener("click", (ev) => {
+  const node = ev.target.closest(".session");
+  if (!node) return;
+  const name = node.dataset.name;
+  if (!name || !findSession(name)) return;
+  FOCUS = name;
+  $("#btn-new-out").style.display = "none";
+  renderSessions(); renderFocus(); renderOut(true);
+  send("focus", { session: name });
+});
+
+// -- approvals --------------------------------------------------------------
+function renderApprovals() {
+  const el = $("#approvals");
+  el.innerHTML = STATE.approvals.map(a => `
+    <div class="approval" data-name="${esc(a.name)}">
+      <h3>approval needed — ${esc(a.name)}</h3>
+      <label>command</label><input type="text" data-f="command" value="${esc(a.command)}">
+      <div class="row"><div><label>cwd</label><input type="text" data-f="cwd" value="${esc(a.cwd)}"></div>
+        <div><label>profile</label><input type="text" data-f="profile" value="${esc(a.profile)}"></div></div>
+      <div class="row"><div><label>env (KEY=VALUE lines)</label><textarea data-f="env" rows="2">${esc(a.env)}</textarea></div>
+        <div><label>startup (lines)</label><textarea data-f="startup" rows="2">${esc(a.startup)}</textarea></div></div>
+      <label><input type="checkbox" data-f="inherit_env" ${a.inherit_env ? "checked" : ""}> inherit node environment (off = minimal whitelist)</label>
+      <div class="secrets">${(a.secrets || []).map((sec, i) => `<div class="row"><div><label>secret name</label><input type="text" data-sn="${i}" value="${esc(sec.name)}"></div><div><label>expect (prompt pattern)</label><input type="text" data-se="${i}" value="${esc(sec.expect)}"></div><div><label>value (human only)</label><input type="password" data-sv="${i}" placeholder="filled on accept"></div></div>`).join("")}</div>
+      <div class="actions">
+        <button class="ok" data-act="accept">accept</button>
+        <button class="no" data-act="deny">deny</button>
+        <span class="s-meta">approval is the only human boundary; after this the human watches / pauses / stops.</span>
+      </div>
+    </div>`).join("");
+  el.querySelectorAll(".approval").forEach(card => {
+    const name = card.dataset.name;
+    card.querySelectorAll("[data-act]").forEach(btn => btn.addEventListener("click", () => {
+      const val = (f) => { const n = card.querySelector(`[data-f="${f}"]`); return n ? (n.type === "checkbox" ? n.checked : n.value) : null; };
+      const secrets = [];
+      const svs = card.querySelectorAll("[data-sn]");
+      svs.forEach((sn, i) => {
+        const sv = card.querySelector(`[data-sv="${i}"]`); const se = card.querySelector(`[data-se="${i}"]`);
+        secrets.push({ name: sn.value, expect: se ? se.value : "", value: sv ? sv.value : "" });
+      });
+      const action = btn.dataset.act;
+      const values = secrets.filter(s => s.value).map(s => ({ name: s.name, value: s.value }));
+      // separate secret values so plaintext never rides the approval spec
+      send("approve", {
+        name, accept: action === "accept",
+        command: val("command"), cwd: val("cwd"), env: val("env"), startup: val("startup"),
+        inherit_env: val("inherit_env"),
+        secrets: secrets.map(s => ({ name: s.name, expect: s.expect })),
+      });
+      if (action === "accept" && values.length) {
+        setTimeout(() => values.forEach(v => send("secret.input", { session: name, secret_name: v.name, value: v.value, remember: true })), 400);
+      }
+    }));
+  });
+}
+function upsertApproval(a) {
+  const i = STATE.approvals.findIndex(x => x.name === a.name);
+  if (i >= 0) STATE.approvals[i] = a; else STATE.approvals.push(a);
+  renderApprovals();
+}
+
+// -- stream: commands + output as exchange blocks ---------------------------
+const collator = null;
+function exState(ex) {
+  const st = ex.state || "";
+  if (st === "sent" || st === "waiting") return "running";
+  if (st === "completed") return "complete";
+  if (st === "timed_out") return "timeout";
+  if (st === "interrupted") return "interrupted";
+  if (st === "exited") return "exited";
+  return st || "?";
+}
+function tidyText(t) {
+  // Empty prompt lines left after the marker is stripped pile up as blank rows.
+  return (t || "").replace(/\r\n/g, "\n").split("\n")
+    .map((ln) => ln.replace(/\s+$/, ""))
+    .join("\n").replace(/\n{2,}/g, "\n").replace(/^\n+|\n+$/g, "");
+}
+function exOutputText(ex, outText) {
+  if (!outText) return outText;
+  const lines = outText.split("\n");
+  // The PTY echoes the typed line back; the command chip above already shows it.
+  if (lines.length && lines[0].trim() === (ex.input || "").trim()) lines.shift();
+  return tidyText(lines.join("\n"));
+}
+function exBlockHtml(s, ex, outText) {
+  const src = ex.source || "model";
+  const st = exState(ex);
+  const key = `${s.name}:${ex.id}`;
+  outText = exOutputText(ex, outText);
+  const lines = outText ? outText.split("\n") : [];
+  const COLLAPSE_AT = 24;
+  let outHtml = "";
+  if (outText) {
+    if (lines.length > COLLAPSE_AT && !EXPANDED.has(key)) {
+      const head = lines.slice(0, 20).join("\n");
+      outHtml = `<div class="exout"><pre>${ansiToHtml(head)}</pre>
+        <button class="more" data-expand="${esc(key)}">… ${lines.length - 20} more lines — show all</button></div>`;
+    } else {
+      outHtml = `<div class="exout"><pre>${ansiToHtml(outText)}</pre>
+        ${lines.length > COLLAPSE_AT ? `<button class="more" data-expand="${esc(key)}">collapse</button>` : ""}</div>`;
+    }
+  }
+  const code = (st === "exited" && s.exit_code != null) ? ` (${s.exit_code})` : "";
+  const label = st === "running" ? "running…" : st;
+  return `<div class="ex ${st}" data-ex="${esc(ex.id)}">
+      <div class="cmdline">
+        <span class="gutter ${esc(src)}">${esc(src)}</span>
+        <span class="cmdtext">${esc(ex.input)}</span>
+        <span class="exst ${st}">${esc(label)}${esc(code)}</span>
+      </div>
+      ${outHtml}
+    </div>`;
+}
+function blocksHtml(s) {
+  const r = RAW[s.name] || { start: 0, text: "" };
+  const rawStart = r.start || 0;
+  const text = r.text || "";
+  const exs = (s.exchanges || []).slice().sort((a, b) => (a.raw_start || 0) - (b.raw_start || 0));
+  const clip = (abs) => Math.max(0, Math.min(text.length, (abs || 0) - rawStart));
+  const parts = [];
+  let cursor = 0;
+  exs.forEach((ex, idx) => {
+    let start = ex.raw_start ? clip(ex.raw_start) : cursor;
+    if (start < cursor) start = cursor;
+    if (start > cursor) {
+      const prelude = tidyText(text.slice(cursor, start));
+      if (prelude) parts.push(`<div class="seg prelude"><pre>${ansiToHtml(prelude)}</pre></div>`);
+    }
+    let end = idx + 1 < exs.length ? clip(exs[idx + 1].raw_start) : text.length;
+    if (end < start) end = start;
+    const outText = text.slice(start, end);
+    parts.push(exBlockHtml(s, ex, outText));
+    cursor = end;
+  });
+  if (cursor < text.length) {
+    const tail = tidyText(text.slice(cursor));
+    if (tail) parts.push(`<div class="seg prelude"><pre>${ansiToHtml(tail)}</pre></div>`);
+  }
+  return parts.join("");
+}
+
+let renderDeferred = false;
+function renderOut(forceBottom) {
+  const s = findSession(FOCUS);
+  const out = $("#out");
+  if (!s) { out.innerHTML = ""; return; }
+  const sel = window.getSelection();
+  if (!forceBottom && sel && sel.rangeCount && sel.toString() && out.contains(sel.anchorNode)) {
+    // don't destroy a selection the human is making while output streams
+    if (!renderDeferred) {
+      renderDeferred = true;
+      setTimeout(() => { renderDeferred = false; renderOut(false); }, 400);
+    }
+    return;
+  }
+  const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 30;
+  const prevTop = out.scrollTop;
+  out.innerHTML = blocksHtml(s);
+  highlightSearch();
+  if (forceBottom || atBottom) out.scrollTop = out.scrollHeight;
+  else out.scrollTop = prevTop;
+}
+
+// -- search -----------------------------------------------------------------
+let SEARCH = "";
+let SEARCH_HITS = [];
+let SEARCH_IDX = -1;
+function clearMarks() {
+  const out = $("#out");
+  out.querySelectorAll("mark.sr").forEach(m => {
+    const p = m.parentNode;
+    p.replaceChild(document.createTextNode(m.textContent), m);
+    p.normalize();
+  });
+  SEARCH_HITS = []; SEARCH_IDX = -1;
+}
+function highlightSearch() {
+  clearMarks();
+  const q = SEARCH.trim().toLowerCase();
+  const count = $("#search-count");
+  if (!q) { count.textContent = ""; return; }
+  const out = $("#out");
+  const walker = document.createTreeWalker(out, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue || "";
+    const lower = text.toLowerCase();
+    let idx = lower.indexOf(q);
+    if (idx < 0) continue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    while (idx >= 0) {
+      if (idx > last) frag.appendChild(document.createTextNode(text.slice(last, idx)));
+      const m = document.createElement("mark");
+      m.className = "sr"; m.textContent = text.slice(idx, idx + q.length);
+      SEARCH_HITS.push(m); frag.appendChild(m);
+      last = idx + q.length;
+      idx = lower.indexOf(q, last);
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    node.parentNode.replaceChild(frag, node);
+  }
+  if (SEARCH_HITS.length) { SEARCH_IDX = 0; markCurrentHit(); }
+  count.textContent = SEARCH_HITS.length ? `${SEARCH_HITS.length ? SEARCH_IDX + 1 : 0}/${SEARCH_HITS.length}` : "0";
+}
+function markCurrentHit() {
+  SEARCH_HITS.forEach((m, i) => m.classList.toggle("cur", i === SEARCH_IDX));
+  if (SEARCH_IDX >= 0 && SEARCH_HITS[SEARCH_IDX]) SEARCH_HITS[SEARCH_IDX].scrollIntoView({ block: "center" });
+  $("#search-count").textContent = SEARCH_HITS.length ? `${SEARCH_IDX + 1}/${SEARCH_HITS.length}` : "0";
+}
+function renderSearchCount() { /* highlight re-applied inside renderOut */ }
+$("#search").addEventListener("input", (e) => { SEARCH = e.target.value || ""; renderOut(false); });
+$("#btn-search-next").addEventListener("click", () => {
+  if (!SEARCH_HITS.length) return;
+  SEARCH_IDX = (SEARCH_IDX + 1) % SEARCH_HITS.length;
+  markCurrentHit();
+});
+$("#btn-copy").addEventListener("click", async () => {
+  const r = RAW[FOCUS];
+  if (!r) return;
+  try { await navigator.clipboard.writeText(r.text || ""); toast("copied output"); }
+  catch (e) { toast("copy failed"); }
+});
+
+// -- output interactions ----------------------------------------------------
+$("#out").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-expand]");
+  if (!b) return;
+  const key = b.dataset.expand;
+  if (EXPANDED.has(key)) EXPANDED.delete(key); else EXPANDED.add(key);
+  renderOut(false);
+});
+$("#btn-new-out").addEventListener("click", () => {
+  $("#btn-new-out").style.display = "none";
+  renderOut(true);
+});
+$("#out").addEventListener("scroll", () => {
+  const out = $("#out");
+  if (out.scrollTop + out.clientHeight >= out.scrollHeight - 30) $("#btn-new-out").style.display = "none";
+});
+
+// -- ledger panel -----------------------------------------------------------
+function renderLedger() {
+  const s = findSession(FOCUS);
+  const ledger = $("#ledger");
+  const exs = (s && s.exchanges) || [];
+  ledger.innerHTML = exs.slice(-100).map(ex => `<div class="lrow" data-ex="${esc(ex.id)}">
+      <span class="lt">${esc(fmtTime(ex.created_at))}</span>
+      <span class="src ${esc(ex.source)}">${esc(ex.source)}</span>
+      <span class="lx">${esc(ex.input)}</span>
+      <span class="ls">${esc(exState(ex))}</span>
+    </div>`).join("");
+}
+$("#ledger").addEventListener("click", (ev) => {
+  const row = ev.target.closest(".lrow");
+  if (!row) return;
+  const el = document.querySelector(`#out .ex[data-ex="${row.dataset.ex}"]`);
+  if (el) el.scrollIntoView({ block: "start" });
+});
+$("#btn-ledger").addEventListener("click", () => {
+  ledgerOpen = !ledgerOpen;
+  $("#ledger-panel").classList.toggle("open", ledgerOpen);
+  $("#btn-ledger").classList.toggle("active", ledgerOpen);
+});
+
+// -- focus header / banners / inputs ----------------------------------------
+function renderFocus() {
+  const s = findSession(FOCUS);
+  const term = $("#term"), body = $("#term-body");
+  if (!s) {
+    FOCUS = "";
+    term.style.display = ""; body.style.display = "none";
+    return;
+  }
+  term.style.display = "none"; body.style.display = "flex";
+  $("#t-name").textContent = `${s.name} — ${s.state}`;
+  const controls = [];
+  controls.push('<button data-act="interrupt">interrupt</button>');
+  if (s.paused_by) controls.push(`<button data-act="resume">resume (${esc(s.paused_by)})</button>`);
+  else controls.push('<button data-act="pause">pause</button>');
+  if (s.input_owner === "human") controls.push('<button data-act="take_back">take back</button>');
+  else controls.push('<button data-act="hand_over">hand over</button>');
+  controls.push('<button data-act="kill" class="danger">kill</button>');
+  $("#t-controls").innerHTML = controls.join("");
+
+  const bp = $("#b-paused");
+  bp.style.display = s.paused_by ? "" : "none";
+  if (s.paused_by) bp.textContent = `paused by ${s.paused_by}${s.paused_by === "human" ? " — the model cannot resume it" : ""}`;
+  const bo = $("#b-owner");
+  bo.style.display = s.input_owner === "human" ? "" : "none";
+  const bs = $("#b-secret"), br = $("#b-reason");
+  const waitingSecret = s.state === "waiting_secret";
+  bs.style.display = waitingSecret ? "" : "none";
+
+  let reason = "";
+  const dead = s.state === "closed" || s.state === "exited" || s.state === "failed";
+  if (s.paused_by) reason = `input disabled — session frozen by ${s.paused_by} (resume to type)`;
+  else if (dead) reason = `input disabled — session ${s.state}${s.exit_code != null ? ` (code ${s.exit_code})` : ""}`;
+  else if (s.state === "starting") reason = "input disabled — waiting for the first prompt";
+  br.style.display = reason ? "" : "none";
+  if (reason) br.textContent = reason;
+
+  const mainIn = $("#in-main"), secIn = $("#in-secret");
+  const disabled = !!s.paused_by || dead || s.state === "starting";
+  mainIn.disabled = disabled;
+  secIn.disabled = disabled;
+  secIn.classList.toggle("attention", waitingSecret);
+  if (waitingSecret && LAST_STATE[s.name] !== "waiting_secret" && !disabled) {
+    secIn.focus();
+  }
+  LAST_STATE[s.name] = s.state;
+
+  renderLedger();
+}
+
+$("#t-controls").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-act]");
+  if (!b || !FOCUS) return;
+  send(b.dataset.act, { session: FOCUS });
+});
+
+$("#btn-send").addEventListener("click", () => {
+  if (!FOCUS) return;
+  const main = $("#in-main"), sec = $("#in-secret");
+  // A filled secret goes through the masked secret action (never as text).
+  if (sec.value) {
+    send("secret.input", { session: FOCUS, value: sec.value, remember: true });
+    sec.value = "";
+    return;
+  }
+  if (main.value) { send("human.input", { session: FOCUS, text: main.value }); main.value = ""; }
+});
+$("#in-main").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btn-send").click(); });
+$("#in-secret").addEventListener("keydown", (e) => { if (e.key === "Enter") {
+  if (!FOCUS || !$("#in-secret").value) return;
+  send("secret.input", { session: FOCUS, value: $("#in-secret").value, remember: true });
+  $("#in-secret").value = "";
+} });
+$("#btn-stop-all").addEventListener("click", () => { if (confirm("Stop every session?")) send("kill_all", {}); });
+
+let selTimer = null;
+document.addEventListener("selectionchange", () => {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(() => {
+    const sel = window.getSelection(); const text = sel ? sel.toString().trim() : "";
+    if (!text || !FOCUS) return;
+    const out = $("#out"); const anchor = sel.anchorNode;
+    if (out && anchor && out.contains(anchor)) send("selection", { session: FOCUS, text: text.slice(0, 2000) });
+  }, 350);
+});
+
+connect();
+</script>
+</body>
+</html>
