@@ -1016,53 +1016,68 @@ def build_screen_channel(
         )
 
     @stage_chan.build.command(name="say")
-    async def say_speech(chunks__, duration: float = 4.0, size: float = 30,
-                         color: str = "", max_chars: int = 28) -> str:
+    async def say_speech(chunks__, duration: float = 6.0, gap: float = 1.0,
+                         size: float = 30, color: str = "",
+                         max_chars: int = 28) -> str:
         """Say it on the screen: your line flies out as queued danmaku bullets.
 
         Unlike ``danmaku`` (one bullet, random direction), what you say is split
-        into short pieces at punctuation/whitespace and each piece waits for the
-        previous one to finish its flight — one voice, one piece at a time, never
-        two sentences overlapping.
+        into short pieces at punctuation/whitespace and pieces are launched one
+        after another with a short gap — all on one lane, so the page queues them
+        instead of stacking them. Direction is fixed (right → left).
 
         Streaming input: a piece flies as soon as it is complete; the command
-        blocks until the last piece has finished.
+        blocks until the last piece has finished its flight.
 
-        :param duration: seconds one piece stays on the screen (flight time).
+        :param duration: seconds one piece takes to cross the screen.
+        :param gap: seconds between launching consecutive pieces.
         :param size: font size in px.
         :param color: bullet colour; empty = the veil's default.
         :param max_chars: cap on one piece's length — longer text is cut.
         """
         if duration <= 0:
             CommandUtil.raise_observe(f"duration must be > 0, got {duration!r}")
+        if gap < 0:
+            CommandUtil.raise_observe(f"gap must be >= 0, got {gap!r}")
         if max_chars < 4:
             CommandUtil.raise_observe(f"max_chars must be >= 4, got {max_chars!r}")
-        sent: list[str] = []
+        pieces: list[str] = []
+        tasks: list[asyncio.Task] = []
 
-        async def _fly(piece: str) -> None:
-            await _send_danmaku(piece, duration=duration, motion="rtl",
-                                color=color, size=size)
-            sent.append(piece)
+        async def _launch(piece: str) -> None:
+            pieces.append(piece)
+            tasks.append(asyncio.create_task(_send_danmaku(
+                piece, duration=duration, motion="rtl", color=color,
+                size=size, lane=1,
+            )))
+            await asyncio.sleep(gap)
 
-        buf = ""
-        async for chunk in chunks__:
-            buf += str(chunk)
-            while True:
-                piece, buf = _cut_speech(buf, max_chars)
+        try:
+            buf = ""
+            async for chunk in chunks__:
+                buf += str(chunk)
+                while True:
+                    piece, buf = _cut_speech(buf, max_chars)
+                    if not piece:
+                        break
+                    await _launch(piece)
+            rest = buf.strip()
+            while rest:
+                piece, nxt = _cut_speech(rest, max_chars)
                 if not piece:
-                    break
-                await _fly(piece)
-        rest = buf.strip()
-        while rest:
-            piece, nxt = _cut_speech(rest, max_chars)
-            if not piece:
-                piece, nxt = rest[:max_chars].strip(), rest[max_chars:]
-            if piece:
-                await _fly(piece)
-            rest = nxt.lstrip()
-        if not sent:
+                    piece, nxt = rest[:max_chars].strip(), rest[max_chars:]
+                if piece:
+                    await _launch(piece)
+                rest = nxt.lstrip()
+            if tasks:
+                await asyncio.gather(*tasks)
+        except asyncio.CancelledError:
+            for task in tasks:
+                task.cancel()
+            raise
+        if not pieces:
             return "[screen] say (nothing)"
-        return f"[screen] say — {len(sent)} piece(s) rtl: " + " | ".join(sent[:4])
+        return f"[screen] say — {len(pieces)} piece(s) rtl: " + " | ".join(pieces[:4])
 
     # 走普通 command 而不是 content_command: 后者把 interface 固定成
     # ChannelRuntime.__content__ 那张模板, 反射给模型的签名因此只剩一行, 我写的说明

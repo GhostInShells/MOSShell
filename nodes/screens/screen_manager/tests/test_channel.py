@@ -849,11 +849,14 @@ async def test_say_splits_speech_into_queued_rtl_bullets():
             yield "我们出去走走吧"
 
         t0 = _time.monotonic()
-        await runtime.execute_command("say", args=(chunks(),), kwargs={"duration": 0.05})
+        await runtime.execute_command(
+            "say", args=(chunks(),), kwargs={"duration": 0.2, "gap": 0.02}
+        )
         elapsed = _time.monotonic() - t0
 
     bullets = rec.of("veil")
     assert [b["content"] for b in bullets] == ["你好，", "今天天气很好。", "我们出去走走吧"]
     assert all(b["gesture"] == "danmaku" for b in bullets)
     assert all(b["motion"] == "rtl" for b in bullets)
-    assert elapsed >= 0.14, "each piece waits for the previous one (queued, not overlapping)"
+    assert all(b["lane"] == 1 for b in bullets)
+    assert elapsed >= 0.2, "the command blocks until the last piece has flown"
