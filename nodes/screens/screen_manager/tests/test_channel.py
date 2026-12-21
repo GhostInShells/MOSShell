@@ -829,3 +829,31 @@ async def test_a_colour_only_theme_does_not_churn_the_desk():
         await runtime.execute_command("theme", args=("plain",))
         assert model.presence() == "/local/me.html"
         assert len(surface.of("state")) == before
+
+
+
+@pytest.mark.asyncio
+async def test_say_splits_speech_into_queued_rtl_bullets():
+    """say is speech, not a danmaku: pieces at punctuation, queued one by one,
+    and always the same direction."""
+    import time as _time
+
+    chan, rec = _channel()
+
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+
+        async def chunks():
+            yield "你好，"
+            yield "今天天气很好。"
+            yield "我们出去走走吧"
+
+        t0 = _time.monotonic()
+        await runtime.execute_command("say", args=(chunks(),), kwargs={"duration": 0.05})
+        elapsed = _time.monotonic() - t0
+
+    bullets = rec.of("veil")
+    assert [b["content"] for b in bullets] == ["你好，", "今天天气很好。", "我们出去走走吧"]
+    assert all(b["gesture"] == "danmaku" for b in bullets)
+    assert all(b["motion"] == "rtl" for b in bullets)
+    assert elapsed >= 0.14, "each piece waits for the previous one (queued, not overlapping)"

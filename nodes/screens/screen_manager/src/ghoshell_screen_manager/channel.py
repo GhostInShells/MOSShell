@@ -120,6 +120,28 @@ def _split_ids(raw: Any) -> list[str]:
     return [s.strip() for s in str(raw).replace("|", ",").split(",") if s.strip()]
 
 
+# 说话弹幕的分段点：这些字符之后可以断一句，读起来才像人在说。
+_SPEECH_BREAKS = "，。！？；：、,.!?;: \t\n"
+
+
+def _cut_speech(buf: str, max_chars: int) -> tuple[str, str]:
+    """Cut one spoken piece off ``buf`` at a punctuation/whitespace break.
+
+    Returns ``("", buf)`` while the buffer is still too short and has no break —
+    the caller keeps reading. A piece is capped at ``max_chars``.
+    """
+    text = buf.lstrip()
+    if not text:
+        return "", ""
+    limit = min(len(text), max_chars)
+    for i in range(limit):
+        if text[i] in _SPEECH_BREAKS:
+            return text[: i + 1].strip(), text[i + 1 :]
+    if len(text) > max_chars:
+        return text[:max_chars].strip(), text[max_chars:]
+    return "", buf
+
+
 # 字幕默认那一档: 两边都投. 这块屏是我和人共用的一扇窗, 默认状态下两边说的话
 # 都在上面才看得懂一段对话; 而"只投我自己"是出门时的动作 —— ``stage(talk="ghost")``
 # 是那块屏要推给观众时才用的值, 那时对面的话不是我该广播的.
@@ -992,6 +1014,55 @@ def build_screen_channel(
             lane=lane, item=item, turns=turns, at_x=at_x, at_y=at_y,
             angle=angle, region=region, overlap=overlap,
         )
+
+    @stage_chan.build.command(name="say")
+    async def say_speech(chunks__, duration: float = 4.0, size: float = 30,
+                         color: str = "", max_chars: int = 28) -> str:
+        """Say it on the screen: your line flies out as queued danmaku bullets.
+
+        Unlike ``danmaku`` (one bullet, random direction), what you say is split
+        into short pieces at punctuation/whitespace and each piece waits for the
+        previous one to finish its flight — one voice, one piece at a time, never
+        two sentences overlapping.
+
+        Streaming input: a piece flies as soon as it is complete; the command
+        blocks until the last piece has finished.
+
+        :param duration: seconds one piece stays on the screen (flight time).
+        :param size: font size in px.
+        :param color: bullet colour; empty = the veil's default.
+        :param max_chars: cap on one piece's length — longer text is cut.
+        """
+        if duration <= 0:
+            CommandUtil.raise_observe(f"duration must be > 0, got {duration!r}")
+        if max_chars < 4:
+            CommandUtil.raise_observe(f"max_chars must be >= 4, got {max_chars!r}")
+        sent: list[str] = []
+
+        async def _fly(piece: str) -> None:
+            await _send_danmaku(piece, duration=duration, motion="rtl",
+                                color=color, size=size)
+            sent.append(piece)
+
+        buf = ""
+        async for chunk in chunks__:
+            buf += str(chunk)
+            while True:
+                piece, buf = _cut_speech(buf, max_chars)
+                if not piece:
+                    break
+                await _fly(piece)
+        rest = buf.strip()
+        while rest:
+            piece, nxt = _cut_speech(rest, max_chars)
+            if not piece:
+                piece, nxt = rest[:max_chars].strip(), rest[max_chars:]
+            if piece:
+                await _fly(piece)
+            rest = nxt.lstrip()
+        if not sent:
+            return "[screen] say (nothing)"
+        return f"[screen] say — {len(sent)} piece(s) rtl: " + " | ".join(sent[:4])
 
     # 走普通 command 而不是 content_command: 后者把 interface 固定成
     # ChannelRuntime.__content__ 那张模板, 反射给模型的签名因此只剩一行, 我写的说明
