@@ -9,3 +9,12 @@ instruction: |
 # Each ghost/mode declares its own boot depth here. It is a declaration, not a pin —
 # written once into the request header, and the UI can still change it afterwards.
 default_thinking_effort: low
+
+# 快捷回复：ghost notice 上摆出来的菜单；moss_reply_first(quick=KEY) 说出对应的那句。
+# 值写 string 就是 <say>…</say>；也可以写 {description, ctml}。
+quick_replies:
+  想想: 我想想
+  稍等: 稍等我一会
+  看看: 我去看看
+  收到: 收到
+  好: 好

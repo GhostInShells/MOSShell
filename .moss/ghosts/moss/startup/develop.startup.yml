@@ -27,3 +27,11 @@ instruction: |
 
 # 思考档声明：每个 ghost/mode 自己定（off / low / high / max）；声明不是钉死，UI 仍可改。
 default_thinking_effort: low
+
+# 快捷回复：ghost notice 上摆出来的菜单；moss_reply_first(quick=KEY) 说出对应的那句。
+quick_replies:
+  想想: 我想想
+  稍等: 稍等我一会
+  看看: 我去看看
+  收到: 收到
+  好: 好
