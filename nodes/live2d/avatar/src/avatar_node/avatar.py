@@ -180,19 +180,28 @@ class Avatar:
         """当前视图: scale 是缩放倍率, x/y 是相对视口中心的偏移 (-1..1)."""
         return {"scale": self._view_scale, "x": self._view_x, "y": self._view_y}
 
-    def zoom(self, factor: float) -> None:
-        """缩放形象. factor=1.0 为默认大小."""
+    def zoom(self, factor: float, *, duration: float = 0.0, ease: str = "ease_in_out") -> None:
+        """缩放形象. factor=1.0 为默认大小. duration>0 时页面做补间, 0 = 瞬变."""
         self._view_scale = float(factor)
-        self._emit_view()
+        self._emit_view(duration=duration, ease=ease)
 
-    def move(self, x: float, y: float) -> None:
-        """平移形象. x/y 取值 -1..1, (0,0)=视口中心."""
+    def move(
+        self, x: float, y: float, *, duration: float = 0.0, ease: str = "ease_in_out"
+    ) -> None:
+        """平移形象. x/y 取值 -1..1, (0,0)=视口中心. duration>0 时页面做补间."""
         self._view_x = float(x)
         self._view_y = float(y)
-        self._emit_view()
+        self._emit_view(duration=duration, ease=ease)
 
-    def _emit_view(self) -> None:
-        self._pending_events.append({"t": "view", **self.view_state()})
+    def _emit_view(self, *, duration: float = 0.0, ease: str = "ease_in_out") -> None:
+        self._pending_events.append(
+            {
+                "t": "view",
+                **self.view_state(),
+                "duration": max(0.0, float(duration)),
+                "ease": ease or "ease_in_out",
+            }
+        )
 
     # ------------------------------------------------------------------ 状态面
 

@@ -13,7 +13,7 @@
      {t:"clear_motion"}                           停动作 + 参数回默认 (驱动随后重发状态)
      {t:"expression",   n}                        切表情
      {t:"backdrop",     url}                      换背板
-     {t:"view",         scale, x, y}              缩放/平移
+     {t:"view",         scale, x, y, duration, ease}  缩放/平移 (duration>0 页面补间)
      {t:"reset"}                                  停动作 + 参数回默认 + 清表情
 */
 
@@ -37,6 +37,17 @@
   // fit = 视口拟合出的基准缩放 + 中心点; view = 驱动下发的缩放倍率 + 归一化偏移.
   let fit = { scale: 1, cx: 0, cy: 0 };
   let view = { scale: 1, x: 0, y: 0 };
+  // 驱动带 duration 的 view 帧: 页面在 [t0, t0+dur] 内按 ease 把 view 从 from 补到 to.
+  let viewAnim = null;
+  const VIEW_EASES = {
+    linear: (t) => t,
+    ease_in: (t) => t * t * t,
+    ease_out: (t) => 1 - Math.pow(1 - t, 3),
+    ease_in_out: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  };
+  function easeOf(name) {
+    return VIEW_EASES[name] || VIEW_EASES.ease_in_out;
+  }
 
   let ws = null;
 
@@ -68,6 +79,42 @@
     model.x = fit.cx + view.x * (window.innerWidth / 2);
     model.y = fit.cy + view.y * (window.innerHeight / 2);
   }
+
+  // view 帧入口: duration>0 走补间 (新帧会从当前插值处重新起算, 不会跳);
+  // duration=0 / 缺省 = 瞬变 (兼容旧行为).
+  function setViewTarget(msg, duration, ease) {
+    const to = { scale: msg.scale ?? 1, x: msg.x ?? 0, y: msg.y ?? 0 };
+    const dur = Number(duration) || 0;
+    if (dur > 0 && model) {
+      viewAnim = {
+        from: { ...view },
+        to,
+        t0: performance.now(),
+        dur: dur * 1000,
+        ease: easeOf(ease),
+      };
+      return;
+    }
+    viewAnim = null;
+    view = to;
+    applyView();
+  }
+
+  app.ticker.add(() => {
+    if (!viewAnim) return;
+    const p = Math.min(1, (performance.now() - viewAnim.t0) / viewAnim.dur);
+    const e = viewAnim.ease(p);
+    view = {
+      scale: viewAnim.from.scale + (viewAnim.to.scale - viewAnim.from.scale) * e,
+      x: viewAnim.from.x + (viewAnim.to.x - viewAnim.from.x) * e,
+      y: viewAnim.from.y + (viewAnim.to.y - viewAnim.from.y) * e,
+    };
+    applyView();
+    if (p >= 1) {
+      view = viewAnim.to;
+      viewAnim = null;
+    }
+  });
 
   function setParam(id, value) {
     if (!ready) return;
@@ -111,6 +158,7 @@
     model = await Live2DModel.from(msg.model, { autoInteract: false });
     app.stage.addChild(model);
     computeFit(model);
+    viewAnim = null;
     if (msg.view) view = { scale: msg.view.scale ?? 1, x: msg.view.x ?? 0, y: msg.view.y ?? 0 };
     applyView();
     // 记下模型默认参数, 供 reset / clear_motion 回退.
@@ -182,8 +230,7 @@
         setBackdrop(msg.url);
         break;
       case "view":
-        view = { scale: msg.scale ?? 1, x: msg.x ?? 0, y: msg.y ?? 0 };
-        applyView();
+        setViewTarget(msg, msg.duration ?? 0, msg.ease);
         break;
       case "reset":
         resetModel();

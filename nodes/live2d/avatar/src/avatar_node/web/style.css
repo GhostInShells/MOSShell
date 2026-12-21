@@ -3,7 +3,8 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background-color: #1a1a1e;
+  /* 默认透明：页面可以作为透明 iframe 叠在 screen 舞台 / 其他画面上（backdrop 命令可另设背板图） */
+  background-color: transparent;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;

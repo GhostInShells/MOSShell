@@ -92,16 +92,42 @@ def build_auto_channel(avatar: Avatar) -> PrimeChannel:
         return f"{page}; 参数: {items}"
 
     @root.build.command()
-    async def zoom(factor: float = 1.0) -> str:
-        """缩放形象。factor=1.0 为默认大小, 大于 1 放大, 小于 1 缩小。"""
-        avatar.zoom(factor)
+    async def zoom(
+        factor: float = 1.0, duration: float = 0.4, ease: str = "ease_in_out"
+    ) -> str:
+        """缩放形象（平滑补间）。factor=1.0 为默认大小, 大于 1 放大, 小于 1 缩小。
+
+        duration 是过渡秒数（0 = 瞬变），ease = linear / ease_in / ease_out / ease_in_out。
+        """
+        avatar.zoom(factor, duration=duration, ease=ease)
+        if duration > 0:
+            await asyncio.sleep(duration)
         return f"缩放 {factor:g}"
 
     @root.build.command()
-    async def move(x: float = 0.0, y: float = 0.0) -> str:
-        """平移形象。x/y 取值 -1 到 1, (0,0)=视口中心, (-1,-1)=左上角。"""
-        avatar.move(x, y)
+    async def move(
+        x: float = 0.0,
+        y: float = 0.0,
+        duration: float = 0.4,
+        ease: str = "ease_in_out",
+    ) -> str:
+        """平移形象（平滑补间）。x/y 取值 -1 到 1, (0,0)=视口中心, (-1,-1)=左上角。
+
+        duration 是过渡秒数（0 = 瞬变），ease = linear / ease_in / ease_out / ease_in_out。
+        """
+        avatar.move(x, y, duration=duration, ease=ease)
+        if duration > 0:
+            await asyncio.sleep(duration)
         return f"移到 ({x:g}, {y:g})"
+
+    @root.build.command()
+    async def home(duration: float = 0.5, ease: str = "ease_in_out") -> str:
+        """回到默认位置与大小（视口中心, scale=1），平滑补间。"""
+        avatar.zoom(1.0, duration=duration, ease=ease)
+        avatar.move(0.0, 0.0, duration=duration, ease=ease)
+        if duration > 0:
+            await asyncio.sleep(duration)
+        return "回到默认位置"
 
     _idle_listing = ", ".join(spec.motions) if spec.motions else ""
 

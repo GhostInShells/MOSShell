@@ -73,7 +73,7 @@ def _backdrop_names() -> tuple[str, ...]:
 
 
 def _default_backdrop() -> str | None:
-    """`backdrop/default.<ext>` 存在就用它当默认背板 (否则 None, 页面纯色底)."""
+    """`backdrop/default.<ext>` 存在就用它当默认背板 (否则 None, 页面透明底)."""
     backdrop_dir = _NODE_DIR / "backdrop"
     if not backdrop_dir.is_dir():
         return None
