@@ -1,0 +1,1441 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>dialogue — prototype</title>
+<style>
+  :root{
+    --bg0:#05070c; --bg1:#0a1120; --bg2:#0f1a2e;
+    --ink:#f2f6fd; --muted:#9db0c9; --dim:#5e7089;
+    --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.16);
+    --card:rgba(255,255,255,.045); --card2:rgba(255,255,255,.075);
+    --accent:#7cc4ff; --accent2:#a78bfa; --good:#5be3a8; --warm:#ffd27d; --bad:#ff7b8a;
+    --serif:"Iowan Old Style","Source Serif 4","Songti SC","Noto Serif CJK SC",Georgia,serif;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC","Segoe UI",Roboto,sans-serif;
+    --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+    --ease:cubic-bezier(.22,1,.36,1);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg0);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+  body{overflow:hidden}
+  body::before{
+    content:"";position:fixed;inset:-20%;z-index:0;pointer-events:none;
+    background:
+      radial-gradient(60% 45% at 18% 8%, rgba(92,140,255,.20), transparent 60%),
+      radial-gradient(55% 45% at 86% 15%, rgba(167,139,250,.15), transparent 62%),
+      radial-gradient(70% 55% at 52% 105%, rgba(48,182,255,.12), transparent 62%),
+      linear-gradient(180deg,var(--bg1),var(--bg0) 78%);
+    filter:saturate(1.05);
+  }
+  body::after{
+    content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.05;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .6 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+  }
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  ::selection{background:rgba(124,196,255,.35)}
+
+  /* ---------- top bar ---------- */
+  #topbar{
+    position:fixed;top:0;left:0;right:0;height:58px;z-index:30;
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+    padding:0 26px;padding-top:env(safe-area-inset-top);
+    background:linear-gradient(180deg,rgba(5,7,12,.78),rgba(5,7,12,0));
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  }
+  #threads-btn{display:flex;align-items:center;gap:10px;color:var(--muted);transition:color .2s}
+  #threads-btn:hover{color:var(--ink)}
+  #threads-btn .glyph{display:grid;gap:3px}
+  #threads-btn .glyph i{display:block;width:15px;height:1.5px;border-radius:2px;background:currentColor;opacity:.8}
+  #thread-title{font-size:13.5px;letter-spacing:.02em;color:var(--ink);opacity:.9}
+  #counter{font:11.5px/1 var(--mono);letter-spacing:.18em;color:var(--dim)}
+  #counter b{color:var(--muted);font-weight:500}
+  .top-actions{display:flex;align-items:center;gap:8px}
+  .pill-btn{
+    height:32px;padding:0 14px;border-radius:99px;border:1px solid var(--line);
+    background:rgba(255,255,255,.04);color:var(--muted);font-size:12px;letter-spacing:.02em;
+    display:inline-flex;align-items:center;gap:7px;transition:all .2s var(--ease);
+  }
+  .pill-btn:hover{color:var(--ink);border-color:var(--line2);background:rgba(255,255,255,.08);transform:translateY(-1px)}
+  .pill-btn.primary{color:#0a1424;background:linear-gradient(135deg,#bfe0ff,#9dc6ff);border-color:transparent;font-weight:600}
+  .pill-btn.primary:hover{box-shadow:0 6px 22px rgba(124,196,255,.28)}
+
+  /* ---------- stage / deck ---------- */
+  #stage{
+    position:fixed;inset:0;z-index:10;overflow-y:auto;overflow-x:hidden;
+    scroll-snap-type:y mandatory;scrollbar-width:none;overscroll-behavior:contain;
+    padding:14vh 0 16vh;
+  }
+  #stage::-webkit-scrollbar{display:none}
+  #deck{width:min(880px,92vw);margin:0 auto}
+  .block{
+    --lift:0;
+    position:relative;display:flex;flex-direction:column;justify-content:center;
+    min-height:72vh;margin:7vh 0;padding:46px 56px;border-radius:30px;
+    background:
+      radial-gradient(120% 120% at 0% 0%, rgba(255,255,255,.075), transparent 45%),
+      linear-gradient(165deg, rgba(255,255,255,.055), rgba(255,255,255,.025));
+    border:1px solid var(--line);
+    box-shadow:0 30px 80px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+    scroll-snap-align:center;
+    transform:scale(.93);opacity:.34;filter:blur(5px);
+    transition:transform .55s var(--ease), opacity .55s var(--ease), filter .55s var(--ease), box-shadow .6s var(--ease);
+    will-change:transform,opacity,filter;
+    backface-visibility:hidden;
+  }
+  .block.is-adjacent{transform:scale(.955);opacity:.56;filter:blur(1.6px)}
+  .block.is-focus{
+    transform:scale(1);opacity:1;filter:none;
+    box-shadow:0 44px 110px rgba(0,0,0,.55), 0 0 0 1px rgba(124,196,255,.12), inset 0 1px 0 rgba(255,255,255,.12);
+  }
+  .block::before{
+    content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+    background:linear-gradient(120deg, rgba(124,196,255,.35), transparent 30%, transparent 70%, rgba(167,139,250,.22));
+    -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask-composite:exclude;padding:1px;opacity:0;transition:opacity .5s;
+  }
+  .block.is-focus::before{opacity:.5}
+  .block.is-streaming::after{
+    content:"";position:absolute;left:10%;right:10%;top:-1px;height:2px;border-radius:2px;
+    background:linear-gradient(90deg,transparent,var(--accent),var(--accent2),transparent);
+    animation:sweep 1.7s linear infinite;opacity:.8;
+  }
+  @keyframes sweep{from{transform:translateX(-18%) scaleX(.55)}to{transform:translateX(18%) scaleX(.55)}}
+
+  .block-label{
+    display:flex;align-items:center;gap:10px;margin-bottom:22px;
+    font:11px/1 var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--dim);
+  }
+  .block-label .num{color:var(--accent);letter-spacing:.1em}
+  .block-label .rule{flex:1;height:1px;background:var(--line);max-width:90px}
+  .block-label .kind{color:var(--muted);letter-spacing:.16em}
+
+  /* ---------- markdown ---------- */
+  .md h1,.md h2,.md h3{font-family:var(--serif);font-weight:600;letter-spacing:-.015em;line-height:1.18;margin:0 0 .5em}
+  .md h2{font-size:clamp(28px,3.4vw,42px)}
+  .md h3{font-size:clamp(22px,2.4vw,30px)}
+  .md p{font-size:17px;line-height:1.75;color:#dbe6f5;margin:.65em 0}
+  .md p:first-child{margin-top:0}
+  .md strong{color:#fff;font-weight:600}
+  .md em{color:var(--accent);font-style:normal}
+  .md ul,.md ol{margin:.6em 0;padding-left:1.3em;font-size:17px;line-height:1.75;color:#dbe6f5}
+  .md li{margin:.25em 0}
+  .md li::marker{color:var(--accent)}
+  .md code{font:14px/1.5 var(--mono);background:rgba(124,196,255,.12);border:1px solid rgba(124,196,255,.16);color:#cfe7ff;padding:2px 7px;border-radius:7px}
+  .md pre{margin:1em 0;padding:18px 20px;border-radius:16px;background:rgba(0,0,0,.35);border:1px solid var(--line);overflow-x:auto}
+  .md pre code{background:transparent;border:0;padding:0;color:#c4d8ee;font-size:13.5px;line-height:1.65}
+  .md blockquote{margin:1em 0;padding:.2em 0 .2em 18px;border-left:2px solid rgba(124,196,255,.5);color:var(--muted);font-size:16px;line-height:1.7}
+  .md hr{border:0;border-top:1px solid var(--line);margin:1.4em 0}
+
+  /* ---------- streaming caret ---------- */
+  .caret{display:inline-block;width:2px;height:1.05em;margin-left:2px;vertical-align:-.16em;background:var(--accent);border-radius:2px;animation:blink 1s steps(2) infinite}
+  @keyframes blink{50%{opacity:0}}
+
+  /* ---------- question ---------- */
+  .q-title{font-family:var(--serif);font-size:clamp(24px,2.8vw,34px);line-height:1.25;letter-spacing:-.01em;margin:0 0 6px}
+  .q-sub{color:var(--muted);font-size:15.5px;line-height:1.7;margin:0 0 26px}
+  .q-options{display:flex;flex-direction:column;gap:10px}
+  .q-opt{
+    display:flex;align-items:center;gap:14px;width:100%;text-align:left;
+    padding:15px 18px;border-radius:16px;border:1px solid var(--line);
+    background:rgba(255,255,255,.035);color:#dce8f7;font-size:15.5px;
+    transition:transform .25s var(--ease), border-color .25s, background .25s;
+  }
+  .q-opt:hover{transform:translateX(4px);border-color:rgba(124,196,255,.4);background:rgba(124,196,255,.08)}
+  .q-opt .key{
+    display:grid;place-items:center;width:26px;height:26px;border-radius:8px;
+    border:1px solid var(--line2);font:12px var(--mono);color:var(--accent);flex:none;
+  }
+  .q-opt.is-picked{border-color:rgba(91,227,168,.55);background:rgba(91,227,168,.10);transform:none}
+  .q-opt.is-picked .key{border-color:rgba(91,227,168,.6);color:var(--good)}
+  .q-opt .tick{margin-left:auto;color:var(--good);opacity:0;transform:scale(.6);transition:all .3s var(--ease)}
+  .q-opt.is-picked .tick{opacity:1;transform:scale(1)}
+  .q-free{display:flex;gap:10px;margin-top:16px}
+  .q-free input{
+    flex:1;background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:13px;color:var(--ink);
+    padding:12px 16px;font-size:15px;outline:none;transition:border-color .2s;
+  }
+  .q-free input:focus{border-color:rgba(124,196,255,.55)}
+  .send-btn{padding:0 20px;border-radius:13px;background:rgba(124,196,255,.16);border:1px solid rgba(124,196,255,.35);color:#d6ecff;font-size:14px}
+  .send-btn:hover{background:rgba(124,196,255,.26)}
+  .answered-note{display:inline-flex;align-items:center;gap:8px;margin-top:18px;color:var(--good);font-size:13.5px}
+  .answered-note::before{content:"✓";display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:rgba(91,227,168,.16);border:1px solid rgba(91,227,168,.45);font-size:12px}
+
+  /* ---------- choice cards ---------- */
+  .choice-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .choice-card{
+    text-align:left;padding:24px 22px 26px;border-radius:20px;border:1px solid var(--line);
+    background:linear-gradient(170deg, rgba(255,255,255,.07), rgba(255,255,255,.025));
+    min-height:190px;display:flex;flex-direction:column;gap:10px;
+    transition:transform .3s var(--ease), border-color .3s, box-shadow .3s;
+  }
+  .choice-card:hover{transform:translateY(-5px);border-color:rgba(124,196,255,.45);box-shadow:0 18px 45px rgba(0,0,0,.4)}
+  .choice-card .k{font:12px var(--mono);letter-spacing:.2em;color:var(--accent)}
+  .choice-card .h{font-family:var(--serif);font-size:23px;line-height:1.2;color:#fff}
+  .choice-card .d{font-size:13.5px;line-height:1.65;color:var(--muted)}
+  .choice-card.is-picked{border-color:rgba(91,227,168,.6);box-shadow:0 0 0 1px rgba(91,227,168,.35), 0 12px 40px rgba(91,227,168,.12)}
+  .choice-card:not(.is-picked).is-dimmed{opacity:.32;transform:scale(.97)}
+
+  /* ---------- table ---------- */
+  .tbl-wrap{border-radius:16px;border:1px solid var(--line);overflow:hidden;background:rgba(0,0,0,.22)}
+  table.tbl{width:100%;border-collapse:collapse;font-size:14.5px}
+  table.tbl th{
+    text-align:left;padding:14px 18px;font:11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;
+    color:var(--muted);background:rgba(255,255,255,.05);border-bottom:1px solid var(--line);
+  }
+  table.tbl td{padding:14px 18px;border-bottom:1px solid rgba(255,255,255,.055);color:#d8e4f3;line-height:1.55}
+  table.tbl tr:last-child td{border-bottom:0}
+  table.tbl tr:nth-child(even) td{background:rgba(255,255,255,.018)}
+  table.tbl td:first-child{color:#fff;font-weight:500}
+
+  /* ---------- draw ---------- */
+  .draw-frame{
+    border-radius:20px;overflow:hidden;border:1px solid var(--line);
+    background:radial-gradient(120% 120% at 50% 0%, #11213a 0%, #0a1322 55%, #070c16 100%);
+    box-shadow:inset 0 0 60px rgba(0,0,0,.45);
+  }
+  .draw-frame svg{display:block;width:100%;height:auto}
+  .draw-frame svg path.draw{stroke-dasharray:1400;stroke-dashoffset:1400;animation:drawline 1.9s var(--ease) forwards}
+  .draw-frame svg .fade{animation:fadein .9s .5s var(--ease) both}
+  @keyframes drawline{to{stroke-dashoffset:0}}
+  @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+  /* ---------- board ---------- */
+  .board-frame{position:relative;border-radius:20px;overflow:hidden;border:1px solid var(--line);background:
+    linear-gradient(rgba(124,196,255,.045) 1px, transparent 1px) 0 0/28px 28px,
+    linear-gradient(90deg, rgba(124,196,255,.045) 1px, transparent 1px) 0 0/28px 28px,
+    #0a1220;
+  }
+  .board-frame canvas{display:block;width:100%;height:280px;touch-action:none;cursor:crosshair}
+  .board-tools{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:rgba(0,0,0,.25)}
+  .board-tools .spacer{flex:1}
+  .tiny-btn{padding:6px 12px;border-radius:9px;border:1px solid var(--line);color:var(--muted);font-size:12px;background:rgba(255,255,255,.03)}
+  .tiny-btn:hover{color:var(--ink);border-color:var(--line2)}
+  .tiny-btn.go{color:#062116;background:linear-gradient(135deg,#8ff0c8,#5be3a8);border-color:transparent;font-weight:600}
+  .swatch{width:16px;height:16px;border-radius:50%;border:1px solid rgba(255,255,255,.35);cursor:pointer}
+  .swatch.on{box-shadow:0 0 0 2px rgba(255,255,255,.35)}
+
+  /* ---------- file / upload ---------- */
+  .file-card{display:flex;align-items:center;gap:18px;padding:20px 22px;border-radius:18px;border:1px solid var(--line);background:rgba(255,255,255,.04)}
+  .file-ico{width:46px;height:54px;border-radius:9px;background:linear-gradient(160deg,#9dc6ff,#6f8cff);display:grid;place-items:center;color:#08111f;font:700 10px/1 var(--mono);letter-spacing:.08em;flex:none;box-shadow:0 8px 25px rgba(111,140,255,.35)}
+  .file-meta{min-width:0;flex:1}
+  .file-name{font-size:15.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .file-sub{font-size:12.5px;color:var(--dim);margin-top:4px}
+  .file-desc{font-size:13px;color:var(--muted);margin-top:6px}
+  .dl-btn{padding:10px 16px;border-radius:12px;border:1px solid rgba(124,196,255,.35);background:rgba(124,196,255,.12);color:#d7edff;font-size:13px;flex:none}
+  .dl-btn:hover{background:rgba(124,196,255,.22)}
+  .dropzone{
+    border:1.5px dashed rgba(124,196,255,.32);border-radius:18px;padding:34px 24px;text-align:center;
+    color:var(--muted);font-size:14px;background:rgba(124,196,255,.03);transition:all .25s;cursor:pointer;
+  }
+  .dropzone:hover,.dropzone.drag{border-color:rgba(124,196,255,.7);background:rgba(124,196,255,.09);color:#dbeafe}
+  .dropzone .big{display:block;font-size:16px;color:#e4f0ff;margin-bottom:6px}
+  .uploaded{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px;background:rgba(91,227,168,.08);border:1px solid rgba(91,227,168,.35);color:#c9f7e0;font-size:14px}
+  .uploaded .spacer{flex:1}
+
+  /* ---------- status ---------- */
+  .status-steps{display:flex;flex-direction:column;gap:12px;margin-top:6px}
+  .st-row{display:flex;align-items:center;gap:12px;font-size:15px;color:#cfdcec}
+  .st-row .dot{width:18px;height:18px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center;font-size:10px;color:transparent;flex:none}
+  .st-row.done .dot{background:rgba(91,227,168,.18);border-color:rgba(91,227,168,.55);color:var(--good)}
+  .st-row:not(.done){color:var(--dim)}
+  .progress{height:4px;border-radius:99px;background:rgba(255,255,255,.07);margin-top:22px;overflow:hidden}
+  .progress i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width 1s var(--ease)}
+
+  /* ---------- voice block ---------- */
+  .voice-card{display:flex;align-items:center;gap:16px;padding:18px 20px;border-radius:18px;border:1px solid var(--line);background:rgba(167,139,250,.07)}
+  .voice-wave{display:flex;align-items:center;gap:3px;height:34px}
+  .voice-wave i{width:3px;border-radius:3px;background:linear-gradient(180deg,var(--accent),var(--accent2));opacity:.85}
+  .voice-text{font-size:14.5px;color:#e6ebf7;line-height:1.7}
+
+  /* ---------- rail ---------- */
+  #rail{
+    position:fixed;right:20px;top:50%;transform:translateY(-50%);z-index:25;
+    display:flex;flex-direction:column;align-items:center;gap:7px;
+    padding:14px 6px;border-radius:99px;background:rgba(5,8,14,.55);
+    border:1px solid var(--line);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    max-height:62vh;overflow:hidden;
+  }
+  #rail::before{content:"";position:absolute;top:16px;bottom:16px;left:50%;width:1px;background:var(--line);transform:translateX(-50%);z-index:-1}
+  .rail-item{
+    position:relative;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;
+    font:10.5px var(--mono);color:var(--dim);transition:all .3s var(--ease);
+  }
+  .rail-item:hover{color:var(--ink);transform:scale(1.15)}
+  .rail-item.on{color:#07121f;background:linear-gradient(135deg,#bfe0ff,#8ec1ff);font-weight:700;box-shadow:0 0 18px rgba(124,196,255,.55);transform:scale(1.12)}
+  .rail-item.answered::after{content:"";position:absolute;right:1px;top:1px;width:6px;height:6px;border-radius:50%;background:var(--good)}
+
+  /* ---------- new pill ---------- */
+  #new-pill{
+    position:fixed;left:50%;top:74px;transform:translate(-50%,-12px);z-index:28;
+    padding:9px 16px;border-radius:99px;border:1px solid rgba(124,196,255,.45);
+    background:rgba(24,44,74,.85);color:#e5f1ff;font-size:12.5px;letter-spacing:.02em;
+    opacity:0;pointer-events:none;transition:all .35s var(--ease);backdrop-filter:blur(10px);
+  }
+  #new-pill.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+
+  /* ---------- thread drawer ---------- */
+  #scrim{position:fixed;inset:0;z-index:40;background:rgba(2,4,8,.55);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .3s}
+  #scrim.show{opacity:1;pointer-events:auto}
+  #drawer{
+    position:fixed;top:0;left:0;bottom:0;width:min(370px,90vw);z-index:41;padding:28px 22px;
+    background:linear-gradient(180deg,#0b1220,#080c14);border-right:1px solid var(--line);
+    transform:translateX(-102%);transition:transform .45s var(--ease);overflow-y:auto;
+  }
+  #drawer.show{transform:none}
+  #drawer h2{font-family:var(--serif);font-weight:600;font-size:24px;margin:8px 0 4px}
+  #drawer .sub{color:var(--dim);font-size:12.5px;margin-bottom:22px}
+  .thread-item{
+    width:100%;text-align:left;padding:16px 16px 15px;border-radius:16px;border:1px solid var(--line);
+    background:rgba(255,255,255,.03);margin-bottom:10px;transition:all .25s var(--ease);display:block;
+  }
+  .thread-item:hover{border-color:rgba(124,196,255,.35);transform:translateX(3px)}
+  .thread-item.on{border-color:rgba(124,196,255,.5);background:rgba(124,196,255,.08)}
+  .thread-item .tt{font-size:15px;color:#fff;display:flex;justify-content:space-between;gap:8px}
+  .thread-item .tb{font-size:12.5px;color:var(--muted);line-height:1.6;margin-top:6px}
+  .thread-item .meta{font:10.5px var(--mono);color:var(--dim);letter-spacing:.08em;margin-top:9px;display:flex;gap:12px}
+
+  /* ---------- QR modal ---------- */
+  #qr-modal{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:rgba(2,4,8,.6);backdrop-filter:blur(8px);opacity:0;pointer-events:none;transition:opacity .3s}
+  #qr-modal.show{opacity:1;pointer-events:auto}
+  .qr-card{
+    width:min(92vw,380px);padding:28px 28px 24px;border-radius:28px;text-align:center;
+    background:linear-gradient(165deg,#101a2c,#0a111e);border:1px solid var(--line2);
+    box-shadow:0 40px 120px rgba(0,0,0,.6);transform:translateY(10px) scale(.97);transition:transform .35s var(--ease);
+  }
+  #qr-modal.show .qr-card{transform:none}
+  .qr-card h3{font-family:var(--serif);font-size:22px;margin:0 0 4px}
+  .qr-card p{color:var(--muted);font-size:12.5px;line-height:1.6;margin:0 0 16px}
+  .qr-box{display:inline-block;padding:14px;border-radius:18px;background:#f7fbff;box-shadow:0 10px 40px rgba(124,196,255,.25)}
+  .qr-box canvas{display:block;width:210px;height:210px;image-rendering:pixelated}
+  .qr-url{font:11px/1.5 var(--mono);color:var(--dim);margin:14px 0 18px;word-break:break-all}
+
+  /* ---------- toast / selection / voice ---------- */
+  #toast{
+    position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);z-index:60;opacity:0;
+    padding:10px 16px;border-radius:99px;border:1px solid var(--line2);
+    background:rgba(10,16,26,.9);color:#dbe8f8;font-size:12.5px;transition:all .35s var(--ease);pointer-events:none;
+    backdrop-filter:blur(10px);max-width:88vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #sel-pill{
+    position:fixed;right:28px;bottom:28px;z-index:35;opacity:0;transform:translateY(8px);
+    padding:8px 13px;border-radius:99px;background:rgba(20,34,54,.9);border:1px solid rgba(124,196,255,.35);
+    color:#d7ecff;font-size:11.5px;transition:all .25s;pointer-events:none;
+  }
+  #sel-pill.show{opacity:1;transform:none}
+  #mic-fab{
+    position:fixed;right:24px;bottom:24px;z-index:36;width:52px;height:52px;border-radius:50%;
+    display:grid;place-items:center;color:#0a1322;background:linear-gradient(135deg,#c2e1ff,#8db8ff);
+    border:1px solid rgba(255,255,255,.4);box-shadow:0 12px 35px rgba(124,196,255,.35);
+    transition:transform .25s var(--ease);
+  }
+  #mic-fab:hover{transform:scale(1.07)}
+  #mic-fab svg{width:20px;height:20px}
+  #voice-sheet{
+    position:fixed;left:50%;bottom:32px;transform:translate(-50%,20px);z-index:55;opacity:0;pointer-events:none;
+    width:min(92vw,380px);padding:18px 20px;border-radius:22px;background:rgba(9,14,22,.94);
+    border:1px solid var(--line2);backdrop-filter:blur(14px);transition:all .35s var(--ease);
+  }
+  #voice-sheet.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+  .voice-top{display:flex;align-items:center;gap:10px;font-size:13px;color:#dbe9fb}
+  .rec-dot{width:9px;height:9px;border-radius:50%;background:#ff6470;box-shadow:0 0 12px #ff6470;animation:pulse 1s infinite}
+  @keyframes pulse{50%{transform:scale(1.35);opacity:.75}}
+  .wave{display:flex;align-items:center;gap:3px;height:30px;margin:14px 0}
+  .wave i{flex:1;min-width:3px;border-radius:3px;background:linear-gradient(180deg,var(--accent),var(--accent2));animation:wave 1s ease-in-out infinite}
+  .wave i:nth-child(2n){animation-delay:.12s}
+  .wave i:nth-child(3n){animation-delay:.24s}
+  .wave i:nth-child(5n){animation-delay:.36s}
+  @keyframes wave{0%,100%{height:24%}50%{height:95%}}
+  .voice-actions{display:flex;gap:8px;justify-content:flex-end}
+  #rec-time{font:11px var(--mono);color:var(--dim);margin-left:auto}
+
+  /* ---------- mobile ---------- */
+  @media (max-width:720px){
+    #topbar{height:52px;padding:0 14px}
+    #counter{display:none}
+    .top-actions .pill-btn.primary{display:none}
+    .top-actions .pill-btn{padding:0 11px}
+    #stage{padding:10vh 0 18vh}
+    #deck{width:94vw}
+    .block{min-height:74vh;margin:6vh 0;padding:30px 24px;border-radius:24px}
+    .md p,.md ul,.md ol{font-size:15.5px}
+    .choice-grid{grid-template-columns:1fr}
+    .choice-card{min-height:0;padding:18px}
+    #rail{right:6px;padding:10px 3px;gap:4px;max-height:52vh}
+    .rail-item{width:23px;height:23px;font-size:9.5px}
+    #mic-fab{right:16px;bottom:calc(18px + env(safe-area-inset-bottom))}
+    #sel-pill{right:16px;bottom:calc(84px + env(safe-area-inset-bottom))}
+    .q-free{flex-direction:column}
+  }
+  @media (prefers-reduced-motion: reduce){
+    *{animation:none !important;transition:none !important}
+    .block{filter:none !important}
+  }
+</style>
+</head>
+<body>
+
+<header id="topbar">
+  <button id="threads-btn" title="threads (t)">
+    <span class="glyph"><i></i><i></i><i></i></span>
+    <span id="thread-title">dialogue</span>
+  </button>
+  <div id="counter"><b id="c-cur">01</b> / <span id="c-total">01</span></div>
+  <div class="top-actions">
+    <button class="pill-btn" id="stream-btn" title="模拟一个新块流式到达">✦ 新块</button>
+    <button class="pill-btn" id="qr-btn" title="手机扫码 (q)">▦ 手机</button>
+  </div>
+</header>
+
+<main id="stage" tabindex="0" aria-label="dialogue blocks">
+  <div id="deck"></div>
+</main>
+
+<aside id="rail" aria-label="block index"></aside>
+<div id="new-pill">↓ 新块</div>
+
+<div id="scrim"></div>
+<aside id="drawer">
+  <h2>Threads</h2>
+  <div class="sub">一场对话一条线 · 切换不丢任何块</div>
+  <div id="thread-list"></div>
+</aside>
+
+<div id="qr-modal">
+  <div class="qr-card">
+    <h3>在手机上继续</h3>
+    <p>扫一扫，同一个 thread 立刻出现在手机浏览器里。<br>底部有语音输入按钮。</p>
+    <div class="qr-box"><canvas id="qr-canvas" width="210" height="210"></canvas></div>
+    <div class="qr-url" id="qr-url"></div>
+    <button class="pill-btn" id="qr-close">关 闭</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="sel-pill">选中</div>
+<button id="mic-fab" title="按住说话（语音输入）" aria-label="voice input">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+    <path d="M5 11a7 7 0 0 0 14 0"></path>
+    <path d="M12 18v3"></path>
+  </svg>
+</button>
+<div id="voice-sheet">
+  <div class="voice-top">
+    <span class="rec-dot"></span><span id="rec-label">正在录音… · 松开或点击停止</span>
+    <span id="rec-time">0:00</span>
+  </div>
+  <div class="wave" id="wave"></div>
+  <div class="voice-actions">
+    <button class="tiny-btn" id="rec-cancel">取消</button>
+    <button class="tiny-btn go" id="rec-stop">完成</button>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   tiny helpers
+   ============================================================ */
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+const esc = (s) => String(s == null ? "" : s)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const pad2 = (n) => String(n).padStart(2, "0");
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+/* ============================================================
+   demo data — three threads, every block kind represented
+   ============================================================ */
+const THREADS = [
+  {
+    id: "design",
+    title: "dialogue 设计评审",
+    desc: "整屏聚焦 · 滑动 · 块编号 · 多 command 流式",
+    updated: "刚刚",
+    blocks: [
+      {
+        kind: "markdown", label: "开场", state: "ready",
+        src: "## 一次，只看清一件事\n\nDialogue 不是一面**消息墙**。它是整屏的聚焦：一个块占满舞台，前后各露一点边。\n\n- 滚动一格，换一块\n- 块有编号，永远能回看\n- 新块只在该跟的时候跟"
+      },
+      {
+        kind: "markdown", label: "同一套流式语法", state: "ready",
+        src: "### 每个 command 决定自己怎么长\n\n同一个 `dialogue` channel 上，`chunks__` 流进来，由 command 选渲染器：\n\n```\n<dialogue:say>     Markdown 正文\n<dialogue:ask>     提问 + 选项\n<dialogue:choose>  三选一卡片\n<dialogue:table>   表格\n<dialogue:draw>    画布\n```\n\n> 你翻页是读；你按下选项，才是说。"
+      },
+      {
+        kind: "question", label: "提问 · 选一个", state: "ready",
+        src: "先做哪一块？", sub: "聚焦、滑动、历史回看，是这一版的骨架。",
+        choices: [
+          { key: "A", text: "聚焦优先：整屏 deck + 吸附滑动" },
+          { key: "B", text: "手机优先：0.0.0.0 + 二维码 + 语音" },
+          { key: "C", text: "块优先：先把各种块类型都做出来" }
+        ],
+        free: true
+      },
+      {
+        kind: "choice", label: "三选一", state: "ready",
+        options: [
+          { key: "A", title: "聚焦优先", desc: "整屏 deck、吸附滑动、编号轨" },
+          { key: "B", title: "手机优先", desc: "0.0.0.0 投出、二维码、语音输入" },
+          { key: "C", title: "先多种块", desc: "question / table / draw / board / file" }
+        ]
+      },
+      {
+        kind: "table", label: "块类型一览", state: "ready",
+        src: "| 块 | command | 人的动作 |\n|---|---|---|\n| 正文 | say | 选中 → 摘录给我 |\n| 提问 | ask | 点选或输入 |\n| 三选一 | choose | 选一张卡 |\n| 画板 | board | 画完提交 |\n| 文件 | file / upload | 下载 / 拖入 |"
+      },
+      {
+        kind: "draw", label: "画布 · draw", state: "ready",
+        src: `<g class="fade">
+          <rect x="40" y="40" width="720" height="320" rx="22" fill="rgba(124,196,255,.03)" stroke="rgba(124,196,255,.12)"/>
+          <circle cx="150" cy="200" r="46" fill="rgba(124,196,255,.12)" stroke="#7cc4ff" stroke-width="2"/>
+          <text x="150" y="206" text-anchor="middle" fill="#dbeafe" font-size="16" font-family="var(--sans)">block</text>
+          <path class="draw" d="M204 200 C 300 200, 300 130, 400 130" fill="none" stroke="#7cc4ff" stroke-width="2"/>
+          <path class="draw" d="M204 200 C 300 200, 300 270, 400 270" fill="none" stroke="#a78bfa" stroke-width="2"/>
+          <path class="draw" d="M204 200 L 400 200" fill="none" stroke="#5be3a8" stroke-width="2"/>
+          <rect x="400" y="98" width="190" height="64" rx="14" fill="rgba(124,196,255,.08)" stroke="rgba(124,196,255,.3)"/>
+          <text x="495" y="136" text-anchor="middle" fill="#e8f1ff" font-size="15">focus · 1 块 / 屏</text>
+          <rect x="400" y="168" width="190" height="64" rx="14" fill="rgba(124,196,255,.06)" stroke="rgba(124,196,255,.2)"/>
+          <text x="495" y="206" text-anchor="middle" fill="#b9cee9" font-size="15">peek · 上一块 / 下一块</text>
+          <rect x="400" y="238" width="190" height="64" rx="14" fill="rgba(167,139,250,.08)" stroke="rgba(167,139,250,.3)"/>
+          <text x="495" y="276" text-anchor="middle" fill="#ddd4ff" font-size="15">rail · 按编号跳</text>
+          <path class="draw" d="M650 200 L 700 200" fill="none" stroke="#7cc4ff" stroke-width="2"/>
+          <path class="draw" d="M686 186 L 706 200 L 686 214" fill="none" stroke="#7cc4ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>`
+      },
+      {
+        kind: "board", label: "画板 · 你来画", state: "ready",
+        hint: "画一笔试试。提交之后，画板里的笔迹会作为答案回到模型。"
+      },
+      {
+        kind: "file", label: "文件", state: "ready",
+        file: { name: "2026-12-21-dialogue-design.md", size: "18.4 KB", type: "MD", desc: "完整设计草案：数据模型、帧协议、安全边界" }
+      },
+      {
+        kind: "upload", label: "上传", state: "ready",
+        prompt: "或者，把你的草图拖进来"
+      },
+      {
+        kind: "status", label: "进度", state: "ready",
+        steps: [
+          { done: true, text: "整屏聚焦与吸附滑动" },
+          { done: true, text: "块渲染器表（say / ask / choose / table / draw）" },
+          { done: false, text: "手机二维码与语音输入" },
+          { done: false, text: "文件互传与画板回传" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "today",
+    title: "今天的对话",
+    desc: "short notes from the day",
+    updated: "17:44",
+    blocks: [
+      {
+        kind: "markdown", label: "早上", state: "ready",
+        src: "### 今天收了几笔\n\n- `features-node` 可以收了，页面体验已经很好\n- `moss-binary-export` 实际落地的是 `moss bin`\n- 清理了几个旧 node：decision_tree、discuss、unitree/g1"
+      },
+      {
+        kind: "question", label: "提问", state: "ready",
+        src: "接下来，最想先看哪个视觉面？", sub: "三者都是下一波的重点。",
+        choices: [
+          { key: "A", text: "dialogue — 视觉优先的对话节点" },
+          { key: "B", text: "messagebox 可视化 — 看到消息在流" },
+          { key: "C", text: "ghost observatory — 看到所有应身" }
+        ],
+        free: false
+      },
+      {
+        kind: "table", label: "三条线", state: "ready",
+        src: "| 节点 | 看到什么 | 数据面 |\n|---|---|---|\n| dialogue | 一场对话的视觉节奏 | 自身 channel |\n| messagebox 可视化 | room 之间消息在流 | messagebox topic |\n| ghost observatory | 应身围绕 ghost 在跑 | emanation 生命周期 topic |"
+      }
+    ]
+  },
+  {
+    id: "notes",
+    title: "MOSS 笔记",
+    desc: "零散的想法，攒着",
+    updated: "昨晚",
+    blocks: [
+      {
+        kind: "markdown", label: "摘记", state: "ready",
+        src: "### 关于「聚焦」\n\n> 人的注意力一次只能放一件事上。界面不该同时喊十件事。\n\n所以一块只说一件事，说完它，往下滑。"
+      },
+      {
+        kind: "markdown", label: "后续", state: "ready",
+        src: "如果以后要有「编辑第 3 块」——\n\n- 先把它当新块重发（append-only 更简单）\n- 还是允许就地 `edit(n)`？留作 open question。"
+      }
+    ]
+  }
+];
+
+THREADS.forEach((t) => { t.blocks.forEach((b, i) => { b.n = i + 1; }); });
+
+/* ============================================================
+   runtime state
+   ============================================================ */
+let currentThread = THREADS[0];
+let focusIdx = 0;
+let focusEl = null;
+let blockEls = [];         // block n -> DOM element
+let live = true;           // reader at the live head?
+let wheelLock = 0;
+let railEls = [];
+
+/* ============================================================
+   mini markdown renderer
+   ============================================================ */
+function inlineMD(text) {
+  let s = esc(text);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  return s;
+}
+function renderMD(src) {
+  const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  let inCode = false, codeBuf = [];
+  let inList = null, listBuf = [];
+  let paraBuf = [];
+  const flushPara = () => {
+    if (paraBuf.length) { out.push("<p>" + inlineMD(paraBuf.join("<br>")) + "</p>"); paraBuf = []; }
+  };
+  const flushList = () => {
+    if (inList) { out.push("<" + inList + ">" + listBuf.map((x) => "<li>" + inlineMD(x) + "</li>").join("") + "</" + inList + ">"); inList = null; listBuf = []; }
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    if (inCode) {
+      if (/^```/.test(line)) { out.push("<pre><code>" + codeBuf.map(esc).join("\n") + "</code></pre>"); inCode = false; codeBuf = []; }
+      else codeBuf.push(line);
+      i++; continue;
+    }
+    if (/^```/.test(line)) { flushPara(); flushList(); inCode = true; i++; continue; }
+    const h = line.match(/^(#{1,3})\s+(.*)$/);
+    if (h) { flushPara(); flushList(); const lvl = h[1].length; out.push(`<h${lvl}>` + inlineMD(h[2]) + `</h${lvl}>`); i++; continue; }
+    if (/^\s*[-*]\s+/.test(line)) {
+      flushPara();
+      if (inList !== "ul") { flushList(); inList = "ul"; }
+      listBuf.push(line.replace(/^\s*[-*]\s+/, "")); i++; continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      flushPara();
+      if (inList !== "ol") { flushList(); inList = "ol"; }
+      listBuf.push(line.replace(/^\s*\d+\.\s+/, "")); i++; continue;
+    }
+    if (/^>\s?/.test(line)) {
+      flushPara(); flushList();
+      const buf = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^>\s?/, "")); i++; }
+      out.push("<blockquote>" + inlineMD(buf.join(" ")) + "</blockquote>"); continue;
+    }
+    if (/^\s*---\s*$/.test(line)) { flushPara(); flushList(); out.push("<hr>"); i++; continue; }
+    if (!line.trim()) { flushPara(); flushList(); i++; continue; }
+    paraBuf.push(line.trim()); i++;
+  }
+  if (inCode) out.push("<pre><code>" + codeBuf.map(esc).join("\n") + "</code></pre>");
+  flushPara(); flushList();
+  return out.join("");
+}
+
+/* ============================================================
+   block renderers  (kind -> renderer)
+   ============================================================ */
+const labelHTML = (b, kindText) => (
+  `<div class="block-label"><span class="num">${pad2(b.n)}</span><span class="rule"></span>` +
+  `<span class="kind">${esc(kindText || b.label || b.kind)}</span></div>`
+);
+
+function renderBlockInner(b) {
+  switch (b.kind) {
+    case "markdown":
+      return labelHTML(b) + `<div class="md">${renderMD(b.src)}${b.streaming ? '<span class="caret"></span>' : ""}</div>`;
+
+    case "question": {
+      const answered = b.state === "answered";
+      const picked = answered && b.answer ? b.answer.value : null;
+      const opts = (b.choices || []).map((c) => {
+        const on = picked === c.key;
+        return `<button class="q-opt${on ? " is-picked" : ""}" data-key="${esc(c.key)}" ${answered ? "disabled" : ""}>` +
+          `<span class="key">${esc(c.key)}</span><span>${esc(c.text)}</span><span class="tick">✓</span></button>`;
+      }).join("");
+      const free = b.free && !answered
+        ? `<div class="q-free"><input id="q-free-${b.n}" placeholder="或者直接说…" /><button class="send-btn" data-free="${b.n}">发送</button></div>`
+        : "";
+      const note = answered ? `<div class="answered-note">已收到：${esc(picked || b.answer.text || "…")}</div>` : "";
+      return labelHTML(b, "提问 · ask") +
+        `<div class="q-title">${inlineMD(b.src)}</div>` +
+        (b.sub ? `<div class="q-sub">${inlineMD(b.sub)}</div>` : "") +
+        `<div class="q-options">${opts}</div>${free}${note}`;
+    }
+
+    case "choice": {
+      const answered = b.state === "answered";
+      const picked = answered ? b.answer.value : null;
+      const cards = (b.options || []).map((o) => {
+        const on = picked === o.key;
+        const cls = "choice-card" + (on ? " is-picked" : (answered ? " is-dimmed" : ""));
+        return `<button class="${cls}" data-key="${esc(o.key)}" ${answered ? "disabled" : ""}>` +
+          `<span class="k">${esc(o.key)}</span><span class="h">${esc(o.title)}</span>` +
+          `<span class="d">${esc(o.desc || "")}</span></button>`;
+      }).join("");
+      return labelHTML(b, "三选一 · choose") + `<div class="choice-grid">${cards}</div>` +
+        (answered ? `<div class="answered-note">你选了 ${esc(picked)}</div>` : "");
+    }
+
+    case "table": {
+      const rows = String(b.src || "").trim().split("\n").map((l) => l.trim()).filter(Boolean)
+        .filter((l) => !/^\|?\s*:?-{2,}/.test(l.replace(/\|/g, "|")))
+        .map((l) => l.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim()));
+      const head = rows.shift() || [];
+      const body = rows.map((r) => "<tr>" + r.map((c) => `<td>${inlineMD(c)}</td>`).join("") + "</tr>").join("");
+      return labelHTML(b, "表格 · table") +
+        `<div class="tbl-wrap"><table class="tbl"><thead><tr>` +
+        head.map((h) => `<th>${esc(h)}</th>`).join("") +
+        `</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+
+    case "draw":
+      return labelHTML(b, "画布 · draw") +
+        `<div class="draw-frame"><svg viewBox="0 0 800 400" role="img" aria-label="drawing">` +
+        `<defs><linearGradient id="dg-${b.n}" x1="0" y1="0" x2="1" y2="1">` +
+        `<stop offset="0" stop-color="#7cc4ff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>` +
+        b.src + `</svg></div>`;
+
+    case "board":
+      return labelHTML(b, "画板 · board") +
+        `<div class="q-sub" style="margin-bottom:16px">${inlineMD(b.hint || "")}</div>` +
+        `<div class="board-frame">` +
+        `<canvas id="board-${b.n}"></canvas>` +
+        `<div class="board-tools">` +
+        `<span class="swatch on" data-color="#7cc4ff" style="background:#7cc4ff"></span>` +
+        `<span class="swatch" data-color="#a78bfa" style="background:#a78bfa"></span>` +
+        `<span class="swatch" data-color="#5be3a8" style="background:#5be3a8"></span>` +
+        `<span class="swatch" data-color="#ffd27d" style="background:#ffd27d"></span>` +
+        `<span class="spacer"></span>` +
+        `<button class="tiny-btn" data-board="undo">撤销</button>` +
+        `<button class="tiny-btn" data-board="clear">清空</button>` +
+        `<button class="tiny-btn go" data-board="submit">提交给模型</button>` +
+        `</div></div>` +
+        (b.state === "answered" ? `<div class="answered-note">画板已提交（${(b.answer && b.answer.strokes || []).length} 笔）</div>` : "");
+
+    case "file": {
+      const f = b.file || {};
+      return labelHTML(b, "文件 · file") +
+        `<div class="file-card">` +
+        `<div class="file-ico">${esc(f.type || "FILE")}</div>` +
+        `<div class="file-meta"><div class="file-name">${esc(f.name)}</div>` +
+        `<div class="file-sub">${esc(f.size || "")}</div>` +
+        (f.desc ? `<div class="file-desc">${esc(f.desc)}</div>` : "") +
+        `</div><button class="dl-btn" data-download="${esc(f.name)}">下载 ↓</button></div>`;
+    }
+
+    case "upload": {
+      if (b.state === "answered" && b.answer) {
+        return labelHTML(b, "上传 · upload") +
+          `<div class="uploaded"><span>✓</span><span>${esc(b.answer.name)}</span><span class="spacer"></span>` +
+          `<button class="tiny-btn" data-upload-pick="${b.n}">换一个</button></div>`;
+      }
+      return labelHTML(b, "上传 · upload") +
+        `<div class="dropzone" data-drop="${b.n}">` +
+        `<span class="big">${esc(b.prompt || "把文件拖到这里")}</span>` +
+        `…或者点一下选文件</div>` +
+        `<div class="file-sub" style="margin-top:10px">上传会落到 node 的 uploads/，并作为 signal 通知模型。</div>`;
+    }
+
+    case "status": {
+      const steps = b.steps || [];
+      const done = steps.filter((s) => s.done).length;
+      const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
+      return labelHTML(b, "进度 · status") +
+        `<div class="status-steps">` + steps.map((s) =>
+          `<div class="st-row${s.done ? " done" : ""}"><span class="dot">✓</span><span>${esc(s.text)}</span></div>`
+        ).join("") + `</div><div class="progress"><i style="width:${pct}%"></i></div>`;
+    }
+
+    case "voice": {
+      return labelHTML(b, "语音 · voice") +
+        `<div class="voice-card"><div class="voice-wave">` +
+        `<i style="height:40%"></i><i style="height:75%"></i><i style="height:55%"></i><i style="height:90%"></i><i style="height:30%"></i></div>` +
+        `<div class="voice-text">${esc(b.src)}</div></div>`;
+    }
+
+    default:
+      return labelHTML(b) + `<div class="md"><pre><code>${esc(b.src || "")}</code></pre></div>`;
+  }
+}
+
+/* ============================================================
+   rendering
+   ============================================================ */
+function renderThread(thread, opts) {
+  opts = opts || {};
+  currentThread = thread;
+  $("#thread-title").textContent = thread.title;
+  const deck = $("#deck");
+  deck.innerHTML = "";
+  blockEls = [];
+  thread.blocks.forEach((b) => {
+    const el = document.createElement("article");
+    el.className = "block kind-" + b.kind + (b.state === "streaming" ? " is-streaming" : "");
+    el.dataset.n = String(b.n);
+    el.innerHTML = renderBlockInner(b);
+    deck.appendChild(el);
+    blockEls[b.n] = el;
+  });
+  buildRail();
+  wireBlocks();
+  const subject = $("#subject");
+  focusIdx = opts.live ? thread.blocks.length - 1 : 0;
+  live = true;
+  updateFocus(focusIdx, true);
+  const target = blockEls[focusIdx + 1];
+  if (target) target.scrollIntoView({ block: "center", behavior: "auto" });
+  updateCounter();
+}
+
+function buildRail() {
+  const rail = $("#rail");
+  rail.innerHTML = "";
+  railEls = [];
+  const many = currentThread.blocks.length > 14;
+  currentThread.blocks.forEach((b) => {
+    const btn = document.createElement("button");
+    btn.className = "rail-item" + (b.state === "answered" ? " answered" : "");
+    btn.textContent = String(b.n);
+    btn.title = (b.label || b.kind) + " · #" + b.n;
+    btn.addEventListener("click", () => goTo(b.n - 1));
+    rail.appendChild(btn);
+    railEls.push(btn);
+  });
+  if (many) rail.style.maxHeight = "70vh";
+}
+
+function updateCounter() {
+  $("#c-cur").textContent = pad2(focusIdx + 1);
+  $("#c-total").textContent = pad2(currentThread.blocks.length);
+}
+
+function updateFocus(idx, instant) {
+  const blocks = currentThread.blocks;
+  focusIdx = clamp(idx, 0, blocks.length - 1);
+  const target = blockEls[focusIdx + 1];
+  if (!target) return;
+  blockEls.forEach((el, i) => {
+    if (!el) return;
+    const idx = i - 1;
+    el.classList.toggle("is-focus", idx === focusIdx);
+    el.classList.toggle("is-adjacent", Math.abs(idx - focusIdx) === 1);
+  });
+  railEls.forEach((el, i) => el.classList.toggle("on", i === focusIdx));
+  live = focusIdx >= blocks.length - 1;
+  if (live) hideNewPill();
+  updateCounter();
+}
+
+function goTo(idx, opts) {
+  opts = opts || {};
+  const blocks = currentThread.blocks;
+  const i = typeof idx === "string" && idx === "last" ? blocks.length - 1 : clamp(idx, 0, blocks.length - 1);
+  const el = blockEls[i + 1];
+  if (!el) return;
+  el.scrollIntoView({ behavior: opts.instant ? "auto" : "smooth", block: "center" });
+  updateFocus(i);
+}
+
+/* ---------- wiring per-block interactions ---------- */
+function wireBlocks() {
+  // question / choice answers
+  $$(".q-opt").forEach((btn) => btn.addEventListener("click", () => {
+    const b = blockByN(btn.closest(".block").dataset.n);
+    answerBlock(b, { value: btn.dataset.key });
+  }));
+  $$(".send-btn").forEach((btn) => btn.addEventListener("click", () => {
+    const b = blockByN(btn.dataset.free);
+    const input = $("#q-free-" + b.n);
+    const text = input ? input.value.trim() : "";
+    if (!text) return;
+    answerBlock(b, { text });
+  }));
+  $$(".choice-card").forEach((btn) => btn.addEventListener("click", () => {
+    const b = blockByN(btn.closest(".block").dataset.n);
+    answerBlock(b, { value: btn.dataset.key });
+  }));
+
+  // download
+  $$("[data-download]").forEach((btn) => btn.addEventListener("click", () => {
+    toast("download → " + btn.dataset.download);
+  }));
+
+  // upload: click + drag/drop
+  $$(".dropzone").forEach((zone) => {
+    const b = blockByN(zone.dataset.drop);
+    const pick = document.createElement("input");
+    pick.type = "file"; pick.style.display = "none";
+    document.body.appendChild(pick);
+    pick.addEventListener("change", () => {
+      if (pick.files && pick.files[0]) acceptUpload(b, pick.files[0]);
+      pick.remove();
+    });
+    zone.addEventListener("click", () => pick.click());
+    zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("drag"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("drag"));
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault(); zone.classList.remove("drag");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) acceptUpload(b, f);
+    });
+  });
+  $$("[data-upload-pick]").forEach((btn) => btn.addEventListener("click", () => {
+    const b = blockByN(btn.dataset.uploadPick);
+    b.state = "ready"; b.answer = null;
+    refreshBlock(b);
+    wireBlocks();
+  }));
+
+  // board
+  $$(".board-frame").forEach((frame) => {
+    const b = blockByN(frame.closest(".block").dataset.n);
+    initBoard(b, frame);
+  });
+}
+
+function blockByN(n) {
+  const num = Number(n);
+  return currentThread.blocks.find((b) => b.n === num);
+}
+
+function refreshBlock(b) {
+  const el = blockEls[b.n];
+  if (!el) return;
+  el.innerHTML = renderBlockInner(b);
+  el.classList.toggle("is-streaming", b.state === "streaming");
+  // re-wire only interactions within this block
+  wireBlocks();
+  const r = railEls[b.n - 1];
+  if (r) r.classList.toggle("answered", b.state === "answered");
+}
+
+function answerBlock(b, answer) {
+  if (!b || !answer || b.state === "answered") return;
+  b.state = "answered";
+  b.answer = answer;
+  refreshBlock(b);
+  const desc = answer.value != null ? ("#" + b.n + " → " + answer.value) : ("#" + b.n + "：文字回答");
+  toast("answer · " + desc);
+  sendEvent("answer", { block: b.n, answer });
+}
+
+function acceptUpload(b, file) {
+  b.state = "answered";
+  b.answer = { name: file.name, size: file.size };
+  refreshBlock(b);
+  toast("upload · " + file.name);
+  sendEvent("upload", { block: b.n, name: file.name, size: file.size });
+}
+
+/* ============================================================
+   board: a small interactive canvas
+   ============================================================ */
+function initBoard(b, frame) {
+  const canvas = frame.querySelector("canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  let color = "#7cc4ff";
+  let strokes = (b.answer && b.answer.strokes) ? b.answer.strokes.slice() : [];
+  let current = null;
+
+  const fit = () => {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(r.width * dpr));
+    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    redraw();
+  };
+  const redraw = () => {
+    const w = canvas.width / Math.min(window.devicePixelRatio || 1, 2);
+    const h = canvas.height / Math.min(window.devicePixelRatio || 1, 2);
+    ctx.clearRect(0, 0, w, h);
+    strokes.forEach((s) => drawStroke(s));
+    if (current) drawStroke(current);
+  };
+  const drawStroke = (s) => {
+    if (!s.pts.length) return;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.strokeStyle = s.color; ctx.lineWidth = s.w || 2.2;
+    ctx.beginPath();
+    s.pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
+    if (s.pts.length === 1) ctx.arc(s.pts[0][0], s.pts[0][1], 1.2, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+  const pos = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    if (b.state === "answered") return;
+    canvas.setPointerCapture(e.pointerId);
+    current = { color, w: 2.2, pts: [pos(e)] };
+    redraw();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!current) return;
+    current.pts.push(pos(e));
+    redraw();
+  });
+  const end = () => {
+    if (!current) return;
+    strokes.push(current); current = null; redraw();
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("pointerleave", (e) => { if (current && e.buttons === 0) end(); });
+
+  // tools
+  const tools = frame.querySelector(".board-tools");
+  $$(".swatch", tools).forEach((sw) => sw.addEventListener("click", () => {
+    $$(".swatch", tools).forEach((x) => x.classList.remove("on"));
+    sw.classList.add("on"); color = sw.dataset.color;
+  }));
+  tools.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-board]");
+    if (!btn) return;
+    const act = btn.dataset.board;
+    if (act === "undo") { strokes.pop(); redraw(); }
+    else if (act === "clear") { strokes = []; redraw(); }
+    else if (act === "submit") {
+      if (!strokes.length) { toast("画板还是空的"); return; }
+      b.state = "answered"; b.answer = { strokes: strokes.map((s) => ({ color: s.color, pts: s.pts.slice() })) };
+      refreshBlock(b);
+      toast("board · 已提交 " + b.answer.strokes.length + " 笔");
+      sendEvent("board.submit", { block: b.n, strokes: b.answer.strokes.length });
+    }
+  });
+  requestAnimationFrame(fit);
+  window.addEventListener("resize", fit, { once: true });
+  // redraw restored strokes after refresh
+  if (b.state === "answered") redraw();
+}
+
+/* ============================================================
+   focus tracking: IntersectionObserver + wheel + keys
+   ============================================================ */
+const stage = $("#stage");
+const io = new IntersectionObserver((entries) => {
+  let best = null;
+  entries.forEach((en) => {
+    if (en.isIntersecting && en.intersectionRatio > .5) {
+      if (!best || en.intersectionRatio > best.intersectionRatio) best = en;
+    }
+  });
+  if (best) {
+    const n = Number(best.target.dataset.n);
+    if (n !== focusIdx + 1) updateFocus(n - 1);
+  }
+}, { root: stage, threshold: [.25, .55, .75] });
+
+function observeBlocks() {
+  io.disconnect();
+  blockEls.forEach((el) => el && io.observe(el));
+}
+
+stage.addEventListener("wheel", (e) => {
+  if (e.ctrlKey || e.metaKey) return;         // pinch zoom
+  if (e.target.closest("input,textarea,select")) return;
+  e.preventDefault();
+  const now = performance.now();
+  if (now < wheelLock) return;
+  if (Math.abs(e.deltaY) < 3) return;
+  wheelLock = now + 560;
+  goTo(focusIdx + (e.deltaY > 0 ? 1 : -1));
+}, { passive: false });
+
+window.addEventListener("keydown", (e) => {
+  if (e.target.matches("input,textarea,select")) return;
+  if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === "j") { e.preventDefault(); goTo(focusIdx + 1); }
+  else if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "k") { e.preventDefault(); goTo(focusIdx - 1); }
+  else if (e.key === "Home") { e.preventDefault(); goTo(0); }
+  else if (e.key === "End") { e.preventDefault(); goTo(currentThread.blocks.length - 1); }
+  else if (e.key === "t") toggleDrawer(true);
+  else if (e.key === "q") toggleQR(true);
+  else if (e.key === "Escape") { toggleDrawer(false); toggleQR(false); }
+});
+
+function afterRender() {
+  observeBlocks();
+}
+
+/* ============================================================
+   streaming demo: a new block arrives
+   ============================================================ */
+const DEMO_STREAM = "### 新块到达\n\n新块从底部滑进来——在 `live` 时会自动跟随；在回看历史时不会把你拉走。\n\n- 块号是永久的地址\n- 流式文本末尾有光标\n- 完成后 state 从 `streaming` 变成 `ready`\n\n> 你刚才如果停在历史块上，顶栏会出现「↓ 新块」。";
+
+function appendStreamingBlock() {
+  const b = { kind: "markdown", label: "流式到达", src: "", state: "streaming", streaming: true };
+  currentThread.blocks.push(b);
+  b.n = currentThread.blocks.length;
+  const el = document.createElement("article");
+  el.className = "block kind-markdown is-streaming";
+  el.dataset.n = String(b.n);
+  el.innerHTML = renderBlockInner(b);
+  $("#deck").appendChild(el);
+  blockEls[b.n] = el;
+  buildRail();
+  observeBlocks();
+  updateCounter();
+
+  const atLive = focusIdx === b.n - 2;
+  if (!atLive) {
+    showNewPill(b.n);
+  } else {
+    setTimeout(() => goTo(b.n - 1), 60);
+  }
+
+  let i = 0;
+  const tick = () => {
+    if (i >= DEMO_STREAM.length) {
+      b.streaming = false; b.state = "ready";
+      el.classList.remove("is-streaming");
+      refreshBlock(b);
+      observeBlocks();
+      return;
+    }
+    i = Math.min(DEMO_STREAM.length, i + 6 + Math.floor(Math.random() * 8));
+    b.src = DEMO_STREAM.slice(0, i);
+    const md = el.querySelector(".md");
+    if (md) md.innerHTML = renderMD(b.src) + '<span class="caret"></span>';
+    setTimeout(tick, 34);
+  };
+  setTimeout(tick, 160);
+}
+
+/* ---------- new pill ---------- */
+function showNewPill(n) {
+  const pill = $("#new-pill");
+  pill.textContent = "↓ 新块 #" + pad2(n);
+  pill.classList.add("show");
+  pill.onclick = () => { hideNewPill(); goTo(n - 1); };
+}
+function hideNewPill() { $("#new-pill").classList.remove("show"); }
+
+/* ============================================================
+   thread drawer
+   ============================================================ */
+const scrim = $("#scrim"), drawer = $("#drawer");
+function toggleDrawer(show) {
+  const on = show === undefined ? !drawer.classList.contains("show") : show;
+  drawer.classList.toggle("show", on);
+  scrim.classList.toggle("show", on);
+}
+function renderThreadList() {
+  const root = $("#thread-list");
+  root.innerHTML = "";
+  THREADS.forEach((t) => {
+    const btn = document.createElement("button");
+    btn.className = "thread-item" + (t === currentThread ? " on" : "");
+    const last = t.blocks[t.blocks.length - 1];
+    const preview = last ? (last.src || last.hint || last.prompt || "").replace(/[#*`>\-]/g, "").replace(/\n+/g, " ").slice(0, 48) : "";
+    btn.innerHTML =
+      `<div class="tt"><span>${esc(t.title)}</span><span style="color:var(--dim);font-size:11px">${esc(t.updated)}</span></div>` +
+      (preview ? `<div class="tb">${esc(preview)}…</div>` : "") +
+      `<div class="meta"><span>${t.blocks.length} blocks</span><span>${esc(t.id)}</span></div>`;
+    btn.addEventListener("click", () => {
+      toggleDrawer(false);
+      switchThread(t);
+    });
+    root.appendChild(btn);
+  });
+}
+
+function switchThread(t) {
+  renderThread(t);
+  afterRender();
+  renderThreadList();
+}
+
+/* ============================================================
+   QR modal — pure JS QR (byte mode, ECC L, versions 1–5, mask 0)
+   ============================================================ */
+function qrEncode(text) {
+  const bytes = Array.from(new TextEncoder().encode(text));
+  const dataCaps = [0, 19, 34, 55, 80, 108];
+  const ecCaps   = [0, 7, 10, 15, 20, 26];
+  const totalCap = [0, 26, 44, 70, 100, 134];
+  let version = 0;
+  for (let v = 1; v <= 5; v++) {
+    const needBits = 4 + 8 + bytes.length * 8;
+    if (Math.ceil(needBits / 8) <= dataCaps[v]) { version = v; break; }
+  }
+  if (!version) throw new Error("payload too long for demo QR (<=106 bytes)");
+
+  // --- bit buffer ---
+  const bits = [];
+  const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  pushBits(4, 4);                    // byte mode
+  pushBits(bytes.length, 8);         // char count (versions 1–9)
+  bytes.forEach((b) => pushBits(b, 8));
+  const capBits = dataCaps[version] * 8;
+  for (let i = 0; i < 4 && bits.length < capBits; i++) bits.push(0);
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+    data.push(b);
+  }
+  let padIdx = 0;
+  while (data.length < dataCaps[version]) {
+    data.push(padIdx % 2 === 0 ? 0xEC : 0x11); padIdx++;
+  }
+
+  // --- Reed-Solomon over GF(256), poly 0x11d ---
+  const gfExp = new Array(512), gfLog = new Array(256);
+  for (let i = 0, x = 1; i < 255; i++) { gfExp[i] = x; gfLog[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+  for (let i = 255; i < 512; i++) gfExp[i] = gfExp[i - 255];
+  const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : gfExp[gfLog[a] + gfLog[b]];
+  const genPoly = (n) => {
+    let poly = [1];
+    for (let i = 0; i < n; i++) {
+      const next = new Array(poly.length + 1).fill(0);
+      for (let j = 0; j < poly.length; j++) {
+        next[j] ^= gfMul(poly[j], 1);
+        next[j + 1] ^= gfMul(poly[j], gfExp[i]);
+      }
+      poly = next;
+    }
+    return poly;
+  };
+  const rsEncode = (msg, ecLen) => {
+    const gen = genPoly(ecLen);
+    const res = new Array(msg.length + ecLen).fill(0);
+    msg.forEach((v, i) => res[i] = v);
+    for (let i = 0; i < msg.length; i++) {
+      const coef = res[i];
+      if (!coef) continue;
+      for (let j = 0; j < gen.length; j++) res[i + j] ^= gfMul(gen[j], coef);
+    }
+    return res.slice(msg.length).map((v) => v ^ 0); // remainder
+  };
+  const ec = rsEncode(data, ecCaps[version]);
+  const codewords = data.concat(ec);
+
+  // --- matrix ---
+  const size = 17 + 4 * version;
+  const mod = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fn = Array.from({ length: size }, () => new Array(size).fill(false));
+  const setFn = (x, y, dark) => { if (x < 0 || y < 0 || x >= size || y >= size) return; mod[y][x] = !!dark; fn[y][x] = true; };
+
+  // finder patterns + separators
+  const finder = (cx, cy) => {
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const d = Math.max(Math.abs(dx), Math.abs(dy));
+      setFn(x, y, d !== 2 && d !== 4);
+    }
+  };
+  finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
+
+  // timing patterns
+  for (let i = 0; i < size; i++) {
+    if (!fn[6][i]) setFn(i, 6, i % 2 === 0);
+    if (!fn[i][6]) setFn(6, i, i % 2 === 0);
+  }
+
+  // alignment pattern (versions 2–5: one at (size-7, size-7) plus... actually only that one)
+  if (version >= 2) {
+    const cx = size - 7, cy = size - 7;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const d = Math.max(Math.abs(dx), Math.abs(dy));
+      setFn(cx + dx, cy + dy, d !== 1);
+    }
+  }
+
+  // reserve format areas
+  for (let i = 0; i <= 8; i++) { if (!fn[i][8]) setFn(8, i, false); if (!fn[8][i]) setFn(i, 8, false); }
+  for (let i = 0; i < 8; i++) { setFn(size - 1 - i, 8, false); setFn(8, size - 1 - i, false); }
+  setFn(8, size - 8, true);
+
+  // data placement (zigzag)
+  let bitIndex = 0;
+  const totalBits = codewords.length * 8;
+  const getBit = (v, i) => ((v >>> i) & 1) !== 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) {
+      for (let j = 0; j < 2; j++) {
+        const x = right - j;
+        const upward = ((right + 1) & 2) === 0;
+        const y = upward ? size - 1 - vert : vert;
+        if (!fn[y][x] && bitIndex < totalBits) {
+          mod[y][x] = getBit(codewords[bitIndex >>> 3], 7 - (bitIndex & 7));
+          bitIndex++;
+        }
+      }
+    }
+  }
+
+  // mask 0: (x + y) % 2 === 0
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    if (!fn[y][x] && (x + y) % 2 === 0) mod[y][x] = !mod[y][x];
+  }
+
+  // format info: EC level L (01), mask 000
+  const formatData = (0b01 << 3) | 0;     // 01000
+  let rem = formatData << 10;
+  for (let i = 14; i >= 10; i--) if ((rem >>> i) & 1) rem ^= 0x537 << (i - 10);
+  const formatBits = ((formatData << 10) | rem) ^ 0x5412;
+  const fbit = (i) => ((formatBits >>> i) & 1) !== 0;
+  for (let i = 0; i <= 5; i++) setFn(8, i, fbit(i));
+  setFn(8, 7, fbit(6)); setFn(8, 8, fbit(7)); setFn(7, 8, fbit(8));
+  for (let i = 9; i < 15; i++) setFn(14 - i, 8, fbit(i));
+  for (let i = 0; i < 8; i++) setFn(size - 1 - i, 8, fbit(i));
+  for (let i = 8; i < 15; i++) setFn(8, size - 15 + i, fbit(i));
+  setFn(8, size - 8, true);
+
+  return { size, mod };
+}
+
+function drawQR(canvas, text) {
+  try {
+    const qr = qrEncode(text);
+    const scale = Math.floor(canvas.width / (qr.size + 8));
+    const margin = Math.floor((canvas.width - qr.size * scale) / 2);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#f7fbff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#0b1220";
+    for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) {
+      if (qr.mod[y][x]) ctx.fillRect(margin + x * scale, margin + y * scale, scale, scale);
+    }
+    return true;
+  } catch (err) {
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#eef6ff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#22314a"; ctx.font = "12px monospace"; ctx.textAlign = "center";
+    ctx.fillText("QR demo", canvas.width / 2, canvas.height / 2);
+    return false;
+  }
+}
+
+function toggleQR(show) {
+  const modal = $("#qr-modal");
+  const on = show === undefined ? !modal.classList.contains("show") : show;
+  if (on) {
+    const demoURL = "http://192.168.1.24:47821/?pair=dialogue";
+    const url = (location.protocol.startsWith("http") && location.host)
+      ? location.origin + "/?pair=dialogue" : demoURL;
+    $("#qr-url").textContent = url;
+    const canvas = $("#qr-canvas");
+    canvas.width = 210; canvas.height = 210;
+    drawQR(canvas, url);
+  }
+  modal.classList.toggle("show", on);
+}
+
+/* ============================================================
+   selection → selected notice (passive)
+   ============================================================ */
+let selTimer = null;
+document.addEventListener("selectionchange", () => {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(() => {
+    const sel = window.getSelection();
+    const text = sel ? sel.toString().trim() : "";
+    const pill = $("#sel-pill");
+    if (!text) { pill.classList.remove("show"); return; }
+    const node = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    if (!node || !node.closest(".block")) { pill.classList.remove("show"); return; }
+    pill.textContent = "已选 " + text.length + " 字 · selected notice → 模型";
+    pill.classList.add("show");
+    clearTimeout(pill._hide);
+    pill._hide = setTimeout(() => pill.classList.remove("show"), 2600);
+  }, 220);
+});
+
+/* ============================================================
+   voice input (phone button demo)
+   ============================================================ */
+let recTimer = null, recStart = 0;
+const wave = $("#wave");
+for (let i = 0; i < 18; i++) wave.appendChild(document.createElement("i"));
+
+function openVoice(show) {
+  $("#voice-sheet").classList.toggle("show", show);
+}
+function startRecording() {
+  recStart = Date.now();
+  openVoice(true);
+  $("#rec-time").textContent = "0:00";
+  recTimer = setInterval(() => {
+    const s = Math.floor((Date.now() - recStart) / 1000);
+    $("#rec-time").textContent = Math.floor(s / 60) + ":" + pad2(s % 60);
+  }, 250);
+}
+function stopRecording(save) {
+  clearInterval(recTimer); recTimer = null; openVoice(false);
+  if (!save) return;
+  const b = { kind: "voice", label: "语音输入", state: "answered",
+    src: "（转写占位）录音会通过 WebSocket 发到 node，走语音管线转成文字，作为答案回到这里。" };
+  currentThread.blocks.push(b);
+  b.n = currentThread.blocks.length;
+  const el = document.createElement("article");
+  el.className = "block kind-voice";
+  el.dataset.n = String(b.n);
+  el.innerHTML = renderBlockInner(b);
+  $("#deck").appendChild(el);
+  blockEls[b.n] = el;
+  buildRail(); observeBlocks();
+  goTo(b.n - 1);
+  toast("voice · 发送给 node（转写占位）");
+}
+$("#mic-fab").addEventListener("click", () => {
+  if (recTimer) stopRecording(true); else startRecording();
+});
+$("#rec-stop").addEventListener("click", () => stopRecording(true));
+$("#rec-cancel").addEventListener("click", () => stopRecording(false));
+
+/* ============================================================
+   toast
+   ============================================================ */
+let toastTimer = null;
+function toast(text) {
+  const el = $("#toast");
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+}
+
+/* ============================================================
+   "server" mock
+   ============================================================ */
+function sendEvent(type, payload) {
+  // In the node this becomes a WS frame → channel handler → signal/notice.
+  window.__dialogueEvents = window.__dialogueEvents || [];
+  window.__dialogueEvents.push({ type, payload, at: Date.now() });
+  // In a real page, page with focus on a block would emit view.focus (passive) too.
+}
+
+/* ============================================================
+   boot
+   ============================================================ */
+renderThread(THREADS[0]);
+afterRender();
+renderThreadList();
+observeBlocks();
+
+$("#threads-btn").addEventListener("click", () => toggleDrawer());
+scrim.addEventListener("click", () => toggleDrawer(false));
+$("#qr-btn").addEventListener("click", () => toggleQR(true));
+$("#qr-close").addEventListener("click", () => toggleQR(false));
+$("#qr-modal").addEventListener("click", (e) => { if (e.target.id === "qr-modal") toggleQR(false); });
+$("#stream-btn").addEventListener("click", appendStreamingBlock);
+
+// update observed focus live
+window.addEventListener("resize", () => { /* layout snap is native */ });
+</script>
+</body>
+</html>
