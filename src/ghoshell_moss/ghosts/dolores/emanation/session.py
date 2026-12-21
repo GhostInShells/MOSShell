@@ -418,9 +418,13 @@ class _ToolPump:
             # Disabled, not hidden: the tool stays on the surface and answers with a refusal.
             return f"{call.name} is disabled for an emanation", False
         args = json.loads(call.arguments or "{}") if call.arguments else {}
-        if call.name in ("moss_interpret", "moss_reply_first"):
+        if call.name == "moss_interpret":
             await self._body.interpret(str(args.get("ctml", "")))
             return await self._observe(), False
+        if call.name == "moss_reply_first":
+            # An emanation has no quick-reply list (it lives on the ego's ghost notice): a line of
+            # its own is ordinary moss_interpret with <say>.
+            return "no quick-reply list in an emanation session — use moss_interpret", False
         if call.name == "moss_reasoning":
             effort = str(args.get("effort", ""))
             await self._emanation.set_effort(effort)

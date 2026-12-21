@@ -654,10 +654,13 @@ class Dolores(Ghost):
         """
         from .model_channel import identity_text
 
-        return {
+        notices: dict[str, str | None] = {
             "model": identity_text(self._model_organ().read_identity()),
             "idle": self._idle_notice(),
         }
+        if self._ego is not None:
+            notices["quick_replies"] = self._ego.quick_replies.notice()
+        return notices
 
     # ── the idle hook ────────────────────────────────────────────────────
 
@@ -1105,6 +1108,12 @@ class Dolores(Ghost):
                 # boot 思考档声明: 来自 startup doc, 空 = 不表态 (档位归 dsh/UI).
                 default_thinking_effort=(
                     self._startup_doc.default_thinking_effort if self._startup_doc is not None else ""
+                ),
+                quick_replies=(
+                    doc.to_quick_reply(key)
+                    for key, doc in (
+                        self._startup_doc.quick_replies.items() if self._startup_doc is not None else ()
+                    )
                 ),
             )
         )

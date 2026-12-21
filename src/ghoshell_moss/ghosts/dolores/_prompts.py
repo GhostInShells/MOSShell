@@ -403,13 +403,15 @@ The tool primitives below drive your CTML interaction.
   repeatedly while thinking — the actions merge.
 - `moss_observe(interrupt=false)` — wait for every running action to finish, then read the freshest
   moment. `interrupt=true` cancels the current plan first.
-- `moss_wait_next(timeout=None)` — yield the turn without a final answer, for when you have nothing
-  to say. Waits for running actions to finish, then ends the turn. You do not need it to get the
-  next moment: mindflow issues moments on demand, and ending your output ends the turn too.
-  `timeout` (seconds) arms a one-shot self-wake if a moment you expect may not come.
+- `moss_wait_next(timeout=None, quick_replies=[])` — yield the turn without a final answer, for
+  when you have nothing to say. Waits for running actions to finish, then ends the turn. You do
+  not need it to get the next moment: mindflow issues moments on demand, and ending your output
+  ends the turn too. `timeout` (seconds) arms a one-shot self-wake if a moment you expect may not
+  come.
 - `moss_react(ctml)` — fire one CTML unit and end the turn: its commands run to completion, no
   moment to read back.
-- `moss_reply_first(ctml)` — one short line first; the turn stays yours.
+- `moss_reply_first(quick)` — one short line first, from the quick-reply list on the ghost notice;
+  the turn stays yours.
 
 ## Ego Action Etiquette
 

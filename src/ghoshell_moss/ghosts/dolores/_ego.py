@@ -30,7 +30,7 @@ import logging
 import re
 import time
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
@@ -61,6 +61,7 @@ from ._ego_memento import (
     validate_branch_name,
 )
 from ._prompts import dolores_model_notice
+from ._quick_replies import QuickReply, QuickReplies
 from .constants import ALIVE_EGO_SESSION_SYMBOL, ARCHIVED_EGO_SESSION_SYMBOL
 from .context import DoloresContext
 from .position import SessionPosition
@@ -351,6 +352,7 @@ class DoloresEgo:
             state: EgoState,
             logger: logging.Logger | None = None,
             default_thinking_effort: str = "",
+            quick_replies: Iterable[QuickReply] = (),
     ) -> None:
         """Construct before the ghost enters its lifecycle; side-effect free (no httpx / session / matrix.processes).
 
@@ -368,6 +370,7 @@ class DoloresEgo:
         :param logger: logger; None falls back to the MOSS logger.
         :param default_thinking_effort: boot-time thinking depth declaration (from startup doc). Empty =
             declare nothing — the depth stays whatever dsh/UI holds.
+        :param quick_replies: preset quick replies (from startup doc) for moss_reply_first(quick=KEY).
         """
         self._launcher = launcher
         self._ctx = ctx
@@ -403,6 +406,8 @@ class DoloresEgo:
         # 声明只被消费一次, 但档位本身不会一轮即丢: plugin 把它写进 request/header 的持久配置,
         # 后续帧仍从那里读到, 直到 ghost 或界面再改一次.
         self.default_thinking_effort: str | None = default_thinking_effort or None
+        # 快捷回复: 预设 (startup) + 临时 (wait_next) 两张表, 一个 key 空间; ghost notice 展示.
+        self.quick_replies = QuickReplies(quick_replies)
         # 待采用的模型声明 (provider, model): 与档位走同一条路 —— 声明一次, 由下一个**真正带上它**
         # 的思考帧下发, 采用即置回 None. None = 不表态, 模型保持 dsh 侧现状.
         self.default_model: tuple[str, str] | None = None

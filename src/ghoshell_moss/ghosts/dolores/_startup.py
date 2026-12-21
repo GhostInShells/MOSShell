@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, field_validator
 
+from ._quick_replies import QuickReplyDoc, coerce_doc
+
 __all__ = ["StartupDoc"]
 
 
@@ -26,6 +28,8 @@ class StartupDoc(BaseModel):
         dsh/UI (the deployment's default model selection). A declared depth is written
         once and then lives in the request header — it does not pin the session, so
         the UI can still change it later.
+    :param quick_replies: Preset quick replies for ``moss_reply_first(quick=KEY)``:
+        ``{key: "text"}`` (fires ``<say>text</say>``) or ``{key: {description, ctml}}``.
     """
 
     description: str = Field(default="", description="Free-form label.")
@@ -35,6 +39,18 @@ class StartupDoc(BaseModel):
         default="",
         description="Boot-time thinking depth declaration (off/low/high/max). Empty = leave it to dsh/UI.",
     )
+
+    quick_replies: dict[str, QuickReplyDoc] = Field(
+        default_factory=dict,
+        description="Preset quick replies for moss_reply_first(quick=KEY); a string value fires <say>text</say>.",
+    )
+
+    @field_validator("quick_replies", mode="before")
+    @classmethod
+    def _coerce_quick_replies(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        return {str(key): coerce_doc(raw) for key, raw in value.items()}
 
     @field_validator("default_thinking_effort", mode="before")
     @classmethod

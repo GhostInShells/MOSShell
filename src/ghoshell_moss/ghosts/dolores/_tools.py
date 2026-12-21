@@ -18,6 +18,8 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import ToolCallEvent
 from ghoshell_moss.core.blueprint.moment import Moment
 from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 
+from ._quick_replies import QuickReplyDoc
+
 __all__ = [
     "InterpretToolCall",
     "ReactToolCall",
@@ -212,6 +214,13 @@ class WaitNextToolCall(ToolCallParameter):
             "with no timeout."
         ),
     )
+    quick_replies: list[QuickReplyDoc] = Field(
+        default_factory=list,
+        description=(
+            "temporary quick replies for the coming wait: [{key, description, ctml}]; replaces the "
+            "previous temporary list; shown on the ghost notice, consumed on use."
+        ),
+    )
 
     @classmethod
     def tool_name(cls) -> str:
@@ -280,15 +289,19 @@ class ReasoningToolCall(ToolCallParameter):
 
 
 class ReplyFirstToolCall(ToolCallParameter):
-    """moss_reply_first — open a turn by saying one line, then keep working.
+    """moss_reply_first — open a turn with a line from the quick-reply list, then keep working.
 
-    The call lands one short CTML unit and returns once its observed commands settle; the turn
-    stays open, so the work that follows is ordinary tools. It carries its own name because the
-    intent has to be chooseable at the moment a turn begins — a prompt sentence has to be
-    recalled, a tool is picked.
+    ``quick`` is a key from the ghost notice's quick-reply list; the CTML listed there is what
+    runs. The call lands it and returns once its observed commands settle; the turn stays open,
+    so the work that follows is ordinary tools. It carries its own name because the intent has
+    to be chooseable at the moment a turn begins — a prompt sentence has to be recalled, a tool
+    is picked.
     """
 
-    ctml: str = Field(default="", description="the short CTML to execute — one line, not a plan.")
+    quick: str = Field(
+        default="",
+        description="a quick-reply key from the ghost notice; expands to the CTML listed there.",
+    )
 
     @classmethod
     def tool_name(cls) -> str:

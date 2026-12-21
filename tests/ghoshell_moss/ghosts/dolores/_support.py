@@ -346,7 +346,9 @@ class FakeDispatchEgo(FakeRunEgo):
         self.rpc_turns: list = []
         self.raise_on_rpc = raise_on_rpc
         self.wait_timeouts: list[float] = []
+        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies
 
+        self.quick_replies = QuickReplies()
     def arm_wait_timeout(self, seconds: float) -> None:
         """Record the wait_next timeout the handler arms (see DoloresRun._handle_wait_next)."""
         self.wait_timeouts.append(seconds)

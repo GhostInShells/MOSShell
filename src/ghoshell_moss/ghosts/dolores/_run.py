@@ -61,7 +61,7 @@ from .action_context import DOLORES_ACTION_CONTEXT_KEY, DoloresActionContext
 
 # 流式 tool 集合: 这两个 tool 的参数经 tool-call-delta 逐字进 articulator, 边生成边执行.
 _STREAMING_TOOLS = frozenset({
-    InterpretToolCall.tool_name(), ReactToolCall.tool_name(), ReplyFirstToolCall.tool_name(),
+    InterpretToolCall.tool_name(), ReactToolCall.tool_name(),
 })
 
 # 收轮类 tool 集合: `moss_react` 与 `moss_wait_next` —— 正常路径下它们的结果一到, turn 就被 cut.
@@ -508,7 +508,7 @@ class DoloresRun:
             await self._dispatch_tool_result(result)
             return
         result = await ReplyFirstToolCall.run_tool(
-            event, lambda call: self._handle_interpret(call, streams), logger=self._logger,
+            event, self._handle_reply_first, logger=self._logger,
         )
         if result is not None:
             await self._void_stream(event, streams)
@@ -577,10 +577,51 @@ class DoloresRun:
         void = _VoidCtmlError(f"{event.name} {event.callId}: arguments rejected")
         await stream.__aexit__(type(void), void, None)
 
+    async def _handle_reply_first(self, call: ReplyFirstToolCall) -> ToolCallResult:
+        """moss_reply_first handler — a quick key resolves to its CTML, then runs like interpret.
+
+        There is no free-form ctml here: a custom line is ``moss_interpret``'s job. The result
+        names the CTML that ran.
+        """
+        key = (call.quick or "").strip()
+        known = ", ".join(self._ego.quick_replies.keys()) or "(none)"
+        if not key:
+            return ToolCallResult(
+                call=call.tool_call_event,
+                result=f"moss_reply_first needs a quick key; known keys: {known}",
+            )
+        reply = self._ego.quick_replies.resolve(key)
+        if reply is None:
+            return ToolCallResult(
+                call=call.tool_call_event,
+                result=f"no quick reply {key!r}; known keys: {known}",
+            )
+        interpret_call = InterpretToolCall(ctml=reply.ctml, tool_call_event=call.tool_call_event)
+
+        def _on_error(error: InterpretError) -> ToolCallResult:
+            # A listed CTML can stop compiling between boot and now (voice off, screen not there):
+            # bench the entry instead of letting the model retry the same dead key every turn.
+            self._ego.quick_replies.drop(key)
+            return ToolCallResult(
+                call=call.tool_call_event,
+                result=(
+                    f"quick reply {key!r} failed to run and was dropped from the list: {error}. "
+                    f"Use moss_interpret for a custom line."
+                ),
+                cancel=False,
+            )
+
+        result = await self._handle_interpret(interpret_call, {}, on_error=_on_error)
+        if isinstance(result.result, dict):
+            self._ego.quick_replies.consume(key)
+            result.result = {**result.result, "quick": key, "ctml": reply.ctml}
+        return result
+
     async def _handle_interpret(
             self,
             call: InterpretToolCall,
             streams: dict[str, _StreamedCtml],
+            on_error: Callable[[InterpretError], ToolCallResult] | None = None,
     ) -> ToolCallResult:
         """moss_interpret handler — the CTML already streamed into its own articulator; settle it.
 
@@ -614,7 +655,9 @@ class DoloresRun:
         tail = call.ctml[len(decoded):]
         try:
             await stream.finish(tail=tail, wait="observed")
-        except InterpretError:
+        except InterpretError as error:
+            if on_error is not None:
+                return on_error(error)
             return ToolCallResult(
                 call=call.tool_call_event,
                 result="ctml syntax error",
@@ -787,6 +830,9 @@ class DoloresRun:
             )
         if call.timeout is not None and call.timeout > 0:
             self._ego.arm_wait_timeout(call.timeout)
+        self._ego.quick_replies.set_temp(
+            reply.to_quick_reply() for reply in call.quick_replies
+        )
         return ToolCallResult(
             call=call.tool_call_event,
             result="yielded",

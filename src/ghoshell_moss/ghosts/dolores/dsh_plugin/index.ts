@@ -999,9 +999,9 @@ const egoTools = [
     name: 'moss_reply_first',
     // 一轮的第一步: 先出声, 再干活. 名字就是全部改动 —— prompt 里的「先说一句」
     // 需要被想起来, 工具则是每一步都摆在手边的选择.
-    description: 'Open a turn with one short line, then keep working — for work that takes more than a few seconds, so the human hears you started before any result exists. One line, not a plan; the turn goes on.',
+    description: 'Open a turn with one short line, then keep working — for work that takes more than a few seconds, so the human hears you started before any result exists. Pass `quick`: a key from the quick-reply list on the ghost notice; its listed CTML is what runs. One line, not a plan; the turn goes on.',
     parameters: {
-      ctml: { type: 'string', required: true, description: 'One short CTML unit to execute — a line, not a plan.' },
+      quick: { type: 'string', required: true, description: 'a key from the ghost notice quick_replies list; expands to the CTML listed there.' },
     },
     output: {
       schema: { type: 'json' },
@@ -1043,6 +1043,19 @@ const egoTools = [
     description: 'Yield the turn without a final answer — for when you have nothing to say. Waits for your running actions to finish, then ends the turn (returns "yielded"). You do not need this to get the next moment: mindflow issues moments on demand, and ending your output ends the turn too. timeout (seconds) arms a one-shot self-wake knock if a moment you expect may not come (losable: a next moment arriving first cancels it).',
     parameters: {
       timeout: { type: 'number', description: 'seconds before a one-shot self-wake knock; omit for no timeout.' },
+      quick_replies: {
+        type: 'array',
+        description: 'temporary quick replies for the coming wait: [{key, description, ctml}]; replaces the previous temporary list; shown on the ghost notice, consumed on use.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            key: { type: 'string' },
+            description: { type: 'string' },
+            ctml: { type: 'string' },
+          },
+        },
+      },
     },
     output: {
       schema: { type: 'json' },
