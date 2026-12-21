@@ -1,15 +1,15 @@
-
 ---
-title: Discuss Node — 把对话画成会生长的分支图
-status: in-progress
-priority: P1
 created: 2026-10-20
-updated: 2026-10-21
 depends: []
-milestone:
-description: >-
-  一场长对话会不停分叉，而分叉由人类用脑子记着。这个节点把对话画成一张分支图：
-  一条主线、若干条岔出去的线、每条线一句话。人类不需要操作它，只需要看得见。
+description: 一场长对话会不停分叉，而分叉由人类用脑子记着。这个节点把对话画成一张分支图： 一条主线、若干条岔出去的线、每条线一句话。人类不需要操作它，只需要看得见。
+milestone: null
+priority: P1
+status: dropped
+status_note: implementation not good; the idea moves to a resident assistant that
+  records the conversation and keeps meeting minutes — node code deleted, history
+  stays in git (thirdgerb, 2026-12-21)
+title: Discuss Node — 把对话画成会生长的分支图
+updated: '2026-12-21'
 ---
 
 # Discuss Node

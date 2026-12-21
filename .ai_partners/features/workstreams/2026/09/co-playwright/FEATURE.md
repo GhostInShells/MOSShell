@@ -1,14 +1,16 @@
 ---
-title: co_playwright — supervised playwright node
-status: in-progress
-priority: P2
 created: 2026-09-21
-updated: 2026-09-21
 depends: []
-milestone:
-description: >-
-  Sibling of nodes/browsers/playwright with a web surface that streams every
-  exec as a frame and gates page-navigation on human accept.
+description: Sibling of nodes/browsers/playwright with a web surface that streams
+  every exec as a frame and gates page-navigation on human accept.
+milestone: null
+priority: P2
+status: completed
+status_note: co_browser is in use; surface redesigned 2026-12-21 (compact frame list,
+  detail panel, filters, desc, screenshot), old playwright node removed — closed as
+  done
+title: co_playwright — supervised playwright node
+updated: '2026-12-21'
 ---
 
 # co_playwright

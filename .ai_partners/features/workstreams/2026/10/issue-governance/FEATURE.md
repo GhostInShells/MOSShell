@@ -7,10 +7,11 @@ description: A per-project issue convention carried by the features system — o
   as the entry point.
 milestone: null
 priority: P1
-status: in-progress
-status_note: convention live and enforced by .github templates; stage-1 acceptance = ~2 weeks of real operation
+status: completed
+status_note: issues convention is carried by features (moss features issues; status/attribution/closing
+  rules recorded in the stubs) — closed 2026-12-21
 title: Issue Governance
-updated: '2026-10-27'
+updated: '2026-12-21'
 ---
 
 # Issue Governance

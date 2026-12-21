@@ -5,12 +5,11 @@ description: 'Split "what came in" from "what came back": rename the Moment''s p
   slot to inputs, add a role-classified percepts slot, and give every impulse an identity.'
 milestone: null
 priority: P1
-status: in-progress
-status_note: 'kernel lands: inputs/percepts split, role on signal+impulse with vocabulary
-  and tag-name validation, memento chat now answers asynchronously as role mind; nodes''
-  async callbacks still unclassified'
+status: completed
+status_note: inputs/percepts split, role on signal+impulse with vocabulary and tag-name
+  validation landed; every moment now runs on this surface — closed 2026-12-21
 title: Moment Percepts Role
-updated: '2026-11-11'
+updated: '2026-12-21'
 ---
 
 # Moment Percepts Role

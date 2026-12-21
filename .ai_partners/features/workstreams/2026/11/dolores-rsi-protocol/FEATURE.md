@@ -1,22 +1,17 @@
 ---
-title: Dolores RSI Protocol — Runtime Self-iterating 总纲
-status: in-progress
-priority: P1
 created: 2026-11-25
-updated: '2026-12-19'
 depends: []
-milestone:
-description: >-
-  The ghost's self-iteration protocol — a delta emanation forked from the ego, with three
-  roles (ego / rsi / executor) and two axes (plan / execution), a commit as the loop pivot,
-  and a symbolic language accepted by whether a model can model it.
-status_note: >-
-  D07: the architecture moved from a text protocol to a delta emanation. Three roles, two
-  axes, no shared execution context; the plan axis is verified by the ego's `understood`, the
-  execution axis by the rsi against the plan; the authorized commit is the loop pivot
-  (wonder → plan → verdict → commit → execute → verify). Protocol split A/B; writing split
-  plan / execution; the rsi writes only under home/rsi. Implementation not started; the
-  prompt draft is in src/ghoshell_moss/ghosts/dolores/_prompts.py.
+description: The ghost's self-iteration protocol — a delta emanation forked from the
+  ego, with three roles (ego / rsi / executor) and two axes (plan / execution), a
+  commit as the loop pivot, and a symbolic language accepted by whether a model can
+  model it.
+milestone: null
+priority: P1
+status: completed
+status_note: inception downgraded to the IRSI convention and landed (D18-D19); further
+  changes go through small iterations
+title: Dolores RSI Protocol — Runtime Self-iterating 总纲
+updated: '2026-12-21'
 ---
 
 # Dolores RSI Protocol — Runtime Self-iterating

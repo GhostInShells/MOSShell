@@ -1,16 +1,17 @@
 ---
-title: Voiceflow
-status: in-progress
-# priority: importance within the current stage (iteration cycle) — not development urgency
-priority: P0
 created: 2026-10-21
-updated: 2026-10-21
 depends: []
-milestone:
-description: >-
-  Name and cut the voice-interaction layer: etiquette is only a preset of
-  three orthogonal dimensions, the live state is one `current`, and the model
-  reads / tunes / keeps it at runtime.
+description: 'Name and cut the voice-interaction layer: etiquette is only a preset
+  of three orthogonal dimensions, the live state is one `current`, and the model reads
+  / tunes / keeps it at runtime.'
+milestone: null
+priority: P0
+status: completed
+status_note: 'voiceflow layer (three orthogonal dimensions, one current, read/tune/keep)
+  landed and in use; speech-interruption merged in (D19: interruption() / last_interruption()
+  / STOPPED 301 on cut) and its standalone workstream removed; closed 2026-12-21'
+title: Voiceflow
+updated: '2026-12-21'
 ---
 
 # Voiceflow
@@ -129,3 +130,29 @@ means, answer now rather than queue behind an unfinished line. (`speech_module.p
 - The config store (`.moss/configs/listener_etiquette.default.yml`) is a dump of
   `EtiquetteConfig`; shrinking the built-in list does not shrink an existing
   store — both have to be updated for a clean thirteen → five cut.
+
+
+## Speech interruption — merged in (2026-12-19, D19; merged 2026-12-21)
+
+The standalone `speech-interruption` workstream was merged here — same concept as voiceflow:
+when a speech stream is cut, what the contract holds and what the model hears back.
+
+**Motivation.** A stream dropped by `clear()` (e.g. `say(replace=True)`) used to return normally,
+so the cut `say` reported `played Xs` — indistinguishable from a clean completion. A model that
+thought it said the whole line had swallowed speech.
+
+**Landed (D19):**
+
+- `SpeechStream.interruption() -> SpeechInterruption | None` — the cut stream carries a structured
+  record of the interruption (what was played, what was not).
+- `Speech.last_interruption() -> SpeechInterruption | None` — the cut stream stays reachable from
+  `Speech` after the clear.
+- A `say` cut by clear/replace now raises `STOPPED(301)` with progress instead of reporting a
+  clean play.
+
+**Code:** `contracts/speech.py` (`interruption` / `last_interruption`),
+`core/speech/stream_tts_speech.py`, `core/speech/speech_module.py`; `STOPPED = 301` in
+`core/concepts/errors.py`.
+
+**Still open:** whether `replace` becomes the default (decide after the abstraction reads right);
+backends without clause alignment cannot trust `unplayed()` yet.

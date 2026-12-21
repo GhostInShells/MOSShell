@@ -136,6 +136,7 @@ def build_features_channel(
 
     recent: deque[str] = deque(maxlen=20)
     snap_cache: dict[str, Any] = {"at": 0.0, "value": None}
+    selected: dict[str, str] = {"name": "", "file": "", "selection": ""}
 
     def _snapshot() -> dict[str, Any]:
         """snapshot() with a short TTL — a full re-scan of ~200 workstreams is ~0.8s."""
@@ -216,10 +217,23 @@ def build_features_channel(
     async def _on_action(frame: dict[str, Any]) -> None:
         action = str(frame.get("action") or "")
         name = str(frame.get("name") or "")
+        if action == "refresh":
+            _note("human refreshed")
+            await _refresh()
+            return
+        if action == "selection":
+            text = str(frame.get("text") or "").strip()
+            if text:
+                selected["selection"] = text
+                _note(f"human selected {len(text)} chars of text")
+            return
         if action == "select":
             _note(f"human selected {name}")
             if name:
-                await _push_detail(name, str(frame.get("file") or "FEATURE.md"))
+                selected["name"] = name
+                selected["file"] = str(frame.get("file") or "FEATURE.md")
+                selected["selection"] = ""
+                await _push_detail(name, selected["file"])
         elif action == "confirm":
             _note(f"human confirmed {name or '(unnamed)'}")
             _notify(f"[features] human confirmed: {name or json_hint(frame)}")
@@ -263,8 +277,10 @@ def build_features_channel(
             "- set_status(name, status, note='') — update a workstream's status in place.\n"
             "A live web surface is in this channel's `url` notice: Dyson shell where each "
             "workstream is a shell panel (colour = status), click a panel for its detail. "
-            "Human actions on the page (select / confirm / set_status) arrive as signals — "
-            "the page never writes; call the verb yourself."
+            "Human actions on the page: confirm / set_status / create arrive as signals — "
+            "the page never writes; call the verb yourself. Selecting a workstream on the page is "
+            "passive: the `selected` named notice says what the human is looking at (no signal per click); "
+            "if the human selects text in a document, it adds a short excerpt (length + first chars) there too."
         )
 
     @chan.build.named_notices
@@ -272,6 +288,15 @@ def build_features_channel(
         notices = {"dir": str(features_dir)}
         if surface is not None:
             notices["url"] = surface.url
+        if selected["name"]:
+            line = (
+                f"{selected['name']} / {selected['file']} — what the human is looking at on the page"
+            )
+            sel = selected.get("selection", "")
+            if sel:
+                snippet = " ".join(sel.split())[:120]
+                line += f"\nselected text ({len(sel)} chars): {snippet}"
+            notices["selected"] = line
         return notices
 
     @chan.build.notice
@@ -359,6 +384,8 @@ def build_features_channel(
         if frame.get("file_error"):
             return f"showing {name}: {frame['file_error']}"
         _note(f"show {name} ({frame.get('file')})")
+        selected["name"] = name
+        selected["file"] = str(frame.get("file") or file)
         return f"showing {name} / {frame.get('file')} on the web surface"
 
     @chan.build.command()

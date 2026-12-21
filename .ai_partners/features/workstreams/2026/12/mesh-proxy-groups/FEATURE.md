@@ -1,16 +1,15 @@
 ---
-title: Mesh Proxy Groups
-status: in-progress
-# priority: importance within the current stage (iteration cycle) — not development urgency
-priority: P1
 created: 2026-12-19
-updated: 2026-12-19
 depends: []
-milestone:
-description: >-
-  In-memory proxy groups on the matrix mesh — named groups of node channel proxies, a channel
-  exposing one group as its virtual children, and emanation shell meta refresh per turn / before
-  observe.
+description: In-memory proxy groups on the matrix mesh — named groups of node channel
+  proxies, a channel exposing one group as its virtual children, and emanation shell
+  meta refresh per turn / before observe.
+milestone: null
+priority: P1
+status: completed
+status_note: landed and live-verified; doc reviewed and closed 2026-12-21
+title: Mesh Proxy Groups
+updated: '2026-12-21'
 ---
 
 # Mesh Proxy Groups
@@ -40,16 +39,20 @@ refreshes before signing a moment (`DoloresRun._observe_metas`) and after action
 - **Proxy group is a plain in-memory map**: `dict[group_name, set[channel_name]]`. `channel_name` is
   the branch name under `matrix.mesh` (the same key `virtual_children` uses). No disk persistence,
   no lifecycle coupling.
-- **Four operations at the mesh/code layer**: create group, add proxy channel name(s), drop group,
-  read group → `dict[channel_name, ChannelProxy]`. Reading resolves names against the current
+- **Five operations at the mesh/code layer**: create group, add proxy channel name(s), remove
+  proxy channel name(s), drop group, read group (`channel_proxies(group=...)`) →
+  `dict[channel_name, ChannelProxy]`. Reading resolves names against the current
   `mesh.channel_proxies()` — a proxy offline or rejected simply drops out of the read and returns
   when it is back.
 - **Convention over configuration**: reading a missing group yields no proxies (not an error);
   creating the group after the channel / assistant that refers to it is fine.
+- **Landing**: the group verbs live on `CellNetwork` (contract in `core/blueprint/cell.py`, impl
+  in `matrix/networks/zenoh_mesh.py`); the group channel is built by
+  `build_mesh_proxy_group_channel` in `channels/matrix_channel.py` and used by the assistant kind.
 - **A mesh proxy group channel**: resolves `Matrix` from the IoC (the shell's child container
   falls through to the parent), reads the named group, and exposes the proxies as its
   `virtual_children`.
-- **Emanation refresh triggers**: call `shell.refresh_metas(timeout=5.0)` before observe output
+- **Emanation refresh triggers**: call `shell.refresh_shell_metas()` before observe output
   and per turn — the session already listens to session events (`turn/start`, `turn/end`), so
   hook it there.
 - **Out of scope this round**: shell tree pruning; the `assistant` emanation kind itself.

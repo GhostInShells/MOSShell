@@ -1,13 +1,17 @@
 ---
 created: 2026-10-21
 depends: []
-description: Two live failures on D21 evening — a blocking command that never completes permanently occupies the __main__ queue (voice dies and clear_speech cannot recover), and moss_wait_next cannot yield while percepts keep arriving (the thinking turn never ends). Both need a watchdog that names the culprit instead of a restart.
+description: Two live failures on D21 evening — a blocking command that never completes
+  permanently occupies the __main__ queue (voice dies and clear_speech cannot recover),
+  and moss_wait_next cannot yield while percepts keep arriving (the thinking turn
+  never ends). Both need a watchdog that names the culprit instead of a restart.
 milestone: null
 priority: P0
-status: in-progress
-status_note: "D21 — strong speech clear + moss_shell_clear escape hatch landed. D24 — root cause found and fixed (a proxied child scope's exit never closed the initiating runtime's scope copy, so the <all> held __main__ forever). One resolution attempt, not yet a closure: stays in-progress until real sessions stop showing the stall; if the phenomenon is gone, close it."
+status: completed
+status_note: D24 root-cause fix (proxied child scope exit ends the initiating scope)
+  held — no recurrence in live sessions since; closed 2026-12-21
 title: Command Dispatch Stall — 命令卡在 pending 永不执行, 声音跟着一起死
-updated: '2026-11-24'
+updated: '2026-12-21'
 ---
 
 # Command Dispatch Stall — 命令卡在 pending 永不执行, 声音跟着一起死

@@ -1,14 +1,16 @@
 ---
-title: Zenoh Backpressure Governance
-status: in-progress
-# priority: importance within the current stage (iteration cycle) — not development urgency
-priority: P2
 created: 2026-09-24
-updated: 2026-12-19
 depends: []
-milestone:
-description: >-
-  全面治理仓库内 zenoh egress 的背压 / 静默丢包问题：集中配置 + 统一的防御面。
+description: 全面治理仓库内 zenoh egress 的背压 / 静默丢包问题：集中配置 + 统一的防御面。
+milestone: null
+priority: P2
+status: completed
+status_note: egress defaults to BLOCK via matrix/zenoh_helper.py (zenoh_put / zenoh_declare_publisher)
+  across session/topics/parameters/qa/operator/presence/bridges — landed 2026-12-19;
+  moving remaining loop-thread puts to a writer thread is left as hardening; closed
+  2026-12-21
+title: Zenoh Backpressure Governance
+updated: '2026-12-21'
 ---
 
 # Zenoh Backpressure Governance

@@ -1,17 +1,18 @@
 ---
-title: G1 Product August
-status: in-progress
-priority: P0
 created: 2026-08-05
-updated: 2026-08-09
 depends:
-  - node-migration
+- node-migration
+description: g1 产品化的 8月版本。unitree-g1-integration (completed 2026-07-06) 之后的独立演进 —
+  单 feature 大架构 + 子任务文档治理。8月核心目标全在交互 (可学习 pose + 上肢平滑 切换)。与其他能力 (voice / screen) 的关联只作验收目标,
+  不作 开发任务。开发任务仅围绕 g1。
 milestone: v0.1.0
-description: >-
-  g1 产品化的 8月版本。unitree-g1-integration (completed 2026-07-06) 之后的独立演进 —
-  单 feature 大架构 + 子任务文档治理。8月核心目标全在交互 (可学习 pose + 上肢平滑
-  切换)。与其他能力 (voice / screen) 的关联只作验收目标, 不作
-  开发任务。开发任务仅围绕 g1。
+priority: P0
+status: dropped
+status_note: G1 development is handed off and fairly complete outside this repo; no
+  longer iterated in the main MOSShell repo — node code deleted, history stays in
+  git (thirdgerb, 2026-12-21)
+title: G1 Product August
+updated: '2026-12-21'
 ---
 
 # G1 Product August

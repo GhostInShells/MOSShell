@@ -1,15 +1,18 @@
 ---
-title: Moss Openbox Modes
-status: in-progress
-priority: P1
 created: 2026-08-05
-updated: 2026-09-04
-depends: [matrix-manifest-layers, moss-project-ground]
-milestone:
-description: >-
-  MOSS 开箱矩阵的统一抽象 — 把 mode 组织成 openbox 能力剖面的四模式矩阵
-  (install / default / meta / system_test), 并用 canonical __all__ + from ... import *
-  消除各 mode manifest 的重复复制, 让"默认文件 + import *"成为可覆盖的机制.
+depends:
+- matrix-manifest-layers
+- moss-project-ground
+description: MOSS 开箱矩阵的统一抽象 — 把 mode 组织成 openbox 能力剖面的四模式矩阵 (install / default / meta
+  / system_test), 并用 canonical __all__ + from ... import * 消除各 mode manifest 的重复复制,
+  让"默认文件 + import *"成为可覆盖的机制.
+milestone: null
+priority: P1
+status: completed
+status_note: four-mode matrix + canonical manifests landed; default/develop/meta/system_test
+  in use, per-mode startup doc wired; install-mode stub remains unbuilt; closed 2026-12-21
+title: Moss Openbox Modes
+updated: '2026-12-21'
 ---
 
 # Moss Openbox Modes

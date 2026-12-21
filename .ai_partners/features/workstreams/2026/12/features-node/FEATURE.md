@@ -1,14 +1,15 @@
 ---
-title: Features Node
-status: draft
-priority: P2
 created: 2026-12-21
-updated: 2026-12-21
 depends: []
-milestone:
-description: >-
-  MOSS 自己的 system 类 node：把一个 features 目录变成 channel + 一台可视化仪器
-  （戴森球 = features：点面板看详情，页面上可调命令）。
+description: MOSS 自己的 system 类 node：把一个 features 目录变成 channel + 一台可视化仪器 （戴森球 = features：点面板看详情，页面上可调命令）。
+milestone: null
+priority: P2
+status: completed
+status_note: node is live and in daily use; content-first surface, refresh button
+  (keeps filter/selection), selected named notice — only small tweaks left; closed
+  2026-12-21
+title: Features Node
+updated: '2026-12-21'
 ---
 
 # Features Node

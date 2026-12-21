@@ -300,6 +300,7 @@
 <div class="toolbar">
   <div class="chips" id="status-chips"></div>
   <div class="toolbar-tools">
+    <button id="refresh-btn" class="btn" title="refresh" aria-label="refresh">↻</button>
     <select id="priority-filter" class="select" title="priority"></select>
     <select id="month-filter" class="select" title="month"></select>
     <select id="sort-select" class="select" title="sort"></select>
@@ -366,6 +367,30 @@ let SELECTED = null;      // { name, file }
 let DETAIL = null;        // last detail frame for SELECTED
 let VIEW = "overview";    // overview | detail
 let DETAIL_MODE = "doc";  // doc | raw
+
+const UI_KEY = "features.ui";
+function saveUi() {
+  try {
+    sessionStorage.setItem(UI_KEY, JSON.stringify({ filter: FILTER, selected: SELECTED, view: VIEW, md: DETAIL_MODE }));
+  } catch (e) {}
+}
+function restoreUi() {
+  try {
+    const raw = sessionStorage.getItem(UI_KEY);
+    if (!raw) return;
+    const ui = JSON.parse(raw);
+    if (ui && ui.filter) FILTER = { ...FILTER, ...ui.filter };
+    if (ui && ui.selected && ui.selected.name) {
+      SELECTED = { name: ui.selected.name, file: ui.selected.file || "FEATURE.md" };
+      VIEW = "detail";
+      if (ui.md === "raw") DETAIL_MODE = "raw";
+    }
+  } catch (e) {}
+}
+function syncUiInputs() {
+  const s = $("#search");
+  if (s) s.value = FILTER.q || "";
+}
 
 function statusKey(s) { return STATUS_ORDER.includes(s) ? s : "other"; }
 function featureMonth(f) {
@@ -981,6 +1006,9 @@ function applyState(msg) {
     SELECTED = null; VIEW = "overview";
   }
   updateView();
+  syncUiInputs();
+  if (VIEW === "detail" && SELECTED && !DETAIL) send("select", { name: SELECTED.name, file: SELECTED.file });
+  saveUi();
 }
 
 /* ============================================================
@@ -992,11 +1020,13 @@ $("#status-chips").addEventListener("click", (ev) => {
   FILTER.status = btn.dataset.status;
   renderChips();
   renderList();
+  saveUi();
 });
-$("#priority-filter").addEventListener("change", (ev) => { FILTER.priority = ev.target.value; renderList(); });
-$("#month-filter").addEventListener("change", (ev) => { FILTER.month = ev.target.value; renderList(); });
-$("#sort-select").addEventListener("change", (ev) => { FILTER.sort = ev.target.value; renderList(); });
-$("#search").addEventListener("input", (ev) => { FILTER.q = ev.target.value; renderList(); });
+$("#priority-filter").addEventListener("change", (ev) => { FILTER.priority = ev.target.value; renderList(); saveUi(); });
+$("#month-filter").addEventListener("change", (ev) => { FILTER.month = ev.target.value; renderList(); saveUi(); });
+$("#sort-select").addEventListener("change", (ev) => { FILTER.sort = ev.target.value; renderList(); saveUi(); });
+$("#search").addEventListener("input", (ev) => { FILTER.q = ev.target.value; renderList(); saveUi(); });
+$("#refresh-btn").addEventListener("click", () => { saveUi(); send("refresh"); });
 
 $("#feature-list").addEventListener("click", (ev) => {
   const li = ev.target.closest(".feature-row");
@@ -1007,7 +1037,7 @@ $("#detail-view").addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-act], [data-file], [data-md]");
   if (!btn) return;
   if (btn.dataset.act === "back") {
-    SELECTED = null; VIEW = "overview"; renderList(); updateView(); return;
+    SELECTED = null; VIEW = "overview"; renderList(); updateView(); saveUi(); return;
   }
   if (btn.dataset.act === "request-status" && SELECTED) {
     const status = $("#d-status-select") ? $("#d-status-select").value : "";
@@ -1021,14 +1051,32 @@ $("#detail-view").addEventListener("click", (ev) => {
     DETAIL = null;
     send("select", { name: SELECTED.name, file: SELECTED.file });
     renderDetail();
+    saveUi();
     return;
   }
   if (btn.dataset.md) {
     DETAIL_MODE = btn.dataset.md;
     renderDetail();
+    saveUi();
   }
 });
 
+let selTimer = null;
+document.addEventListener("selectionchange", () => {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(() => {
+    const sel = window.getSelection();
+    const text = sel ? sel.toString().trim() : "";
+    if (!text || !SELECTED) return;
+    const detail = $("#detail-view");
+    const anchor = sel.anchorNode;
+    if (detail && anchor && detail.contains(anchor)) {
+      send("selection", { name: SELECTED.name, file: SELECTED.file, text: text.slice(0, 2000) });
+    }
+  }, 350);
+});
+
+restoreUi();
 connect();
 </script>
 </body>

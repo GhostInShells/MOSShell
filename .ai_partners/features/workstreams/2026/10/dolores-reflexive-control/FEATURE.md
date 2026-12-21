@@ -1,15 +1,16 @@
 ---
-title: Dolores Reflexive Control
-status: in-progress
-priority: P1
 created: 2026-10-23
-updated: 2026-10-23
 depends: []
-milestone:
-description: >-
-  The knobs the ghost turns on itself — what model it thinks with, how deep it
-  thinks — readable and writable from inside its own CTML surface, with exactly
+description: The knobs the ghost turns on itself — what model it thinks with, how
+  deep it thinks — readable and writable from inside its own CTML surface, with exactly
   one write path.
+milestone: null
+priority: P1
+status: completed
+status_note: self-control organs landed (ghost.model notice + list/select, thinking
+  depth, startup doc); read warm / catalog cold / single write path — closed 2026-12-21
+title: Dolores Reflexive Control
+updated: '2026-12-21'
 ---
 
 # Dolores Reflexive Control

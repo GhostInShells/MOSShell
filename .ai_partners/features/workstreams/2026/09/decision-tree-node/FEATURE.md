@@ -1,19 +1,16 @@
 ---
-title: Decision Tree Node
-status: in-progress
-priority: P1
 created: 2026-09-22
-updated: 2026-09-22
 depends: []
-milestone:
-description: >-
-  面向对象的图交互 node — 用决策树做创作提纲。图是可视化分层状态机：人机围绕它讨论、
-  形成决议、推进节点状态。结构走 append-only jsonl（单写者=通道），内容走节点目录（可懒建）。
-  分形递归，也是模型社会化工程的核心实验。
-status_note: >-
-  v0 落地 + MCP dogfood 通过 (建树/建节点/改状态/fold/落盘/confirm 回传/目录 open)。概念成立。
-  但「人机沟通」没做到: confirm 是非阻塞旁证, action 卡片是瞬态广播, 晚连/刷新即丢 —— 决议
-  实际上是模型单方面定的, 人类确认是仪式。核心遗留 = 确认语义 (见 Open Problems 头一条)。
+description: 面向对象的图交互 node — 用决策树做创作提纲。图是可视化分层状态机：人机围绕它讨论、 形成决议、推进节点状态。结构走 append-only
+  jsonl（单写者=通道），内容走节点目录（可懒建）。 分形递归，也是模型社会化工程的核心实验。
+milestone: null
+priority: P1
+status: dropped
+status_note: node deleted by thirdgerb decision 2026-12-21 — implementation and mechanism
+  both rejected, design approach still wrong (confirm was a transient side-broadcast,
+  resolution was model-unilateral)
+title: Decision Tree Node
+updated: '2026-12-21'
 ---
 
 # Decision Tree Node

@@ -1,14 +1,15 @@
 ---
-title: Moss Credential
-status: draft
-priority: P1
 created: 2026-12-09
-updated: 2026-12-09
 depends: []
-milestone:
-description: >-
-  A machine-level credential file that MOSS loads into the process, keeps out of
-  inherited child environments, and manages through `moss project set_credential`.
+description: A machine-level credential file that MOSS loads into the process, keeps
+  out of inherited child environments, and manages through `moss project set_credential`.
+milestone: null
+priority: P1
+status: completed
+status_note: machine-level ~/.moss_env credential file + moss project set_credential
+  landed (core/blueprint/credentials.py) — closed 2026-12-21
+title: Moss Credential
+updated: '2026-12-21'
 ---
 
 # Moss Credential

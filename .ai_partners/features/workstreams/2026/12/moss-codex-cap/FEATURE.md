@@ -1,14 +1,17 @@
 ---
-title: Moss Codex Cap — the ghost's code space
-status: in-progress
-priority: P1
 created: 2026-12-08
-updated: 2026-12-08
-depends: [dolores-rsi-protocol]
-milestone:
-description: >-
-  Give the ghost a stable read/run surface over its own code space — ghost_home/python/src —
-  through `moss codex cap` and `moss codex run`, so an emanation never solves sys.path itself.
+depends:
+- dolores-rsi-protocol
+description: Give the ghost a stable read/run surface over its own code space — ghost_home/python/src
+  — through `moss codex cap` and `moss codex run`, so an emanation never solves sys.path
+  itself.
+milestone: null
+priority: P1
+status: completed
+status_note: codex cap surface is live (cap / get-source / run over ghost_home/python/src;
+  manifest = code_as_prompt.py) — closed 2026-12-21
+title: Moss Codex Cap — the ghost's code space
+updated: '2026-12-21'
 ---
 
 # Moss Codex Cap

@@ -1,19 +1,17 @@
 ---
-title: Ghost Cognitive Continuity
-status: in-progress
-status_note: 'D20: the journal half is built — contract, establish/record_commit,
-  <memory><journal>, pending-day render, journal.spec, and the ego lifecycle module. The writer
-  is moving from the ego to a shutdown-time dreamer (dolores-shutdown + the future
-  dolores-dreamers). The checkout/branch half remains.'
-priority: P1
 created: 2026-11-14
-updated: 2026-11-20
 depends: []
-milestone:
-description: >-
-  One mechanism for a ghost that survives context loss across days and across axes of attention:
-  a day-scoped ledger, branch checkout over the single body, and a night pass that presses the
-  ledger into the identity spine.
+description: 'One mechanism for a ghost that survives context loss across days and
+  across axes of attention: a day-scoped ledger, branch checkout over the single body,
+  and a night pass that presses the ledger into the identity spine.'
+milestone: null
+priority: P1
+status: completed
+status_note: design record (journal ledger, checkout-as-commit, branch ground) kept;
+  journal and checkout are built and live — remaining branch-inbox / dreamer writer
+  are unbuilt tails, closed 2026-12-21
+title: Ghost Cognitive Continuity
+updated: '2026-12-21'
 ---
 
 # Ghost Cognitive Continuity

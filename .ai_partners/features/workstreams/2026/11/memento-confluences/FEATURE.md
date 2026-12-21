@@ -1,14 +1,16 @@
 ---
 created: 2026-11-08
 depends: []
-description: Branch 之间的引用：出向写在 Note.recipients，入向在 commit 时吸收进 CommitRef.confluences；为折叠后的 history 服务。它是 memento-agent 的前置。
+description: Branch 之间的引用：出向写在 Note.recipients，入向在 commit 时吸收进 CommitRef.confluences；为折叠后的
+  history 服务。它是 memento-agent 的前置。
 milestone: dsh 0.2.0-rc.2
 priority: P1
-status: in-progress
-status_note: 'D09: Address/Confluence + inbox absorb implemented; 42 memento tests
-  pass'
+status: completed
+status_note: confluence edges (recipients out / confluences in / children) landed
+  and in use; anchors now also travel across branches (chat / read by owner+coord)
+  — design settled, further tweaks are small; closed 2026-12-21
 title: Memento Confluences
-updated: '2026-11-09'
+updated: '2026-12-21'
 ---
 
 # Memento Confluences

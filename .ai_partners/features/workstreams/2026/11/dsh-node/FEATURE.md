@@ -1,17 +1,19 @@
 ---
-title: Dsh Node
-status: in-progress
-priority: P1
 created: 2026-11-07
-updated: 2026-11-10
 depends: []
+description: 'A dsh node that dogfoods the dsh-layer control surface before dolores
+  lands it: one node is one hive (its name comes from its declaration), it declares
+  workspaces and presets, opens runtime agents addressed by name, delivers one turn-end
+  answer per turn, and drives its own page through dsh''s client API. It also carries
+  the **case agent** — stateful tasks on a memento branch, driven by dsh sessions
+  that may be resumed, redefined, or archived.'
 milestone: dsh 0.2.0-rc.2
-description: >-
-  A dsh node that dogfoods the dsh-layer control surface before dolores lands it: one node is
-  one hive (its name comes from its declaration), it declares workspaces and presets, opens
-  runtime agents addressed by name, delivers one turn-end answer per turn, and drives its own
-  page through dsh's client API. It also carries the **case agent** — stateful tasks on a
-  memento branch, driven by dsh sessions that may be resumed, redefined, or archived.
+priority: P1
+status: completed
+status_note: dsh 0.2.0 hive node is in place and usable (dsh-hives/v0_2_0); the dsh-layer
+  control surface is built — closed 2026-12-21
+title: Dsh Node
+updated: '2026-12-21'
 ---
 
 # Dsh Node

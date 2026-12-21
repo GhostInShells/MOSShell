@@ -35,8 +35,10 @@ status_note: >-
   fanout / explorer / commune / engram; further mechanisms are intents on the channel surface
   (description + ground), not kinds. D52: discipline / reflection is a Routine (pure code +
   lifecycle hooks), not a new mechanism — the lifecycle surface keeps growing.
+  D19 (2026-12-19): the `assistant` resident kind landed (no TTL, owns a mesh proxy group);
+  D21: the standalone `assistant-emanation` workstream is merged into this one (D53).
 title: Dolores Concurrent Mind — one ghost, several attentions at once
-updated: '2026-12-18'
+updated: '2026-12-21'
 ---
 
 # Dolores Concurrent Mind
@@ -157,6 +159,7 @@ ending. The word names the structure; parallel execution is a scheduling policy 
 | D50 | **agents boundary, channels, and deferred tokens** — emanations (commune / work) when shared context or trajectory matters; fact-surface-only work (git / features / AGENTS.md, no shared prefix) belongs to agents (an agents budget, if designed, needs a global agents pool — deferred). `exec` is already in every main channel via `inject_system_primitives`. commune channels: messagebox + read-only memento + ground (no journal); a work: messagebox + workspace ground + `commit` (no memento / journal). Token-budget concerns are recorded as future work — not built this round. | 他 (1-15) + 我 | journal on a commune; memento on works; building token budgets now | same |
 | D51 | **the default emanation kinds stop at these five** — a Dolores Ghost Prototype ships exactly `work` / `fanout` / `explorer` / `commune` / `engram`. Anything else raised in daily use (skills, worktree, ...) is an **intent**, not a kind: it belongs on the emanations channel surface — a richer `EmanationMeta.description` (usage in more tokens), the ghost's ground / behaviours, and the inception — never a new mechanism. Further emanation mechanisms are iterated out of daily use and placed under the ghost's `DOLORES` directory as reference implementations for all Dolores Ghost Prototypes. | 他 (D18 1-17) | skills / worktree as new kinds; intent mechanisms entering the kernel | this file → Emanation kinds |
 | D52 | **discipline / reflection is a Routine, not a new mechanism** — no new kind and no new mechanism for reflection: a `Routine` (pure code, lifecycle-attached, many at once) is the discipline tool — trigger (`on_commit` / `when_idle` / timer / future hooks) → a prompt key (`PromptManager.render`) → a one-shot off-record `EmanationTasks` call → a message (messagebox inbox / signal) only when there is something to say. `Routine.notice()` already carries per-routine warm state as a named notice (`None` = gone). The lifecycle surface keeps growing (thinking enter / exit, step end, commit, and later hooks such as shell idle); this is the intended path. Reflection remains a sample to be iterated in `DOLORES` (D51), not an out-of-box kind. | 他 (D18 1-22) | a reflection kind; a new discipline mechanism; a per-commit switch in engram | this file → Emanation kinds |
+| D53 | **`assistant` is the resident kind (the sixth)** — a long-lived emanation parked on dsh without running turns, holding a mesh proxy group's node channels as its children and talking to the human through them. It qualifies by lifecycle (resident, no TTL, proxy-group identity), not by an intent. The proxy-group verbs are hidden inside the kind: no new verbs on `matrix.mesh`, no CAP — the group name is derived from the assistant name (`assistant/<name>`). Migrated from the standalone `assistant-emanation` workstream (D21). | 他 (D19) + 我 | exposing proxy-group verbs on `matrix.mesh` or as a CAP; a separate workstream for the helper that keeps the ego's nodes | this file → Assistant section |
 
 ## Strong conclusion — dsh 0.2.0 workspace / writable (2026-12-15, D15 evening; **FINAL for dsh 0.2.0**)
 
@@ -726,6 +729,58 @@ Rules:
 Implementation: `emanation/kinds/engram.py` (`EngramEmanation` / `EngramModule` /
 `EngramLoop`), exported in both `DOLORES.emanations`; 6 tests in `test_engram.py`. Live
 verification waits for a restart (the cwd/blueprint change is loaded at boot).
+
+## Assistant — the resident kind (2026-12-19, D19)
+
+**Status:** design settled and built (`emanation/kinds/assistant.py`); live-verified against dsh
+and a mesh proxy group (create → node channel moved under the assistant → regroup → stop with
+its closing commit). Its prerequisites landed in the mesh-proxy-groups workstream: CellNetwork
+in-memory proxy groups, `build_mesh_proxy_group_channel`, and emanation meta refresh triggers
+(`refresh_shell_metas` per turn and before observe). **Migrated here (D21) from the standalone
+`assistant-emanation` workstream**: a resident kind is a concurrent-mind shape, not a separate
+axis.
+
+**What it is.** An assistant is the ego's assistant (not the human's) yet visible to the human:
+a long-lived emanation that stays parked on dsh, holds some mesh node channels as children, and
+talks to the human through them. Nodes are becoming self-explaining interactive assets that
+should be handed to a resident assistant instead of being driven by the ego turn by turn. His
+direction: proxy-group operations are NOT exposed on `matrix.mesh` and NOT a CAP — the whole
+thing is hidden inside the assistant mechanism; you create an assistant and the group it owns is
+an internal detail.
+
+**Key decisions:**
+
+- **Kind shape**: `AssistantEmanation(EmanationMeta)` + `AssistantModule(AbsEmanationModule)` +
+  `AssistantLoop(EmanationLoop)` — a normal emanation kind so `instances` / `stop` / `send` /
+  named notice come for free.
+- **Resident**: no TTL — a parked assistant waits for messages without expiring; no auto-archive.
+  `stop` or module close is the only ending (archive the session there). The loop commits on end.
+- **Identity**: memento owner `assistant`, branch = instance name; the branch dir holds an
+  `AGENTS.md` prompt (may be empty). `title` and `description` are required and human-readable;
+  the dsh session title must be the given title (not the auto `Δ kind/name`).
+- **Group binding hidden inside the kind**: the group name is derived from the assistant name
+  (`assistant/<name>`). The kind's own channel carries the verbs: `create(name, title,
+  description, nodes="", prompt="", workspace="")` (creates the group, adds the named proxies),
+  `attach(name, nodes="")` / `detach(name, nodes="")` (regroup membership later).
+- **Node names**: `channel_proxies(group)` matches `proxy.name()` while the mesh branch alias is
+  the short name (`file_editor`) — what the ego knows from the mesh notice. The kind maps the
+  alias to the proxy name via the matrix's spawned-node alias map, so `nodes="file_editor"`
+  works; the mismatch stays a follow-up for `CellNetwork.channel_proxies`.
+- **The assistant's channel**: a body channel built by `build_mesh_proxy_group_channel(group)`
+  so the group's node proxies are its virtual children; membership changes show up on the next
+  meta refresh (already triggered before observe + per turn). On each wake, if membership
+  changed, inject one message naming add/remove (no mesh push).
+- **What the ego reads**: `facade(name)` (the loop's live shell facade) and `turns(name,
+  offset, limit)` (session records in reverse turn order, if cheap); commit titles reported
+  through a messagebox room.
+- **Out of scope this round**: flipping `replace` default, restart re-hydration (kinds are
+  process-scoped; re-create with the same name resumes the branch).
+
+**Methods:** `new_mesh_proxy_group_channel` / `build_mesh_proxy_group_channel` in
+`src/ghoshell_moss/channels/matrix_channel.py`; `CellNetwork.channel_proxies(group)` in
+`src/ghoshell_moss/core/blueprint/cell.py`; `AbsEmanationModule` in
+`emanation/module.py`; `WorkModule` / `WorkLoop` as the closest park / commit / room pattern;
+`EmanationLoop._park` and TTL in `emanation/blueprint.py`.
 
 ## Emanation kinds — the default five (2026-12-18, D18)
 

@@ -1,15 +1,16 @@
 ---
-title: Moss Binary Export
-status: draft
-# priority: importance within the current stage (iteration cycle) — not development urgency
-priority: P2
 created: 2026-11-01
-updated: 2026-12-17
 depends: []
-milestone:
-description: >-
-  把一次调研后的复杂 MOSS 能力导出成一支焊死场景的可执行文件, 让只有 bash 的外部 agent
-  不需要理解 MOSS 就能调用. 是历史经验沉淀与信息压缩的产物形态; 是否要做、做多深尚未定.
+description: 把一次调研后的复杂 MOSS 能力导出成一支焊死场景的可执行文件, 让只有 bash 的外部 agent 不需要理解 MOSS 就能调用.
+  是历史经验沉淀与信息压缩的产物形态; 是否要做、做多深尚未定.
+milestone: null
+priority: P2
+status: completed
+status_note: 'landed as moss bin: project/bin_export.py seeds moss/python shims into
+  <workspace>/bin and prepends PATH; CLI verbs list/seed. The plate/binary export
+  design was not built and is superseded by this shim export — closed 2026-12-21'
+title: Moss Binary Export
+updated: '2026-12-21'
 ---
 
 # Moss Binary Export
@@ -189,8 +190,9 @@ source + 工具说明 + **sha 行**。启发: **sha 就是身份与校验的最�
 ## Methods
 
 ```
-moss binaries list                                  # plate 的模块 docstring 即说明
-moss binaries export <name> [--path <target>]       # 生成一支焊死场景的可执行物
+moss bin list                                       # what this workspace exports — the moss / python shims (landed)
+moss bin seed                                       # write the shims into <workspace>/bin and prepend PATH (landed)
+# plate export design is not built; the command name settled as `moss bin`, not `moss binaries`.
 ```
 
 plate 的写法:
@@ -219,7 +221,7 @@ async def main():
 **三个东西是同一份声明**: `--help` 展示的骨架、沙箱里可调的名字、调用方要填的东西 —
 不是三份, 是一份的三种投影。
 
-`moss binaries` 还兼任教学 — 教调用方自己写一支: `moss codex` 看 Matrix / Project 怎么用,
+`moss bin` 还兼任教学 — 教调用方自己写一支: `moss codex` 看 Matrix / Project 怎么用,
 `moss manifests` 看环境声明、尤其 IoC contracts, 然后就能导出能力。
 
 ## Implementation Notes
