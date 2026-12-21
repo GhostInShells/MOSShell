@@ -84,6 +84,21 @@ class TestModuleEvalChannelCommands:
                 )
 
     @pytest.mark.asyncio
+    async def test_exec_timeout_frees_the_runtime(self, simple_py):
+        """A timed-out call is aborted in the child; the next call still runs."""
+        chan = new_module_eval_channel(simple_py, channel_name="test")
+        async with chan.bootstrap() as runtime:
+            await runtime.refresh_metas()
+            with pytest.raises(CommandError):
+                await runtime.execute_command(
+                    "exec", kwargs={"text__": "import time; time.sleep(60)", "timeout": 0.2}
+                )
+            result = await runtime.execute_command(
+                "exec", kwargs={"text__": "print(x + 1)", "timeout": 5}
+            )
+            assert "2" in result
+
+    @pytest.mark.asyncio
     async def test_aexec_lands_in_history(self, simple_py):
         chan = new_module_eval_channel(simple_py, channel_name="test")
         async with chan.bootstrap() as runtime:

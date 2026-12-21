@@ -82,7 +82,14 @@ _sandbox = Sandbox(
 
 print("ready", flush=True)
 
-for _line in sys.stdin:
+while True:
+    try:
+        _line = sys.stdin.readline()
+    except KeyboardInterrupt:
+        # A SIGINT meant for a running code arrived between requests — ignore it.
+        continue
+    if not _line:
+        break
     _request = _json.loads(_line)
 
     _code = _request.get("code", "")
@@ -91,7 +98,20 @@ for _line in sys.stdin:
     if _code == "__SHUTDOWN__":
         break
 
-    _result = _sandbox.exec(_code)
+    try:
+        _result = _sandbox.exec(_code)
+    except KeyboardInterrupt:
+        # The host cancelled the code that was running (SIGINT — e.g. its
+        # timeout fired). Report it as this request's result and keep serving.
+        print(_json.dumps({
+            "id": _rid,
+            "returns": None,
+            "std_output": "",
+            "exception": "KeyboardInterrupt: interrupted by the host",
+            "traceback": None,
+        }), flush=True)
+        continue
+
     _output = {
         "id": _rid,
         "returns": repr(_result.returns) if _result.returns is not None else None,

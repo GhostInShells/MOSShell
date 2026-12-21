@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import sys
 from collections import deque
 from pathlib import Path
@@ -259,11 +260,30 @@ class ModuleEval:
         try:
             result = await self._jsonline.request({"code": code}, timeout=timeout)
         except asyncio.TimeoutError:
+            # The child is a single serial loop: the code that timed out here is
+            # still running there and would hold every later request behind it.
+            # SIGINT aborts it so the loop becomes free again.
+            self.interrupt()
             self._record(code, f"(timeout after {timeout}s)")
             raise
         text = self._format_result(result)
         self._record(code, text)
         return text
+
+    def interrupt(self) -> bool:
+        """SIGINT the eval server — abort the code it is running right now.
+
+        Returns whether the signal was sent. The child reports the aborted call
+        as an exception result and keeps serving the next request.
+        """
+        proc = self._proc
+        if proc is None or proc.returncode is not None:
+            return False
+        try:
+            proc.send_signal(signal.SIGINT)
+            return True
+        except (ProcessLookupError, OSError):
+            return False
 
     async def aexec(self, code: str) -> str:
         """Fire *code* without waiting.  Result is recorded into history when it

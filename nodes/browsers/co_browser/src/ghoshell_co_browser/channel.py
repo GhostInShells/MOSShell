@@ -76,12 +76,12 @@ def build_co_browser_channel(
                 timeout=timeout if timeout else 600.0,
             )
         except asyncio.CancelledError:
-            # ``clear``/``interrupt`` cancelled the channel-layer task. The child
-            # keeps running the code — but this await is gone, so the result can
-            # never come back through it. Say so on the frame rather than leaving
-            # it stuck in ``running`` forever.
+            # ``clear``/``interrupt`` cancelled the channel-layer task. Interrupt
+            # the child too: it is a serial loop, so code left running there would
+            # hold every later call behind it. Its result has nowhere to go now.
+            eval.interrupt()
             store.append_result(frame.id, "[cleared] the channel task was cleared; "
-                                          "the browser kept running this code, but "
+                                          "the running code was interrupted; "
                                           "its output is not coming back")
             store.set_state(frame.id, FrameState.ERROR)
             await _full(frame)
