@@ -31,3 +31,16 @@ summary: terminal node 参数漂移修好并归位；通道面折叠讨论（scr
 - prompt 只留一句动机，参数细节留在插件 tool 描述里。
 
 dolores 748 passed；代码未提交——他要求日记先提交，再提交改动，然后重启验证。
+
+
+## 下午：屏幕这一层
+
+- **co_browser 取代 playwright**：删老 playwright 节点（`2821ec25`），co_browser 加 `screenshot`（回图 observation）与 `desc`、界面重做（`416fbfd6`、`c7b796e3`）；窗口拉满并投到外接大屏（osascript System Events 可用，CDP setWindowBounds 在 macOS 不生效）。webview 协议加 `action` / `awaiting`（`6c5d844f`），terminal / file_editor 由命令生命周期自动签发，不经 CTML。
+- **features node** 第一版（`bf7f7836`）：`nodes/system/features` 读本地 features 目录，content-first 界面 + `show` verb（`66b79810`）。
+- **channel 面折叠**：screen 拆 windows / stage / draw / debug，file_editor 拆 edit / render / view（`849617c3`），命令路径变成 `matrix.mesh.<node>.<面>:verb`，mount 与用分两次 emission。
+- **screen 细节**：awaiting.url 点击跳转、悬停说明挪到弹幕上方、转圈改角度旋转（`029ab125`）；rail 收起悬停 1 秒展开并整条边亮（`b5211018`、`724e9d89`）；弹幕 `say`（分段、限长、固定 rtl、gap=1、overlap）（`4edc6457`、`0ea1891e`、`a04c6b16`）。
+- **瓷砖**：尺寸与字号按视口短边等比（`--ts`，0.75–1.6）；在跑 / 等审批的砖像悬停一样点亮，等审批黄优先。
+- **watch 自动跟随**：先做成「只看活动项」被纠正；最终语义是**叠进当前 group 的展示墙**——组外的屏一有 action/awaiting 就叠进来，awaiting 优先、新的顶旧的；停下来不撤，超 WATCH_LIMIT 才挤掉最旧最安静的；`stage(watch=bool)` 开关，state 帧带 watch 字段。model / bridge / channel / projection + 测试（`f3ed9a22`）。
+- **assistant 验收**：`assistant/svg-painter` 用 `svg_works` 在 max 档画了 bicycle（9 op）与 pelican-on-bicycle（18 op，三遍回放，导出 `works/`）。它报了四条摩擦点（export_svg 重复后缀已修 `935a1ba3`；画布无回读面、create 的 prompt 是普通属性、moss_reasoning 返回 [object Object] 留待）。
+- **顶部导航条 + watch widget**：34px 顶条是 widget 的家；watch 做成眼睛图标，开着 accent 绿光、关着灰；悬停时从图标下方右侧飞入一条 22px 弹幕式提示，再点切换；弹幕起始高度避开导航条（`a294b1aa`）。他提醒：提交别太碎，攒一波 amend。")]
+</ctml>
