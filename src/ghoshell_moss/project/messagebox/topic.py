@@ -23,11 +23,14 @@ from ghoshell_moss.core.concepts.topic import (
     TopicService,
 )
 
-__all__ = ["TopicBridge"]
+__all__ = ["MessageTopic", "TopicBridge"]
 
 
-class _MessageTopic(TopicModel):
-    """The wire form of one stored message — private to this module."""
+class MessageTopic(TopicModel):
+    """The wire form of one stored message — shared with read-only observers.
+
+    Defined once here; the bridge and read-only visualizers use the same schema.
+    """
 
     msg_id: str
     room: str
@@ -48,7 +51,7 @@ class _MessageTopic(TopicModel):
         return "messagebox"
 
     @classmethod
-    def from_message(cls, message: Message) -> "_MessageTopic":
+    def from_message(cls, message: Message) -> "MessageTopic":
         return cls(
             msg_id=message.msg_id,
             room=message.room,
@@ -107,7 +110,7 @@ class TopicBridge:
         self._subscriber = self._service.subscribe(
             self._topic_name,
             maxsize=self._maxsize,
-            model=_MessageTopic,
+            model=MessageTopic,
         )
         await self._subscriber.__aenter__()
         self._task = asyncio.create_task(
@@ -152,4 +155,4 @@ class TopicBridge:
 
     def publish(self, message: Message) -> None:
         """Publish one stored message — sync, safe to call from any thread."""
-        self._service.pub(_MessageTopic.from_message(message), name=self._topic_name)
+        self._service.pub(MessageTopic.from_message(message), name=self._topic_name)

@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>messagebox — who is talking to whom</title>
+<style>
+  :root {
+    --bg: #0c1118; --bg-2: #111923; --panel: #121b26; --line: #22303f;
+    --fg: #e8eef7; --dim: #8ba0b5; --faint: #5a6d80;
+    --accent: #74a9ff; --ghost: #74a9ff; --emanation: #8f7bff; --work: #4fd1b0;
+    --agent: #f0b35a; --assistant: #f57aa0; --system: #b7c4d4; --other: #6c8199;
+    --room: #3d8bfd; --inbox: #566b80; --hot: #ff9a4d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 10px 16px;
+    background: linear-gradient(180deg, #101823, #0d141d); border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: .3px; }
+  .brand-mark { width: 12px; height: 12px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 12px rgba(116,169,255,.7); }
+  .teach { color: var(--dim); font-size: 12.5px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stats { display: flex; gap: 8px; font-size: 12px; color: var(--dim); }
+  .stat { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-2); }
+  .stat b { color: var(--fg); font-weight: 600; }
+  .conn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--faint); }
+  .conn .dot { width: 7px; height: 7px; border-radius: 50%; background: #556; }
+  .conn.live .dot { background: #48d597; box-shadow: 0 0 8px #48d597; }
+
+  button.toggle {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--bg-2); color: var(--dim); cursor: pointer; font-size: 12.5px;
+  }
+  button.toggle:hover { color: var(--fg); border-color: #36506c; }
+  button.toggle.on { color: #0d1a12; background: #6fe3b0; border-color: #6fe3b0; font-weight: 600; }
+
+  .layout { flex: 1; display: grid; grid-template-columns: 280px 1fr 380px; min-height: 0; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tab { flex: 1; padding: 9px 6px; text-align: center; font-size: 12.5px; color: var(--dim); cursor: pointer; }
+  .tab.active { color: var(--accent); background: rgba(116,169,255,.08); box-shadow: inset 0 -2px 0 var(--accent); }
+  .side-body { flex: 1; overflow: auto; padding: 8px; }
+  .side-h { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin: 10px 6px 4px; }
+  .row { padding: 7px 9px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; margin-bottom: 3px; }
+  .row:hover { background: rgba(116,169,255,.07); }
+  .row.sel { background: rgba(116,169,255,.13); border-color: rgba(116,169,255,.35); }
+  .row .name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .sub { color: var(--dim); font-size: 11.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot-kind { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+
+  .stage { position: relative; min-width: 0; min-height: 0; background:
+    radial-gradient(circle at 50% 42%, #121c29 0%, #0b1017 68%); }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  .legend { position: absolute; left: 14px; bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px;
+    font-size: 11.5px; color: var(--dim); background: rgba(12,17,24,.75); padding: 7px 10px;
+    border: 1px solid var(--line); border-radius: 10px; max-width: 520px; backdrop-filter: blur(4px); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+
+  .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 40px; pointer-events: none; }
+  .empty h2 { font-size: 18px; margin: 0 0 8px; }
+  .empty p { color: var(--dim); max-width: 520px; margin: 4px 0; font-size: 13px; line-height: 1.7; }
+  .empty.hidden { display: none; }
+
+  .detail { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .detail-head { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .detail-head .title { font-size: 14px; font-weight: 700; word-break: break-all; }
+  .detail-head .sub { color: var(--dim); font-size: 12px; margin-top: 3px; word-break: break-all; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--bg-2); color: var(--dim); }
+  .chip.b { color: var(--accent); border-color: rgba(116,169,255,.4); }
+  .detail-body { flex: 1; overflow: auto; padding: 10px 12px; }
+  .msg { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; background: var(--bg-2); }
+  .msg.system { opacity: .78; font-style: italic; }
+  .msg .mhead { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--dim); }
+  .msg .sender { color: var(--accent); font-weight: 600; }
+  .msg .body { margin-top: 4px; white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+  .msg .chips { margin-top: 6px; }
+  .more { width: 100%; padding: 6px; margin-bottom: 8px; background: var(--bg-2); color: var(--dim);
+    border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 12px; }
+  .more:hover { color: var(--fg); }
+
+  .ticker { border-top: 1px solid var(--line); background: #0d141d; padding: 6px 14px; display: flex;
+    flex-direction: column; gap: 2px; max-height: 86px; overflow: hidden; }
+  .tick { display: flex; gap: 8px; font-size: 12px; color: var(--dim); cursor: pointer; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; animation: slide .35s ease-out; }
+  .tick:hover { color: var(--fg); }
+  .tick .t { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .tick .who { color: var(--accent); }
+  .tick .room { color: #8fd4b8; }
+  @keyframes slide { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  .hidden { display: none !important; }
+  @media (max-width: 1100px) { .layout { grid-template-columns: 230px 1fr 320px; } .teach { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-mark"></span><span>messagebox</span></div>
+  <div class="teach">一条消息 = 一个账户向一个 room 的一次广播 · room 里的 view 按角色看 · inbox 是每个账户的默认房间</div>
+  <div class="stats" id="stats"></div>
+  <button class="toggle on" id="anim-btn" title="toggle message-flow animation">✦ animation: on</button>
+  <span class="conn" id="conn"><span class="dot"></span><span id="conn-text">connecting</span></span>
+</header>
+
+<div class="layout">
+  <aside>
+    <div class="tabs">
+      <div class="tab active" data-tab="rooms">Rooms</div>
+      <div class="tab" data-tab="accounts">Accounts</div>
+    </div>
+    <div class="side-body" id="side-body"></div>
+  </aside>
+
+  <section class="stage">
+    <canvas id="graph"></canvas>
+    <div class="legend">
+      <span><i class="dot-kind" style="background:var(--ghost)"></i>ghost</span>
+      <span><i class="dot-kind" style="background:var(--emanation)"></i>emanation</span>
+      <span><i class="dot-kind" style="background:var(--work)"></i>work</span>
+      <span><i class="dot-kind" style="background:var(--agent)"></i>agent</span>
+      <span><i class="dot-kind" style="background:var(--assistant)"></i>assistant</span>
+      <span><i class="dot-kind" style="background:var(--room)"></i>room</span>
+      <span><i class="dot-kind" style="background:var(--inbox)"></i>inbox</span>
+      <span>— 实线 owner · 淡线 member · 光点 = 消息流</span>
+    </div>
+    <div class="empty" id="empty">
+      <h2>这里还没有消息</h2>
+      <p>messagebox 是一张消息平面：每个账户（ghost、应身、agent…）有一个地址，每个 room 属于一个 owner，账户通过 view 参与 room。</p>
+      <p>一条消息被广播进 room 后，会出现在这张图上的流动里——等第一个账户开口，这里就会亮起来。</p>
+    </div>
+  </section>
+
+  <section class="detail">
+    <div class="detail-head" id="detail-head">
+      <div class="title">Room / Account</div>
+      <div class="sub">点左边的 room 或账号，或者图上任意节点</div>
+    </div>
+    <div class="detail-body" id="detail-body"></div>
+  </section>
+</div>
+
+<div class="ticker" id="ticker"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const KIND_COLOR = {
+  ghost: "#74a9ff", emanation: "#8f7bff", work: "#4fd1b0", agent: "#f0b35a",
+  assistant: "#f57aa0", system: "#b7c4d4", other: "#6c8199",
+};
+const ROOM_COLOR = "#3d8bfd", INBOX_COLOR = "#566b80", HOT = "#ff9a4d";
+
+let STATE = { accounts: [], rooms: [], views: [], counts: {}, events: [], animation: true, exists: false, selected: {} };
+let TAB = "rooms";
+let SELECTED = null; // {kind:"room"|"account", id}
+let ANIMATION = true;
+let ws = null;
+
+/* ---------- websocket ---------- */
+function setConn(live, text) {
+  $("#conn").classList.toggle("live", live);
+  $("#conn-text").textContent = text;
+}
+function connect() {
+  setConn(false, "connecting");
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onopen = () => setConn(true, "live");
+  ws.onclose = () => { setConn(false, "offline"); setTimeout(connect, 1500); };
+  ws.onerror = () => {};
+  ws.onmessage = (ev) => {
+    let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (msg.type === "state") applyState(msg);
+    else if (msg.type === "event") onEvent(msg.event);
+    else if (msg.type === "room") applyRoom(msg);
+    else if (msg.type === "history") applyHistory(msg);
+    else if (msg.type === "account") applyAccount(msg);
+    else if (msg.type === "animation") { ANIMATION = !!msg.on; updateAnimBtn(); }
+  };
+}
+function send(action, extra) {
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type: "user.action", action, ...(extra || {}) }));
+}
+
+/* ---------- state ---------- */
+function applyState(msg) {
+  STATE = {
+    accounts: msg.accounts || [], rooms: msg.rooms || [], views: msg.views || [],
+    counts: msg.counts || {}, events: msg.events || [], exists: !!msg.exists,
+    db_path: msg.db_path || "", animation: !!msg.animation, selected: msg.selected || {},
+  };
+  ANIMATION = STATE.animation !== false;
+  updateAnimBtn();
+  renderStats();
+  renderSide();
+  renderTickerFromEvents();
+  rebuildGraph();
+  updateEmpty();
+  if (SELECTED) {
+    if (SELECTED.kind === "room") send("select_room", { room: SELECTED.id });
+    else send("select_account", { account: SELECTED.id });
+  }
+}
+
+function renderStats() {
+  const c = STATE.counts || {};
+  $("#stats").innerHTML =
+    `<span class="stat">accounts <b>${c.accounts || 0}</b></span>` +
+    `<span class="stat">rooms <b>${c.rooms || 0}</b></span>` +
+    `<span class="stat">messages <b>${c.messages || 0}</b></span>`;
+}
+function updateAnimBtn() {
+  const b = $("#anim-btn");
+  b.classList.toggle("on", ANIMATION);
+  b.textContent = ANIMATION ? "✦ animation: on" : "✦ animation: off";
+}
+
+function updateEmpty() {
+  const empty = !STATE.exists || ((STATE.counts.messages || 0) === 0 && STATE.accounts.length === 0);
+  $('#empty').classList.toggle('hidden', !empty);
+}
+
+/* ---------- sidebar ---------- */
+function shortAddr(a) { return String(a || "").split("/").pop() || a; }
+function renderSide() {
+  const body = $("#side-body");
+  if (TAB === "rooms") {
+    const rooms = [...STATE.rooms].sort((a, b) => (b.last_at || 0) - (a.last_at || 0));
+    if (!rooms.length) { body.innerHTML = '<div class="side-h">no rooms yet</div>'; return; }
+    const groups = { hot: [], normal: [] };
+    for (const r of rooms) (r.active ? groups.hot : groups.normal).push(r);
+    let html = "";
+    const row = (r) => {
+      const sel = SELECTED && SELECTED.kind === "room" && SELECTED.id === r.address ? " sel" : "";
+      const color = r.kind === "inbox" ? INBOX_COLOR : (r.active ? HOT : ROOM_COLOR);
+      return `<div class="row${sel}" data-kind="room" data-id="${esc(r.address)}">
+        <div class="name"><i class="dot-kind" style="background:${color}"></i>${esc(r.address)}${r.active ? ' <span class="chip b">active</span>' : ''}</div>
+        <div class="sub">owner ${esc(shortAddr(r.owner))}${r.description ? " · " + esc(r.description) : ""}</div></div>`;
+    };
+    if (groups.hot.length) { html += '<div class="side-h">active now</div>' + groups.hot.map(row).join(""); }
+    if (groups.normal.length) { html += '<div class="side-h">rooms</div>' + groups.normal.map(row).join(""); }
+    body.innerHTML = html;
+  } else {
+    if (!STATE.accounts.length) { body.innerHTML = '<div class="side-h">no accounts yet</div>'; return; }
+    const byKind = {};
+    for (const a of STATE.accounts) (byKind[a.kind] || (byKind[a.kind] = [])).push(a);
+    let html = "";
+    for (const kind of Object.keys(byKind).sort()) {
+      html += `<div class="side-h">${esc(kind)}</div>`;
+      for (const a of byKind[kind].sort((x, y) => x.address.localeCompare(y.address))) {
+        const sel = SELECTED && SELECTED.kind === "account" && SELECTED.id === a.address ? " sel" : "";
+        const nViews = STATE.views.filter((v) => v.account === a.address).length;
+        html += `<div class="row${sel}" data-kind="account" data-id="${esc(a.address)}">
+          <div class="name"><i class="dot-kind" style="background:${KIND_COLOR[a.kind] || KIND_COLOR.other}"></i>${esc(a.address)}</div>
+          <div class="sub">${nViews} view${nViews === 1 ? "" : "s"}${a.description ? " · " + esc(a.description) : ""}</div></div>`;
+      }
+    }
+    body.innerHTML = html;
+  }
+}
+$("#side-body").addEventListener("click", (ev) => {
+  const row = ev.target.closest(".row");
+  if (!row) return;
+  selectNode(row.dataset.kind, row.dataset.id);
+});
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+  TAB = t.dataset.tab;
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+  renderSide();
+}));
+
+function selectNode(kind, id) {
+  SELECTED = { kind, id };
+  renderSide();
+  highlightSelection();
+  if (kind === "room") { send("select_room", { room: id }); }
+  else { send("select_account", { account: id }); }
+}
+
+/* ---------- detail: room ---------- */
+let CURRENT_ROOM = null;
+let CURRENT_TOTAL = 0;
+let CURRENT_MSG_SEQS = new Set();
+
+function applyRoom(msg) {
+  CURRENT_ROOM = msg.room;
+  CURRENT_TOTAL = msg.total || (msg.messages || []).length;
+  CURRENT_MSG_SEQS = new Set((msg.messages || []).map((m) => m.seq));
+  const info = msg.info;
+  const head = $("#detail-head");
+  head.innerHTML = `
+    <div class="title">${esc(msg.room)}</div>
+    <div class="sub">${info ? `owner ${esc(info.owner)}${info.description ? " · " + esc(info.description) : ""}` : "room"}</div>
+    <div class="chips">
+      ${info && info.announcement ? `<span class="chip b">announcement: ${esc(info.announcement)}</span>` : ""}
+      <span class="chip">${msg.members ? msg.members.length : 0} members</span>
+      <span class="chip">${CURRENT_TOTAL} messages</span>
+    </div>`;
+  if (msg.members && msg.members.length) {
+    head.innerHTML += `<div class="chips">` + msg.members.map((m) =>
+      `<span class="chip" title="${esc((m.roles || []).join(","))}">${esc(m.alias || shortAddr(m.account))}${m.roles && m.roles.length ? " · " + esc(m.roles.join(",")) : ""}</span>`
+    ).join("") + `</div>`;
+  }
+  const body = $("#detail-body");
+  const firstSeq = msg.messages && msg.messages.length ? msg.messages[0].seq : 0;
+  body.innerHTML = (firstSeq > 1 ? `<button class="more" id="load-more">↑ load older history</button>` : "") +
+    (msg.messages || []).map(msgHtml).join("") +
+    (!msg.messages || !msg.messages.length ? `<div class="sub" style="padding:12px;color:var(--dim)">这个 room 还没有消息。</div>` : "");
+  body.scrollTop = body.scrollHeight;
+  const more = $("#load-more");
+  if (more) more.addEventListener("click", () => {
+    send("load_history", { room: CURRENT_ROOM, before_seq: firstSeq, limit: 50 });
+  });
+}
+
+function applyHistory(msg) {
+  if (msg.room !== CURRENT_ROOM) return;
+  const body = $("#detail-body");
+  const more = $("#load-more");
+  if (more) more.remove();
+  const firstSeq = msg.messages && msg.messages.length ? msg.messages[0].seq : 0;
+  const insert = (firstSeq > 1 ? `<button class="more" id="load-more">↑ load older history</button>` : "") +
+    (msg.messages || []).map(msgHtml).join("");
+  if (insert) body.insertAdjacentHTML("afterbegin", insert);
+  if (firstSeq > 1) {
+    $("#load-more").addEventListener("click", () =>
+      send("load_history", { room: CURRENT_ROOM, before_seq: firstSeq, limit: 50 }));
+  }
+  body.scrollTop = 2;
+}
+
+function msgHtml(m) {
+  const system = (m.message_type || "").startsWith("system") || (m.sender || "").startsWith("system/");
+  const chips = [];
+  if (m.message_type) chips.push(`<span class="chip">${esc(m.message_type)}</span>`);
+  if (m.audience && m.audience.length) chips.push(`<span class="chip b">roles ${esc(m.audience.join(","))}</span>`);
+  if (m.mentions && m.mentions.length) chips.push(`<span class="chip b">@${esc(m.mentions.join(", @"))}</span>`);
+  if (m.tags && m.tags.length) chips.push(`<span class="chip">${esc(m.tags.join(","))}</span>`);
+  const text = m.body != null ? m.body : m.body_preview;
+  return `<div class="msg${system ? " system" : ""}" data-seq="${m.seq}">
+    <div class="mhead"><span class="sender">${esc(m.sender)}</span><span>${esc(fmtTime(m.created_at))} · #${m.seq}</span></div>
+    <div class="body">${esc(text || "")}</div>
+    ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
+  </div>`;
+}
+
+function applyAccount(msg) {
+  CURRENT_ROOM = null;
+  const head = $("#detail-head");
+  const a = STATE.accounts.find((x) => x.address === msg.account);
+  head.innerHTML = `<div class="title">${esc(msg.account)}</div>
+    <div class="sub">${a ? esc(a.kind) : "account"}${a && a.description ? " · " + esc(a.description) : ""}</div>`;
+  const views = msg.views || [];
+  const owned = views.filter((v) => v.owned);
+  const member = views.filter((v) => !v.owned);
+  const row = (v) => `<div class="row" data-kind="room" data-id="${esc(v.room)}">
+    <div class="name">${esc(v.room)} <span class="chip">${v.owned ? "owner" : "member"}</span></div>
+    <div class="sub">${v.alias ? "as " + esc(v.alias) : ""}${v.roles && v.roles.length ? " · " + esc(v.roles.join(",")) : ""}${v.unread ? ` · <b style="color:var(--hot)">${v.unread} unread</b>` : ""}</div>
+  </div>`;
+  $("#detail-body").innerHTML =
+    `<div class="side-h">owns</div>${owned.map(row).join("") || '<div class="sub" style="padding:0 6px">—</div>'}` +
+    `<div class="side-h">participates</div>${member.map(row).join("") || '<div class="sub" style="padding:0 6px">—</div>'}`;
+}
+$("#detail-body").addEventListener("click", (ev) => {
+  const row = ev.target.closest(".row");
+  if (row) selectNode(row.dataset.kind, row.dataset.id);
+});
+
+/* ---------- ticker ---------- */
+function renderTickerFromEvents() {
+  const box = $("#ticker");
+  box.innerHTML = "";
+  for (const ev of STATE.events.slice(-4)) addTick(ev, false);
+}
+function addTick(ev, animate = true) {
+  const box = $("#ticker");
+  const el = document.createElement("div");
+  el.className = "tick";
+  el.innerHTML = `<span class="t">${esc(fmtTime(ev.sent_at))}</span><span class="who">${esc(ev.sender)}</span> → <span class="room">${esc(ev.room)}</span><span>${esc(ev.body_preview)}</span>`;
+  el.addEventListener("click", () => selectNode("room", ev.room));
+  if (!animate) el.style.animation = "none";
+  box.appendChild(el);
+  while (box.children.length > 4) box.removeChild(box.firstChild);
+}
+
+/* ---------- live events + animation ---------- */
+let nodes = [];
+let nodeByKey = new Map();
+let edges = [];
+let particles = [];
+let roomPulse = new Map(); // room key -> {until, spinUntil}
+let layoutDirty = true;
+let simAlpha = 0.9;
+
+function keyAccount(a) { return "a:" + a; }
+function keyRoom(r) { return "r:" + r; }
+function nodeFor(kind, id) { return nodeByKey.get(kind === "room" ? keyRoom(id) : keyAccount(id)); }
+
+function rebuildGraph() {
+  const canvas = $("#graph");
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  const old = nodeByKey;
+  const next = new Map();
+  const place = (kind, id) => {
+    const key = kind === "room" ? keyRoom(id) : keyAccount(id);
+    const prev = old.get(key);
+    const angle = Math.random() * Math.PI * 2;
+    const n = {
+      key, kind, id,
+      x: prev ? prev.x : W / 2 + Math.cos(angle) * (80 + Math.random() * 220),
+      y: prev ? prev.y : H / 2 + Math.sin(angle) * (80 + Math.random() * 180),
+      vx: 0, vy: 0,
+      r: kind === "room" ? 15 : 9,
+    };
+    next.set(key, n);
+    return n;
+  };
+  nodes = [];
+  for (const a of STATE.accounts) nodes.push(place("account", a.address));
+  for (const r of STATE.rooms) {
+    const n = place("room", r.address);
+    n.r = r.kind === "inbox" ? 11 : 16;
+    n.kindName = r.kind;
+    n.active = !!r.active;
+    n.owner = r.owner;
+    nodes.push(n);
+  }
+  nodeByKey = next;
+
+  edges = [];
+  for (const r of STATE.rooms) {
+    const rn = nodeByKey.get(keyRoom(r.address));
+    const owner = nodeByKey.get(keyAccount(r.owner));
+    if (rn && owner) edges.push({ a: owner, b: rn, kind: "owner" });
+  }
+  const seen = new Set();
+  for (const v of STATE.views) {
+    const an = nodeByKey.get(keyAccount(v.account));
+    const rn = nodeByKey.get(keyRoom(v.room));
+    if (!an || !rn) continue;
+    const k = v.account + "→" + v.room;
+    if (seen.has(k)) continue; seen.add(k);
+    const owner = STATE.rooms.find((r) => r.address === v.room && r.owner === v.account);
+    if (owner) continue; // already drawn as ownership
+    edges.push({ a: an, b: rn, kind: "member" });
+  }
+  if (nodes.length) simAlpha = Math.max(simAlpha, 0.85);
+}
+
+function hitTest(mx, my) {
+  let best = null, bestD = 1e9;
+  for (const n of nodes) {
+    const d = Math.hypot(n.x - mx, n.y - my);
+    if (d <= n.r + 8 && d < bestD) { best = n; bestD = d; }
+  }
+  return best;
+}
+
+const canvas = $("#graph");
+const ctx = canvas.getContext("2d");
+let dpr = window.devicePixelRatio || 1;
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  layoutDirty = true;
+  simAlpha = Math.max(simAlpha, 0.5);
+}
+window.addEventListener("resize", resize);
+
+function stepPhysics(W, H) {
+  if (simAlpha <= 0.005) return;
+  const cx = W / 2, cy = H / 2;
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i];
+    for (let j = i + 1; j < nodes.length; j++) {
+      const b = nodes[j];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let d2 = dx * dx + dy * dy || 0.01;
+      const d = Math.sqrt(d2);
+      if (d > 420) continue;
+      const force = 2600 / d2;
+      dx /= d; dy /= d;
+      a.vx -= dx * force; a.vy -= dy * force;
+      b.vx += dx * force; b.vy += dy * force;
+    }
+  }
+  for (const e of edges) {
+    const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
+    const d = Math.hypot(dx, dy) || 0.01;
+    const rest = e.kind === "owner" ? 78 : 122;
+    const k = e.kind === "owner" ? 0.020 : 0.006;
+    const f = (d - rest) * k;
+    const ux = dx / d, uy = dy / d;
+    e.a.vx += ux * f; e.a.vy += uy * f;
+    e.b.vx -= ux * f; e.b.vy -= uy * f;
+  }
+  for (const n of nodes) {
+    n.vx += (cx - n.x) * 0.0018;
+    n.vy += (cy - n.y) * 0.0018;
+    n.vx *= 0.86; n.vy *= 0.86;
+    n.x += n.vx * simAlpha * 2.2;
+    n.y += n.vy * simAlpha * 2.2;
+    const pad = 28;
+    n.x = Math.max(pad, Math.min(W - pad, n.x));
+    n.y = Math.max(pad, Math.min(H - pad, n.y));
+  }
+  simAlpha *= 0.985;
+}
+
+function drawNode(n, t) {
+  const isRoom = n.kind === "room";
+  const col = isRoom ? (n.kindName === "inbox" ? INBOX_COLOR : ROOM_COLOR) :
+    (KIND_COLOR[(STATE.accounts.find((a) => a.address === n.id) || {}).kind] || KIND_COLOR.other);
+  const pulse = roomPulse.get(n.key);
+  const active = pulse && pulse.until > t;
+  const spinning = ANIMATION && pulse && pulse.spinUntil > t;
+
+  if (isRoom && (n.active || active)) {
+    const glow = 5 + (active ? 5 * Math.sin((t / 120) * Math.PI) : 0);
+    ctx.save(); ctx.shadowColor = HOT; ctx.shadowBlur = 14 + glow; ctx.strokeStyle = HOT; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 4, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  if (active) {
+    const p = ((t / 900) % 1);
+    ctx.save(); ctx.strokeStyle = `rgba(255,154,77,${1 - p})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 4 + p * 26, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+  ctx.fillStyle = isRoom ? col : "#152030";
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = col;
+  ctx.stroke();
+
+  if (spinning) {
+    const a0 = (t / 140) % (Math.PI * 2);
+    ctx.save(); ctx.strokeStyle = HOT; ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 7, a0, a0 + Math.PI * 0.7); ctx.stroke(); ctx.restore();
+  }
+
+  const selected = SELECTED && ((isRoom && SELECTED.kind === "room" && SELECTED.id === n.id) ||
+    (!isRoom && SELECTED.kind === "account" && SELECTED.id === n.id));
+  if (selected) {
+    ctx.save(); ctx.strokeStyle = "#fff"; ctx.globalAlpha = 0.85; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 6, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+
+  ctx.font = isRoom ? "600 11.5px ui-sans-serif, system-ui" : "11px ui-sans-serif, system-ui";
+  ctx.fillStyle = isRoom ? "#cfe3ff" : "#a9bacd";
+  ctx.textAlign = "center";
+  ctx.fillText(isRoom ? shortAddr(n.id) : shortAddr(n.id), n.x, n.y + n.r + 14);
+}
+
+function draw(t) {
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  ctx.clearRect(0, 0, W, H);
+  stepPhysics(W, H);
+
+  for (const e of edges) {
+    ctx.beginPath();
+    const mx = (e.a.x + e.b.x) / 2, my = (e.a.y + e.b.y) / 2 - 18;
+    ctx.moveTo(e.a.x, e.a.y); ctx.quadraticCurveTo(mx, my, e.b.x, e.b.y);
+    if (e.kind === "owner") { ctx.strokeStyle = "rgba(116,169,255,.34)"; ctx.lineWidth = 1.5; }
+    else { ctx.strokeStyle = "rgba(140,160,185,.16)"; ctx.lineWidth = 1; }
+    ctx.stroke();
+  }
+
+  if (ANIMATION) {
+    const now = performance.now();
+    particles = particles.filter((p) => p.t0 + p.dur > now);
+    for (const p of particles) {
+      const a = p.from, b = p.to;
+      if (!a || !b) continue;
+      const k = Math.min(1, (now - p.t0) / p.dur);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 26;
+      const u = 1 - k;
+      const x = u * u * a.x + 2 * u * k * mx + k * k * b.x;
+      const y = u * u * a.y + 2 * u * k * my + k * k * b.y;
+      const dx = 2 * u * (mx - a.x) + 2 * k * (b.x - mx);
+      const dy = 2 * u * (my - a.y) + 2 * k * (b.y - my);
+      const ang = Math.atan2(dy, dx);
+      ctx.save();
+      ctx.shadowColor = HOT; ctx.shadowBlur = 12;
+      ctx.fillStyle = "#ffd9b0";
+      ctx.beginPath(); ctx.arc(x, y, 3.4, 0, Math.PI * 2); ctx.fill();
+      // arrow head
+      ctx.translate(x, y); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-1, 3.6); ctx.lineTo(-1, -3.6); ctx.closePath();
+      ctx.fillStyle = HOT; ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  for (const n of nodes) drawNode(n, t);
+  requestAnimationFrame(draw);
+}
+
+function onEvent(ev) {
+  // append ticker / room message / particle / room pulse
+  addTick(ev, true);
+  const r = STATE.rooms.find((x) => x.address === ev.room);
+  if (r) { r.active = true; r.last_at = Math.max(r.last_at || 0, ev.sent_at || 0); }
+  const senderNode = nodeFor("account", ev.sender);
+  const roomNode = nodeFor("room", ev.room);
+  const now = performance.now();
+  if (roomNode) {
+    const cur = roomPulse.get(roomNode.key) || { until: 0, spinUntil: 0 };
+    cur.until = now + 1400;
+    if (!senderNode) cur.spinUntil = now + 1800;
+    roomPulse.set(roomNode.key, cur);
+  }
+  if (ANIMATION && senderNode && roomNode) {
+    for (let i = 0; i < 2; i++) {
+      particles.push({ from: senderNode, to: roomNode, t0: now + i * 110, dur: 720 + i * 60 });
+    }
+    while (particles.length > 64) particles.shift();
+  }
+  if (CURRENT_ROOM === ev.room && !CURRENT_MSG_SEQS.has(ev.seq)) {
+    CURRENT_MSG_SEQS.add(ev.seq);
+    const body = $("#detail-body");
+    body.insertAdjacentHTML("beforeend", msgHtml(ev));
+    body.scrollTop = body.scrollHeight;
+  }
+  if (STATE.events) { STATE.events.push(ev); if (STATE.events.length > 120) STATE.events.shift(); }
+  if (!STATE.rooms.some((x) => x.address === ev.room)) {
+    STATE.rooms.push({ address: ev.room, owner: (ev.room.split(":")[0] || ev.room), name: "inbox", kind: "inbox", active: true, last_at: ev.sent_at, description: "", announcement: "" });
+    if (!STATE.accounts.some((a) => a.address === ev.sender)) {
+      STATE.accounts.push({ address: ev.sender, description: "", kind: guessKind(ev.sender) });
+    }
+    rebuildGraph(); renderSide(); renderStats();
+  }
+}
+
+function guessKind(a) {
+  const h = String(a || "").split("/")[0];
+  if (["ghost", "emanation", "work", "agent", "assistant", "system"].includes(h)) return h;
+  if (h.startsWith("work")) return "work";
+  return "other";
+}
+
+/* ---------- canvas interactions ---------- */
+canvas.addEventListener("click", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const n = hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+  if (!n) return;
+  selectNode(n.kind, n.id);
+});
+$("#anim-btn").addEventListener("click", () => {
+  ANIMATION = !ANIMATION;
+  updateAnimBtn();
+  send("toggle_animation", { on: ANIMATION });
+  if (!ANIMATION) particles = [];
+});
+
+/* ---------- misc ---------- */
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+}
+function fmtTime(ts) {
+  if (!ts) return "";
+  const d = new Date(Number(ts) * 1000);
+  const now = new Date();
+  const hm = d.toTimeString().slice(0, 5);
+  return d.toDateString() === now.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
+function highlightSelection() { /* selection is drawn on canvas on next frame */ }
+
+if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  ANIMATION = false;
+}
+updateAnimBtn();
+resize();
+requestAnimationFrame(draw);
+connect();
+</script>
+</body>
+</html>
