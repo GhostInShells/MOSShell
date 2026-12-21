@@ -858,5 +858,5 @@ async def test_say_splits_speech_into_queued_rtl_bullets():
     assert [b["content"] for b in bullets] == ["你好，", "今天天气很好。", "我们出去走走吧"]
     assert all(b["gesture"] == "danmaku" for b in bullets)
     assert all(b["motion"] == "rtl" for b in bullets)
-    assert all(b["lane"] == 1 for b in bullets)
+    assert all(b.get("overlap") is True for b in bullets)
     assert elapsed >= 0.2, "the command blocks until the last piece has flown"

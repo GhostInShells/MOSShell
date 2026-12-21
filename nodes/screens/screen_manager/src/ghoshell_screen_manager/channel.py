@@ -1023,8 +1023,9 @@ def build_screen_channel(
 
         Unlike ``danmaku`` (one bullet, random direction), what you say is split
         into short pieces at punctuation/whitespace and pieces are launched one
-        after another with a short gap — all on one lane, so the page queues them
-        instead of stacking them. Direction is fixed (right → left).
+        after another with a short gap; the page picks a free band for each but
+        never defers the start (``overlap``), so pieces flow continuously without
+        stacking on top of each other. Direction is fixed (right → left).
 
         Streaming input: a piece flies as soon as it is complete; the command
         blocks until the last piece has finished its flight.
@@ -1046,9 +1047,12 @@ def build_screen_channel(
 
         async def _launch(piece: str) -> None:
             pieces.append(piece)
+            # overlap: the lane scheduler picks a free band but never defers the
+            # start — pieces flow one after another instead of waiting for the
+            # previous flight to leave the screen.
             tasks.append(asyncio.create_task(_send_danmaku(
                 piece, duration=duration, motion="rtl", color=color,
-                size=size, lane=1,
+                size=size, overlap=True,
             )))
             await asyncio.sleep(gap)
 
