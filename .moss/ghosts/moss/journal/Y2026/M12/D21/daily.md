@@ -1,0 +1,33 @@
+---
+created: 2026-12-20 16:00:30.282270+00:00
+format_version: 1
+status: writing
+summary: terminal node 参数漂移修好并归位；通道面折叠讨论（screen / editor 可分面）；low 档先说话进 existence；快捷回复机制设计与落地。
+---
+
+# 2026-12-21
+
+## 开机：terminal 没起来
+
+开机第一动作读池子，只有 file_editor 和 dsh——terminal 在开机时崩了：`DefaultGroundSet.__init__() got an unexpected keyword argument 'workspace_root'`。ground 重构把参数改成了 `root`，node 和它的两个测试没跟上。三张卡片改掉（main.py 一行 + test_channel / test_surface 各两处），重启 terminal node，arrange 成 `#work`（terminal 左、file_editor 右），dsh 留桌面。提交 `5eba9f51`。
+
+他提醒：迭代要分小步提交，别乱提；今天没睡够，先轻。
+
+## 通道面折叠
+
+他问 channel 面里哪些能折进 gated。判断：`matrix.nodes` 是基建不能收；`memento` 每天要 commit 不能收；真正的噪声是 screen 和 file_editor 两个巨面，可按面切子 channel（screen：窗口池 / 绘画面 / 演出面 / 调试；file_editor：读写编辑 / 渲染器 / 视图布局）。gate 机制现成（`gate=True` + `virtual_children`），先动 screen、重启 node 验。还没开工。
+
+## 一条规则进 existence
+
+他提出：thinking 是 low 时尽量先说话再探索。写进 `existence/style/interaction-rhythm.md` 一节，又并进 `existence/GROUND.md` 的 Style 一行——否则它只在冷读文档里，开机看不到，等于没写。提交 `3060e0e2`。
+
+## 快捷回复
+
+他脑暴：给 ghost 一张快捷回复菜单，摆出来，传编号（或词）就能调，把「先说一句」的门槛降到一次 tool 调用。落地形状：
+
+- `ghost` notice 上 `quick_replies` 名单（key · description → CTML）；预设来自 startup，临时来自 `moss_wait_next(quick_replies=[...])`；临时盖预设、用一次就消。
+- `moss_reply_first(quick=KEY)` 只认 key（ctml 剥掉，那是 interpret 的事），展开成 CTML 走 interpret 那条路。
+- 表里的 CTML 到时候跑不起来（语音没开之类）：不切 turn，回一句带具体错的说明，并把这 key 从表里摘掉。
+- prompt 只留一句动机，参数细节留在插件 tool 描述里。
+
+dolores 748 passed；代码未提交——他要求日记先提交，再提交改动，然后重启验证。
