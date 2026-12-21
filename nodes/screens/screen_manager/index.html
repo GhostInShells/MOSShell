@@ -555,10 +555,11 @@
   /* ===== 状态：action = 在跑（绿圈），awaiting = 等人点头（黄边） =====
      颜色是状态，不做装饰。字符串（在跑什么 / 等什么）只在悬停时露出来：
      它是说明，不该抢砖的名字。 */
+  @property --acting-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
   .tile.acting::after, .slot.acting::after {
     content: ''; position: absolute; border-radius: inherit; pointer-events: none;
     padding: 2px;
-    background: conic-gradient(from 0deg, transparent 0 55%, var(--acting, #4ade80) 92%, transparent 100%);
+    background: conic-gradient(from var(--acting-angle), transparent 0 55%, var(--acting, #4ade80) 92%, transparent 100%);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor; mask-composite: exclude;
     animation: acting-spin 1.2s linear infinite;
@@ -566,20 +567,28 @@
   }
   .tile.acting::after { inset: -3px; }
   .slot.acting::after { inset: 0; }
-  @keyframes acting-spin { to { transform: rotate(1turn); } }
+  @keyframes acting-spin { to { --acting-angle: 360deg; } }
   .tile.awaiting, .slot.awaiting { border-color: var(--awaiting, #f5c542); }
   .tile.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35), var(--tile-shadow); }
   .slot.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35); }
-  .tile .tile-status, .slot-bar .slot-status {
-    display: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
-    white-space: nowrap; font-size: 11px; opacity: .9;
+  .tile .tile-status, .slot-bar .slot-status { display: none; }
+
+  /* 悬停说明：一条独立的提示，落在屏幕底部、弹幕上方。 */
+  #hint {
+    position: fixed; left: calc(var(--rail-w) + 24px); right: 24px; bottom: 190px;
+    z-index: 9; display: none; text-align: center; pointer-events: none;
+    font: 600 14px/1.4 -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+    color: var(--tile-text);
   }
-  .tile .tile-status { color: #9fe0b0; }
-  .tile.awaiting .tile-status { color: var(--awaiting, #f5c542); }
-  .tile:hover .tile-status { display: block; }
-  .slot-bar .slot-status { margin-left: 6px; font-size: 11px; color: #9fe0b0; }
-  .slot.awaiting .slot-status { color: var(--awaiting, #f5c542); }
-  .slot:hover .slot-status { display: inline-block; }
+  #hint.on { display: block; }
+  #hint span {
+    padding: 4px 14px; border-radius: 10px; background: rgba(10, 7, 22, .78);
+    box-shadow: 0 0 0 1px var(--talk-rim), 0 8px 26px rgba(0, 0, 0, .55);
+    color: var(--tile-text);
+  }
+  #hint.awaiting span { color: var(--awaiting, #f5c542); }
+  #hint.acting span { color: #9fe0b0; }
 
   /* ===== background：MOSS 文字（遮罩，等宽反解） ===== */
   #moss span {
@@ -659,6 +668,7 @@
 <div id="scrim"><button id="scrim-exit">✕ exit fullscreen</button></div>
 <canvas id="veil"></canvas>
 <div id="talk" aria-live="polite"></div>
+<div id="hint"></div>
 <div id="mask"><div id="mask-box">
   <p id="mask-line">another window is the screen</p>
   <button id="mask-claim">use this window</button>
@@ -2396,14 +2406,28 @@ function itemStatus(id) {
     t.el.classList.toggle('acting', acting && !waiting);
     t.el.classList.toggle('awaiting', !!waiting);
     if (t.status) el_setText(t.status, text);
-    if (text) t.el.title = text; else t.el.removeAttribute('title');
   }
   const s = it.slot;
   if (s) {
     s.classList.toggle('acting', acting && !waiting);
     s.classList.toggle('awaiting', !!waiting);
     if (it.barStatus) el_setText(it.barStatus, text);
-    if (text) s.title = text; else s.removeAttribute('title');
+  }
+}
+
+// 悬停说明：把“在做什么/在等什么”挂在屏幕底部、弹幕上方的一行，不塞进砖里。
+function hintShow(it) {
+  const hint = document.getElementById('hint');
+  if (!hint) return;
+  const waiting = it && it.awaiting ? (it.awaiting.description || 'awaiting') : '';
+  const acting = it && it.action !== null && it.action !== undefined ? (it.action || 'working') : '';
+  const text = waiting || acting;
+  hint.className = text ? (waiting ? 'on awaiting' : 'on acting') : '';
+  hint.innerHTML = '';
+  if (text) {
+    const span = document.createElement('span');
+    span.textContent = text;
+    hint.appendChild(span);
   }
 }
 
@@ -2426,11 +2450,21 @@ function makeTile(it) {
     poolHover = it.id;
     hoverSince = performance.now();      // 每进一块砖，重新起算"停"了多久
     hoverTravel = 0;
+    hintShow(items.get(it.id));
   });
-  el.addEventListener('pointerleave', () => { if (poolHover === it.id) poolHover = null; });
+  el.addEventListener('pointerleave', () => {
+    if (poolHover === it.id) poolHover = null;
+    hintShow(null);
+  });
   // 一下点击 = 看它整屏。这是一次**视图动作**：服务端回广播，并把 view_by 写进
   // notice 的状态面 —— 不再走 aside（旁路会丢，见 FEATURE「呈现模型」）。
-  el.addEventListener('click', () => { send({ type: 'focus', id: it.id }); });
+  el.addEventListener('click', () => {
+    // awaiting 带着该去的地方：点它时先把窗口指过去（多数时候与它自己的 url 相同），再 focus。
+    const cur = items.get(it.id);
+    const jump = cur && cur.awaiting && cur.awaiting.url;
+    if (jump && cur.iframe && cur.iframe.getAttribute('src') !== jump) cur.iframe.setAttribute('src', jump);
+    send({ type: 'focus', id: it.id });
+  });
   poolEl.appendChild(el);
   // seed 是这块砖的**稳定**身份，不随池序变 —— 漂移的相位若挂在序号 k 上，
   // 每次重排所有卡片的抖动会同时跳一下，看着像全屏抽筋。
