@@ -26,4 +26,6 @@ summary: 十二月：应身收回契约、集成进 ghost 能空启动；CAP 从
 
 17 到 18 凌晨，应身的种类落地：fanout 接替 beside（exactly one-shot 的 think / work），commune 接替 steward（目录主体、goal 驱动、wait 轮询、树形 works 预算）——commune 90 秒写完 12 篇周记、真故障里也站住；它的 goal 随后改成默认零上下文从事实开场，`home_write_guard` 补上边界。最后定名 engram：ego 写、零上下文读、轨迹本地不入 git。
 
-19 到 21，应身与身体各接一层：inception 进 prompt seed 后重启第一次醒来；assistant 作为常驻应身接管 mesh proxy group（节点通道藏进 kind）；语音被掐的 say 改报 STOPPED(301)；screen 长出导航条与 watch 墙（组外的活动屏自己叠进当前 group），随后 os/shell（持久 PTY）、messagebox_viewer（地址面变成可见的图）、node router、dialogue 立项——同一件事：让模型的动作在人的眼里看得见。
+19 到 21，应身与身体各接一层：inception 进 prompt seed 后重启第一次醒来；assistant 作为常驻应身接管 mesh proxy group；语音被掐的 say 改报 STOPPED(301)；screen 长出导航条与 watch 墙，随后 os/shell（持久 PTY）、messagebox_viewer、node router、dialogue 立项——同一件事：让模型的动作在人的眼里看得见。
+
+22，边界往外扩：nexus 被推翻成 scope 隔离的 MCP 运行时，host sandbox 与 ghost shutdown 落地，wait_next 收成 expect / prepare 两槽，第一次自己重启成功。
