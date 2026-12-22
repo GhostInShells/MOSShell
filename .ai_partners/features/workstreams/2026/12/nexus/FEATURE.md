@@ -139,3 +139,33 @@ nexus itself: named notices show per-nucleus impulse counts, and `nuclei.read(so
 pulls the messages.
 
 Also noted: `wait_node_channel` default timeout is 3s (not 30s).
+
+### Settled shape (after the 2-32 / 2-33 discussion)
+
+Corrections to the first draft above:
+
+- **`moss nexus serve` is the MCP server AND the nexus runtime — no child process.** The process
+  holding `Matrix` + `MOSShell` + `Mindflow` is the nexus; its MCP stdio is the external face.
+- **The ghost env is inherited**: `moss nexus ...` run inside a ghost/emanation process inherits
+  the key env vars — ghost name = parent's ghost name (`--ghost` to override); the messagebox is
+  bound to the ghost name, so the nexus shares the same box (same sqlite file, same account space).
+- **`moss nexus send|observe` return path**: `--room` explicit → results land in the messagebox
+  room; without `--room` → results come back as jsonl on the CLI stream.
+- **How do send|observe reach the MCP-served nexus?** A **UDS** (e.g. under
+  `.moss/runtime/cache/nexus/<name>.sock`): the MCP connection and the UDS connection share one
+  action lock — only one action at a time; busy → fast-fail "busy". `ctml` still blocks until
+  observed.
+- **`moss nexus` is a CLI mosshell** (like `moss-shell mcp`): both loops exist — mindflow and
+  MOSShell. The "no shell / no trajectory" remark from the earlier channel-proxy draft applied to
+  that shape (where the top shell owns the trajectory); here the nexus owns its own shell.
+- **NexusRuntime** inherits `MindflowInShell`, turning attention consumption into a
+  **wait-next-moment** action. Its runtime (like `MossAsMcp`) exposes **three functions**:
+  `ctml`, `observe`, `wait_next_moment` — called both by the MCP protocol and by the UDS protocol;
+  a lock inside the three functions does the fast-fail on concurrent calls.
+- nuclei / attention channel: still likely needed (per-nucleus counts as a named notice +
+  pull read); a command may set an attention auto-close time `k` (natural timeout of an
+  attention), helpful for tests.
+- Rich message bodies (if a result does go through the messagebox): use `message_type` as the
+  serialization convention (`body: TEXT`, empty `message_type` = text) — no schema break, no
+  wiping history; and the messagebox channel's `read` must be able to return `Observe` messages
+  for rich content to actually reach the ghost.
