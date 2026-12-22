@@ -12,11 +12,13 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import signal
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from xml.sax.saxutils import quoteattr
 
 import typer
 
@@ -287,3 +289,65 @@ def list_nexuses():
     for name, entry in sorted(entries.items()):
         state = "alive" if NexusRegistry.is_alive(entry.get("pid")) else "stale"
         echo(f"{name}\t{entry.get('url', '')}\tpid={entry.get('pid', '?')}\t{state}\tscope={entry.get('scope', '')}")
+
+
+# ---------------------------------------------------------------------------
+# nexus mcp / node — the same commands, scoped into one nexus's network
+# ---------------------------------------------------------------------------
+
+@nexus_app.command(
+    "mcp",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+)
+def nexus_mcp(
+        ctx: typer.Context,
+        nexus: str = typer.Argument(..., help="nexus whose scope the MCP cell joins."),
+        name: str = typer.Argument(..., help="MCP server / cell name (valid channel name)."),
+):
+    """Connect an MCP server into a nexus's scope (same as `moss mcp connect`, in that scope).
+
+    Everything after `--` is the MCP server's stdio command line; without it, the
+    saved `moss mcp add` config is used. Start it as a background job. The cell joins
+    the nexus's `matrix.mesh` (its branch is the normalized address
+    `node__mcp__<name>__<uid>` — the nexus's node manager did not spawn it).
+    """
+    from ghoshell_moss.cli.mcp_cli import run_mcp_connect
+    from ghoshell_moss.core.blueprint.environment import Environment
+
+    entry = _resolve_entry(nexus)
+    scope = str(entry.get("scope") or "")
+    base = _discover_env()
+    env = Environment(
+        workspace=base.workspace_path,
+        project=base.project_path,
+        mode=base.mode_name or None,
+        network=base.network or None,
+        scope=scope or None,
+    )
+    env.seal()
+    run_mcp_connect(name, list(ctx.args), env=env)
+
+
+@nexus_app.command(
+    "node",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+)
+def nexus_node(
+        ctx: typer.Context,
+        nexus: str = typer.Argument(..., help="nexus name."),
+        target: str = typer.Argument(..., help="Node target path (as `moss nodes list` prints it)."),
+        token: str = typer.Option("", "--token", help="Token, when serve used --token."),
+):
+    """Run a node inside a nexus (delegates to the nexus's `matrix.nodes:run`).
+
+    The node lives in the nexus's scope and node manager; exiting the nexus stops it.
+    Extra argv after `--` is passed to the node as its extra args.
+    """
+    entry = _resolve_entry(nexus)
+    extra = list(ctx.args)
+    attributes = [f"target={quoteattr(target)}"]
+    if extra:
+        attributes.append(f"extra_args={quoteattr(shlex.join(extra))}")
+    ctml = f"<matrix.nodes:run {' '.join(attributes)}/>"
+    resp = _call(entry, "POST", "/ctml", body=ctml, token=token)
+    _emit(resp)

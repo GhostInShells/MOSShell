@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1104,6 +1105,38 @@ def build_mesh_proxy_group_channel(
 # ==== matrix channel (integration point) ========================
 
 
+def _match_mesh_proxy(matrix: Matrix, mesh: CellNetwork, query: str) -> str | None:
+    """Resolve ``query`` to a live mesh branch name among the channel proxies.
+
+    Accepts an exact cell address, its normalized form, a local alias, or a bare cell
+    name when exactly one proxy on the mesh carries that name.
+    """
+    proxies = mesh.channel_proxies()
+    if not proxies:
+        return None
+    spawned = matrix.project.nodes.spawned_nodes()
+    if query in proxies:
+        return _branch_name(query, spawned)
+    for address in proxies:
+        alias = spawned.get(address)
+        names = {address, CellAddressCodec(address, validate=False).normalized}
+        if alias:
+            names.add(alias)
+        if query in names:
+            return _branch_name(address, spawned)
+    name_matches: list[str] = []
+    for address in proxies:
+        try:
+            _role, name, _uid = CellAddressCodec(address).parts
+        except ValueError:
+            continue
+        if name == query:
+            name_matches.append(address)
+    if len(name_matches) == 1:
+        return _branch_name(name_matches[0], spawned)
+    return None
+
+
 def new_matrix_channel(
         matrix: Matrix,
         *,
@@ -1112,7 +1145,7 @@ def new_matrix_channel(
         extra_children: tuple[Channel | ChannelFactory, ...] = (),
         roots: list[Path] | None = None,
 ) -> Channel:
-    """集成点. import_channels 挂 nodes + mesh. 本轮 matrix 自身无 own commands.
+    """集成点. import_channels 挂 nodes + mesh, 外加一个 wait_node_channel 等待动词.
 
     ``roots``: 把 nodes 子 channel 的视野限定到这些目录 (见 ``new_nodes_channel``).
     """
@@ -1127,16 +1160,47 @@ def new_matrix_channel(
 
     # 静态挂 nodes + mesh (composed inline, share matrix reference).
     nodes = new_nodes_channel(matrix, roots=roots)
-    mesh = new_mesh_channel(matrix)
-    chan.import_channels(nodes, mesh, *extra_children)
+    mesh_chan = new_mesh_channel(matrix)
+    chan.import_channels(nodes, mesh_chan, *extra_children)
 
     @chan.build.instruction
     def matrix_instruction() -> str:
         return (
             'Cell governance integration point. '
             'nodes: what organs can be declared / running locally. '
-            'mesh: what organs (yours and others\') are on the network.'
+            'mesh: what organs (yours and others\') are on the network. '
+            'wait_node_channel: wait until a cell\'s mesh channel actually appears.'
         )
+
+    @chan.build.command(name='wait_node_channel', always_observe=True)
+    async def wait_node_channel(address: str, timeout: float = 30.0) -> str:
+        """Wait until a node cell's channel is on the mesh — use instead of sleeping.
+
+        Polls the mesh until the cell's channel proxy exists, then refreshes this
+        channel's runtime so ``matrix.mesh.<branch>`` is usable. Returns as soon as
+        the cell is really connected.
+
+        :param address: cell address, normalized address, local alias, or a unique cell name.
+        :param timeout: seconds to wait before giving up.
+        """
+        network = await matrix.network()
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        branch: str | None = None
+        while True:
+            branch = _match_mesh_proxy(matrix, network, address)
+            if branch is not None:
+                break
+            if time.monotonic() >= deadline:
+                return (
+                    f'[matrix] wait_node_channel timed out after {timeout}s: '
+                    f'no mesh channel for {address!r}'
+                )
+            await asyncio.sleep(0.1)
+        try:
+            await CommandUtil.runtime().refresh_metas()
+        except Exception as error:  # noqa: BLE001 — the channel is there; refresh is best-effort
+            return f'[matrix] {address} connected — matrix.mesh.{branch} (refresh failed: {error})'
+        return f'[matrix] {address} connected — matrix.mesh.{branch}'
 
     return chan
 

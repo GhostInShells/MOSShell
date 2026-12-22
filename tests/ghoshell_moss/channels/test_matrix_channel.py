@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from ghoshell_moss.channels.matrix_channel import (
+    _match_mesh_proxy,
     build_mesh_proxy_group_channel,
     new_mesh_channel,
     new_mesh_proxy_group_channel,
@@ -826,3 +827,16 @@ def test_build_mesh_proxy_group_channel_resolves_matrix_from_container():
     chan = build_mesh_proxy_group_channel("g", name="proxies")(container)
     assert chan.name() == "proxies"
     assert seen == [Matrix]
+
+
+def test_match_mesh_proxy_resolves_address_alias_normalized_and_name():
+    address = f"node/vision/{_UID_A}"
+    mesh = SimpleNamespace(channel_proxies=lambda: {address: object()})
+    matrix = SimpleNamespace(
+        project=SimpleNamespace(nodes=_NodesCatalog(spawned={address: "webview_screen"})),
+    )
+
+    assert _match_mesh_proxy(matrix, mesh, address) == "webview_screen"
+    assert _match_mesh_proxy(matrix, mesh, "webview_screen") == "webview_screen"
+    assert _match_mesh_proxy(matrix, mesh, CellAddressCodec(address).normalized) == "webview_screen"
+    assert _match_mesh_proxy(matrix, mesh, "nope") is None

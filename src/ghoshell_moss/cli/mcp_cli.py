@@ -251,6 +251,14 @@ def connect_server(
     channel exposes one `call(name, text__)` command (JSON arguments) — the channel's
     instruction carries the tool JSON schemas.
     """
+    run_mcp_connect(name, list(ctx.args))
+
+
+def run_mcp_connect(name: str, extra: list[str], *, env=None) -> None:
+    """Connect an MCP server as a node cell in ``env``'s network scope; blocks until closed.
+
+    Shared by ``moss mcp connect`` (default scope) and ``moss nexus mcp`` (the nexus scope).
+    """
     from ghoshell_moss.channels.mcp_channel import (
         MCPServerSession,
         build_mcp_node_channel,
@@ -265,8 +273,7 @@ def connect_server(
         echo(f"[mcp] invalid server name `{name}` (must match `[a-zA-Z_][a-zA-Z0-9_]*`)")
         raise typer.Exit(code=1)
 
-    extra = list(ctx.args)
-    env = _discover_env()
+    env = env or _discover_env()
     matrix = Matrix.new(
         name,
         description=f'MCP server {name}',
