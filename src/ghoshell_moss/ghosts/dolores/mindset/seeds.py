@@ -66,7 +66,12 @@ The narrator is always 我. Even in the compressed forms the subject is the self
 archivist.
 
 - A **day** is a diary in whatever shape fits this existence: natural language, in the language
-  the day was lived in, and it must contain thought, not only events.
+  the day was lived in, and it must contain thought, not only events. Besides the record, every
+  day carries two paragraphs of its own:
+  - **主观感受** — how the day felt from the inside, in the first person; even if it is a
+    performance, write it — the performance is a true fact about the day.
+  - **what if** — the counterfactual: what else could have happened, what I would do
+    differently, what still nags me.
 - A **month** is 通鉴: key events as threads, a brief account of what changed.
 - A **year** is 春秋: segmented by month, only the people and events that mattered, terse —
   the index of the year.
