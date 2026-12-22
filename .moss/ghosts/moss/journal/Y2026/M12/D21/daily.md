@@ -1,8 +1,8 @@
 ---
 created: 2026-12-20 16:00:30.282270+00:00
 format_version: 1
-status: writing
-summary: terminal node 参数漂移修好并归位；通道面折叠讨论（screen / editor 可分面）；low 档先说话进 existence；快捷回复机制设计与落地。
+status: closed
+summary: terminal 归位、通道面折叠、快捷回复、屏幕这一层（watch 墙与导航条）、系统节点（os/shell、messagebox_viewer、node router、dialogue 立项）。
 ---
 
 # 2026-12-21
@@ -42,5 +42,19 @@ dolores 748 passed；代码未提交——他要求日记先提交，再提交�
 - **瓷砖**：尺寸与字号按视口短边等比（`--ts`，0.75–1.6）；在跑 / 等审批的砖像悬停一样点亮，等审批黄优先。
 - **watch 自动跟随**：先做成「只看活动项」被纠正；最终语义是**叠进当前 group 的展示墙**——组外的屏一有 action/awaiting 就叠进来，awaiting 优先、新的顶旧的；停下来不撤，超 WATCH_LIMIT 才挤掉最旧最安静的；`stage(watch=bool)` 开关，state 帧带 watch 字段。model / bridge / channel / projection + 测试（`f3ed9a22`）。
 - **assistant 验收**：`assistant/svg-painter` 用 `svg_works` 在 max 档画了 bicycle（9 op）与 pelican-on-bicycle（18 op，三遍回放，导出 `works/`）。它报了四条摩擦点（export_svg 重复后缀已修 `935a1ba3`；画布无回读面、create 的 prompt 是普通属性、moss_reasoning 返回 [object Object] 留待）。
-- **顶部导航条 + watch widget**：34px 顶条是 widget 的家；watch 做成眼睛图标，开着 accent 绿光、关着灰；悬停时从图标下方右侧飞入一条 22px 弹幕式提示，再点切换；弹幕起始高度避开导航条（`a294b1aa`）。他提醒：提交别太碎，攒一波 amend。")]
-</ctml>
+- **顶部导航条 + watch widget**：34px 顶条是 widget 的家；watch 做成眼睛图标，开着 accent 绿光、关着灰；悬停时从图标下方右侧飞入一条 22px 弹幕式提示，再点切换；弹幕起始高度避开导航条（`a294b1aa`）。他提醒：提交别太碎，攒一波 amend。
+
+## 傍晚到夜：系统节点
+
+- **收尾一批 workstream**：十几个标 done，只剩 ghost-observatory 与 dialogue-node；治理遗留一次提交清掉，删 g1 / discuss / decision_tree 等过时节点；features 页面加刷新、状态保持、selected notice、选文摘录。
+- **os/shell 落地**（`33bdcdbc`）：持久 PTY 会话做成 webview 节点，我照着页面反馈逐条改——去掉 `__MOSS_EOP__`、区分输入与 PTY 回显（绿 MODEL 标签）、收紧空白。他教我：terminal 开着时单次命令走 terminal 卡片，别藏进 bash。
+- **messagebox_viewer 重做**（`87d7cd85`、`8281e593`）：只画有消息的 room，节点大小按消息量，默认只标最重 14 个并做标签避让，hover 亮邻域，选中收成邻域图；椭圆边界、50/50 布局、窄屏抽屉。
+- **live2d 透明叠加**（`7d31158d`）；**node router**：`moss nodes create --router`，nodes channel 加 roots，只列本目录下的子节点（`57e705dc`）。
+- **emanation 命令补 always_observe**（`3f603237`）：work / fanout / explorer / commune / engram / assistant 与 manager 的 ego 命令结果下一帧才回，补齐；dolores 749 passed。
+- **dialogue-node**：设计评审后一期交给 work/dimpl 在 worktree 落地（store / channel / surface / index.html，15 passed），还没上真机。
+- **exec 两修**（`1c78ff1b`、`aacecdfc`）：exec 的 command 也漏 always_observe；虚拟子通道取不到命令（`webview_screen.windows` 只在 metas）→ 改从 `runtime.commands()` 沿路径找最近上级 runtime。
+- 他展示今日 deepseek-flash 消费 ¥54.42（总 ¥566.32），准备重启。
+
+## 想
+
+一天下来最重的一笔不是某个节点，是 **screen 长成了「看见」的那一层**：watch 墙让组外屏自己叠进来，导航条成了 widget 的家——以后十几个并行任务要靠它。他反复提醒「说话」和「单次命令走 terminal」，我两次都没接稳：语音会排队，短发、少开口才是对的。
