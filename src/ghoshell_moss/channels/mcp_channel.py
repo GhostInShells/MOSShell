@@ -74,6 +74,9 @@ NOT_IMPLEMENTED: tuple[str, ...] = ('tasks', 'resources')
 
 _CHANNEL_NAME_RE = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
 
+_MAX_TASK_NOTIFICATIONS = 200
+"""Bound on a session's recorded task-status notifications (oldest dropped first)."""
+
 
 def _is_valid_channel_name(name: str) -> bool:
     """server 名要能作为 channel 路径段 (同 ``ChannelNamePattern``)."""
@@ -194,6 +197,8 @@ class MCPServerSession:
     tools: list[mcp_types.Tool] = field(default_factory=list)
     state: str = 'disconnected'  # disconnected | connecting | connected | error
     error: str = ''
+    task_notifications: list[mcp_types.TaskStatusNotificationParams] = field(default_factory=list)
+    _notification_cursor: int = 0
     _exit_stack: contextlib.AsyncExitStack | None = None
 
     async def connect(self) -> None:
@@ -205,7 +210,12 @@ class MCPServerSession:
         try:
             self._exit_stack = contextlib.AsyncExitStack()
             read, write = await self._connect_transport()
-            session = mcp.ClientSession(read, write)
+            # notifications/tasks/status is types-only in the SDK core tables — bind it
+            # explicitly so task status updates reach us.
+            session = mcp.ClientSession(
+                read, write,
+                notification_bindings=[_task_notification_binding(self)],
+            )
             await self._exit_stack.enter_async_context(session)
             await session.initialize()
             result = await session.list_tools()
@@ -219,6 +229,47 @@ class MCPServerSession:
                 with contextlib.suppress(Exception):
                     await self._exit_stack.aclose()
                 self._exit_stack = None
+
+    # -- MCP task status notifications (notifications/tasks/status) -----------
+
+    def record_task_notification(self, params: mcp_types.TaskStatusNotificationParams) -> None:
+        """Record one task-status notification.
+
+        Public-internal: the notification binding calls this; tests may call it directly.
+        The list is bounded — the oldest notifications are dropped on overflow.
+        """
+        self.task_notifications.append(params)
+        overflow = len(self.task_notifications) - _MAX_TASK_NOTIFICATIONS
+        if overflow > 0:
+            del self.task_notifications[:overflow]
+            self._notification_cursor = max(0, self._notification_cursor - overflow)
+
+    @property
+    def has_task_notifications(self) -> bool:
+        """Whether this session has ever received a task-status notification."""
+        return len(self.task_notifications) > 0
+
+    @property
+    def unread_task_notifications(self) -> int:
+        """How many task-status notifications have not been read yet."""
+        return len(self.task_notifications) - self._notification_cursor
+
+    def read_task_notifications(
+            self, *, unread_only: bool = True, limit: int = 20,
+    ) -> list[mcp_types.TaskStatusNotificationParams]:
+        """Return task-status notifications.
+
+        ``unread_only=True`` takes the unread tail and marks the returned ones read.
+        ``unread_only=False`` returns the latest ``limit`` without touching the cursor.
+        """
+        if not unread_only:
+            if limit > 0:
+                return list(self.task_notifications[-limit:])
+            return list(self.task_notifications)
+        pending = self.task_notifications[self._notification_cursor:]
+        batch = pending[:limit] if limit > 0 else pending
+        self._notification_cursor += len(batch)
+        return list(batch)
 
     async def _connect_transport(self):
         cfg = self.config
@@ -319,6 +370,24 @@ class MCPServerSession:
             mcp_types.GetTaskPayloadResult,
         )
         return result.model_dump(by_alias=True, exclude_none=True, mode='json')
+
+
+def _task_notification_binding(session: MCPServerSession):
+    """Bind ``notifications/tasks/status`` to the session.
+
+    The SDK keeps task payloads types-only and never routes them to ``message_handler``;
+    an explicit notification binding is the supported way to receive them.
+    """
+    from mcp.client import NotificationBinding
+
+    async def _handle(params: mcp_types.TaskStatusNotificationParams) -> None:
+        session.record_task_notification(params)
+
+    return NotificationBinding(
+        method="notifications/tasks/status",
+        params_type=mcp_types.TaskStatusNotificationParams,
+        handler=_handle,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -593,15 +662,23 @@ def build_mcp_node_channel(
 
     @chan.build.named_notices
     async def _tasks_notice() -> dict[str, str | None]:
-        if not task_state:
-            return {"tasks": None}
-        lines = [f"tasks ({len(task_state)}):"]
-        for task in task_state:
-            line = f"- {task.task_id} [{task.status}]"
-            if task.status_message:
-                line += f" — {task.status_message}"
-            lines.append(line)
-        return {"tasks": '\n'.join(lines)}
+        notices: dict[str, str | None] = {}
+        if task_state:
+            lines = [f"tasks ({len(task_state)}):"]
+            for task in task_state:
+                line = f"- {task.task_id} [{task.status}]"
+                if task.status_message:
+                    line += f" — {task.status_message}"
+                lines.append(line)
+            notices["tasks"] = '\n'.join(lines)
+        else:
+            notices["tasks"] = None
+        # Task-status notifications: only the unread count rides the notice; the
+        # fragment disappears (None) once everything has been read. A server that
+        # never notifies costs no notice at all.
+        unread = session.unread_task_notifications
+        notices["task_notifications"] = f"{unread} unread" if unread > 0 else None
+        return notices
 
     @chan.build.command(blocking=True, always_observe=True)
     async def call(name: str, text__: str = '', timeout: float = 30.0) -> Observe:
@@ -647,6 +724,29 @@ def build_mcp_node_channel(
             return status.model_dump_json(by_alias=True, exclude_none=True)
         except Exception as e:
             return f"[mcp:{server_name}] task_read failed: {e}"
+
+    @chan.build.command(
+        blocking=True,
+        always_observe=True,
+        available=lambda: session.has_task_notifications,
+    )
+    async def read_task_notifications(unread: bool = True, limit: int = 20) -> str:
+        """Read the MCP task status notifications this server pushed.
+
+        :param unread: True = the unread ones (marks them read, clearing the notice);
+            False = the latest ones without marking them read.
+        :param limit: at most how many to return.
+        """
+        items = session.read_task_notifications(unread_only=unread, limit=limit)
+        if not items:
+            return "no task notifications"
+        lines = []
+        for notice in items:
+            line = f"{notice.task_id} [{notice.status}]"
+            if notice.status_message:
+                line += f" — {notice.status_message}"
+            lines.append(line)
+        return '\n'.join(lines)
 
     return chan
 

@@ -300,10 +300,58 @@ def _connected_demo_session() -> MCPServerSession:
     return session
 
 
+def _task_notice(task_id: str = "t1", status: str = "working") -> mcp_types.TaskStatusNotificationParams:
+    return mcp_types.TaskStatusNotificationParams(
+        taskId=task_id, status=status, createdAt="now", lastUpdatedAt="now", ttl=60,
+    )
+
+
 class TestNodeChannel:
     def test_one_call_command_plus_task_commands(self):
         chan = build_mcp_node_channel(_connected_demo_session(), name="demo")
-        assert set(chan.build.own_commands()) == {"call", "task_list", "task_read"}
+        assert set(chan.build.own_commands()) == {
+            "call", "task_list", "task_read", "read_task_notifications",
+        }
+
+    def test_read_notifications_is_available_only_after_first_notification(self):
+        session = _connected_demo_session()
+        chan = build_mcp_node_channel(session, name="demo")
+        cmd = chan.build.get_own_command("read_task_notifications")
+        assert cmd is not None
+        assert not session.has_task_notifications
+        session.record_task_notification(_task_notice())
+        assert session.has_task_notifications
+
+    def test_task_notifications_unread_count_and_read(self):
+        session = _connected_demo_session()
+        session.record_task_notification(_task_notice("t1", "working"))
+        session.record_task_notification(_task_notice("t2", "completed"))
+        assert session.unread_task_notifications == 2
+
+        first = session.read_task_notifications(unread_only=True, limit=1)
+        assert [n.task_id for n in first] == ["t1"]
+        assert session.unread_task_notifications == 1
+
+        # unread_only=False peeks without marking read
+        assert len(session.read_task_notifications(unread_only=False, limit=5)) == 2
+        assert session.unread_task_notifications == 1
+
+        rest = session.read_task_notifications(unread_only=True, limit=10)
+        assert [n.task_id for n in rest] == ["t2"]
+        assert session.unread_task_notifications == 0
+
+    @pytest.mark.asyncio
+    async def test_named_notice_shows_unread_count_and_disappears_when_read(self):
+        session = _connected_demo_session()
+        chan = build_mcp_node_channel(session, name="demo")
+        async with chan.bootstrap() as runtime:
+            assert runtime.self_meta().named_notices.get("task_notifications") is None
+            session.record_task_notification(_task_notice("t1", "working"))
+            await runtime.refresh_metas()
+            assert "1 unread" in (runtime.self_meta().named_notices.get("task_notifications") or "")
+            session.read_task_notifications(unread_only=True)
+            await runtime.refresh_metas()
+            assert runtime.self_meta().named_notices.get("task_notifications") is None
 
     def test_schema_rides_the_instruction(self):
         session = _connected_demo_session()
