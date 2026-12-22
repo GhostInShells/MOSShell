@@ -40,13 +40,17 @@ from datetime import datetime
 
 from ghoshell_moss.channels.object_channel import new_object_channel
 from ghoshell_moss.core.blueprint.message_bus import (
+    MOSS_MESSAGE_TYPE,
     Message,
     MessageBox,
     MessageBus,
     View,
+    decode_moss_messages,
     resolve_room_address,
 )
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel, new_prime_channel
+from ghoshell_moss.core.concepts.command import Observe
+from ghoshell_moss.message import Message as MossMessage
 
 __all__ = ["new_messagebox_channel"]
 
@@ -97,7 +101,7 @@ def _render_member(view: View, *, viewer: str, owner: str) -> str:
     return f"{alias} · roles: {roles}"
 
 
-def _render_message(message: Message) -> str:
+def _message_header(message: Message) -> str:
     bits = [f"#{message.seq}", message.sender, _stamp(message.created_at)]
     if message.audience:
         bits.append(f"roles: {', '.join(message.audience)}")
@@ -105,8 +109,37 @@ def _render_message(message: Message) -> str:
         bits.append(f"at: {', '.join(message.mentions)}")
     if message.message_type:
         bits.append(message.message_type)
+    return " · ".join(bits)
+
+
+def _render_message(message: Message) -> str:
     body = message.body or "(empty)"
-    return "\n".join([" · ".join(bits), *("  " + line for line in body.splitlines())])
+    return "\n".join(
+        [_message_header(message), *("  " + line for line in body.splitlines())]
+    )
+
+
+def _message_to_moss(message: Message) -> list[MossMessage]:
+    """One stored message → the moss Messages the model reads.
+
+    A body whose ``message_type`` is the moss-message serialization convention is decoded
+    into its moss Messages (content blocks — images included) right after a header line;
+    a plain message is rendered as header + indented text.
+    """
+    header = _message_header(message)
+    if message.message_type == MOSS_MESSAGE_TYPE:
+        try:
+            decoded = decode_moss_messages(message.body)
+        except Exception:
+            decoded = None
+        if decoded:
+            return [
+                MossMessage.new(tag="messagebox").with_content(header),
+                *decoded,
+            ]
+    body = message.body or "(empty)"
+    text = "\n".join([header, *("  " + line for line in body.splitlines())])
+    return [MossMessage.new(tag="messagebox").with_content(text)]
 
 
 def _render_named_notices(views: list[View], *, now: float | None = None) -> dict[str, str | None]:
@@ -440,23 +473,28 @@ def new_messagebox_channel(
         offset: int | None = None,
         limit: int | None = None,
         room_detail: bool = False,
-    ) -> str:
+    ):
         """Read a room's visible messages, or its detail.
+
+        A message whose `message_type` carries the moss-message serialization convention
+        (`moss/message-jsonl`) is decoded into its moss Messages (rich content blocks)
+        right after its header line; a plain message reads as header + text.
 
         :param room: the full room address (`owner:name`), or a bare account address for its inbox.
         :param offset: backfill messages with seq > offset and leave the cursor untouched.
         :param limit: at most how many messages to take.
         :param room_detail: return the room detail (description, announcement, roles,
             members, unread) instead of messages.
+        :return: messages
         """
         current = _box()
         if current is None:
-            return _missing()
+            return Observe.new(_missing())
         if room_detail:
             try:
-                return _render_room_detail(current, room)
+                return Observe.new(_render_room_detail(current, room))
             except Exception as error:
-                return f"error: {error}"
+                return Observe.new(f"error: {error}")
         try:
             messages = current.read(
                 room,
@@ -464,28 +502,31 @@ def new_messagebox_channel(
                 offset=offset,
             )
         except Exception as error:
-            return f"error: {error}"
+            return Observe.new(f"error: {error}")
         if offset is not None:
             # Backfill leaves the cursor untouched — there is no view change to report.
             if not messages:
-                return f"{room}: no messages after #{offset}"
-            return "\n".join(
-                [f"{room} · {len(messages)} message(s):", *(_render_message(m) for m in messages)]
-            )
+                return Observe.new(f"{room}: no messages after #{offset}")
+            out = [MossMessage.new(tag="messagebox").with_content(
+                f"{room} · {len(messages)} message(s):"
+            )]
+            for message in messages:
+                out.extend(_message_to_moss(message))
+            return Observe(messages=out)
         cache.invalidate()
         view = current.view(resolve_room_address(room))
         state = f" · {_render_read_state(view)}" if view is not None else ""
         if not messages:
-            return f"{room}: nothing unread{state}"
-        return "\n".join(
-            [
-                f"{room} · {len(messages)} message(s){state}:",
-                *(_render_message(m) for m in messages),
-            ]
-        )
+            return Observe.new(f"{room}: nothing unread{state}")
+        out = [MossMessage.new(tag="messagebox").with_content(
+            f"{room} · {len(messages)} message(s){state}:"
+        )]
+        for message in messages:
+            out.extend(_message_to_moss(message))
+        return Observe(messages=out)
 
     @chan.build.command(name="wait", always_observe=True)
-    async def wait(room: str = "", timeout: float = 10.0) -> str:
+    async def wait(room: str = "", timeout: float = 10.0):
         """Wait until a room has a message you have not read yet.
 
         Returns the message (the read cursor is not advanced — `read` does that), or a
@@ -493,18 +534,19 @@ def new_messagebox_channel(
 
         :param room: the full room address (`owner:name`), or a bare account address for its inbox.
         :param timeout: seconds to wait before giving up.
+        :return: messages
         """
         current = _box()
         if current is None:
-            return _missing()
+            return Observe.new(_missing())
         try:
             message = await current.wait(room, timeout=timeout)
         except Exception as error:
-            return f"error: {error}"
+            return Observe.new(f"error: {error}")
         if message is None:
-            return f"{room or current.address}: no new message after {timeout}s"
+            return Observe.new(f"{room or current.address}: no new message after {timeout}s")
         cache.invalidate()
-        return _render_message(message)
+        return Observe(messages=_message_to_moss(message))
 
     @chan.build.command(name="send", always_observe=False)
     async def send(

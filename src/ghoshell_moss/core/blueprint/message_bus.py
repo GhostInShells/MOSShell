@@ -24,14 +24,15 @@ from __future__ import annotations
 import re
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 from pydantic import BaseModel, Field, field_validator
 
-from ghoshell_moss.message import unique_id
+from ghoshell_moss.message import Message as MossMessage, unique_id
 
 __all__ = [
     "ANNOUNCEMENT_MESSAGE_TYPE",
+    "MOSS_MESSAGE_TYPE",
     "AccountInfo",
     "INBOX_NAME",
     "Message",
@@ -41,6 +42,8 @@ __all__ = [
     "Room",
     "RoomInfo",
     "View",
+    "decode_moss_messages",
+    "encode_moss_messages",
     "inbox_address",
     "make_room_address",
     "parse_room_address",
@@ -67,6 +70,28 @@ INBOX_NAME = "inbox"
 
 ANNOUNCEMENT_MESSAGE_TYPE = "system/announcement"
 """The ``message_type`` of the system message posted when a room's announcement changes."""
+
+MOSS_MESSAGE_TYPE = "moss/message-jsonl"
+"""The ``message_type`` of a body that is jsonl of serialized moss ``Message`` objects.
+
+``message_type`` is the body's serialization convention (empty = text); a reader that
+knows this type decodes the body back into moss Messages (content blocks, images
+included), while a plain reader still sees text.
+"""
+
+
+def encode_moss_messages(messages: Iterable[MossMessage]) -> str:
+    """Serialize moss messages as jsonl — one moss ``Message`` per line."""
+    return "\n".join(message.model_dump_json(exclude_none=True) for message in messages)
+
+
+def decode_moss_messages(body: str) -> list[MossMessage]:
+    """Decode a jsonl body produced by :func:`encode_moss_messages`."""
+    return [
+        MossMessage.model_validate_json(line)
+        for line in body.splitlines()
+        if line.strip()
+    ]
 
 
 def _text(value: str, *, what: str) -> str:

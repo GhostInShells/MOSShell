@@ -18,6 +18,11 @@ PEER = "emanation/worker-1"
 ROOM = "ghost/moss:general"
 
 
+def _text(observe) -> str:
+    """The text of a read/wait Observe result — one string per message, joined."""
+    return "\n".join(message.to_content_string() for message in observe.messages)
+
+
 @pytest.fixture
 def bus(tmp_path):
     store = SqliteMessageStore(tmp_path / "messagebox.db")
@@ -75,7 +80,7 @@ async def test_rooms_read_send_mark_read_and_members(bus):
         assert "sent" in sent
 
         read = await runtime.execute_command("read", kwargs={"room": ROOM})
-        assert "hello" in read
+        assert "hello" in _text(read)
 
         members = await runtime.execute_command("members", kwargs={"room": ROOM})
         assert "worker" in members and PEER in members
@@ -158,15 +163,15 @@ async def test_read_offset_backfills_and_room_detail_reads_the_room(bus):
         back = await runtime.execute_command(
             "read", kwargs={"room": ROOM, "offset": 0, "limit": 1}
         )
-        assert "one" in back and "two" not in back
+        assert "one" in _text(back) and "two" not in _text(back)
         assert owner.view(ROOM).cursor == 0
 
         detail = await runtime.execute_command(
             "read", kwargs={"room": ROOM, "room_detail": True}
         )
-        assert "the table" in detail
-        assert "night two" in detail
-        assert "worker" in detail
+        assert "the table" in _text(detail)
+        assert "night two" in _text(detail)
+        assert "worker" in _text(detail)
 
 
 @pytest.mark.asyncio
@@ -211,18 +216,46 @@ async def test_read_receipt_reports_the_post_read_state(bus):
         partial = await runtime.execute_command(
             "read", kwargs={"room": ROOM, "limit": 1}
         )
-        assert "one" in partial
-        assert "two" not in partial
-        assert "unread 1/2" in partial
-        assert "last " in partial
+        assert "one" in _text(partial)
+        assert "two" not in _text(partial)
+        assert "unread 1/2" in _text(partial)
+        assert "last " in _text(partial)
 
         rest = await runtime.execute_command("read", kwargs={"room": ROOM})
-        assert "two" in rest
-        assert "unread 0/2" in rest
+        assert "two" in _text(rest)
+        assert "unread 0/2" in _text(rest)
 
         empty = await runtime.execute_command("read", kwargs={"room": ROOM})
-        assert "nothing unread" in empty
-        assert "unread 0/2" in empty
+        assert "nothing unread" in _text(empty)
+        assert "unread 0/2" in _text(empty)
+
+
+@pytest.mark.asyncio
+async def test_read_decodes_moss_message_jsonl_into_moss_messages(bus):
+    from ghoshell_moss.core.blueprint.message_bus import (
+        MOSS_MESSAGE_TYPE,
+        encode_moss_messages,
+    )
+    from ghoshell_moss.message import Message as MossMessage
+
+    owner = bus.account()
+    room = owner.room("general")
+    room.send(
+        encode_moss_messages([
+            MossMessage.new(tag="events").with_content("<events>"),
+            MossMessage.new(tag="command").with_content("hello"),
+        ]),
+        message_type=MOSS_MESSAGE_TYPE,
+    )
+    chan = new_messagebox_channel(OWNER, box=owner)
+
+    async with chan.bootstrap() as runtime:
+        result = await runtime.execute_command("read", kwargs={"room": ROOM})
+        texts = [message.to_content_string() for message in result.messages]
+
+    assert any(MOSS_MESSAGE_TYPE in text for text in texts)  # the header line
+    assert "hello" in "\n".join(texts)
+    assert len(result.messages) >= 3  # summary + header + the two decoded messages
 
 
 class _CountingBox:

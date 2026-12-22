@@ -17,6 +17,11 @@ import json
 import socket
 from typing import Iterable
 
+from ghoshell_moss.core.blueprint.message_bus import (
+    MOSS_MESSAGE_TYPE,
+    decode_moss_messages,
+    encode_moss_messages,
+)
 from ghoshell_moss.message import Message, Text
 
 __all__ = [
@@ -27,8 +32,8 @@ __all__ = [
     "send_interpret_request",
 ]
 
-MOSS_MESSAGE_TYPE = "moss/message-jsonl"
-"""``message_type`` of a body that is jsonl of serialized moss ``Message`` objects."""
+encode_messages = encode_moss_messages
+decode_messages = decode_moss_messages
 
 
 def messages_to_text(messages: Iterable[Message]) -> str:
@@ -40,20 +45,6 @@ def messages_to_text(messages: Iterable[Message]) -> str:
             if text is not None:
                 parts.append(text.text)
     return "\n".join(parts)
-
-
-def encode_messages(messages: Iterable[Message]) -> str:
-    """Serialize messages as jsonl — one moss ``Message`` per line."""
-    return "\n".join(message.model_dump_json(exclude_none=True) for message in messages)
-
-
-def decode_messages(body: str) -> list[Message]:
-    """Decode a jsonl body produced by :func:`encode_messages`."""
-    return [
-        Message.model_validate_json(line)
-        for line in body.splitlines()
-        if line.strip()
-    ]
 
 
 def send_interpret_request(
