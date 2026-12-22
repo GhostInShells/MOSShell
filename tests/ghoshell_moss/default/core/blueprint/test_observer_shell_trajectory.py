@@ -280,7 +280,7 @@ async def test_runtime_wiring_frame_injected_into_previous_on_observe():
             assert m.previous is not None
             prev = _texts(m.previous_echoes_messages())
             assert any("world" in t for t in prev)  # task-done 反馈
-            assert any("<moss at=" in t for t in prev)  # project 的 moss 容器
+            assert any("<mosshell at=" in t for t in prev)  # project 的 mosshell 容器
             # 帧不进 percepts: 那是 with_inputs_buffer 的路径.
             assert "world" not in _texts(m.inputs_messages(with_hint=False, with_command_executing=False))
 

@@ -512,9 +512,9 @@ class ShellKeyFrame:
         at_ts = now if now is not None else self.created
         at = format_timestamp(datetime.datetime.fromtimestamp(at_ts, tz.gettz()))
         result = [
-            Message.new().with_content(f'<moss at="{at}">'),
+            Message.new().with_content(f'<mosshell at="{at}">'),
             *result,
-            Message.new().with_content("</moss>"),
+            Message.new().with_content("</mosshell>"),
         ]
         return result
 
