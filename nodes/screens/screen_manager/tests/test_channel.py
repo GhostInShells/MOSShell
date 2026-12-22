@@ -745,6 +745,26 @@ async def test_a_tool_call_is_the_heartbeat_of_a_turn_under_dsh():
 
 
 @pytest.mark.asyncio
+async def test_a_wait_expectation_is_mirrored_to_the_top_bar():
+    """ghost/wait 带一行 expectation —— 顶栏左边展示的"我在等什么"，空串即清掉."""
+    from types import SimpleNamespace
+
+    model = ScreenModel()
+    rec = Recorder()
+    feed = _Feed()
+    chan = build_screen_channel(
+        model, surface=rec, audio=MockAudioSource(), clauses=_Feed(), events=feed,
+    )
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await runtime.execute_command("stage", args=("both",))
+        await feed.cb(SimpleNamespace(event="ghost/wait", content="thirdgerb 回话"))
+        assert rec.of("wait")[-1] == {"type": "wait", "expect": "thirdgerb 回话"}
+        await feed.cb(SimpleNamespace(event="ghost/wait", content=""))
+        assert rec.of("wait")[-1] == {"type": "wait", "expect": ""}
+
+
+@pytest.mark.asyncio
 async def test_theme_switches_and_reports():
     """A palette is a name the state holds — switching must be visible to everyone."""
     model = ScreenModel()

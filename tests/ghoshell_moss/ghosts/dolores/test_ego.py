@@ -1328,3 +1328,42 @@ class TestDoloresEgoCognitionEpoch:
         supplement_text = "".join(m.to_content_string() for m in observer.contexts[0]["supplement"])
         assert "cut view" in memento_text
         assert "last span" in supplement_text
+
+
+class TestDoloresEgoWaitExpect:
+    """wait_next 的 expectation 在下一条 thinking 帧里以 <expect> notice 送达一次."""
+
+    class _Launcher:
+        def __init__(self):
+            self.calls = []
+
+        async def call(self, path, payload=None, *, timeout=None):
+            self.calls.append((path, payload))
+            return {}
+
+    @staticmethod
+    def _thinking():
+        from ghoshell_moss.core.blueprint.moment import Moment
+
+        return SimpleNamespace(
+            moment=Moment(index=0),
+            observer=SimpleNamespace(
+                epoch=SimpleNamespace(id="0", index=0, context={}, baseline={}),
+            ),
+            effort=lambda: "",
+        )
+
+    @pytest.mark.asyncio
+    async def test_expect_rides_the_next_frame_once(self):
+        launcher = self._Launcher()
+        ego = _make_ego(launcher=launcher)
+
+        ego.set_wait_expect("thirdgerb 回话")
+        await ego.enter_thinking(self._thinking(), 1)
+
+        notices = launcher.calls[0][1]["notices"]
+        assert len(notices) == 1
+        assert "<expect>" in notices[0] and "thirdgerb 回话" in notices[0]
+
+        await ego.enter_thinking(self._thinking(), 2)
+        assert all("expect" not in n for n in launcher.calls[1][1]["notices"])

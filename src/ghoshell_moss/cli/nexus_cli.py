@@ -79,12 +79,15 @@ def _send_interpret(entry: dict, ctml: str, *, interrupt: bool = False, token: s
     )
 
 
-def _emit_interpret(resp: dict) -> None:
+def _emit_interpret(resp: dict, room: str = "") -> None:
     if not resp or not resp.get("ok"):
         print_error((resp or {}).get("error") or "nexus rejected the request")
         raise typer.Exit(code=1)
     pending = resp.get("pending")
-    echo("accepted" + (f" (pending {pending})" if pending else ""))
+    line = "accepted" + (f" (pending {pending})" if pending else "")
+    if room:
+        line += f" — results will be posted to {room}"
+    echo(line)
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +216,7 @@ def interpret(
         print_error("empty ctml — pass a CTML argument or write it to stdin.")
         raise typer.Exit(code=1)
     resp = _send_interpret(entry, ctml, interrupt=interrupt, token=token)
-    _emit_interpret(resp)
+    _emit_interpret(resp, room=str(entry.get("room") or ""))
 
 
 @nexus_app.command("exit")
@@ -307,4 +310,4 @@ def nexus_node(
         attributes.append(f"extra_args={quoteattr(shlex.join(extra))}")
     ctml = f"<matrix.nodes:run {' '.join(attributes)}/>"
     resp = _send_interpret(entry, ctml, token=token)
-    _emit_interpret(resp)
+    _emit_interpret(resp, room=str(entry.get("room") or ""))

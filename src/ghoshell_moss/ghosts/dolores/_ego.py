@@ -406,8 +406,10 @@ class DoloresEgo:
         # 声明只被消费一次, 但档位本身不会一轮即丢: plugin 把它写进 request/header 的持久配置,
         # 后续帧仍从那里读到, 直到 ghost 或界面再改一次.
         self.default_thinking_effort: str | None = default_thinking_effort or None
-        # 快捷回复: 预设 (startup) + 临时 (wait_next) 两张表, 一个 key 空间; ghost notice 展示.
+        # 快捷回复: 预设 (startup) 表 + wait_next 留下的单个 prepared 槽; ghost notice 展示.
         self.quick_replies = QuickReplies(quick_replies)
+        # wait_next 的 expectation: 下一条 moment 帧里的一次性 <expect> 便条, 送达即清.
+        self._wait_expect: str = ""
         # 待采用的模型声明 (provider, model): 与档位走同一条路 —— 声明一次, 由下一个**真正带上它**
         # 的思考帧下发, 采用即置回 None. None = 不表态, 模型保持 dsh 侧现状.
         self.default_model: tuple[str, str] | None = None
@@ -933,6 +935,15 @@ class DoloresEgo:
             )
 
     # ── wait_next timeout (one-shot timer → self-wake knock) ─────────
+
+    def set_wait_expect(self, expect: str) -> None:
+        """Record the next wait's expectation — one-shot, delivered as an <expect> notice on the next frame."""
+        self._wait_expect = (expect or "").strip()
+
+    def take_wait_expect(self) -> str:
+        """Consume the pending expectation (empty after it rode one frame)."""
+        expect, self._wait_expect = self._wait_expect, ""
+        return expect
 
     def arm_wait_timeout(self, seconds: float) -> None:
         """Arm the wait_next timeout: after ``seconds`` with no next moment, knock the ego.
@@ -1527,8 +1538,8 @@ class DoloresEgo:
             # epoch 幂等键: plugin 据此丢弃迟到/重复的 epoch 帧 (epochIndex <= 已见到的最大 index).
             # 送达后打戳必然允许重发, 重发与乱序到达都由这一键去重.
             "epochIndex": epoch.index if opening is not None else None,
-            # notices (commit 提醒 / 已提交告知) — 与 moment 同级注入, 每帧排空.
-            "notices": self._drain_notices(),
+            # notices (commit 提醒 / 已提交告知 / wait_next 的 expect) — 与 moment 同级注入, 每帧排空.
+            "notices": self._frame_notices(),
             "effort": effort,
             # 模型声明 (provider/model) — 与档位同一个写入口: 插件在 turn 边界写一次
             # selectForNextRequest. 空串 = 不表态, 模型保持在 dsh 侧现状.
@@ -1550,6 +1561,14 @@ class DoloresEgo:
         """排空 notice 队列 → 纯文本 (与 moment 同级, 由 plugin 挂载到本步历史; notice 无图)."""
         notices, self._notices = self._notices, []
         return [notice.to_content_string() for notice in notices if not notice.is_empty()]
+
+    def _frame_notices(self) -> list[str]:
+        """The frame's notices: drained queue + the pending wait expectation (one-shot, first)."""
+        notices = self._drain_notices()
+        expect = self.take_wait_expect()
+        if expect:
+            notices.insert(0, Message.new(tag="expect").with_content(expect).to_content_string())
+        return notices
 
     async def exit_thinking(self, thinking_seq: int) -> None:
         """Reverse the thinking state; the plugin does the relevant teardown.

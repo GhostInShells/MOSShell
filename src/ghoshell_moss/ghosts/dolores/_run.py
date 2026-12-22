@@ -29,7 +29,7 @@ import logging
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Union, AsyncGenerator
 from typing_extensions import Self
 from ghoshell_moss.core.blueprint.ghost import GhostEvent
-from ghoshell_moss.types.topics.ghost import GHOST_THINKING
+from ghoshell_moss.types.topics.ghost import GHOST_THINKING, GHOST_WAIT
 from ghoshell_moss.core.blueprint.mindflow import ActionExitedException, Thinking
 from ghoshell_moss.core.concepts.errors import InterpretError
 from ghoshell_moss.contracts.logger import get_moss_logger
@@ -192,6 +192,22 @@ _TURN_END_INTERRUPT_KINDS = frozenset({"aborted", "interrupted", "blocked", "err
 # 就带 ``cancel=True``, 所以"记下 turn 号 = 自己人"等于把每一轮都记成自己人 —— 人在这一轮里点的
 # user abort 会被一起豁免. 2026-10-04 D04 实测: turn/end aborted/user 被吞, 语音照旧 41.3 秒播完.
 _OUR_TURN_CANCEL_CAUSE_KINDS = frozenset({"hook"})
+
+# plugin 的 thinking/exit 取消 cause (dsh_plugin: ``agent.cancel({kind:'hook', reason:'moss thinking/exit'})``).
+# exit_thinking 只在 DoloresRun.__aexit__ 里、在 logos() 已经收线之后调用, 所以这条 cause 的
+# turn/end 一定属于**已经结束的 run**; 活着的 run 收到它只能是迟到的事件。
+_THINKING_EXIT_CANCEL_REASON = "moss thinking/exit"
+
+
+def _is_stale_thinking_exit_turn_end(end: TurnEnd) -> bool:
+    """An aborted turn/end caused by our own ``thinking/exit`` hook — always a finished run's."""
+    cause = end.reason.reason
+    return (
+        end.reason.kind == "aborted"
+        and cause is not None
+        and cause.kind in _OUR_TURN_CANCEL_CAUSE_KINDS
+        and (cause.reason or "") == _THINKING_EXIT_CANCEL_REASON
+    )
 
 
 def _turn_end_abort_reason(end: TurnEnd) -> str | None:
@@ -374,6 +390,8 @@ class DoloresRun:
         self._interrupt_aborted = False
         # 本轮声明了新档位 → 收尾时要自己提交一条 need_observe, 驱动下一帧 (见 __aexit__).
         self._need_switch_thinking_effort: str | None = None
+        # 待从 logos() 发出的 out-of-band GhostEvent (handler 里收集, 循环里 yield).
+        self._pending_ghost_events: list[GhostEvent] = []
 
     # ── transaction boundary ─────────────────────────────────────────
 
@@ -598,26 +616,35 @@ class DoloresRun:
         key = (call.quick or "").strip()
         known = ", ".join(self._ego.quick_replies.keys()) or "(none)"
         if not key:
-            return ToolCallResult(
-                call=call.tool_call_event,
-                result=f"moss_reply_first needs a quick key; known keys: {known}",
-            )
-        reply = self._ego.quick_replies.resolve(key)
-        if reply is None:
-            return ToolCallResult(
-                call=call.tool_call_event,
-                result=f"no quick reply {key!r}; known keys: {known}",
-            )
+            reply = self._ego.quick_replies.take_prepared()
+            if reply is None:
+                return ToolCallResult(
+                    call=call.tool_call_event,
+                    result=(
+                        "no CTML was prepared by the last moss_wait_next; "
+                        f"preset keys: {known}"
+                    ),
+                )
+            effective_key = "prepared"
+        else:
+            reply = self._ego.quick_replies.resolve(key)
+            if reply is None:
+                return ToolCallResult(
+                    call=call.tool_call_event,
+                    result=f"no quick reply {key!r}; preset keys: {known}",
+                )
+            effective_key = key
         interpret_call = InterpretToolCall(ctml=reply.ctml, tool_call_event=call.tool_call_event)
 
         def _on_error(error: InterpretError) -> ToolCallResult:
             # A listed CTML can stop compiling between boot and now (voice off, screen not there):
             # bench the entry instead of letting the model retry the same dead key every turn.
-            self._ego.quick_replies.drop(key)
+            if key:
+                self._ego.quick_replies.drop(key)
             return ToolCallResult(
                 call=call.tool_call_event,
                 result=(
-                    f"quick reply {key!r} failed to run and was dropped from the list: {error}. "
+                    f"quick reply {effective_key!r} failed to run: {error}. "
                     f"Use moss_interpret for a custom line."
                 ),
                 cancel=False,
@@ -625,8 +652,7 @@ class DoloresRun:
 
         result = await self._handle_interpret(interpret_call, {}, on_error=_on_error)
         if isinstance(result.result, dict):
-            self._ego.quick_replies.consume(key)
-            result.result = {**result.result, "quick": key, "ctml": reply.ctml}
+            result.result = {**result.result, "quick": effective_key, "ctml": reply.ctml}
         return result
 
     async def _handle_interpret(
@@ -842,8 +868,19 @@ class DoloresRun:
             )
         if call.timeout is not None and call.timeout > 0:
             self._ego.arm_wait_timeout(call.timeout)
-        self._ego.quick_replies.set_temp(
-            reply.to_quick_reply() for reply in call.quick_replies
+        expect = (call.expect or "").strip()
+        self._ego.set_wait_expect(expect)
+        self._ego.quick_replies.set_prepared(call.prepare)
+        self._pending_ghost_events.append(
+            GhostEvent(
+                event=GHOST_WAIT,
+                content=expect,
+                payload={
+                    "expect": expect,
+                    "timeout": call.timeout or 0,
+                    "prepared": bool((call.prepare or "").strip()),
+                },
+            )
         )
         return ToolCallResult(
             call=call.tool_call_event,
@@ -961,6 +998,9 @@ class DoloresRun:
                         continue
                     if tool := model_from_event(ToolCallEvent, event):
                         await self._handle_tool_use_event(tool, streams)
+                        for pending in self._pending_ghost_events:
+                            yield pending
+                        self._pending_ghost_events.clear()
                 if turn_aborted:
                     return
                 # normal turn/end → settle 竞速: 决定继续(新 turn 已 steer)还是退出.
@@ -1080,6 +1120,16 @@ class DoloresRun:
         """
         end = model_from_event(TurnEnd, event)
         if end is None:
+            return False
+        if _is_stale_thinking_exit_turn_end(end):
+            # The previous run's thinking/exit cancel lands late (DSH emits it asynchronously):
+            # if a fresh run — e.g. the self-heal frame after an interpret error — is already
+            # listening, this turn/end must not read as its own turn ending (D23 00:11: the
+            # healing frame was opened and immediately closed by it).
+            self._logger.info(
+                "ignoring a stale turn %s end (moss thinking/exit) — that run already closed",
+                end.turn,
+            )
             return False
         if not self._turn_end_noted:
             self._turn_end_noted = True

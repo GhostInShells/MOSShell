@@ -17,6 +17,7 @@ from ghoshell_moss.types.topics.ghost import (
     GHOST_IDLE,
     GHOST_OUTPUT,
     GHOST_THINKING,
+    GHOST_WAIT,
     GhostEventTopic,
 )
 
@@ -28,6 +29,7 @@ _PUBLISHED_EVENT_NAMES = frozenset({
     GHOST_THINKING,
     GHOST_IDLE,
     GHOST_OUTPUT,
+    GHOST_WAIT,
     "dsh/tool/call",
 })
 from ghoshell_moss.core.blueprint.mindflow import (

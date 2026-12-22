@@ -140,6 +140,14 @@
     font-size: 11.5px; color: #9fb0c0; user-select: none;
   }
   #navbar .sp { flex: 1; }
+  /* 顶栏左边的 expectation: 模型 wait_next 留下的一行「我在等什么」. */
+  #nav-expect {
+    font-size: 11.5px; color: #93a4b5; margin-left: 2px;
+    max-width: 55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    letter-spacing: .01em;
+  }
+  #nav-expect:empty { display: none; }
+  #nav-expect::before { content: '⌛ '; opacity: .75; }
   .nav-widget {
     display: inline-flex; align-items: center; justify-content: center; height: 26px;
     padding: 0 7px; border-radius: 999px; border: 1px solid transparent; cursor: pointer;
@@ -742,6 +750,7 @@
   <button id="mask-claim">use this window</button>
 </div></div>
 <nav id="navbar">
+  <span id="nav-expect" aria-live="polite"></span>
   <div class="sp"></div>
   <button id="nav-watch" class="nav-widget" data-hint="watch — 自动跟随正在活动的屏" aria-label="watch"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg></button>
 </nav>
@@ -2828,6 +2837,11 @@ document.querySelectorAll('.nav-widget').forEach((b) => {
   b.addEventListener('blur', hide);
 });
 
+function setExpect(text) {
+  const el = document.getElementById('nav-expect');
+  if (el) { el.textContent = text || ''; el.title = text || ''; }
+}
+
 function applyState(f) {
   if ('watch' in f) { watchOn = !!f.watch; syncWatchWidget(); }
   arena = f.arena || '';
@@ -2913,13 +2927,17 @@ function route(f) {
     // because it comes back as `activate`. One arm, both jobs, asked by shape.
     case 'state': {
       if ('thinking' in f) {
-        if (f.thinking) ghostBeat();
+        if (f.thinking) { ghostBeat(); setExpect(''); }
         else ghostBeatAt = 0;          // an explicit idle: off now, not in K seconds
         // 屏幕顶上那条灯是给人的第一眼；站在桌面上的那一个也要有这个状态：
         // 想事情的时候挠挠头、冒个问号。同一份事实，两处表达。
         presencePost({ type: 'moss:think', on: !!f.thinking });
       }
       if ('layout' in f || 'arena' in f) applyState(f);
+      break;
+    }
+    case 'wait': {
+      setExpect(f.expect || '');
       break;
     }
     case 'mouth': {

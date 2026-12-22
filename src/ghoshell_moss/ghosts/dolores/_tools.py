@@ -18,7 +18,6 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import ToolCallEvent
 from ghoshell_moss.core.blueprint.moment import Moment
 from ghoshell_moss.contracts.logger import LoggerItf, get_moss_logger
 
-from ._quick_replies import QuickReplyDoc
 
 __all__ = [
     "InterpretToolCall",
@@ -197,10 +196,15 @@ class ObserveToolCall(ToolCallParameter):
 
 
 class WaitNextToolCall(ToolCallParameter):
-    """moss_wait_next — wait for all actions to finish, then yield the turn.
+    """moss_wait_next — wait for all actions to finish, then yield the turn, leaving a note.
 
     Returns "yielded": the turn is cancelled after this tool returns, so the next moment wakes you.
     Use it in a voice/body interaction instead of emitting empty text nobody will read.
+
+    The optional note belongs to the next frame, not to this one: ``expect`` is what you are
+    waiting for (one short line; it rides into the next moment frame and the screen's top bar),
+    and ``prepare`` is the CTML to fire if that expectation is met — run by a bare
+    ``moss_reply_first()``. Both are one-shot; the next ``moss_wait_next`` replaces them.
 
     ``timeout`` (seconds, optional): arm a one-shot timer on the ego; if no next moment arrives
     before it expires, the ego nucleus raises a knock (a losable self-wake — attended, it is
@@ -214,11 +218,18 @@ class WaitNextToolCall(ToolCallParameter):
             "with no timeout."
         ),
     )
-    quick_replies: list[QuickReplyDoc] = Field(
-        default_factory=list,
+    expect: str = Field(
+        default="",
         description=(
-            "temporary quick replies for the coming wait: [{key, description, ctml}]; replaces the "
-            "previous temporary list; shown on the ghost notice, consumed on use."
+            "optional, one short line: what you are waiting for. Carried into the next moment "
+            "frame and shown on the screen's top bar; one-shot."
+        ),
+    )
+    prepare: str = Field(
+        default="",
+        description=(
+            "optional CTML for the next frame: if the next moment matches the expectation, fire "
+            "it with a bare moss_reply_first(); one-shot, replaced by the next moss_wait_next."
         ),
     )
 
@@ -300,7 +311,10 @@ class ReplyFirstToolCall(ToolCallParameter):
 
     quick: str = Field(
         default="",
-        description="a quick-reply key from the ghost notice; expands to the CTML listed there.",
+        description=(
+            "a preset quick-reply key from the ghost notice; empty = fire the CTML prepared by "
+            "the last moss_wait_next."
+        ),
     )
 
     @classmethod

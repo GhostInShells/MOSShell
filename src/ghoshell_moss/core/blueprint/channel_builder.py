@@ -843,15 +843,20 @@ class MutableChannel(Channel, Facade):
         pass
 
 
-def new_channel(name: str, description: str = "", uid: str | None = None) -> MutableChannel:
+def new_channel(
+        name: str, description: str = "", uid: str | None = None, gate: bool = False,
+) -> MutableChannel:
     """
     Create a new Mutable/Stateful Channel object with builder.
     Able to define all kinds of channels.
     Use this tool to build your own channel object.
+
+    :param gate: when true, virtual children declared on this channel stay closed until the
+        model mounts them with ``mount_child(name)`` — the catalog shows them in the notice.
     """
     from ghoshell_moss.core.py_channel import PyChannel
     # if uid is None, auto generate uuid for it.
-    return PyChannel(name=name, description=description, uid=uid)
+    return PyChannel(name=name, description=description, uid=uid, gate=gate)
 
 
 class ChannelCreator(ABC):

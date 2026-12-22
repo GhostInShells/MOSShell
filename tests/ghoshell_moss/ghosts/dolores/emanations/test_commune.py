@@ -696,7 +696,11 @@ async def test_the_commune_main_channel_mounts_the_goal_notice_and_its_verbs(tmp
             # carries the goal notice and the commune verbs.
             main_notices = await main.build.get_named_notices()
             assert "model" in main_notices and "goal" not in main_notices
-            assert "exec" in set(main.build.own_commands())
+            # An emanation body has the primitives minus `exec` (exec is the ego's hand:
+            # it spawns processes and reaches the IoC, bypassing the session's boundary).
+            commands = set(main.build.own_commands())
+            assert {"sleep", "noop", "mark_observe"} <= commands
+            assert "exec" not in commands
             children = main.build.get_children()
             assert "commune" in children
             commune_channel = children["commune"]

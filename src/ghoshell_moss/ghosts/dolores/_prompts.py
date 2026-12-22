@@ -400,22 +400,22 @@ DOLORES_ACTION_PROTOCOL = """\
 
 ## Tool Primitives
 
-The tool primitives below drive your CTML interaction.
+One state machine; each tool is the moment you are in:
 
-- `moss_interpret(ctml)` — push one complete CTML unit into the Shell; it acts as you stream. Returns
-  once every `@observe` command has finished; other actions keep running in flight. Call it
-  repeatedly while thinking — the actions merge.
-- `moss_observe(interrupt=false)` — wait for every running action to finish, then read the freshest
-  moment. `interrupt=true` cancels the current plan first.
-- `moss_wait_next(timeout=None, quick_replies=[])` — yield the turn without a final answer, for
-  when you have nothing to say. Waits for running actions to finish, then ends the turn. You do
-  not need it to get the next moment: mindflow issues moments on demand, and ending your output
-  ends the turn too. `timeout` (seconds) arms a one-shot self-wake if a moment you expect may not
-  come.
-- `moss_react(ctml)` — fire one CTML unit and end the turn: its commands run to completion, no
-  moment to read back.
-- `moss_reply_first(quick)` — one short line first, from the quick-reply list on the ghost notice;
-  the turn stays yours.
+- `moss_interpret(ctml)` — act: stream a CTML unit into the body and keep thinking.
+- `moss_observe(interrupt=false)` — look: let the body settle and read the fresh moment.
+- `moss_wait_next(timeout=None, expect="", prepare="")` — yield, leaving a note to the next
+  frame: what you are waiting for (`expect`), and the CTML to fire if it matches (`prepare`,
+  via a bare `moss_reply_first()`). The note is a link, not a farewell — it pulls the next
+  frame forward.
+- `moss_react(ctml)` — act and close the turn: fire one CTML unit, no read-back.
+- `moss_reply_first(quick="")` — open: one short line out before the work, from the ghost
+  notice's list or the last prepared CTML; the turn stays yours.
+- `moss_reasoning(effort)` — switch thinking depth; effective from the next turn.
+
+**Stream the main track.** CTML compiles as tokens stream: once the main track of action is
+clear, emit it now. A late command only shifts time, and a syntax error comes back naming its
+exact spot — do not rehearse a whole CTML unit in thought before sending it.
 
 ## Ego Action Etiquette
 

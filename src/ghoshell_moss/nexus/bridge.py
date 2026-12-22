@@ -134,15 +134,24 @@ class NexusBridge:
                 self._registry.remove(self._name)
         proc, self._proc = self._proc, None
         if proc is not None and proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                proc.terminate()
+            # Graceful first: close stdin (the child's stdin-EOF watcher calls runtime.stop(),
+            # so its teardown — matrix close, the nodes it started stop — runs). SIGTERM is
+            # the child's second graceful path; kill is only the last resort.
+            if proc.stdin is not None:
+                with contextlib.suppress(Exception):
+                    proc.stdin.close()
             try:
                 await asyncio.wait_for(proc.wait(), timeout=5.0)
             except asyncio.TimeoutError:
                 with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-                with contextlib.suppress(Exception):
-                    await proc.wait()
+                    proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+                except asyncio.TimeoutError:
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
+                    with contextlib.suppress(Exception):
+                        await proc.wait()
         reader, self._reader_task = self._reader_task, None
         if reader is not None and not reader.done():
             reader.cancel()

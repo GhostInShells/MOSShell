@@ -36,6 +36,10 @@ from ghoshell_moss.contracts.voice import Voice, VoiceLifecycle
 
 import contextlib
 import asyncio
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ghoshell_moss.core.concepts.channel import Channel
 
 __all__ = ['ShellRuntimeImpl']
 
@@ -60,6 +64,19 @@ def resolve_shell_speech(voice: Voice | None, *, speech: bool) -> Speech | None:
     if voice is None or not speech:
         return None
     return voice.speech()
+
+
+def resolve_listener_channel(voice: Voice | None, *, listen: bool) -> "Channel | None":
+    """The listening-side organ for shell.main_channel — same gate as ``resolve_shell_speech``.
+
+    A Voice with listen disabled never enters its controller (``voice.run(listen=False)``), so
+    its listener channel must not sit on the model surface either — that would put the whole
+    voiceflow verb set (activate / stop / get_transcript / ...) in front of a ghost that
+    cannot hear.
+    """
+    if voice is None or not listen:
+        return None
+    return voice.listener_channel()
 
 
 class ShellRuntimeImpl(MOSShellRuntime):
@@ -524,10 +541,11 @@ class ShellRuntimeImpl(MOSShellRuntime):
             resolve_shell_speech(self._voice, speech=self._speech_enabled)
         )
 
-        if self._voice is not None:
-            channel = self._voice.listener_channel()
-            if channel is not None:
-                self._ctml_shell.main_channel.import_channels(channel)
+        # The listener face is a listening-side organ — same gate as speech: a voice with
+        # listen disabled must not put the whole voiceflow channel on the model surface.
+        channel = resolve_listener_channel(self._voice, listen=self._listen_enabled)
+        if channel is not None:
+            self._ctml_shell.main_channel.import_channels(channel)
 
     @contextlib.asynccontextmanager
     async def _voice_lifecycle_ctx(self):

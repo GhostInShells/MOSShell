@@ -349,6 +349,15 @@ class FakeDispatchEgo(FakeRunEgo):
         from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies
 
         self.quick_replies = QuickReplies()
+        self.wait_expect = ""
+
+    def set_wait_expect(self, expect: str) -> None:
+        self.wait_expect = (expect or "").strip()
+
+    def take_wait_expect(self) -> str:
+        expect, self.wait_expect = self.wait_expect, ""
+        return expect
+
     def arm_wait_timeout(self, seconds: float) -> None:
         """Record the wait_next timeout the handler arms (see DoloresRun._handle_wait_next)."""
         self.wait_timeouts.append(seconds)

@@ -248,7 +248,16 @@ def build_memento_channel(
             "per anchor."
         )
 
-    chan = new_channel(name=name, description=description)
+    chan = new_channel(name=name, description=description, gate=True)
+    # The whole-line / recall verbs are folded behind a gated child: they are the rare,
+    # whole-line acts. The catalog line names every verb so mounting them is still discoverable.
+    lines = new_channel(
+        name="lines",
+        description=(
+            "Trajectory-line and recall verbs — chat / checkout / fork / stage / archive / "
+            "document / branches / history."
+        ),
+    )
 
     # Live chat tasks. The receipt returns at once; the answer arrives as a mind delivery.
     # This set is the only truth of "how many chats are still running" — the named notice
@@ -264,7 +273,7 @@ def build_memento_channel(
     async def _branches() -> str:
         return await _branches_text(manager)
 
-    @chan.build.named_notices
+    @lines.build.named_notices
     async def _chat_tasks() -> dict[str, str | None]:
         # "none" is a business zero, not "unchanged": the fragment is always present, so an
         # idle channel and a channel whose chat mechanism is broken cannot look the same.
@@ -309,7 +318,7 @@ def build_memento_channel(
 
     if checkout_hook is not None:
 
-        @chan.build.command(
+        @lines.build.command(
             name="checkout", always_observe=True, doc=_checkout_doc, available=_several_lines,
         )
         async def checkout(name: str, title: str = "", text__: str = "") -> str:
@@ -317,7 +326,7 @@ def build_memento_channel(
             # command result can never carry content from the line the ego has not moved to.
             return await checkout_hook(name, title, text__)
 
-    @chan.build.command(name="fork")
+    @lines.build.command(name="fork")
     async def fork(name: str, description: str = "", coord: str = "") -> str:
         """Open a new line from this one — at the tip, or from a past coordinate.
 
@@ -334,7 +343,7 @@ def build_memento_channel(
         anchor = coord or "the tip"
         return f"[memento] forked `{branch.ref.name}` #{branch.index} from {anchor}"
 
-    @chan.build.command(name="archive", available=_several_lines)
+    @lines.build.command(name="archive", available=_several_lines)
     async def archive(name: str) -> str:
         """Close a line and every line forked from it.
 
@@ -352,7 +361,7 @@ def build_memento_channel(
         names = ", ".join(f"{addr.branch_name} #{addr.branch_index}" for addr in closed)
         return f"[memento] archived {len(closed)} line(s), deepest first: {names}"
 
-    @chan.build.command(name="document")
+    @lines.build.command(name="document")
     async def document(branch: str = "", description: str = "", status: str = "") -> str:
         """Change a line's label or declared status.
 
@@ -376,7 +385,7 @@ def build_memento_channel(
             changed.append(f"status {meta.status!r}")
         return f"[memento] {meta.name} — " + ", ".join(changed)
 
-    @chan.build.command(name="branches", always_observe=True, available=_several_lines)
+    @lines.build.command(name="branches", always_observe=True, available=_several_lines)
     async def branches(offset: int = 0, limit: int = 20, owner: str | None = None) -> str:
         """List every branch — closed lines included — one page at a time.
 
@@ -415,7 +424,7 @@ def build_memento_channel(
             return f"[memento] no commit at `{coord}`"
         return text or f"[memento] nothing was said in that span ({coord})"
 
-    @chan.build.command(name="history", always_observe=True)
+    @lines.build.command(name="history", always_observe=True)
     async def history(
         branch: str | None = None,
         from_date: str | None = None,
@@ -487,7 +496,7 @@ def build_memento_channel(
                 lines.append(f"    {snippet}")
         return "\n".join(lines)
 
-    @chan.build.command(name="chat", always_observe=True)
+    @lines.build.command(name="chat", always_observe=True)
     async def chat_off_record(anchor: str, prompt: str, owner: str | None = None) -> str:
         """Talk one round with the context of a memento anchor — the answer arrives later.
 
@@ -600,7 +609,7 @@ def build_memento_channel(
     if stage_roots:
         roots = tuple(root.resolve() for root in stage_roots)
 
-        @chan.build.command(name="stage")
+        @lines.build.command(name="stage")
         async def stage(title: str, path: str, to: str = "", mv: bool = True) -> str:
             """Hand a file to this line's next commit — only when all three hold: it deserves
             memory, it will go stale or change, and git does not already index it (code and
@@ -631,5 +640,7 @@ def build_memento_channel(
             where = row.relative_path or row.filename
             verb = "moved" if mv else "copied"
             return f"[memento] staged `{row.title}` ({verb}) — the next commit takes it to `{where}`"
+
+    chan.build.virtual_children(lambda: {"lines": lines})
 
     return chan

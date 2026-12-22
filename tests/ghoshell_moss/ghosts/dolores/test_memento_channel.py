@@ -6,12 +6,24 @@ and what it refuses to do when there is no backend or the coordinate is bad.
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from ._support import _OfflineConnection
+
+
+@asynccontextmanager
+async def _mounted_lines(chan):
+    """Open the channel and its gated ``lines`` child runtime together."""
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        await runtime.mount_child("lines")
+        lines_chan = runtime.virtual_sub_channels()["lines"]
+        async with lines_chan.bootstrap() as lines:
+            yield runtime, lines
 
 
 class TestMementoChannel:
@@ -112,9 +124,13 @@ class TestMementoChannel:
     @pytest.mark.asyncio
     async def test_read_surface_is_exposed(self, tmp_path: Path):
         chan, _, _ = self._channel(tmp_path)
-        async with chan.bootstrap() as runtime:
-            for name in ("view", "read", "history", "chat", "memento_dir", "fork", "archive", "document", "branches"):
+        async with _mounted_lines(chan) as (runtime, lines):
+            for name in ("view", "read", "search", "memento_dir"):
                 assert runtime.get_command(name) is not None
+            for name in ("history", "chat", "fork", "archive", "document", "branches"):
+                assert lines.get_command(name) is not None
+            # the folded verbs are not on the root surface
+            assert runtime.get_command("fork") is None
 
     @pytest.mark.asyncio
     async def test_memento_dir_returns_the_address_without_creating_it(self, tmp_path: Path):
@@ -154,8 +170,8 @@ class TestMementoChannel:
         chan, _, _ = self._channel(tmp_path, stage_roots=(tmp_path,))
         outside = tmp_path.parent / "outside.md"
         outside.write_text("x", encoding="utf-8")
-        async with chan.bootstrap() as runtime:
-            result = await runtime.execute_command("stage", args=("t", str(outside)))
+        async with _mounted_lines(chan) as (runtime, lines):
+            result = await lines.execute_command("stage", args=("t", str(outside)))
         assert "refused" in result
         assert outside.exists()
 
@@ -164,8 +180,8 @@ class TestMementoChannel:
         chan, _, _ = self._channel(tmp_path, stage_roots=(tmp_path,))
         source = tmp_path / "plan.md"
         source.write_text("hello", encoding="utf-8")
-        async with chan.bootstrap() as runtime:
-            result = await runtime.execute_command("stage", args=("plan", str(source)))
+        async with _mounted_lines(chan) as (runtime, lines):
+            result = await lines.execute_command("stage", args=("plan", str(source)))
         assert "staged" in result
         assert not source.exists()
 
@@ -205,8 +221,8 @@ class TestMementoChannel:
         chan, manager, memento = self._channel(tmp_path, self._Connection({"message": "reply"}))
         anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         memento.get_branch("main").note(anchor.id, "", error="bypass failed")
-        async with chan.bootstrap() as runtime:
-            result = await runtime.execute_command(
+        async with _mounted_lines(chan) as (runtime, lines):
+            result = await lines.execute_command(
                 "chat", args=(self._coord(memento, anchor.seq), "why?")
             )
         assert "no context to talk to" in result
@@ -222,8 +238,8 @@ class TestMementoChannel:
         anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         sent = []
         monkeypatch.setattr(CommandUtil, "send_signal", lambda signal: sent.append(signal))
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command(
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command(
                 "chat", args=(self._coord(memento, anchor.seq), "why?")
             )
             for _ in range(100):
@@ -240,9 +256,9 @@ class TestMementoChannel:
     async def test_chat_notice_says_none_when_no_chat_is_running(self, tmp_path: Path):
         """The fragment is always present: idle is a readable state, not an absent one."""
         chan, _, _ = self._channel(tmp_path)
-        async with chan.bootstrap() as runtime:
-            await runtime.refresh_metas()
-            meta = runtime.self_meta()
+        async with _mounted_lines(chan) as (runtime, lines):
+            await lines.refresh_metas()
+            meta = lines.self_meta()
         assert meta.named_notices.get("chat") == "none"
 
     @pytest.mark.asyncio
@@ -268,20 +284,20 @@ class TestMementoChannel:
         anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         sent = []
         monkeypatch.setattr(CommandUtil, "send_signal", lambda signal: sent.append(signal))
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command(
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command(
                 "chat", args=(self._coord(memento, anchor.seq), "why?")
             )
             await asyncio.wait_for(entered.wait(), 2)
-            await runtime.refresh_metas()
-            running = runtime.self_meta().named_notices.get("chat")
+            await lines.refresh_metas()
+            running = lines.self_meta().named_notices.get("chat")
             release.set()
             for _ in range(100):
                 if sent:
                     break
                 await asyncio.sleep(0.01)
-            await runtime.refresh_metas()
-            idle = runtime.self_meta().named_notices.get("chat")
+            await lines.refresh_metas()
+            idle = lines.self_meta().named_notices.get("chat")
         assert receipt.startswith("[memento] asking")
         assert running == "1 running"
         assert idle == "none"
@@ -297,16 +313,16 @@ class TestMementoChannel:
         anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
         sent = []
         monkeypatch.setattr(CommandUtil, "send_signal", lambda signal: sent.append(signal))
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command(
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command(
                 "chat", args=(self._coord(memento, anchor.seq), "why?")
             )
             for _ in range(100):
                 if sent:
                     break
                 await asyncio.sleep(0.01)
-            await runtime.refresh_metas()
-            idle = runtime.self_meta().named_notices.get("chat")
+            await lines.refresh_metas()
+            idle = lines.self_meta().named_notices.get("chat")
         assert receipt.startswith("[memento] asking")
         assert len(sent) == 1
         text = sent[0].messages[0].to_content_string()
@@ -354,8 +370,8 @@ class TestMementoChannel:
             return "[memento] checkout queued"
 
         chan = build_memento_channel(manager, checkout_hook=hook)
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command(
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command(
                 "checkout", kwargs={"name": "idea", "title": "why", "text__": "the body"}
             )
         assert receipt == "[memento] checkout queued"
@@ -459,8 +475,8 @@ class TestMementoChannel:
     async def test_fork_opens_a_line_from_the_current_position(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
         await manager.commit(session_id="s1", start_turn=0, end_turn=1)
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command("fork", args=("idea", "a direction"))
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command("fork", args=("idea", "a direction"))
         assert "forked `idea` #2" in receipt
         child = memento.get_branch("idea")
         assert child.meta().fork_from.commit_id == memento.get_branch("main").commits()[-1].id
@@ -472,26 +488,26 @@ class TestMementoChannel:
         other = memento.create_branch("other")
         other.commit(message="elsewhere")
         coord = other.get_commit(1).coord
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command("fork", args=("idea", "", coord))
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command("fork", args=("idea", "", coord))
         assert "can only be forked" in receipt
 
     @pytest.mark.asyncio
     async def test_archive_refuses_the_main_line(self, tmp_path: Path):
         chan, _, _ = self._channel(tmp_path)
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command("archive", args=("main",))
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command("archive", args=("main",))
         assert "main line" in receipt
 
     @pytest.mark.asyncio
     async def test_archive_closes_the_subtree_deepest_first(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
         await manager.commit(session_id="s1", start_turn=0, end_turn=1)
-        async with chan.bootstrap() as runtime:
-            await runtime.execute_command("fork", args=("idea", "a direction"))
+        async with _mounted_lines(chan) as (runtime, lines):
+            await lines.execute_command("fork", args=("idea", "a direction"))
         memento.get_branch("idea").fork("leaf")
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command("archive", args=("idea",))
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command("archive", args=("idea",))
         assert "archived 2 line(s)" in receipt
         assert receipt.index("leaf") < receipt.index("idea")
         # The name is released (not free to reuse), while the line stays readable: archiving
@@ -504,11 +520,11 @@ class TestMementoChannel:
     async def test_document_rewrites_a_line_label_and_status(self, tmp_path: Path):
         """`document` is a plain meta write: the label and status change now, no anchor needed."""
         chan, manager, memento = self._channel(tmp_path)
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command(
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command(
                 "document", kwargs={"description": "a new label", "status": "parked"},
             )
-            notice = await runtime.execute_command("branches")
+            notice = await lines.execute_command("branches")
         assert "a new label" in receipt and "parked" in receipt
         assert "a new label" in notice and "[parked]" in notice
         meta = memento.get_branch("main").meta()
@@ -518,21 +534,21 @@ class TestMementoChannel:
     @pytest.mark.asyncio
     async def test_document_needs_something_to_change(self, tmp_path: Path):
         chan, _, _ = self._channel(tmp_path)
-        async with chan.bootstrap() as runtime:
-            receipt = await runtime.execute_command("document")
+        async with _mounted_lines(chan) as (runtime, lines):
+            receipt = await lines.execute_command("document")
         assert "nothing to change" in receipt
 
     @pytest.mark.asyncio
     async def test_branches_pages_the_roster_and_marks_archived(self, tmp_path: Path):
         chan, manager, memento = self._channel(tmp_path)
         await manager.commit(session_id="s1", start_turn=0, end_turn=1)
-        async with chan.bootstrap() as runtime:
-            await runtime.execute_command("fork", args=("idea", "a direction"))
+        async with _mounted_lines(chan) as (runtime, lines):
+            await lines.execute_command("fork", args=("idea", "a direction"))
         memento.get_branch("idea").fork("leaf")
         memento.archive_branch("leaf")
-        async with chan.bootstrap() as runtime:
-            first = await runtime.execute_command("branches", args=(0, 2))
-            second = await runtime.execute_command("branches", args=(2, 2))
+        async with _mounted_lines(chan) as (runtime, lines):
+            first = await lines.execute_command("branches", args=(0, 2))
+            second = await lines.execute_command("branches", args=(2, 2))
         assert "branches 1-2 of 3" in first
         assert "you are here" in first
         assert "branches 3-3 of 3" in second
@@ -585,8 +601,8 @@ class TestMementoChannel:
         created = memento.get_branch("main").get_commit(anchor.seq).created.astimezone()
         start = (created - timedelta(minutes=1)).replace(tzinfo=None).isoformat()
         end = (created + timedelta(minutes=1)).replace(tzinfo=None).isoformat()
-        async with chan.bootstrap() as runtime:
-            window = await runtime.execute_command("history", kwargs={"from_date": start, "until_date": end})
+        async with _mounted_lines(chan) as (runtime, lines):
+            window = await lines.execute_command("history", kwargs={"from_date": start, "until_date": end})
         assert "late night" in window
 
 
@@ -626,17 +642,17 @@ class TestMementoOwnerScope:
         from ghoshell_moss.ghosts.dolores.memento_channel import build_memento_channel
 
         chan = build_memento_channel(manager)
-        async with chan.bootstrap() as runtime:
+        async with _mounted_lines(chan) as (runtime, lines):
             read = await runtime.execute_command("read", kwargs={"coord": "1-1", "owner": "nobody"})
-            chat = await runtime.execute_command(
+            chat = await lines.execute_command(
                 "chat", kwargs={"anchor": "nobody/1-1", "prompt": "hi"},
             )
             dir_ = await runtime.execute_command(
                 "memento_dir", kwargs={"coord": "1-1", "owner": "nobody"},
             )
             view = await runtime.execute_command("view", kwargs={"owner": "nobody"})
-            branches = await runtime.execute_command("branches", kwargs={"owner": "nobody"})
-            history = await runtime.execute_command("history", kwargs={"owner": "nobody"})
+            branches = await lines.execute_command("branches", kwargs={"owner": "nobody"})
+            history = await lines.execute_command("history", kwargs={"owner": "nobody"})
             search = await runtime.execute_command(
                 "search", kwargs={"pattern": "x", "owner": "nobody"},
             )

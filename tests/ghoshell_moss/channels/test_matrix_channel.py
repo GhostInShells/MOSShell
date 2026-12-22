@@ -64,9 +64,9 @@ def _handle(uid: str, pid: int, *, exit_code=None):
     )
 
 
-def _manifest(name, category, description=""):
+def _manifest(name, category, description="", installed=True):
     return SimpleNamespace(
-        name=name, category=category, installed=True, description=description,
+        name=name, category=category, installed=installed, description=description,
     )
 
 
@@ -247,6 +247,25 @@ async def test_nodes_installed_tail_is_bounded():
         assert "nodes/n2 — desc 2" in installed
         assert "nodes/n4" not in installed, "rows past the bound are not replayed"
         assert "...+2 more, list() for the rest" in installed, "overspill points at the pull"
+
+
+@pytest.mark.asyncio
+async def test_nodes_installed_counts_declared_but_uninstalled_without_listing_them():
+    """A declared-but-not-installed node is counted, not replayed — its install step first."""
+    matrix = _StubMatrix()
+    matrix.project.nodes = _NodesCatalog({
+        "nodes/a": _manifest("a", "tools", description="desc a"),
+        "nodes/b": _manifest("b", "tools", description="desc b", installed=False),
+    })
+    chan = new_nodes_channel(matrix)
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        installed = runtime.self_meta().named_notices["installed"]
+
+        assert installed.startswith("installed nodes (1):")
+        assert "nodes/a — desc a" in installed
+        assert "nodes/b" not in installed, "uninstalled rows are not part of the catalog"
+        assert "1 declared but not installed, list(installed=False)" in installed
 
 
 class _PathRecordingCatalog(_NodesCatalog):

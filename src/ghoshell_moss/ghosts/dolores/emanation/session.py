@@ -746,7 +746,10 @@ class DshEmanationSession(EmanationSession):
             description=f"the body of {self._info.unique_name}",
             gate=bool(organs),
         )
-        inject_system_primitives(main)
+        # Emanations get the primitives minus `exec`: exec spawns processes and reaches the
+        # IoC container, so it would be a back door around the session's own sandbox/writable
+        # boundary (and around the read-only rule) — it belongs to the ego's body only.
+        inject_system_primitives(main, with_exec=False)
         # The `model` named notice — the same sentence the ego's root carries (one shared
         # formatter), so a body always knows which brain and thinking depth it is running on.
         # It changes on effort-only switches too, where DSH itself sends no model-changed line.

@@ -23,6 +23,7 @@ __all__ = [
     "GHOST_TOOL_CALL",
     "GHOST_TOOL_RESULT",
     "GHOST_OUTPUT",
+    "GHOST_WAIT",
 ]
 
 # Namespaced, so consumers dispatch by name and ghosts never collide. These four
@@ -33,6 +34,10 @@ GHOST_IDLE = "ghost/lifecycle/idle"
 GHOST_TOOL_CALL = "ghost/tool/call"
 GHOST_TOOL_RESULT = "ghost/tool/result"
 GHOST_OUTPUT = "ghost/output"
+GHOST_WAIT = "ghost/wait"
+"""(The one line the ghost is waiting for, set by ``moss_wait_next(expect=...)``.
+Empty content = there is no expectation any more. A surface can show it — the
+screen's top bar does — so a human coming back knows what the ghost is waiting on."""
 """The whole of what this turn said, as one string — the transcript a surface
 shows. Unlike the other events it is large by nature: one per turn, and it is
 the text itself, not a summary. One event rather than a stream, because a

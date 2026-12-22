@@ -5,14 +5,15 @@ tokens: writing ``<say>…</say>`` by hand is cheap, deciding to open the turn w
 A quick reply turns that decision into a lookup: a table of ``key → CTML`` that is shown on
 the ghost channel's notice (so the ego sees it without asking) and executed by key.
 
-Two tables exist, one key space:
+Two slots exist:
 
-- **preset** — declared in the startup document, lives for the whole session.
-- **temporary** — declared by ``moss_wait_next(quick_replies=[...])`` for the wait it opens;
-  replaced by the next ``moss_wait_next`` and consumed (one-shot) when used.
+- **preset** — declared in the startup document, lives for the whole session; fired by
+  ``moss_reply_first(quick=KEY)``.
+- **prepared** — one CTML set by ``moss_wait_next(prepare=...)``; fired by a bare
+  ``moss_reply_first()`` (no key). One-shot, and replaced or cleared by the next
+  ``moss_wait_next``.
 
-Temporary entries shadow preset entries of the same key. The notice is the budget: it is
-rendered into every epoch frame, so it must stay short.
+The notice is the budget: it is rendered into every epoch frame, so it must stay short.
 """
 
 from __future__ import annotations
@@ -76,8 +77,11 @@ def coerce_doc(raw: object) -> QuickReplyDoc:
     return QuickReplyDoc.model_validate(raw)
 
 
+_PREPARED_DESCRIPTION = "the CTML prepared by the last moss_wait_next"
+
+
 class QuickReplies:
-    """The two tables (preset + temporary) and the key lookup over them."""
+    """The preset table and the single prepared CTML slot."""
 
     def __init__(self, preset: Iterable[QuickReply] | Mapping[str, QuickReply] = ()) -> None:
         self._preset: dict[str, QuickReply] = {}
@@ -87,66 +91,65 @@ class QuickReplies:
             for reply in preset:
                 if reply.key:
                     self._preset[reply.key] = reply
-        self._temp: dict[str, QuickReply] = {}
+        self._prepared: QuickReply | None = None
 
     # ── lookup ───────────────────────────────────────────────────────────
 
     def resolve(self, key: str) -> QuickReply | None:
-        """Temporary shadows preset."""
-        return self._temp.get(key) or self._preset.get(key)
-
-    def take(self, key: str) -> QuickReply | None:
-        """Resolve and consume: a temporary entry is one-shot, a preset entry stays."""
-        reply = self.resolve(key)
-        if reply is not None:
-            self.consume(key)
-        return reply
-
-    def consume(self, key: str) -> None:
-        """Drop a temporary entry after it ran — a preset entry stays."""
-        self._temp.pop(key, None)
+        return self._preset.get(key)
 
     def drop(self, key: str) -> QuickReply | None:
-        """Remove a failed entry: the temporary one if it shadows, else the preset one."""
-        if key in self._temp:
-            return self._temp.pop(key)
+        """Remove a failed preset entry."""
         return self._preset.pop(key, None)
 
     def keys(self) -> list[str]:
-        seen: dict[str, None] = {}
-        for key in (*self._temp.keys(), *self._preset.keys()):
-            seen.setdefault(key, None)
-        return list(seen.keys())
+        return list(self._preset.keys())
 
-    # ── mutation ─────────────────────────────────────────────────────────
+    # ── prepared slot ────────────────────────────────────────────────────
 
-    def set_temp(self, replies: Iterable[QuickReply]) -> None:
-        self._temp = {reply.key: reply for reply in replies if reply.key}
+    @property
+    def prepared(self) -> QuickReply | None:
+        return self._prepared
 
-    def clear_temp(self) -> None:
-        self._temp = {}
+    def set_prepared(self, ctml: str) -> None:
+        """Set (or clear, when empty) the one CTML the next bare reply_first fires."""
+        text = (ctml or "").strip()
+        self._prepared = (
+            QuickReply(key="prepared", description=_PREPARED_DESCRIPTION, ctml=text)
+            if text
+            else None
+        )
+
+    def take_prepared(self) -> QuickReply | None:
+        """Consume the prepared CTML — it is one-shot."""
+        reply, self._prepared = self._prepared, None
+        return reply
+
+    def clear_prepared(self) -> None:
+        self._prepared = None
 
     # ── the notice ───────────────────────────────────────────────────────
 
     def notice(self) -> str | None:
-        """The one-line-each list shown on the ghost channel's notice; None when empty."""
-        if not self._preset and not self._temp:
+        """The list shown on the ghost channel's notice; None when both slots are empty."""
+        if not self._preset and self._prepared is None:
             return None
-        lines: list[str] = []
-        lines.append("moss_reply_first(quick=KEY) fires the listed CTML:")
-        lines.extend(self._render(self._temp, temporary=True))
-        lines.extend(self._render(self._preset, temporary=False))
+        lines: list[str] = [
+            "moss_reply_first(quick=KEY) fires a preset; moss_reply_first() fires the prepared CTML:"
+        ]
+        if self._prepared is not None:
+            lines.append(f"prepared: {self._prepared.ctml}")
+        lines.extend(self._render(self._preset))
         return "\n".join(lines)
 
-    def _render(self, table: Mapping[str, QuickReply], *, temporary: bool) -> list[str]:
+    def _render(self, table: Mapping[str, QuickReply]) -> list[str]:
         if not table:
             return []
         entries = list(table.values())
         shown = entries[:MAX_NOTICE_LINES]
-        out = [f"{'temporary' if temporary else 'preset'}:"]
+        out = ["preset:"]
         for reply in shown:
-            text = f"  {reply.key} · {reply.description} → {reply.ctml}"
-            out.append(text)
+            out.append(f"  {reply.key} · {reply.description} → {reply.ctml}")
         if len(entries) > len(shown):
             out.append(f"  (+{len(entries) - len(shown)} more — not listed)")
         return out

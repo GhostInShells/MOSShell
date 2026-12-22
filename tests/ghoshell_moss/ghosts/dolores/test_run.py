@@ -508,17 +508,18 @@ class TestDoloresRun:
             collected = []
             async for delta in run.logos():
                 collected.append(delta)
-        # lifecycle/thinking 开场; 之后只剩行动脊椎 —— tool/call. turn/*、assistant/message
-        # 和 tool/result 还在 session log 里, 但不再往观测面复制一遍.
+        # lifecycle/thinking 开场; 之后只剩行动脊椎 —— 完整的 assistant/message 与 tool/call.
+        # turn/* 和 tool/result 还在 session log 里, 但不再往观测面复制一遍.
         assert [e.event for e in collected] == [
             "ghost/lifecycle/thinking",
+            "dsh/assistant/message",
             "dsh/tool/call",
         ]
         # 转发的 payload 是原始信封 (to_dict), data 原样在内.
-        assert collected[1].payload["seq"] == 3
+        assert collected[2].payload["seq"] == 3
         # content 是给表面的那一行: 摘要由我们自己拼, 不指望 dsh 给.
         assert collected[0].content == "thinking"
-        assert collected[1].content == "mystery_tool"
+        assert collected[2].content == "mystery_tool"
 
     @pytest.mark.asyncio
     async def test_tool_event_summary_prefers_the_callers_own_description(self):
@@ -676,6 +677,37 @@ class TestDoloresRun:
                     seq=2,
                 )
             )
+        assert thinking.abort_reasons == []
+
+    @pytest.mark.asyncio
+    async def test_stale_thinking_exit_turn_end_does_not_end_a_fresh_run(self):
+        """迟到的那条 ``moss thinking/exit`` turn/end 不得被新 run 当成自己的收线.
+
+        D23 00:11 实测: 解释失败之后 mindflow 起了自愈帧 (新 run), 但上一条 run 的
+        thinking/exit 取消触发的 turn/end 在 ~5ms 后到达, 被新 run 的 logos() 当成 turn 结束 →
+        自愈帧当场收线、模型什么也没看到. thinking/exit 只从已结束的 run 里发出, 所以活着的 run
+        看到它一律忽略.
+        """
+        session = FakeRunSession()
+        ego = FakeRunEgo(session)
+        thinking = FakeRunThinking()
+        run = self._run(session=session, ego=ego, thinking=thinking)
+        async with run:
+            await session.emit(
+                dsh_event(
+                    "turn/end",
+                    {"turn": 11, "reason": {"kind": "aborted",
+                                            "reason": {"kind": "hook", "reason": "moss thinking/exit"}}},
+                    seq=1,
+                )
+            )
+            # 自愈帧里本该被读到的后续事件仍在流上 (走的是同一 run).
+            await session.emit(dsh_event("assistant/message", {"turn": 12, "step": 1, "message": {}}, seq=2))
+            await session.emit(dsh_event("turn/end", {"turn": 12}, seq=3))
+            collected = []
+            async for delta in run.logos():
+                collected.append(delta)
+        assert "dsh/assistant/message" in [e.event for e in collected]
         assert thinking.abort_reasons == []
 
     @pytest.mark.asyncio
@@ -918,11 +950,11 @@ class TestDoloresRun:
     @pytest.mark.asyncio
     async def test_reply_first_runs_the_interpret_path_and_does_not_close_the_turn(self):
         """reply_first 按 quick key 取表里的 CTML: 走 interpret 那条路, 签 moment, cancel 为假."""
-        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReply
+        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies, QuickReply
 
         session = FakeRunSession()
         ego = FakeDispatchEgo(session)
-        ego.quick_replies.set_temp([QuickReply("看看", "先看一眼", "<say>先看一眼</say>")])
+        ego.quick_replies = QuickReplies([QuickReply("看看", "先看一眼", "<say>先看一眼</say>")])
         thinking = FakeRunThinking()
         run = self._run(session=session, ego=ego, thinking=thinking)
         async with run:

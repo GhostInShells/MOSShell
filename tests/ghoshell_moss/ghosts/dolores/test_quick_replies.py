@@ -1,8 +1,9 @@
-"""Quick replies — the keyed CTML table and ``moss_reply_first(quick=...)``.
+"""Quick replies — the preset keyed CTML table and the single prepared CTML.
 
-Covers the table itself (preset / temporary, shadowing, one-shot consumption, the notice cap),
-the startup document shape, and the run-level wiring: a quick key resolves to CTML and runs it;
-an unknown key is refused; ``moss_wait_next(quick_replies=...)`` sets the temporary table.
+Covers the table itself (preset, the one-shot prepared slot, the notice cap), the startup
+document shape, and the run-level wiring: a quick key resolves to CTML and runs it; an
+unknown key is refused; ``moss_wait_next(expect=..., prepare=...)`` leaves the note for the
+next frame and emits a ``ghost/wait`` event.
 """
 
 import asyncio
@@ -46,25 +47,26 @@ class TestQuickRepliesTable:
         assert reply.description == "读文件"
         assert reply.ctml == "<matrix:x:read/>"
 
-    def test_temp_shadows_preset_and_is_consumed_once(self):
-        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies, QuickReply
-
-        table = QuickReplies([QuickReply("1", "preset 1", "<say>p</say>")])
-        table.set_temp([QuickReply("1", "temp 1", "<say>t</say>")])
-        assert table.resolve("1").ctml == "<say>t</say>"
-        assert table.take("1").ctml == "<say>t</say>"
-        assert table.resolve("1").ctml == "<say>p</say>", "temp is one-shot; the preset stays"
-
-    def test_set_temp_replaces_the_previous_temporary_list(self):
-        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies, QuickReply
+    def test_prepared_is_set_and_taken_once(self):
+        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies
 
         table = QuickReplies()
-        table.set_temp([QuickReply("1", "a", "<say>a</say>")])
-        table.set_temp([QuickReply("2", "b", "<say>b</say>")])
-        assert table.resolve("1") is None
-        assert table.resolve("2") is not None
+        table.set_prepared("<say>来了</say>")
+        assert table.prepared.ctml == "<say>来了</say>"
+        assert table.take_prepared().ctml == "<say>来了</say>"
+        assert table.prepared is None, "prepared is one-shot"
 
-    def test_notice_renders_both_sections_and_caps_lines(self):
+    def test_set_prepared_replaces_and_empty_clears(self):
+        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies
+
+        table = QuickReplies()
+        table.set_prepared("<say>a</say>")
+        table.set_prepared("<say>b</say>")
+        assert table.prepared.ctml == "<say>b</say>"
+        table.set_prepared("")
+        assert table.prepared is None
+
+    def test_notice_renders_prepared_and_preset_and_caps_lines(self):
         from ghoshell_moss.ghosts.dolores._quick_replies import (
             MAX_NOTICE_LINES,
             QuickReplies,
@@ -74,11 +76,11 @@ class TestQuickRepliesTable:
         assert QuickReplies().notice() is None
         preset = [QuickReply(f"p{i}", f"preset {i}", f"<say>{i}</say>") for i in range(MAX_NOTICE_LINES + 3)]
         table = QuickReplies(preset)
-        table.set_temp([QuickReply("1", "temp", "<say>t</say>")])
+        table.set_prepared("<say>t</say>")
         notice = table.notice()
-        assert "temporary:" in notice
+        assert "prepared: <say>t</say>" in notice
         assert "preset:" in notice
-        assert "1 · temp → <say>t</say>" in notice
+        assert "p0 · preset 0 → <say>0</say>" in notice
         assert "(+3 more" in notice
 
     def test_startup_doc_parses_quick_replies(self):
@@ -111,12 +113,18 @@ class TestQuickRepliesOnTheRun:
         )
         return run, session, ego, thinking
 
+    @staticmethod
+    def _with_preset(ego, *replies):
+        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReplies
+
+        ego.quick_replies = QuickReplies(list(replies))
+
     @pytest.mark.asyncio
     async def test_reply_first_quick_runs_the_table_ctml(self):
         from ghoshell_moss.ghosts.dolores._quick_replies import QuickReply
 
         run, session, ego, thinking = self._run()
-        ego.quick_replies.set_temp([QuickReply("看看", "好，我去看看", "<say>好，我去看看</say>")])
+        self._with_preset(ego, QuickReply("看看", "好，我去看看", "<say>好，我去看看</say>"))
         async with run:
             await session.emit(_tool_call("moss_reply_first", '{"quick":"看看"}', "c1", seq=1))
             await session.emit(_turn_end(seq=2))
@@ -134,7 +142,7 @@ class TestQuickRepliesOnTheRun:
         from ghoshell_moss.ghosts.dolores._quick_replies import QuickReply
 
         run, session, ego, thinking = self._run()
-        ego.quick_replies.set_temp([QuickReply("看看", "好", "<say>好</say>")])
+        self._with_preset(ego, QuickReply("看看", "好", "<say>好</say>"))
         async with run:
             await session.emit(_tool_call("moss_reply_first", '{"quick":"nope"}', "c1", seq=1))
             await session.emit(_turn_end(seq=2))
@@ -148,12 +156,9 @@ class TestQuickRepliesOnTheRun:
         assert cancel is False
 
     @pytest.mark.asyncio
-    async def test_reply_first_without_a_key_is_refused(self):
-        """reply_first 只认 quick key —— 没有自写 ctml 的口子 (那是 interpret 的事)."""
-        from ghoshell_moss.ghosts.dolores._quick_replies import QuickReply
-
+    async def test_reply_first_without_prepared_is_refused(self):
+        """Bare reply_first fires the prepared CTML — none prepared means a refusal, not free text."""
         run, session, ego, thinking = self._run()
-        ego.quick_replies.set_temp([QuickReply("看看", "好", "<say>好</say>")])
         async with run:
             await session.emit(_tool_call("moss_reply_first", '{"ctml":"<say>hi</say>"}', "c1", seq=1))
             await session.emit(_turn_end(seq=2))
@@ -162,29 +167,51 @@ class TestQuickRepliesOnTheRun:
 
         assert thinking.articulators == []
         _cid, result, _moment, cancel = ego.rpc_calls[0]
-        assert "needs a quick key" in result
+        assert "no CTML was prepared" in result
         assert cancel is False
 
     @pytest.mark.asyncio
-    async def test_wait_next_sets_the_temporary_quick_replies(self):
+    async def test_wait_next_sets_expect_and_prepared_and_emits_wait_event(self):
+        from ghoshell_moss.types.topics.ghost import GHOST_WAIT
+
         run, session, ego, thinking = self._run()
+        events = []
         async with run:
             await session.emit(
                 _tool_call(
                     "moss_wait_next",
-                    '{"quick_replies":[{"key":"1","description":"收到"}]}',
+                    '{"expect":"thirdgerb 回话","prepare":"<say>来了</say>"}',
                     "c1",
                     seq=1,
                 )
             )
             await session.emit(_turn_end(seq=2))
+            async for delta in run.logos():
+                if not isinstance(delta, str):
+                    events.append(delta)
+
+        assert ego.wait_expect == "thirdgerb 回话"
+        assert ego.quick_replies.prepared.ctml == "<say>来了</say>"
+        assert ego.rpc_calls[0][3] is True, "wait_next still yields the turn"
+        wait_events = [e for e in events if e.event == GHOST_WAIT]
+        assert len(wait_events) == 1
+        assert wait_events[0].content == "thirdgerb 回话"
+
+    @pytest.mark.asyncio
+    async def test_reply_first_bare_fires_prepared_once(self):
+        run, session, ego, thinking = self._run()
+        ego.quick_replies.set_prepared("<say>来了</say>")
+        async with run:
+            await session.emit(_tool_call("moss_reply_first", "{}", "c1", seq=1))
+            await session.emit(_turn_end(seq=2))
             async for _ in run.logos():
                 pass
 
-        reply = ego.quick_replies.resolve("1")
-        assert reply is not None
-        assert reply.ctml == "<say>收到</say>"
-        assert ego.rpc_calls[0][3] is True, "wait_next still yields the turn"
+        assert "".join(thinking.articulators[0].sent) == "<say>来了</say>"
+        _cid, result, _moment, cancel = ego.rpc_calls[0]
+        assert result["quick"] == "prepared"
+        assert result["ctml"] == "<say>来了</say>"
+        assert ego.quick_replies.prepared is None
 
     @pytest.mark.asyncio
     async def test_reply_first_benches_a_key_whose_ctml_fails_to_compile(self):
@@ -199,7 +226,7 @@ class TestQuickRepliesOnTheRun:
                 return art
 
         run, session, ego, thinking = self._run(thinking=_ErrorThinking())
-        ego.quick_replies.set_temp([QuickReply("看看", "好", "<say>好</say>")])
+        self._with_preset(ego, QuickReply("看看", "好", "<say>好</say>"))
         async with run:
             await session.emit(_tool_call("moss_reply_first", '{"quick":"看看"}', "c1", seq=1))
             await session.emit(_turn_end(seq=2))

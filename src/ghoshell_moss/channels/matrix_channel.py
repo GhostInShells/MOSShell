@@ -80,7 +80,7 @@ __all__ = [
 # ---- constants ----
 _DEFAULT_SHOW_RUNNING = 8
 _DEFAULT_SHOW_DEAD = 3
-_DEFAULT_SHOW_INSTALLED = 30
+_DEFAULT_SHOW_INSTALLED = 16
 _DEFAULT_SHOW_EVENTS = 8
 _DEFAULT_SHOW_BRANCHES = 8
 _EVENT_BUFFER = 128
@@ -671,18 +671,30 @@ def new_nodes_channel(
         # run() takes while the description says what the organ is for. Bounded by
         # show_installed; everything past the bound is a pull via list().
         found = matrix.project.nodes.list_nodes(
-            refresh=False, installed=True, paths=list(roots) if roots else None,
+            refresh=False, installed=None, paths=list(roots) if roots else None,
         )
         if found:
-            catalog = sorted(found.items())
-            lines = [f'installed nodes ({len(catalog)}):']
-            for rel_path, manifest in catalog[:show_installed]:
-                label = _node_ident(rel_path, manifest)
-                desc = ' '.join((manifest.description or '').split())
-                lines.append(f'  {label} — {desc}' if desc else f'  {label}')
-            if len(catalog) > show_installed:
-                lines.append(f'  ...+{len(catalog) - show_installed} more, list() for the rest')
-            out['installed'] = '\n'.join(lines)
+            # `installed=True` only: declared-but-not-installed declarations are counted, not
+            # listed (they need an install step first; `list(installed=False)` names them).
+            declared = sorted(found.items())
+            catalog = [(p, m) for p, m in declared if getattr(m, 'installed', True)]
+            uninstalled = len(declared) - len(catalog)
+            if catalog:
+                lines = [f'installed nodes ({len(catalog)}):']
+                for rel_path, manifest in catalog[:show_installed]:
+                    label = _node_ident(rel_path, manifest)
+                    desc = ' '.join((manifest.description or '').split())
+                    lines.append(f'  {label} — {desc}' if desc else f'  {label}')
+                if len(catalog) > show_installed:
+                    lines.append(f'  ...+{len(catalog) - show_installed} more, list() for the rest')
+                if uninstalled:
+                    lines.append(f'  ({uninstalled} declared but not installed, list(installed=False))')
+                out['installed'] = '\n'.join(lines)
+            elif uninstalled:
+                out['installed'] = (
+                    f'installed nodes (0): '
+                    f'{uninstalled} declared but not installed — list(installed=False)'
+                )
 
         return out
 

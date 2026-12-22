@@ -790,6 +790,10 @@ def build_screen_channel(
         if mode == "off":
             return
         kind = str(getattr(event, "event", "") or "")
+        if kind == "ghost/wait":
+            # 思考结束、轮次交回后的期待: 顶栏左边展示的一行字 (空串 = 清掉).
+            await _emit({"type": "wait", "expect": str(getattr(event, "content", "") or "")})
+            return
         if kind.startswith("ghost/lifecycle/"):
             await _emit({"type": "state", "thinking": kind.endswith("thinking")})
             return

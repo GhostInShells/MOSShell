@@ -15,17 +15,21 @@
 """
 
 from ghoshell_moss.core.speech import MockSpeech
-from ghoshell_moss.host.moss_runtime import resolve_shell_speech
+from ghoshell_moss.host.moss_runtime import resolve_listener_channel, resolve_shell_speech
 
 
 class _HoldingVoice:
-    """最小 Voice — 只持有 speech, 不管装线 (本测试不触 run)。"""
+    """最小 Voice — 只持有 speech 与 listener channel, 不管装线 (本测试不触 run)。"""
 
-    def __init__(self, speech):
+    def __init__(self, speech, listener=None):
         self._speech = speech
+        self._listener = listener
 
     def speech(self):
         return self._speech
+
+    def listener_channel(self):
+        return self._listener
 
 
 def test_speech_disabled_hands_nothing_to_shell():
@@ -45,3 +49,18 @@ def test_missing_voice_hands_nothing():
     """IoC 里没有 Voice: 两种 flag 都拿不到 Speech."""
     assert resolve_shell_speech(None, speech=True) is None
     assert resolve_shell_speech(None, speech=False) is None
+
+
+def test_listener_channel_disabled_hands_nothing():
+    """listen 关掉 → 听侧 channel 不上模型面 (controller 根本没 enter)。"""
+    assert resolve_listener_channel(_HoldingVoice(None, listener=object()), listen=False) is None
+
+
+def test_listener_channel_enabled_hands_the_channel():
+    """listen 开着 → 交付 Voice 的 listener channel 本身."""
+    chan = object()
+    assert resolve_listener_channel(_HoldingVoice(None, listener=chan), listen=True) is chan
+
+
+def test_missing_voice_has_no_listener_channel():
+    assert resolve_listener_channel(None, listen=True) is None

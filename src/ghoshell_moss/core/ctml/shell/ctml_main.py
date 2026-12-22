@@ -29,7 +29,7 @@ class CTMLMainChannel(PyChannel):
 default_primitives = [
     sleep,
     clear,
-    observe,
+    mark_observe,
     noop,
     loop,
     exec,
@@ -51,12 +51,18 @@ default_primitive_map['interrupt'] = interrupt_command
 default_primitive_map['thinking'] = thinking_command
 
 
-def inject_system_primitives(main: PrimeChannel, *, extended: bool = False) -> None:
+def inject_system_primitives(
+        main: PrimeChannel, *, extended: bool = False, with_exec: bool = True,
+) -> None:
     """
     向 main channel 注入系统原语。这是原语列表的唯一权威来源。
 
-    标准原语 (始终注入)
+    标准原语 (始终注入; ``with_exec=False`` 时不含 ``exec``)
     扩展原语 (extended=True)
+
+    ``with_exec``: ``exec`` 能开子进程、动 IoC —— 它是 ego 的手; 应身 (emanation) 的身体
+    不挂它, 否则任何沙箱/可写边界都可以被一条 CTML 绕过 (fanout 实测时它就在 bash 被
+    沙箱拦住后绕道用了 exec).
 
     用法::
 
@@ -69,9 +75,10 @@ def inject_system_primitives(main: PrimeChannel, *, extended: bool = False) -> N
     main.build.add_command(new_command(clear))
     main.build.add_command(new_command(noop))
     main.build.add_command(new_command(loop))
-    main.build.add_command(new_command(exec, always_observe=True))
+    if with_exec:
+        main.build.add_command(new_command(exec, always_observe=True))
     main.build.add_command(interrupt_command)  # interrupt 已经是 PyCommand
-    main.build.add_command(new_command(observe))
+    main.build.add_command(new_command(mark_observe))
 
     if extended:
         main.build.add_command(thinking_command)  # 兼容 thinking 原语.

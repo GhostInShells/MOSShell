@@ -8,7 +8,9 @@ spawns the runtime; a parent death closes the child's stdin pipe, which stops th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import signal
 import sys
 import threading
 from pathlib import Path
@@ -61,7 +63,14 @@ async def _run(config: dict) -> None:
             "cell": runtime.cell_address,
             "scope": runtime.scope,
         })
-        _watch_stdin(runtime, asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
+        _watch_stdin(runtime, loop)
+        # SIGTERM / SIGINT stop like stdin EOF: set the stop flag so the `async with runtime`
+        # teardown runs (matrix close → the nodes the nexus started stop with it). Without a
+        # handler the default signal kills the process and shoots the teardown.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                loop.add_signal_handler(sig, runtime.stop)
         await runtime.wait_closed()
 
 

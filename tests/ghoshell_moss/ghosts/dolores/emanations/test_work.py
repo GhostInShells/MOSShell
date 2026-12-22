@@ -411,20 +411,24 @@ async def test_ego_memento_channel_reads_and_chats_a_work_owner_commit(tmp_path,
     monkeypatch.setattr(CommandUtil, "send_signal", lambda signal: sent.append(signal))
     channel = build_memento_channel(manager)
     async with channel.bootstrap() as runtime:
-        transcript = await runtime.execute_command(
-            "read", kwargs={"coord": work_coord, "owner": WORK_OWNER},
-        )
-        assert "> why" in transcript and "~ because" in transcript
-        assert conn.calls and conn.calls[0][0].endswith("/moss-api/ghost/dolores/read")
+        await runtime.refresh_metas()
+        await runtime.mount_child("lines")
+        lines_chan = runtime.virtual_sub_channels()["lines"]
+        async with lines_chan.bootstrap() as lines_runtime:
+            transcript = await runtime.execute_command(
+                "read", kwargs={"coord": work_coord, "owner": WORK_OWNER},
+            )
+            assert "> why" in transcript and "~ because" in transcript
+            assert conn.calls and conn.calls[0][0].endswith("/moss-api/ghost/dolores/read")
 
-        receipt = await runtime.execute_command(
-            "chat", kwargs={"anchor": f"{WORK_OWNER}/{work_coord}", "prompt": "why?"},
-        )
-        assert receipt.startswith("[memento] asking")
-        for _ in range(100):
-            if sent:
-                break
-            await asyncio.sleep(0.01)
+            receipt = await lines_runtime.execute_command(
+                "chat", kwargs={"anchor": f"{WORK_OWNER}/{work_coord}", "prompt": "why?"},
+            )
+            assert receipt.startswith("[memento] asking")
+            for _ in range(100):
+                if sent:
+                    break
+                await asyncio.sleep(0.01)
     assert sent and sent[0].messages[0].to_content_string() == "because it does"
     assert conn.chats and conn.chats[0][0] == "work-s1"
     ego_memento.__exit__(None, None, None)

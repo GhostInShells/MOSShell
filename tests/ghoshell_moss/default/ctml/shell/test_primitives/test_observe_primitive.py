@@ -27,7 +27,7 @@ async def test_observe_non_interrupting():
         async with await shell.interpreter() as interpreter:
             for i in range(10):
                 interpreter.feed(f"<chan{i}:foo/>")
-            interpreter.feed("<observe/>")
+            interpreter.feed("<mark_observe/>")
             interpreter.commit()
             await interpreter.wait_compiled()
             assert len(interpreter.compiled_tasks()) == 11
