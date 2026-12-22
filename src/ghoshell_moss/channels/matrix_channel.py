@@ -1110,8 +1110,12 @@ def new_matrix_channel(
         name: str = 'matrix',
         description: str | None = None,
         extra_children: tuple[Channel | ChannelFactory, ...] = (),
+        roots: list[Path] | None = None,
 ) -> Channel:
-    """集成点. import_channels 挂 nodes + mesh. 本轮 matrix 自身无 own commands."""
+    """集成点. import_channels 挂 nodes + mesh. 本轮 matrix 自身无 own commands.
+
+    ``roots``: 把 nodes 子 channel 的视野限定到这些目录 (见 ``new_nodes_channel``).
+    """
 
     default_desc = (
         'Matrix integration point: network projection and local organ '
@@ -1122,7 +1126,7 @@ def new_matrix_channel(
     chan = new_channel(name=name, description=description or default_desc)
 
     # 静态挂 nodes + mesh (composed inline, share matrix reference).
-    nodes = new_nodes_channel(matrix)
+    nodes = new_nodes_channel(matrix, roots=roots)
     mesh = new_mesh_channel(matrix)
     chan.import_channels(nodes, mesh, *extra_children)
 
@@ -1142,6 +1146,7 @@ def build_matrix_channel(
         name: str = 'matrix',
         description: str | None = None,
         extra_children: tuple[Channel | ChannelFactory, ...] = (),
+        roots: list[Path] | None = None,
 ) -> ChannelFactory:
     """High-order factory: config → ChannelFactory.
 
@@ -1151,13 +1156,14 @@ def build_matrix_channel(
     :param name: matrix channel tag (default 'matrix')
     :param description: override default description
     :param extra_children: additional Channel or ChannelFactory to import
+    :param roots: restrict the nodes channel's discovery roots (see ``new_nodes_channel``)
     """
 
     def factory(container: IoCContainer) -> Channel:
         matrix = container.force_fetch(Matrix)
         return new_matrix_channel(
             matrix, name=name, description=description,
-            extra_children=extra_children,
+            extra_children=extra_children, roots=roots,
         )
 
     return factory

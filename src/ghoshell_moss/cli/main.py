@@ -59,12 +59,13 @@ try:
 except ImportError:
     pass
 else:
-    from ghoshell_moss.cli import nodes_cli, networks_cli, manifests_cli, audio
+    from ghoshell_moss.cli import nodes_cli, networks_cli, manifests_cli, audio, nexus_cli
 
     app.add_typer(nodes_cli.nodes_app, name="nodes", short_help="Discover, create, launch, and maintain node cells")
     app.add_typer(networks_cli.networks_app, name="networks", short_help="List and inspect available network configurations")
     app.add_typer(manifests_cli.manifest_app, name="manifests", short_help="MOSS workspace manifest tools")
     app.add_typer(audio.audio_app, name="audio", short_help="Audio capability probing — capture, playback, TTS, ASR")
+    app.add_typer(nexus_cli.nexus_app, name="nexus", short_help="Nexus — a local, scope-isolated MOSS runtime served over HTTP")
 
 # MCP-dependent groups: only register when mcp is installed ([mcp] extra).
 try:
