@@ -508,12 +508,13 @@ class DshEmanationSession(EmanationSession):
             # The dsh workspace this session is grouped under (attach). None — the default —
             # touches no workspace registry record: the session stays ungrouped.
             workspace: Path | None = None,
-            # The sandbox cwd: the one root this session may write under. None means read-only,
-            # with the session cwd falling back to `cwd` or the ghost's project home.
+            # The workspace assigned to this session: its cwd and the directory the kind's
+            # session-position names as the place writes belong. None means the run carries a
+            # read-only marker instead (a soft convention, like the workspace — the sandbox does
+            # not enforce either).
             writable: Path | None = None,
-            # The directory the session stands in (cwd / workspace ground), independent of
-            # `writable`: a read-only session can sit in its target directory without gaining
-            # write access. None falls back to `writable`, then the project home.
+            # The directory the session stands in (cwd / workspace ground); None falls back to
+            # `writable`, then the project home.
             cwd: Path | None = None,
             # The body's primary verbs (e.g. reply / commit), applied to the main channel after
             # the system primitives. Not gated: they are why the body exists, not organs.
@@ -564,8 +565,8 @@ class DshEmanationSession(EmanationSession):
         :param ctx: the ghost's context; instruction and memory are read from it at their boundaries.
         :param position_paragraphs: the kind's own paragraphs for the session position.
         :param workspace: the dsh workspace to attach this session to; None keeps it ungrouped.
-        :param writable: the sandbox cwd (the one write root) — None means read-only, with the
-            cwd falling back to the ghost's project home.
+        :param writable: the assigned workspace (cwd) — None means the run carries a read-only
+            marker in its session-position, with the cwd falling back to the ghost's project home.
         :param main_commands: a builder for the body's primary verbs, applied to the main channel.
         :param anchor: the coordinate to fork from; None starts an empty conversation.
         :param provider: model provider route to pin for this session; empty inherits the ego.
@@ -588,7 +589,7 @@ class DshEmanationSession(EmanationSession):
         self._workspace = Path(workspace) if workspace is not None else None
         self._writable = Path(writable) if writable is not None else None
         # The session cwd: an explicit stand (read-only recall sits in its target directory),
-        # else the sandbox root, else the project home.
+        # else the assigned workspace, else the project home.
         if cwd is not None:
             self._cwd = Path(cwd)
         elif self._writable is not None:
@@ -1340,15 +1341,17 @@ class DshEmanationSession(EmanationSession):
         """The create RPC body. Public-internal: called by ``__aenter__``, read by the tests so
         what the session will ask dsh for is checkable without a live connection."""
         payload: dict[str, Any] = {
-            # The session cwd is also the sandbox root: dsh 0.2.0 has one root per session, so
-            # `writable` is not a separate field — it IS project_home.
+            # The session cwd (the assigned workspace, when one is set) — the create payload has
+            # no separate writable field.
             "project_home": str(self._cwd),
             "project_name": f"emanation:{self._info.unique_name}",
             "title": self.title,
             "instruction": instruction,
-            # Approvals never: an emanation runs without a human at the turn boundary. The
-            # permission mode still bounds what its tools may write.
-            "permission": "workspace-write" if self._writable is not None else "read-only",
+            # Every emanation runs unconfined by the dsh sandbox (`danger-full-access`): the OS
+            # boundary is the host supervisor's sandbox, and a nested Seatbelt cannot start —
+            # dsh's per-session sandbox would only break its tools. The assigned workspace (or
+            # the read-only marker) is a convention carried in the session-position.
+            "permission": "danger-full-access",
         }
         if self._provider:
             # An explicit per-session model route. Absent provider/model, the fork inherits the

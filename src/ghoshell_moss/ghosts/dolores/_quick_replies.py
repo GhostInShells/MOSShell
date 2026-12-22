@@ -44,7 +44,7 @@ class QuickReply:
 
 
 class QuickReplyDoc(BaseModel):
-    """The document shape — one entry in the startup yaml or in ``wait_next(quick_replies=[])``.
+    """The document shape — one entry in the startup yaml's preset ``quick_replies``.
 
     A plain string is accepted where the model (or a hand-written yaml) only wants a spoken
     line: it becomes ``<say>the string</say>``.

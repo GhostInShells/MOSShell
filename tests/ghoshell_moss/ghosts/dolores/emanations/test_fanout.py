@@ -282,7 +282,7 @@ async def test_a_minimal_session_has_no_messagebox_memory_or_workspace_ground(tm
         main = session.build_main_channel()
         payload = session.create_payload("the instruction")
     assert "messagebox" not in {child.name() for child in main.children().values()}
-    assert payload["permission"] == "read-only"
+    assert payload["permission"] == "danger-full-access"
     assert payload["project_home"] == str(module.context.project_home)
     assert session.session_position.role == "emanation"
     assert session.session_position.address == "emanation/fanout/think-1"

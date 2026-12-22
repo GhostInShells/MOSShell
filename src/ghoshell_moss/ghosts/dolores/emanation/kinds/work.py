@@ -754,8 +754,9 @@ class WorkLoop(EmanationLoop):
                 "Earlier runs live on that line and in the workspace, not in this conversation."
             ),
             (
-                f"Workspace: `{self._workspace}` — the only tree you may write. Reads reach "
-                "the whole project; writes stop at the workspace. Keep material there."
+                f"Assigned workspace: `{self._workspace}` — the workspace claimed for this "
+                "run; keep your writes there (a convention). Reads reach the whole project. "
+                "Keep material there."
             ),
             body,
             (
@@ -1363,8 +1364,9 @@ class WorkEmanation(EmanationMeta):
     )
     description: str = Field(
         default=(
-            "A task-centred emanation: one task has a memento line, a room shared with the "
-            "ego, and a workspace claimed exclusively; parallel work runs its directories."
+            "A task-centred line: one independent task with its own memento line, a room and a "
+            "claimed workspace — research or write, close it when done; for longer parallel "
+            "tasks."
         ),
         description="Why/when the ego should use this kind.",
     )

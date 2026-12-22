@@ -399,9 +399,9 @@ class ExplorerLoop(EmanationLoop):
             ),
             position_paragraphs=self._position_paragraphs(),
             anchor=anchor,
-            # The desk is the sandbox cwd (the one write root). No workspace attach: the desk is
-            # a per-topic directory and registering it would grow the dsh panel by one workspace
-            # per explorer. Reads remain unfenced, so the whole project is still visible.
+            # The desk is the session cwd (the assigned workspace). No workspace attach: the desk
+            # is a per-topic directory and registering it would grow the dsh panel by one
+            # workspace per explorer. All permissions are open; the desk is a convention.
             writable=self._desk,
             main_commands=self._main_commands(control, output),
             channels=channels,
@@ -840,11 +840,12 @@ class ExplorerLoop(EmanationLoop):
                 "not in this conversation."
             ),
             (
-                "Desk: the ground you stand in. Reads reach the whole project; writes stop at "
-                "the desk. A fresh desk wakes you in a template: nothing to record, just "
-                "answer; when there is something worth keeping, write this desk's "
-                "`GROUND.md` directly — it replaces the template and becomes the face the "
-                "next session wakes in, with supporting files organized under this directory."
+                "Desk: the ground you stand in — your assigned workspace. Keep your writes there "
+                "(a convention); reads reach the whole project. A fresh desk wakes you in a "
+                "template: nothing to record, just answer; when there is something worth "
+                "keeping, write this desk's `GROUND.md` directly — it replaces the template and "
+                "becomes the face the next session wakes in, with supporting files organized "
+                "under this directory."
             ),
             body,
             (
@@ -1445,9 +1446,8 @@ class ExplorerEmanation(EmanationMeta):
     )
     description: str = Field(
         default=(
-            "A research line with a desk of its own — a topic, a memento line, and a workspace "
-            "under the ghost home. It reads the whole project and writes only its desk; its "
-            "answer is a commit on the line."
+            "A researcher that owns its memento line — long-lived, maintains one exploration "
+            "desk."
         ),
         description="Why/when the ego should use this kind.",
     )

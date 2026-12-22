@@ -108,7 +108,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 
 export const name = 'moss-dolores-ghost-plugin'
 
-export const inject: string[] = ['webServer', 'workspaceRegistry', 'agents', 'systemPrompt', 'attachments', 'agentPresets', 'agentDefaultModel', 'permissionPresets']
+export const inject: string[] = ['webServer', 'workspaceRegistry', 'agents', 'systemPrompt', 'attachments', 'agentPresets', 'agentDefaultModel']
 
 // 强相关路径命名空间: /moss-api/ghost/<ghost 名> — 体现 moss + ghost 类型 + dolores 实例, 不用通用 /plugin-api 弱命名.
 const DOLORES_API_ROOT = '/moss-api/ghost/dolores'
@@ -492,6 +492,71 @@ function sameModelSelection(left: ModelSelectionLike, right: ModelSelectionLike)
 }
 
 /**
+ * dsh moved the per-agent model selection surface between versions:
+ * - 0.2.0-rc.2: `sessionController.agents.selectionFor(agent).current` / `selectForNextRequest(agent, sel)`
+ * - 0.2.2-rc.1+: `agent.model.current()` / `agent.model.select(sel)` (the old controller methods are gone,
+ *   and `agent/created` is serial there — a throw from a listener vetoes creation/resume).
+ * Feature-detect instead of pinning a version so one plugin runs on both.
+ */
+interface AgentModelLike {
+  current(): ModelSelectionLike | undefined
+  select(selection: { provider: string; model: string; reasoningEffort?: ReasoningEffortId }): void
+}
+
+function agentModelOf(agent: Agent): AgentModelLike | undefined {
+  const model = (agent as unknown as { model?: Partial<AgentModelLike> }).model
+  return typeof model?.current === 'function' && typeof model.select === 'function'
+    ? model as AgentModelLike
+    : undefined
+}
+
+/** The agent's current selection, from whichever dsh surface this process exposes. */
+function readAgentSelection(ctx: Context, agent: Agent): ModelSelectionLike | undefined {
+  const model = agentModelOf(agent)
+  if (model !== undefined) {
+    const current = model.current()
+    if (current !== undefined) {
+      return {
+        provider: current.provider,
+        model: current.model,
+        ...(current.reasoningEffort === undefined ? {} : { reasoningEffort: String(current.reasoningEffort) }),
+      }
+    }
+  }
+  const agents = getSessionController(ctx)?.agents
+  const selectionFor = agents?.selectionFor
+  if (agents === undefined || typeof selectionFor !== 'function') return undefined
+  const current = selectionFor.call(agents, agent)?.current
+  if (current === undefined) return undefined
+  return {
+    provider: current.provider,
+    model: current.model,
+    ...(current.reasoningEffort === undefined ? {} : { reasoningEffort: String(current.reasoningEffort) }),
+  }
+}
+
+/** Record the agent's selection for its next request; false when no surface is available. */
+function writeAgentSelection(ctx: Context, agent: Agent, selection: ModelSelectionLike): boolean {
+  const write: { provider: string; model: string; reasoningEffort?: ReasoningEffortId } = {
+    provider: selection.provider,
+    model: selection.model,
+    ...(selection.reasoningEffort === undefined || selection.reasoningEffort === ''
+      ? {}
+      : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) }),
+  }
+  const model = agentModelOf(agent)
+  if (model !== undefined) {
+    model.select(write)
+    return true
+  }
+  const agents = getSessionController(ctx)?.agents
+  const selectForNextRequest = agents?.selectForNextRequest
+  if (agents === undefined || typeof selectForNextRequest !== 'function') return false
+  selectForNextRequest.call(agents, agent, write)
+  return true
+}
+
+/**
  * Resolve the selection a brand-new session starts with. No explicit route means inherit
  * `inherited` (the ego's current selection, or the deployment default for the ego); an
  * explicit route overrides provider/model and, when effort is omitted, the target model's
@@ -563,13 +628,12 @@ async function applyModelSelection(
   if ((wantProvider !== '') !== (wantModel !== '')) {
     return { applied: false, error: 'provider and model must be provided together' }
   }
-  const controller = getSessionController(ctx)
-  if (controller === undefined) {
-    const error = 'sessionController unavailable — model/depth declaration cannot be delivered'
+  const current = readAgentSelection(ctx, agent)
+  if (current === undefined) {
+    const error = 'no model selection surface available (agent.model / sessionController.agents.selectionFor) — model/depth declaration cannot be delivered'
     ctx.logger.error('dolores: %s', error)
     return { applied: false, error }
   }
-  const current = controller.agents.selectionFor(agent).current as ModelSelectionLike
   let candidate: ModelSelectionLike
   if (switching) {
     candidate = {
@@ -594,11 +658,11 @@ async function applyModelSelection(
   }
   if (sameModelSelection(resolved, current)) return { applied: false, selection: resolved }
   // Applies to the next prompt assembly (next step / next turn), never process-global state.
-  controller.agents.selectForNextRequest(agent, {
-    provider: resolved.provider,
-    model: resolved.model,
-    ...(resolved.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(resolved.reasoningEffort) }),
-  })
+  if (!writeAgentSelection(ctx, agent, resolved)) {
+    const error = 'no model selection write surface available (agent.model / sessionController.agents.selectForNextRequest)'
+    ctx.logger.error('dolores: %s', error)
+    return { applied: false, error }
+  }
   return { applied: true, selection: resolved }
 }
 
@@ -606,92 +670,29 @@ async function applyModelSelection(
  * Make a freshly created session's official selection agree with the selection creation asked
  * for.
  *
- * DSH's per-session selection (`controller.agents.selectionFor(agent).current`) resolves as:
- * live picked (a durable `model/selection` event) → the session log's last `request/header` →
- * the deployment default. It never reads `agentOptions`. A fork's seed carries the parent's
- * `request/header`, so a pinned provider/model/effort handed to `agents.create` is shadowed by
- * the parent's model on the very first request. `selectForNextRequest` appends the durable
- * `model/selection` event and sets picked — the write path the official chain honors — so the
- * first request runs the route this creation declared. A session already resolving to the same
- * selection is left untouched (no event, no prefix change).
+ * DSH's per-session selection resolves as: live picked (a durable `model/selection` event) →
+ * the session log's last `request/header` → the deployment default. It never reads
+ * `agentOptions`. A fork's seed carries the parent's `request/header`, so a pinned
+ * provider/model/effort handed to `agents.create` is shadowed by the parent's model on the very
+ * first request. Writing the selection (0.2.0 `selectForNextRequest`; 0.2.2+ `agent.model.select`)
+ * appends the durable `model/selection` event and sets picked — the write path the official
+ * chain honors — so the first request runs the route this creation declared. A session already
+ * resolving to the same selection is left untouched (no event, no prefix change).
  */
 function reconcileSessionSelection(ctx: Context, agent: Agent, target: ModelSelectionLike): void {
-  const controller = getSessionController(ctx)
-  if (controller === undefined) {
-    ctx.logger.warn('dolores: sessionController unavailable — session selection cannot be reconciled')
-    return
-  }
-  const current = controller.agents.selectionFor(agent).current as ModelSelectionLike
-  if (sameModelSelection(current, target)) return
-  controller.agents.selectForNextRequest(agent, {
-    provider: target.provider,
-    model: target.model,
-    ...(target.reasoningEffort === undefined || target.reasoningEffort === ''
-      ? {}
-      : { reasoningEffort: ReasoningEffortId(target.reasoningEffort) }),
-  })
-  ctx.logger.info(
-    'dolores: pinned session selection %s/%s @ %s (resolved from %s/%s @ %s)',
-    target.provider, target.model, target.reasoningEffort ?? 'default',
-    current.provider, current.model, current.reasoningEffort ?? 'default',
-  )
-}
-
-interface PermissionPresetSpecLike {
-  sandbox: string
-  approval: string
-  name?: string
-  description?: string
-}
-
-interface PermissionPresetServiceLike {
-  presets?: Record<string, PermissionPresetSpecLike>
-  emitCatalogChanged?: () => void
-}
-
-/**
- * Name the permission knob pairs an emanation session records.
- *
- * Emanation sessions always run without a human at the turn boundary: they append
- * `sandbox/mode` (read-only or workspace-write) and `approval/policy: never`. DSH derives the
- * composer's permission chip from its configured preset table; none of the shipped presets pair
- * `read-only` or `workspace-write` with `never`, so the chip read "Custom" on every emanation.
- * Registering the two pairs on the live permissionPresets service lets `derive()` resolve them
- * and the chip name the emanation's sandbox mode instead.
- */
-const EMANATION_PERMISSION_PRESETS: Record<string, PermissionPresetSpecLike> = {
-  'emanation-read-only': {
-    sandbox: 'read-only',
-    approval: 'never',
-    name: 'Emanation (read-only)',
-    description: 'Emanation with a read-only sandbox and no approval prompts.',
-  },
-  'emanation-workspace-write': {
-    sandbox: 'workspace-write',
-    approval: 'never',
-    name: 'Emanation (workspace-write)',
-    description: 'Emanation that writes only inside its workspace, with no approval prompts.',
-  },
-}
-
-function ensureEmanationPermissionPresets(ctx: Context): void {
-  const service = ctx.get('permissionPresets') as PermissionPresetServiceLike | undefined
-  const presets = service?.presets
-  if (presets === undefined) {
+  const current = readAgentSelection(ctx, agent)
+  if (current !== undefined && sameModelSelection(current, target)) return
+  if (!writeAgentSelection(ctx, agent, target)) {
     ctx.logger.warn(
-      'dolores: permissionPresets unavailable — emanation sessions will read "Custom" in the permission chip',
+      'dolores: no model selection write surface available (agent.model / sessionController.agents.selectForNextRequest) — session selection cannot be reconciled',
     )
     return
   }
-  let changed = false
-  for (const [key, spec] of Object.entries(EMANATION_PERMISSION_PRESETS)) {
-    if (Object.hasOwn(presets, key)) continue
-    presets[key] = { ...spec }
-    changed = true
-  }
-  if (changed && typeof service?.emitCatalogChanged === 'function') {
-    service.emitCatalogChanged()
-  }
+  ctx.logger.info(
+    'dolores: pinned session selection %s/%s @ %s (resolved from %s/%s @ %s)',
+    target.provider, target.model, target.reasoningEffort ?? 'default',
+    current?.provider ?? 'unset', current?.model ?? 'unset', current?.reasoningEffort ?? 'default',
+  )
 }
 
 /**
@@ -1040,21 +1041,16 @@ const egoTools = [
     name: 'moss_wait_next',
     // 结果协议带 cancel=true: MOSS 侧 wait_actions_done 后回结果, plugin 立刻 cut 本 turn,
     // 下一 step 不再跑 — 用它代替没人看的 final answer. turn 由 awaitToolResult 在 execute 时捕获.
-    description: 'Yield the turn without a final answer — for when you have nothing to say. Waits for your running actions to finish, then ends the turn (returns "yielded"). You do not need this to get the next moment: mindflow issues moments on demand, and ending your output ends the turn too. timeout (seconds) arms a one-shot self-wake knock if a moment you expect may not come (losable: a next moment arriving first cancels it).',
+    description: 'Yield the turn without a final answer — for when you have nothing to say. Waits for your running actions to finish, then ends the turn (returns "yielded"). You do not need this to get the next moment: mindflow issues moments on demand, and ending your output ends the turn too. The note belongs to the next frame: `expect` — one short line of what you are waiting for (carried into the next moment and shown on the screen top bar); `prepare` — the CTML to fire when the next turn opens with a bare moss_reply_first(). Both are one-shot; the next wait_next replaces them. `timeout` (seconds) arms a one-shot self-wake knock if a moment you expect may not come (losable: a next moment arriving first cancels it).',
     parameters: {
       timeout: { type: 'number', description: 'seconds before a one-shot self-wake knock; omit for no timeout.' },
-      quick_replies: {
-        type: 'array',
-        description: 'temporary quick replies for the coming wait: [{key, description, ctml}]; replaces the previous temporary list; shown on the ghost notice, consumed on use.',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            key: { type: 'string' },
-            description: { type: 'string' },
-            ctml: { type: 'string' },
-          },
-        },
+      expect: {
+        type: 'string',
+        description: 'optional, one short line: what you are waiting for. Carried into the next moment frame and shown on the screen top bar; one-shot.',
+      },
+      prepare: {
+        type: 'string',
+        description: 'optional CTML to fire when the next turn opens via a bare moss_reply_first(); one-shot.',
       },
     },
     output: {
@@ -1150,9 +1146,11 @@ const egoTools = [
 //    selection. 于是删掉这份私有结构的第一版补丁, 启动第一次请求直接 "has no provider/model".
 //
 // 所以两端都归位到官方, 权威链只剩一条: 会话级选择 (model/selection 事件 + live picked) → 全局默认.
+// 官方写的入口随 dsh 版本漂移 (0.2.0 sessionController.agents.selectionFor/selectForNextRequest,
+// 0.2.2+ agent.model.current/select), 统一走 readAgentSelection / writeAgentSelection 特性探测.
 //   - create: 给 agentOptions (provider/model 取 agentDefaultModel);
-//   - session-start: 装官方 selection (selectionFor, 幂等);
-//   - thinking/enter: selectForNextRequest 写一次 (durable 事件 + live picked) ——
+//   - session-start: 装官方 selection (0.2.0 需 selectionFor 幂等安装; 0.2.2 内建于 agent.model);
+//   - thinking/enter: 写一次 selection (durable 事件 + live picked) ——
 //     **模型与档位共用这一个写口**: 一帧里 (provider, model, effort) 合成一次调用.
 //     不用 selectModel RPC: 它会顺手 saveSelection, 即 ghost 声明一次会改掉人类的全局默认.
 //     python 侧那条 _push_effort_officially (走 selectModel) 因此已删除 —— 全局只有一个写口.
@@ -1160,11 +1158,11 @@ const THINKING_DEPTHS: readonly string[] = ['off', 'low', 'high', 'max']
 
 /** 官方 model selection 面 — 结构化依赖, 不新增包依赖 (拿不到就是 undefined, 要吵). */
 interface SessionControllerLike {
-  agents: {
-    selectionFor(agent: Agent): {
+  agents?: {
+    selectionFor?(agent: Agent): {
       current: { provider: string; model: string; reasoningEffort?: string }
     }
-    selectForNextRequest(
+    selectForNextRequest?(
       agent: Agent,
       selection: { provider: string; model: string; reasoningEffort?: string },
     ): void
@@ -1177,17 +1175,20 @@ function getSessionController(ctx: Context): SessionControllerLike | undefined {
 
 /**
  * 让这个 agent 挂上官方那一条 selection 链 (幂等, session-start 调一次).
- * 拿不到服务就大声报错 —— 静默降级正是上一版真正失效的原因.
+ * 0.2.2 起该链内建在 Agent 上 (agent.model), 无链可装; 0.2.0 仍需 sessionController.agents.selectionFor.
+ * 两边都拿不到就大声报错 —— 静默降级正是上一版真正失效的原因.
  */
 function installOfficialSelection(agent: Agent, ctx: Context): void {
-  const controller = getSessionController(ctx)
-  if (controller === undefined) {
+  if (agentModelOf(agent) !== undefined) return
+  const agents = getSessionController(ctx)?.agents
+  const selectionFor = agents?.selectionFor
+  if (agents === undefined || typeof selectionFor !== 'function') {
     ctx.logger.error(
-      'dolores: sessionController 不可达 — 思考档读不到也写不进, 界面改档位不会生效',
+      'dolores: 模型 selection 接口不可达 (agent.model 与 sessionController.agents.selectionFor 都缺失) — 思考档读不到也写不进, 界面改档位不会生效',
     )
     return
   }
-  controller.agents.selectionFor(agent)
+  selectionFor.call(agents, agent)
 }
 
 /**
@@ -1197,11 +1198,9 @@ function installOfficialSelection(agent: Agent, ctx: Context): void {
 function egoModelSelection(ctx: Context): { provider: string; model: string; reasoningEffort?: string } {
   const fallback = ctx.agentDefaultModel.currentSelection()
   if (doloresEgoSessionId === null) return fallback
-  const controller = getSessionController(ctx)
-  if (controller === undefined) return fallback
   const ego = ctx.agents.get(doloresEgoSessionId)
   if (ego === undefined) return fallback
-  const current = controller.agents.selectionFor(ego).current
+  const current = readAgentSelection(ctx, ego)
   if (typeof current?.provider !== 'string' || current.provider === '' ||
       typeof current?.model !== 'string' || current.model === '') {
     return fallback
@@ -1392,9 +1391,7 @@ function installEgoAgentStart(ctx: Context, assemble: (agent: Agent) => void): v
 export function apply(ctx: Context) {
   // ── 0. deployment default model is configuration, never a session side effect ──
   guardDeploymentDefault(ctx)
-  // ── 0a. emanation permission presets: name the knob pairs emanation sessions record ──
-  ensureEmanationPermissionPresets(ctx)
-  // ── 0b. agent preset: 程序化注册 dolores-ego (0.2.0 起替代 .agent-presets/ 目录发现) ──
+  // ── 0. agent preset: 程序化注册 dolores-ego (0.2.0 起替代 .agent-presets/ 目录发现) ──
   // register 同步把定义写入 registry (mount 前可见), 激活异步完成; 失败仅告警不打断 boot.
   ctx.get('agentPresets').register({
     id: DOLORES_EGO_PRESET,
@@ -2228,6 +2225,9 @@ function compactSurface(
             ctx.logger.warn('dolores: emanation inbox clear failed: %s', String(error))
           }
           handle.agent.session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } })
+          // Every emanation runs unconfined (`danger-full-access`): the OS boundary is the host
+          // supervisor's sandbox and a nested Seatbelt cannot start, so dsh's own sandbox would
+          // only break its tools. The assigned workspace is a session-position convention.
           handle.agent.session.append('sandbox/mode', { mode: permission })
           // Structural, not a UI default: an emanation has no human at the turn boundary.
           handle.agent.session.append('approval/policy', { policy: 'never' })

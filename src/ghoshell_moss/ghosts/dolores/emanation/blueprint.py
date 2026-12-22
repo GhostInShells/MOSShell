@@ -714,11 +714,12 @@ class EmanationModule(Generic[LOOP], ABC):
             session builds the ``SessionPosition`` and renders the ``<session-position>``
             container; a kind never writes the frame around it.
         :param workspace: the cognitive scope — the session's cwd, relative paths, project docs.
-        :param writable: the strict write fence: one root or several. None means read-only.
-            It may narrow ``workspace`` (the plugin enforces it); it never widens it silently.
+        :param writable: the assigned workspace — the directory the session's session-position
+            names as the place writes belong (a convention, not sandbox enforcement: every
+            emanation runs with the ego's permissions). None carries a read-only marker instead.
         :param cwd: the directory the session stands in — independent of ``writable``, so a
-            read-only session can read a target directory without write access. None falls
-            back to ``writable``, then the project home.
+            read-only-marked session can sit in a target directory. None falls back to
+            ``writable``, then the project home.
         :param main_commands: a builder for the body's primary verbs (e.g. reply / commit).
             Applied to the main channel after the system primitives; not gated.
         :param anchor: the coordinate to fork from; None starts from an empty conversation.
@@ -780,7 +781,10 @@ class EmanationsConfig(ConfigType):
             "`send(kind/name, text__)` leaves a message in that emanation's inbox "
             "(`emanation/kind/name:inbox`), and answers come back the same way. "
             "A create verb may take an `anchor` — an `owner/coord` memento anchor to fork "
-            "from (`\"\"` starts a fresh session; omitted forks from your next step edge)."
+            "from (`\"\"` starts a fresh session; omitted forks from your next step edge). The "
+            "anchor may also be another emanation's memento anchor (emanation to emanation, not "
+            "only the ego's); forking from a historical anchor misses the shared prefix cache, "
+            "so weigh that cost before reaching back."
         ),
         description="The root instruction; a kind's own instruction rides its child channel.",
     )

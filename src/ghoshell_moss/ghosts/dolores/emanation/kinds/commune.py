@@ -1106,8 +1106,8 @@ class CommuneLoop(EmanationLoop):
             (
                 f"Commune `commune/{self._info.name}` — you govern the directory `{self._path}`. "
                 "Your job is to maintain this directory's environment grounded in facts (its "
-                "files — GROUND.md and what they cite). Reads reach the whole project; writes "
-                "stop at this directory."
+                f"files — GROUND.md and what they cite). Assigned workspace: `{self._path}` — "
+                "keep your writes there (a convention); reads reach the whole project."
             ),
             (
                 "Your own control channel is `commune`: its `goal` notice carries status, goal "
@@ -1510,8 +1510,8 @@ class CommuneWorkLoop(EmanationLoop):
                 "task — see the inputs above."
             ),
             (
-                f"Directory: `{self._path}` — the only tree you may write (cwd / writable). "
-                "Reads reach the whole project."
+                f"Assigned workspace: `{self._path}` — keep your writes there (a convention); "
+                "reads reach the whole project."
             ),
             (
                 "Communication: the commune's room is the `messagebox` channel you belong to "
@@ -2748,10 +2748,8 @@ class CommuneEmanation(EmanationMeta):
     )
     description: str = Field(
         default=(
-            "A directory-governing emanation for large planned and parallel work — created on "
-            "an existing directory, driven by one goal at a time; it maintains the directory's "
-            "environment and delegates repetitive work as leaf works or sub-communes under a "
-            "shared tree budget."
+            "A tree-shaped, fractal community for large planned work: hand a directory over "
+            "to a commune to iterate — long-lived (usually not reclaimed); high token cost."
         ),
         description="Why/when the ego should use this kind.",
     )

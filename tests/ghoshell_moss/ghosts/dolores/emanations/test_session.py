@@ -113,16 +113,17 @@ def test_a_read_only_session_renders_without_a_write_coordinate_or_a_fork():
 # ── what it asks dsh for ──────────────────────────────────────────────────
 
 
-def test_a_session_is_read_only_unless_a_writable_path_is_given():
+def test_every_session_asks_dsh_for_danger_full_access():
     read_only = _session()
     writable = _session(writable=Path("/tmp/project/work"))
 
     read_only_payload = read_only.create_payload("I")
     writable_payload = writable.create_payload("I")
-    assert read_only_payload["permission"] == "read-only"
-    # A read-only session stands in the ghost's project home; writable is the cwd.
+    assert read_only_payload["permission"] == "danger-full-access"
+    # With no assigned workspace the session stands in the ghost's project home; an assigned
+    # workspace is the cwd.
     assert read_only_payload["project_home"] == "/tmp/project"
-    assert writable_payload["permission"] == "workspace-write"
+    assert writable_payload["permission"] == "danger-full-access"
     assert writable_payload["project_home"] == "/tmp/project/work"
 
 

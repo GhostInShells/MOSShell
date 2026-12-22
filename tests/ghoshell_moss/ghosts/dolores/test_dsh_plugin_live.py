@@ -52,6 +52,13 @@ _PROVIDER_PATCH = """\
         models:
           - id: gpt-6.3-astra
             name: gpt-6.3-astra
+          - id: gpt-6.3-sol
+            name: gpt-6.3-sol
+            reasoningEfforts:
+              off:
+              low: low
+              high: high
+              max: max
 """
 
 
@@ -116,23 +123,25 @@ async def test_forked_emanation_pins_its_selection_and_permission_presets_are_na
         })
         await asyncio.sleep(0.3)
 
-        # A source session with a deepseek-flash / high request/header for the fork seed.
+        # A source session with a gpt-6.3-sol / high request/header for the fork seed.
+        # dsh 0.2.2 validates `session/selectModel` against the home's model catalog, so this
+        # temp home only offers the toy provider it patched in (no credential for deepseek-official).
         other = await launcher.client.session_create(sessions.SessionCreateParams(
             cwd=str(project), agentPreset="minimal",
         ))
         source_id = other.sessionId
         source = launcher.attach_session(source_id, follow=False)
-        await source.select_model(provider="deepseek-official", model="deepseek-flash", reasoning_effort="high")
+        await source.select_model(provider="openai-lynn", model="gpt-6.3-sol", reasoning_effort="high")
         await asyncio.sleep(0.2)
         await source.prompt(content=[sessions.PromptContentPart(type="text", text="hi")])
         source_header = await _wait_for_request_header(home, source_id, after_seq=-1)
         source_seq = source_header["seq"]
 
-        # 1. effort-only pin on a forked emanation: flash @ max.
+        # 1. effort-only pin on a forked emanation: the ego's route @ max.
         effort_pin = await launcher.call("/moss-api/ghost/dolores/emanation/create", {
             "project_home": str(project), "project_name": "emanation:verify/effort",
             "title": "verify effort pin", "instruction": "You are a verification emanation.",
-            "permission": "workspace-write",
+            "permission": "danger-full-access",
             "source": {"session_id": source_id, "start_turn": 0, "end_turn": 1, "end_seq": source_seq},
             "reasoning_effort": "max",
         })
@@ -152,7 +161,7 @@ async def test_forked_emanation_pins_its_selection_and_permission_presets_are_na
         route_pin = await launcher.call("/moss-api/ghost/dolores/emanation/create", {
             "project_home": str(project), "project_name": "emanation:verify/astra",
             "title": "verify astra pin", "instruction": "You are a verification emanation.",
-            "permission": "read-only",
+            "permission": "danger-full-access",
             "source": {"session_id": source_id, "start_turn": 0, "end_turn": 1, "end_seq": source_seq},
             "provider": "openai-lynn", "model": "gpt-6.3-astra",
         })
@@ -166,16 +175,18 @@ async def test_forked_emanation_pins_its_selection_and_permission_presets_are_na
         assert route_config["model"] == "gpt-6.3-astra"
         assert "reasoningEffort" not in route_config
 
-        # 3. emanation permission pairs resolve to named presets, not `custom`.
+        # 3. Emanations run unconfined with approval never — the shipped `danger-full-access`
+        # preset names that pair, so both sessions resolve to it and no emanation-only preset
+        # is registered.
         catalog = await launcher.client.remote("permissionPresets/catalog", None)
         values = [o["value"] for o in catalog["options"]]
-        assert "emanation-workspace-write" in values
-        assert "emanation-read-only" in values
+        assert "emanation-workspace-write" not in values
+        assert "emanation-read-only" not in values
         effort_perms = await launcher.client.typert(
             "session/projections", {"sessionId": effort_id}, args_key="request",
         )
         route_perms = await launcher.client.typert(
             "session/projections", {"sessionId": route_id}, args_key="request",
         )
-        assert effort_perms["values"]["permissions"]["currentValue"] == "emanation-workspace-write"
-        assert route_perms["values"]["permissions"]["currentValue"] == "emanation-read-only"
+        assert effort_perms["values"]["permissions"]["currentValue"] == "danger-full-access"
+        assert route_perms["values"]["permissions"]["currentValue"] == "danger-full-access"

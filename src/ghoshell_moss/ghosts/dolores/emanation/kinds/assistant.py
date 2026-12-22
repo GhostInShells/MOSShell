@@ -481,6 +481,11 @@ class AssistantLoop(EmanationLoop):
                 "record to leave; its title is also reported to the ego's message-box room."
             ),
         ]
+        if self._workspace is not None:
+            paragraphs.append(
+                f"Assigned workspace: `{self._workspace}` — keep your writes there (a "
+                "convention); reads reach the whole project."
+            )
         if prompt:
             paragraphs.append(
                 "Your prompt (the line's AGENTS.md), verbatim:\n" + prompt

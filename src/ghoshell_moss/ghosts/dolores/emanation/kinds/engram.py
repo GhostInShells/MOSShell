@@ -341,25 +341,26 @@ class EngramLoop(EmanationLoop):
             return [
                 (
                     f"Engram read — a zero-context recall on `{self._path}` (engram "
-                    f"`{self._engram}`). This session opened fresh with no ego conversation and "
-                    "is set to read-only. The directory's own files (GROUND.md and what it cites) "
-                    "are the truth; answer the question in the input from what you can read "
-                    "there. Finish with your final answer as your last message — the runtime "
-                    "returns only that answer and records nothing on the line."
+                    f"`{self._engram}`). This session opened fresh with no ego conversation "
+                    "and carries a read-only marker: do not modify files. The directory's own "
+                    "files (GROUND.md and what it cites) are the truth; answer the question in "
+                    "the input from what you can read there. Finish with your final answer as "
+                    "your last message — the runtime returns only that answer and records "
+                    "nothing on the line."
                 ),
             ]
         return [
             (
                 f"Engram write — an update to `{self._engram}` at `{self._path}`. This session "
                 "forks the ego's own context (or an explicit anchor), so it carries the ego's "
-                "authorization to change this directory's long-term knowledge. Writes stop at "
-                "this directory (cwd / writable); reads reach the whole project. Finish with "
-                "your final answer — the runtime records it on the engram line as the update "
-                "record (ego coord + claim + path + answer) and returns only that answer; do "
-                "not commit yourself."
+                "authorization to change this directory's long-term knowledge. Assigned "
+                f"workspace: `{self._path}` — keep your writes there by convention; reads reach "
+                "the whole project. Finish with your final answer — the runtime records it on "
+                "the engram line as the update record (ego coord + claim + path + answer) and "
+                "returns only that answer; do not commit yourself."
             ),
             (
-                f"Directory: `{self._path}` — the only tree you may write (cwd / writable). "
+                f"Assigned workspace: `{self._path}` — keep your writes there. "
                 f"Governance note: {self._description}"
             ),
         ]
@@ -766,9 +767,10 @@ class EngramModule(AbsEmanationModule[EngramLoop]):
         async def read(path: str, text__: str = "") -> str:
             """Zero-context read — ask the engram's directory a question.
 
-            Opens a fresh read-only session with no ego context, cwd = the directory and its
-            GROUND.md as the opening face, then returns only its final answer later as one
-            `engram_answer` output. Nothing is written and nothing is recorded on the line.
+            Opens a fresh zero-context session marked read-only with no ego context, cwd = the
+            directory and its GROUND.md as the opening face, then returns only its final
+            answer later as one `engram_answer` output. Nothing is written and nothing is
+            recorded on the line.
             Requires the engram to be opened first.
 
             :param path: the engram's directory.
@@ -816,9 +818,9 @@ class EngramEmanation(EmanationMeta):
     )
     description: str = Field(
         default=(
-            "Engrams — long-lived governance fields of directories: ego-projected writes, "
-            "zero-context reads; the directory's files are the truth, the engram line records "
-            "the updates."
+            "A governance field for a long-lived knowledge directory: an ego-forked emanation "
+            "writes, a zero-context emanation reads, and the update trail stays on the line; "
+            "use with routines for upkeep."
         ),
         description="Why/when the ego should use this kind.",
     )
@@ -832,14 +834,14 @@ class EngramEmanation(EmanationMeta):
             "by the ego's own body). The address is derived from the path relative to home, "
             "so re-opening the same directory lands on the same line.\n"
             "\n"
-            "`read(path, question)` is a zero-context read: a fresh read-only session (no ego "
-            "prefix), cwd = the directory, its GROUND.md rendered as the opening face; it "
-            "returns only its final answer as one `engram_answer` output and records nothing. "
-            "`write(path, text__=update, anchor=...)` is an ego-projected write: by default "
-            "it forks your next step edge (so the writer carries your authorization and "
-            "context); `owner/coord` forks that anchor, `\"\"` starts fresh. It may write "
-            "only inside the directory and its final answer becomes the update record on the "
-            "engram line. `meta(limit=12)` lists the fields.\n"
+            "`read(path, question)` is a zero-context read: a fresh session marked read-only "
+            "(no ego prefix), cwd = the directory, its GROUND.md rendered as the opening face; "
+            "it returns only its final answer as one `engram_answer` output and records "
+            "nothing. `write(path, text__=update, anchor=...)` is an ego-projected write: by "
+            "default it forks your next step edge (so the writer carries your authorization "
+            "and context); `owner/coord` forks that anchor, `\"\"` starts fresh. Its assigned "
+            "workspace is the directory, and its final answer becomes the update record on "
+            "the engram line. `meta(limit=12)` lists the fields.\n"
             "\n"
             "Use engrams for long-lived shared facts (the old superego's fields): write "
             "through them instead of editing the directory ad hoc, and read through them "

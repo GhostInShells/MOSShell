@@ -102,3 +102,28 @@ supervisor in `moss-ghost`, so `exec` can open up later and exit codes can drive
 - Next: reopen `exec`'s `import`/IoC once the sandbox is felt; add cross-platform Windows
   later; denial-vs-runner-failure classification if the agent-driven subprocess sandbox
   (dsh-style `confine(argv)`) is built on top.
+
+## 2026-12-23 — emanations run unconfined; dsh's per-session sandbox is not used
+
+The host supervisor's Seatbelt wraps the whole worker, and macOS Seatbelt cannot nest:
+a second `sandbox-exec` inside it fails at start (`sandbox_apply: Operation not
+permitted`). dsh's `workspace-write` sandbox on a child process therefore only breaks the
+session's tools (`SandboxUnavailableError`), it enforces nothing.
+
+- **Decision (thirdgerb)**: every emanation session runs with `sandbox/mode:
+  danger-full-access` and `approval/policy: never` — the same permission posture the ego
+  gets, with no dsh-side sandbox. The OS boundary is the host supervisor's sandbox
+  (default on); the assigned workspace is a **convention**, not enforcement.
+- **Session-position is the soft surface**: each kind's paragraphs name the assigned
+  workspace (`Assigned workspace: <path> — keep your writes there (a convention)`) or a
+  read-only marker (`Read-only marker: this run writes no files`). The global inception's
+  *Write boundaries* paragraph states that all sessions share permissions and that the
+  assignment must be respected.
+- The emanation-only permission presets (`emanation-read-only` /
+  `emanation-workspace-write`) are removed: (`danger-full-access`, `never`) resolves to
+  the shipped preset. `dsh_plugin`'s `permissionPresets` injection is gone with them.
+- `additionalWritableRoots` (dsh ≥ 0.2.2 / 0.3.0-rc) is the only extra-root knob and is
+  deployment-level — not per-session, and moot while the nested sandbox cannot start.
+- Open: why the ego's bash runs while the same-settings emanation failed is still
+  unexplained from this round's facts (it is unrelated to the mode string — both recorded
+  `workspace-write`).

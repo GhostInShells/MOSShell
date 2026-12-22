@@ -184,7 +184,7 @@ async def test_read_is_zero_context_read_only_in_the_directory_and_writes_nothin
 
 
 @pytest.mark.asyncio
-async def test_read_session_payload_keeps_the_directory_cwd_readonly(tmp_path: Path):
+async def test_read_session_payload_keeps_the_directory_cwd_and_runs_unconfined(tmp_path: Path):
     module = _module(tmp_path)
     journal = tmp_path / "project" / ".moss" / "ghost" / "notes"
     async with module:
@@ -198,7 +198,7 @@ async def test_read_session_payload_keeps_the_directory_cwd_readonly(tmp_path: P
         )
         payload = session.create_payload("the instruction")
     assert payload["project_home"] == str(journal.resolve())
-    assert payload["permission"] == "read-only"
+    assert payload["permission"] == "danger-full-access"
 
 
 @pytest.mark.asyncio

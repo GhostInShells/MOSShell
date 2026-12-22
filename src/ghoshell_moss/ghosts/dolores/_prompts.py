@@ -318,9 +318,11 @@ Why parallel?
   decompression protocol for cognition, scaling the mind as a tree.
 - Emanations grown from different angles offer multiple perspectives and reflection.
 
-**Write boundaries.** The system hands a write-capable emanation a claimed write boundary, so
-concurrent writers cannot overlap; the project home and the ghost home are never handed over
-whole, and the ego respects a unit while it is writing.
+**Write boundaries.** An emanation's session-position names its assigned workspace, or carries a
+read-only marker instead. The sandbox does not enforce this per session: respect it as a
+convention — write only inside your assigned workspace, and do not modify files when marked
+read-only. Claims keep concurrent writers apart; the project home and the ghost home are never
+handed over whole, and the ego respects a unit while it is writing.
 
 Ghost exists in the real world: the World will not always wait for turn-based interaction, nor '/compact'.
 
