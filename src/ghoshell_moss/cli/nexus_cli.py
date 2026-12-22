@@ -1,22 +1,22 @@
-"""Nexus CLI — local, scope-isolated MOSS runtime servers driven over HTTP.
+"""Nexus CLI — local, scope-isolated MOSS runtimes addressed by name.
 
-``moss nexus serve <name>`` starts a nexus: a MOSS runtime in its own temp network scope
-(never mixed into the main net) whose main channel is ``matrix`` (mesh + nodes), serving a
-small HTTP API on 127.0.0.1. The name -> url mapping lives in the workspace registry
-(``runtime/cache/nexus/<name>.json``), so every other command addresses the nexus by name.
+``moss nexus serve <name> <room>`` starts a nexus: a MOSS runtime in a derived network
+scope (``<parent_scope>--<name>``, never mixed into the main net) whose main channel is
+``matrix`` (mesh + nodes); it runs its own mindflow and posts interpretation results and
+attention moments into the messagebox ``room``. ``moss nexus interpret <name> <ctml>``
+queues a CTML unit through the runtime's loopback control port and returns immediately.
+
+The name -> control port map lives in the workspace registry (``runtime/cache/nexus/<name>.json``).
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import re
 import shlex
 import signal
-import urllib.error
-import urllib.parse
-import urllib.request
+import sys
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
@@ -26,7 +26,7 @@ from ghoshell_moss.cli.utils import echo, print_error, print_info, print_success
 
 nexus_app = typer.Typer(
     name="nexus",
-    help="Nexus — a local, scope-isolated MOSS runtime served over HTTP.",
+    help="Nexus — a local, scope-isolated MOSS runtime addressed by name.",
     no_args_is_help=True,
 )
 
@@ -36,7 +36,7 @@ _NODES_ROOTS_ENV = "MOSS_NEXUS_NODES_ROOTS"
 
 
 # ---------------------------------------------------------------------------
-# registry + HTTP helpers
+# registry + control-port helpers
 # ---------------------------------------------------------------------------
 
 def _discover_env():
@@ -66,48 +66,25 @@ def _resolve_entry(name: str) -> dict:
     return entry
 
 
-def _call(
-        entry: dict,
-        method: str,
-        path: str,
-        *,
-        body: str = "",
-        params: dict | None = None,
-        token: str = "",
-) -> dict:
-    """One HTTP call to a nexus; always returns a JSON dict (errors become ``ok: false``)."""
-    url = str(entry.get("url", "")).rstrip("/") + path
-    if params:
-        url += "?" + urllib.parse.urlencode(params)
-    headers: dict[str, str] = {}
-    if token:
-        headers["X-Nexus-Token"] = token
-    data = body.encode("utf-8") if body else None
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(request) as response:
-            raw = response.read().decode("utf-8", "replace")
-            return json.loads(raw) if raw else {"ok": True}
-    except urllib.error.HTTPError as error:
-        raw = error.read().decode("utf-8", "replace")
-        try:
-            return json.loads(raw)
-        except Exception:
-            return {"ok": False, "error": f"HTTP {error.code}: {raw[:200]}"}
-    except urllib.error.URLError as error:
-        return {"ok": False, "error": f"cannot reach nexus: {error}"}
+def _send_interpret(entry: dict, ctml: str, *, interrupt: bool = False, token: str = "") -> dict:
+    from ghoshell_moss.nexus.wire import send_interpret_request
+
+    return send_interpret_request(
+        str(entry.get("host") or "127.0.0.1"),
+        int(entry.get("port") or 0),
+        ctml,
+        interrupt=interrupt,
+        token=token,
+        timeout=10.0,
+    )
 
 
-def _emit(resp: dict) -> None:
+def _emit_interpret(resp: dict) -> None:
     if not resp or not resp.get("ok"):
-        print_error((resp or {}).get("error") or "nexus call failed")
-        text = (resp or {}).get("text")
-        if text:
-            echo(text)
+        print_error((resp or {}).get("error") or "nexus rejected the request")
         raise typer.Exit(code=1)
-    text = resp.get("text")
-    if text:
-        echo(text)
+    pending = resp.get("pending")
+    echo("accepted" + (f" (pending {pending})" if pending else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -117,9 +94,12 @@ def _emit(resp: dict) -> None:
 @nexus_app.command("serve")
 def serve(
         name: str = typer.Argument(..., help="nexus name — its cell name and registry key."),
+        room: str = typer.Argument(
+            ..., help="Messagebox room results and moments are posted to (a bare account address = its inbox).",
+        ),
         scope: str = typer.Option(
             "", "--scope",
-            help="Network scope to pin; empty = a fresh temp scope `<name>-<uid6>` (never mixed into the main net).",
+            help="Pin the nexus's network scope; empty = derived `<parent_scope>--<name>`.",
         ),
         nodes_path: list[str] = typer.Option(
             None, "--nodes-path",
@@ -127,43 +107,38 @@ def serve(
         ),
         token: str = typer.Option(
             "", "--token",
-            help="Require this token on every request (6 chars suggested); printed as the first stdout line.",
+            help="Require this token on every interpret request; printed as a line on stdout.",
         ),
-        host: str = typer.Option("127.0.0.1", "--host", help="HTTP listen address."),
 ):
-    """Start a nexus — a local, scope-isolated MOSS runtime on HTTP.
+    """Start a nexus — a scope-isolated MOSS runtime driven by `moss nexus interpret`.
 
     Run it as a background job (your harness's background job, not `nohup ... &`).
-    Once ready it prints its url; the workspace registry maps `name -> url` so
-    `moss nexus send/observe/facade` can address it by name. Exits on SIGTERM or
-    `moss nexus exit <name>`.
+    The runtime lives in a derived scope `<parent_scope>--<name>`; every interpretation
+    result and every attention moment lands in the messagebox `room` (read it there: unread
+    notice, `wait`, `read`). Exits on SIGTERM or `moss nexus exit <name>`; the workspace
+    registry maps `name -> 127.0.0.1:<control port>`.
     """
-    from ghoshell_moss.core.blueprint.cell import short_uid
-    from ghoshell_moss.core.blueprint.environment import Environment
+    from ghoshell_moss.core.blueprint.message_bus import resolve_room_address
+    from ghoshell_moss.nexus.bridge import NexusBridge
     from ghoshell_moss.nexus.registry import NexusRegistry
-    from ghoshell_moss.nexus.server import NexusServer
 
     if not _NAME_RE.fullmatch(name):
         print_error(f"invalid nexus name {name!r} (allowed: letters, digits, '_', '.', '-').")
         raise typer.Exit(code=1)
 
-    base = Environment.discover()
-    nexus_scope = (scope or "").strip() or f"{name}-{short_uid()}"
-    env = Environment(
-        workspace=base.workspace_path,
-        project=base.project_path,
-        mode=base.mode_name or None,
-        network=base.network or None,
-        scope=nexus_scope,
-    )
-    env.seal()
-
-    registry = NexusRegistry(env.workspace_path)
+    base = _discover_env()
+    registry = NexusRegistry(base.workspace_path)
     existing = registry.read(name)
     if existing is not None and NexusRegistry.is_alive(existing.get("pid")):
         print_error(
-            f"nexus {name!r} is already running (pid {existing.get('pid')}, url {existing.get('url')})."
+            f"nexus {name!r} is already running (pid {existing.get('pid')}, port {existing.get('port')})."
         )
+        raise typer.Exit(code=1)
+
+    try:
+        resolved_room = resolve_room_address(room)
+    except Exception as error:
+        print_error(f"invalid room {room!r}: {error}")
         raise typer.Exit(code=1)
 
     roots: list[Path] = [Path(raw).expanduser().resolve() for raw in (nodes_path or [])]
@@ -175,30 +150,26 @@ def serve(
                 for part in raw_roots.split(os.pathsep) if part.strip()
             ]
 
-    server = NexusServer(env=env, name=name, roots=roots or None, token=token, host=host)
+    bridge = NexusBridge(
+        env=base,
+        name=name,
+        room=resolved_room,
+        roots=roots or None,
+        token=token,
+        scope=scope.strip(),
+    )
 
     async def _run() -> None:
-        async with server:
-            registry.write(name, {
-                "name": name,
-                "url": server.url,
-                "pid": os.getpid(),
-                "scope": env.network_scope,
-                "cell": server.cell_address,
-                "token_required": bool(token),
-            })
+        async with bridge:
+            entry = bridge.entry or {}
             if token:
                 echo(token)
             print_success(
-                f"[nexus] {name} ready — {server.url}  scope={env.network_scope}  cell={server.cell_address}"
+                f"[nexus] {name} ready — 127.0.0.1:{entry.get('port')}  "
+                f"scope={entry.get('scope')}  room={entry.get('room')}  cell={entry.get('cell')}"
             )
-            print_info(
-                f"[nexus] send: moss nexus send {name} '<ctml>'  ·  observe: moss nexus observe {name}"
-            )
-            try:
-                await server.wait_closed()
-            finally:
-                registry.remove(name)
+            print_info(f"[nexus] interpret: moss nexus interpret {name} '<ctml>'")
+            await bridge.wait_closed()
 
     prev_term = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
@@ -210,71 +181,54 @@ def serve(
 
 
 # ---------------------------------------------------------------------------
-# send / observe / interrupt / facade / exit / list
+# interpret / exit / list
 # ---------------------------------------------------------------------------
 
-@nexus_app.command("send")
-def send(
+@nexus_app.command("interpret")
+def interpret(
         name: str = typer.Argument(..., help="nexus name."),
-        ctml: str = typer.Argument(..., help="One complete CTML unit to interpret."),
-        until: str = typer.Option(
-            "stopped", "--until",
-            help="How far to wait: compiled | stopped (all tasks done) | observed (always_observe done).",
+        ctml: str = typer.Argument(
+            None, help="One CTML unit; omit (or `-`) to read it from stdin.",
+        ),
+        interrupt: bool = typer.Option(
+            False, "--interrupt",
+            help="Clear the nexus's running track before queueing this unit.",
         ),
         token: str = typer.Option("", "--token", help="Token, when serve used --token."),
 ):
-    """Send one CTML unit to the nexus and print the resulting observation."""
+    """Queue one CTML unit for the nexus's interpreter and return immediately (accept/rejected).
+
+    The nexus runs queued units serially; each result arrives as a message in the serve
+    `room` (read it through the messagebox). Without a positional CTML (or with `-`) the
+    unit is read from stdin — a heredoc avoids shell quoting:
+
+        moss nexus interpret <name> <<'EOF'
+        <matrix.nodes:list/>
+        EOF
+    """
     entry = _resolve_entry(name)
-    resp = _call(entry, "POST", "/ctml", body=ctml, params={"until": until}, token=token)
-    _emit(resp)
-
-
-@nexus_app.command("observe")
-def observe(
-        name: str = typer.Argument(..., help="nexus name."),
-        token: str = typer.Option("", "--token", help="Token, when serve used --token."),
-):
-    """Wait for the nexus's next observation frame and print it."""
-    entry = _resolve_entry(name)
-    resp = _call(entry, "POST", "/observe", token=token)
-    _emit(resp)
-
-
-@nexus_app.command("interrupt")
-def interrupt(
-        name: str = typer.Argument(..., help="nexus name."),
-        token: str = typer.Option("", "--token", help="Token, when serve used --token."),
-):
-    """Clear the nexus's running track (interrupt)."""
-    entry = _resolve_entry(name)
-    resp = _call(entry, "POST", "/interrupt", token=token)
-    _emit(resp)
-
-
-@nexus_app.command("facade")
-def facade(
-        name: str = typer.Argument(..., help="nexus name."),
-        path: str = typer.Argument(
-            "", help="Channel path; empty = every channel's path + description.",
-        ),
-        token: str = typer.Option("", "--token", help="Token, when serve used --token."),
-):
-    """Read the nexus's channel facade — an outline, or one channel subtree's full facade."""
-    entry = _resolve_entry(name)
-    params = {"path": path} if path else None
-    resp = _call(entry, "GET", "/facade", params=params, token=token)
-    _emit(resp)
+    if ctml is None or ctml == "-":
+        ctml = sys.stdin.read()
+    if not ctml.strip():
+        print_error("empty ctml — pass a CTML argument or write it to stdin.")
+        raise typer.Exit(code=1)
+    resp = _send_interpret(entry, ctml, interrupt=interrupt, token=token)
+    _emit_interpret(resp)
 
 
 @nexus_app.command("exit")
 def exit_nexus(
         name: str = typer.Argument(..., help="nexus name."),
-        token: str = typer.Option("", "--token", help="Token, when serve used --token."),
 ):
-    """Ask a nexus to shut down."""
+    """Stop a nexus (SIGTERM to its serve process; the runtime child stops with it)."""
     entry = _resolve_entry(name)
-    resp = _call(entry, "POST", "/shutdown", token=token)
-    _emit(resp)
+    pid = int(entry.get("pid") or 0)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as error:
+        print_error(f"cannot signal nexus {name!r} (pid {pid}): {error}")
+        raise typer.Exit(code=1)
+    print_success(f"nexus {name} shutting down")
 
 
 @nexus_app.command("list")
@@ -288,7 +242,10 @@ def list_nexuses():
         return
     for name, entry in sorted(entries.items()):
         state = "alive" if NexusRegistry.is_alive(entry.get("pid")) else "stale"
-        echo(f"{name}\t{entry.get('url', '')}\tpid={entry.get('pid', '?')}\t{state}\tscope={entry.get('scope', '')}")
+        echo(
+            f"{name}\t127.0.0.1:{entry.get('port', '?')}\tpid={entry.get('pid', '?')}\t{state}"
+            f"\tscope={entry.get('scope', '')}\troom={entry.get('room', '')}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +295,7 @@ def nexus_node(
         target: str = typer.Argument(..., help="Node target path (as `moss nodes list` prints it)."),
         token: str = typer.Option("", "--token", help="Token, when serve used --token."),
 ):
-    """Run a node inside a nexus (delegates to the nexus's `matrix.nodes:run`).
+    """Run a node inside a nexus (interprets `<matrix.nodes:run .../>` in the nexus).
 
     The node lives in the nexus's scope and node manager; exiting the nexus stops it.
     Extra argv after `--` is passed to the node as its extra args.
@@ -349,5 +306,5 @@ def nexus_node(
     if extra:
         attributes.append(f"extra_args={quoteattr(shlex.join(extra))}")
     ctml = f"<matrix.nodes:run {' '.join(attributes)}/>"
-    resp = _call(entry, "POST", "/ctml", body=ctml, token=token)
-    _emit(resp)
+    resp = _send_interpret(entry, ctml, token=token)
+    _emit_interpret(resp)

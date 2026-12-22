@@ -169,3 +169,33 @@ Corrections to the first draft above:
   serialization convention (`body: TEXT`, empty `message_type` = text) — no schema break, no
   wiping history; and the messagebox channel's `read` must be able to return `Observe` messages
   for rich content to actually reach the ghost.
+
+### Implemented (2026-12-22 night) — the simplified shape
+
+Further simplification agreed in the 2-35..2-39 messages and landed in code:
+
+- **No MCP, no observe/facade, no wait_next_moment.** CLI surface:
+  `moss nexus serve <name> <room>` · `moss nexus interpret <name> [ctml]` (CTML from stdin when
+  omitted or `-`, `--interrupt`) · `exit` · `list` · `mcp` · `node`.
+- **Two processes**: the `serve` CLI process is `NexusBridge` — parent-scope matrix (for that
+  scope's `TopicService`) + child supervision + registry entry + **topic relay**: the runtime's
+  messages are announced on stdout as jsonl events and the bridge republishes the
+  `MessageTopic` on the parent scope's `messagebox/{namespace}` topic (the runtime's own topic
+  bus is in its own scope and cannot wake the parent's messagebox). The runtime is
+  `ghoshell_moss.nexus.child` (subprocess), scope derived `<parent_scope>--<name>`.
+- **Control port**: loopback TCP (`127.0.0.1:<ephemeral>`, port in the registry), one json line
+  per request (`interpret` → accepted/rejected). Not UDS: one portable transport (Windows too),
+  no 104-byte path limit; token optional.
+- **`interpret` is async**: accepted immediately; units queue and run serially in
+  `NexusRuntime`; each result is posted as a `moss/message-jsonl` message (jsonl of moss
+  `Message`s — rich content preserved) tagged `ctml`; errors are text tagged `ctml,error`.
+- **Mindflow**: `NexusRuntime` builds a default mindflow, registers the project-manifest nuclei
+  (mode-level nuclei not yet wired), consumes `mindflow.thinking_loop()`; each attention is
+  posted as a `moss/message-jsonl` message tagged `moment` (inputs + percepts).
+- **Room is required** at serve; bare account address resolves to its inbox (`ghost/moss` →
+  `ghost/moss:inbox`); the nexus posts as account `nexus/<name>`.
+- `messagebox.wait(room="", timeout=10)` landed on the ABC + SqliteMessageBox + channel
+  (callback = ThreadSafeEvent; does not advance the cursor; empty room = own inbox).
+- Known open: messagebox channel `read` still renders body as text (does not decode
+  `moss/message-jsonl` into rich content); `--room` per-call override not implemented (room
+  fixed at serve); mode-level nuclei not registered; `serve` currently takes no `--account`.

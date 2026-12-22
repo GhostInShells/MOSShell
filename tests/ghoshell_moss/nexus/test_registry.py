@@ -1,10 +1,10 @@
-"""Tests for the nexus registry — the workspace-local name -> url map."""
+"""Tests for the nexus registry — the workspace-local name -> control port map."""
 
 import os
 
 from ghoshell_moss.message import Message
 from ghoshell_moss.nexus.registry import NexusRegistry
-from ghoshell_moss.nexus.server import messages_to_text
+from ghoshell_moss.nexus.wire import messages_to_text
 
 
 def test_write_read_list_remove(tmp_path):
