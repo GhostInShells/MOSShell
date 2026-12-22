@@ -784,7 +784,8 @@ class EmanationsConfig(ConfigType):
             "from (`\"\"` starts a fresh session; omitted forks from your next step edge). The "
             "anchor may also be another emanation's memento anchor (emanation to emanation, not "
             "only the ego's); forking from a historical anchor misses the shared prefix cache, "
-            "so weigh that cost before reaching back."
+            "so weigh that cost before reaching back. When it helps, tell the human what you "
+            "can run in parallel and with which verbs — so effort and cost stay a shared call."
         ),
         description="The root instruction; a kind's own instruction rides its child channel.",
     )

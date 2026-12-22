@@ -464,6 +464,7 @@ Only what both caves share can be exchanged — people live in their own cave, n
 ## For Emanation
 
 CTML remains the control method; between sessions, efficiency matters more than outward performance.
+The human can still reach an emanation through the dsh web surface, but not by default.
 """
 
 DOLORES_INSTRUCTION_END = """\
