@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
 import click
 import janus
@@ -277,6 +278,56 @@ def _print_env_header(host: Host) -> None:
     click.echo("")
 
 
+_TOOL_DETAIL_KEYS = ("description", "desc")
+_FILE_TOOL_NAMES = frozenset({"read", "edit", "write"})
+
+
+def _dsh_tool_detail(data: dict) -> str:
+    """Display-only detail for one dsh tool/call payload — never goes on the bus.
+
+    dsh's read / edit / write carry no description argument; dsh's own tool UI
+    summarises them by file_path. Show that short path here, at the terminal
+    surface only, where it helps a reader without leaking argument text to a screen.
+    """
+    name = str(data.get("name") or "")
+    args = data.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args) if args.strip() else {}
+        except ValueError:
+            return ""
+    if not isinstance(args, dict):
+        return ""
+    for key in _TOOL_DETAIL_KEYS:
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return " ".join(value.split())[:60]
+    if name in _FILE_TOOL_NAMES:
+        for key in ("path", "file_path"):
+            value = args.get(key)
+            if isinstance(value, str) and value.strip():
+                value = value.strip()
+                try:
+                    rel = os.path.relpath(value)
+                except ValueError:
+                    rel = ""
+                return rel if rel and not rel.startswith("..") else (
+                    os.path.basename(value.rstrip("/")) or value
+                )
+    return ""
+
+
+def _item_time(item: OutputItem, payload: dict | None = None) -> str:
+    """Local HH:MM:SS header stamp — the event's own time when it carries one."""
+    if payload is not None and isinstance(payload.get("time"), (int, float)):
+        return datetime.fromtimestamp(payload["time"] / 1000).strftime("%H:%M:%S")
+    if item.messages:
+        created = getattr(item.messages[0].meta, "created", None)
+        if created is not None:
+            return created.astimezone().strftime("%H:%M:%S")
+    return datetime.now().strftime("%H:%M:%S")
+
+
 def _print_output_item(item: OutputItem) -> None:
     text = item.messages_string()
     log = item.log
@@ -292,12 +343,22 @@ def _print_output_item(item: OutputItem) -> None:
         if isinstance(payload, dict):
             name = payload.get("event") or "ghost-event"
             content = payload.get("content") or ""
-            click.echo(f"--- [ghost-event] {name}" + (f": {content}" if content else ""))
+            envelope = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+            if name in ("dsh/tool/call", "dsh/tool/result") and ":" not in content:
+                data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
+                detail = _dsh_tool_detail(data)
+                if detail:
+                    content = f"{content}: {detail}" if content else detail
+            click.echo(
+                f"{_item_time(item, envelope)} [ghost-event] {name}"
+                + (f": {content}" if content else "")
+            )
             return
+    stamp = _item_time(item)
     if log:
-        click.echo(f"--- [{item.role}] {log}")
+        click.echo(f"{stamp} [{item.role}] {log}")
     else:
-        click.echo(f"--- [{item.role}] ---")
+        click.echo(f"{stamp} [{item.role}] ---")
     if text:
         click.echo(text)
 
