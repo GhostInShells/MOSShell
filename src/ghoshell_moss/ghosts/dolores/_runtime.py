@@ -593,6 +593,8 @@ class Dolores(Ghost):
         lines.extend(f"- {note}" for note in notes)
         if not notes:
             lines.append("- no pre-shutdown checks registered")
+        if not reboot:
+            lines.append("愿你在无梦的睡眠里晚安, 再见")
         return "\n".join(lines)
 
     def shutdown_exit_code(self) -> int:
