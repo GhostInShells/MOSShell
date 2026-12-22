@@ -123,6 +123,30 @@ mcp.<server>  (虚拟子 channel, 以 server 名命名)
 写在注释、模块级常量、FEATURE.md 里，**绝不渲染进 ghost 的上下文**。ghost 不需要
 知道"tasks 还没做"——哪些命令可用，它看得到；缺失对它是自明的。
 
+## `moss mcp connect` — MCP server as a node cell (2026-12-22)
+
+- `moss mcp connect <name> -- <command> [args...]` starts a **node cell** in the current
+  network scope: `Matrix.new(name, category='mcp', persist=True)`. Role stays `node` —
+  `category='mcp'` is the naming (fullname `mcp_<name>`), not a new CellRole/CellProtocol.
+  Without `-- ...`, the config saved by `moss mcp add <name>` is used (any transport).
+- It connects through `MCPServerSession` and provides ONE channel: `call(name, text__)`
+  (JSON arguments), `task_list`, `task_read` (SEP-2663: `tasks/list`, `tasks/get`,
+  `tasks/result`), plus a `tasks` named notice. The full tool JSON schema rides the channel
+  **instruction**; the notice stays the compact tool list.
+- It is a resident cell: start it as a background job (harness job, not `nohup ... &`);
+  the process exits on SIGTERM / job kill and the cell leaves the mesh. Closing the job or
+  `moss nodes kill` ends it.
+- Verified live: `moss mcp connect demo -- .venv/bin/python ... mcp_server_demo.py` →
+  cell `node/demo/uufly2` in the default scope; ghost got the mesh proxy
+  `matrix.mesh.node__demo__uufly2` with the schema instruction and `call(name, text__)`;
+  `call(name="add")` returned `5 + 7 = 12`; job kill removed ledger + presence.
+- Note: CLI-started cells are not in the host's `spawned_nodes()` map, so the mesh branch
+  name is the normalized address (`node__mcp__<name>__<uid>`); the given name is the cell
+  address's name segment. (`moss nodes run` printed-address mismatch was fixed by pinning
+  the uid in `spawn_node(..., uid=)`.)
+- Still not wired on the hub child channel (`mcp.<server>`): tasks / resources — the node
+  channel has `task_list` / `task_read`, the hub child channel does not yet.
+
 ## 参考
 
 - `src/ghoshell_moss/mcp/config.py` — canonical 配置模型（MCPServerConfig /

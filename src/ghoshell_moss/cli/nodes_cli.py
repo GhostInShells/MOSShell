@@ -553,7 +553,9 @@ def run_node(
         _print_launch_debug(launcher, env)
 
         try:
-            returncode = asyncio.run(_foreground_run(project, manifest, extra_args))
+            returncode = asyncio.run(_foreground_run(
+                project, manifest, extra_args, uid=launcher.runtime.cell.uid,
+            ))
         except NodeProbeError as e:
             print_error(str(e))
             raise typer.Exit(code=1)
@@ -576,15 +578,19 @@ async def _foreground_run(
     project: Project,
     manifest: NodeManifest,
     extra_args: list[str] | None = None,
+    *,
+    uid: str | None = None,
 ) -> int:
     """Spawn via the single throat, block in foreground, forward signals.
 
     The child inherits stdout/stderr (capture=None), so logs reach the terminal.
     SIGINT/SIGTERM → SIGTERM to the child; after _RUN_GRACE_SECONDS without exit,
     SIGKILL the process group (bottom-line, same as the old Popen path).
+
+    uid: pin the cell uid so the address printed before spawn is the one the child gets.
     """
     loop = asyncio.get_running_loop()
-    _runtime, managed = await project.nodes.spawn_node(manifest, extra_args=extra_args)
+    _runtime, managed = await project.nodes.spawn_node(manifest, extra_args=extra_args, uid=uid)
     proc = managed.process
     pgid = managed.meta.pgid
     grace_task: asyncio.Task | None = None

@@ -1408,6 +1408,7 @@ class NodeManager(ABC):
             extra_args: list[str] | None = None,
             capture: Callable[[CellRuntimeInfo], CaptureSpec] | None = None,
             alias: str | None = None,
+            uid: str | None = None,
     ) -> tuple[CellRuntimeInfo, ManagedProcess]:
         """
         Launch a node cell — the single spawn choke point.

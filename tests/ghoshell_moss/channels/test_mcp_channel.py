@@ -20,9 +20,11 @@ from ghoshell_moss.channels.mcp_channel import (
     _new_server_channel,
     _reconcile_children,
     build_mcp_hub_channel,
+    build_mcp_node_channel,
     mcp_result_to_observe,
     render_input_schema,
     render_tools_notice,
+    render_tools_schema,
 )
 from ghoshell_moss.contracts.configs import YamlConfigStore
 from ghoshell_moss.contracts.workspace import LocalStorage
@@ -275,3 +277,59 @@ class TestIntegration:
         close_result = await hub.close("demo")
         assert "closed" in close_result
         assert "demo" not in hub.sessions()
+
+
+# ---------------------------------------------------------------------------
+# mcp node channel — what `moss mcp connect` exposes on the mesh
+# ---------------------------------------------------------------------------
+
+def _connected_demo_session() -> MCPServerSession:
+    session = MCPServerSession(config=MCPServerConfig(name="demo", command="python"))
+    session.state = "connected"
+    session.tools = [
+        mcp_types.Tool(
+            name="add",
+            description="add two numbers",
+            input_schema={
+                "type": "object",
+                "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+                "required": ["x", "y"],
+            },
+        ),
+    ]
+    return session
+
+
+class TestNodeChannel:
+    def test_one_call_command_plus_task_commands(self):
+        chan = build_mcp_node_channel(_connected_demo_session(), name="demo")
+        assert set(chan.build.own_commands()) == {"call", "task_list", "task_read"}
+
+    def test_schema_rides_the_instruction(self):
+        session = _connected_demo_session()
+        assert "add" in render_tools_schema(session)
+        assert "inputSchema" in render_tools_schema(session)
+
+    @pytest.mark.asyncio
+    async def test_facade_carries_tool_json_schema(self):
+        chan = build_mcp_node_channel(_connected_demo_session(), name="demo")
+        async with chan.bootstrap() as runtime:
+            meta = runtime.self_meta()
+            assert "inputSchema" in meta.instruction
+            assert "\"add\"" in meta.instruction
+            assert "demo" in meta.notice
+
+    @pytest.mark.asyncio
+    async def test_call_with_real_demo_server(self):
+        session = MCPServerSession(config=_stdio_demo_config())
+        await session.connect()
+        assert session.state == "connected"
+        try:
+            chan = build_mcp_node_channel(session, name="demo")
+            async with chan.bootstrap() as runtime:
+                out = await runtime.execute_command(
+                    "call", kwargs={"name": "add", "text__": '{"x": 1, "y": 2}'},
+                )
+                assert "3" in out.messages[0].to_content_string()
+        finally:
+            await session.disconnect()

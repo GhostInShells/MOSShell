@@ -45,10 +45,12 @@ __all__ = [
     'MCPHub',
     'MCPServerSession',
     'build_mcp_hub_channel',
+    'build_mcp_node_channel',
     'mcp_hub_channel_factory',
     'mcp_result_to_observe',
     'render_input_schema',
     'render_tools_notice',
+    'render_tools_schema',
     'resolve_mcp_config_store',
     'NOT_IMPLEMENTED',
 ]
@@ -152,6 +154,32 @@ def render_tools_notice(session: 'MCPServerSession') -> str:
     return '\n'.join(lines)
 
 
+def render_tools_schema(session: 'MCPServerSession') -> str:
+    """The full JSON schema of every tool — the mcp node channel's instruction body."""
+    name = session.config.name
+    if session.state != 'connected':
+        if session.error:
+            return f"{name}: {session.state} — {session.error}"
+        return f"{name}: {session.state}"
+    tools = session.tools
+    header = (
+        f"{name} — MCP server, {len(tools)} tool(s).\n"
+        "Call one tool with `call(name, text__)`: `name` is the tool name, `text__` is a "
+        "JSON object of the tool's arguments. The JSON schema of every tool follows."
+    )
+    if not tools:
+        return header
+    schemas = [
+        {
+            "name": t.name,
+            "description": t.description or "",
+            "inputSchema": t.input_schema or {},
+        }
+        for t in tools
+    ]
+    return header + "\n\n" + json.dumps(schemas, ensure_ascii=False, indent=2)
+
+
 # ---------------------------------------------------------------------------
 # MCP server session wrapper
 # ---------------------------------------------------------------------------
@@ -251,6 +279,46 @@ class MCPServerSession:
             self.state = 'error'
             self.error = str(e)
             return Observe.new(f"[mcp:{self.config.name}/{name}] MCP error: {e}")
+
+    # -- MCP tasks (SEP-2663) ------------------------------------------------
+
+    def _require_connected(self) -> 'mcp.ClientSession':
+        if not self.client or self.state != 'connected':
+            raise RuntimeError(f"[mcp:{self.config.name}] server not connected")
+        return self.client
+
+    async def list_tasks(self, cursor: str | None = None) -> list[mcp_types.Task]:
+        """List the MCP tasks the server tracks (``tasks/list``)."""
+        client = self._require_connected()
+        params = (
+            mcp_types.PaginatedRequestParams(cursor=cursor) if cursor else None
+        )
+        result = await client.send_request(
+            mcp_types.ListTasksRequest(params=params),
+            mcp_types.ListTasksResult,
+        )
+        return list(result.tasks)
+
+    async def get_task(self, task_id: str) -> mcp_types.GetTaskResult:
+        """Read one MCP task's status (``tasks/get``)."""
+        client = self._require_connected()
+        return await client.send_request(
+            mcp_types.GetTaskRequest(
+                params=mcp_types.GetTaskRequestParams(taskId=task_id),
+            ),
+            mcp_types.GetTaskResult,
+        )
+
+    async def get_task_payload(self, task_id: str) -> dict:
+        """Read one MCP task's result payload (``tasks/result``), as raw JSON."""
+        client = self._require_connected()
+        result = await client.send_request(
+            mcp_types.GetTaskPayloadRequest(
+                params=mcp_types.GetTaskPayloadRequestParams(taskId=task_id),
+            ),
+            mcp_types.GetTaskPayloadResult,
+        )
+        return result.model_dump(by_alias=True, exclude_none=True, mode='json')
 
 
 # ---------------------------------------------------------------------------
@@ -494,6 +562,93 @@ async def _call(session: MCPServerSession, tool: str, text__: str, timeout: floa
     else:
         arguments = {}
     return await session.call_tool(tool, arguments, timeout=timeout)
+
+
+def build_mcp_node_channel(
+    session: MCPServerSession,
+    *,
+    name: str = '',
+    description: str = '',
+) -> Channel:
+    """Build the single channel an ``moss mcp connect`` node cell exposes on the mesh.
+
+    All MCP tools collapse into one ``call(name, text__)`` command (``text__`` is a JSON
+    object of arguments); the tool JSON schemas ride the instruction; tasks (SEP-2663)
+    surface through ``task_list`` / ``task_read`` and a ``tasks`` named notice.
+    """
+    server_name = name or session.config.name
+    desc = description or session.config.description or f"MCP server {server_name}"
+    chan = new_channel(name=server_name, description=desc)
+
+    # Last task snapshot — refreshed by `task_list`; read by the `tasks` notice fragment.
+    task_state: list[mcp_types.Task] = []
+
+    @chan.build.instruction
+    async def _instruction() -> str:
+        return render_tools_schema(session)
+
+    @chan.build.notice
+    async def _notice() -> str:
+        return render_tools_notice(session)
+
+    @chan.build.named_notices
+    async def _tasks_notice() -> dict[str, str | None]:
+        if not task_state:
+            return {"tasks": None}
+        lines = [f"tasks ({len(task_state)}):"]
+        for task in task_state:
+            line = f"- {task.task_id} [{task.status}]"
+            if task.status_message:
+                line += f" — {task.status_message}"
+            lines.append(line)
+        return {"tasks": '\n'.join(lines)}
+
+    @chan.build.command(blocking=True, always_observe=True)
+    async def call(name: str, text__: str = '', timeout: float = 30.0) -> Observe:
+        """Call one MCP tool and wait for its result.
+
+        :param name: the tool name (see the channel instruction for the tool list and schema).
+        :param text__: a JSON object of the tool's arguments; empty = no arguments.
+        :param timeout: seconds to wait before giving up.
+        """
+        return await _call(session, name, text__, timeout)
+
+    @chan.build.command(blocking=True, always_observe=True)
+    async def task_list(cursor: str = '') -> str:
+        """List the MCP tasks (SEP-2663) the server tracks.
+
+        :param cursor: pagination cursor from a previous call; empty = from the start.
+        """
+        nonlocal task_state
+        try:
+            tasks = await session.list_tasks(cursor or None)
+        except Exception as e:
+            return f"[mcp:{server_name}] task_list failed: {e}"
+        task_state = list(tasks)
+        if not tasks:
+            return "no tasks"
+        return '\n'.join(
+            f"{t.task_id}\t{t.status}\t{t.status_message or ''}\t{t.poll_interval}"
+            for t in tasks
+        )
+
+    @chan.build.command(blocking=True, always_observe=True)
+    async def task_read(task_id: str, payload: bool = False) -> str:
+        """Read one MCP task: its status (and, when payload=True, its result payload).
+
+        :param task_id: the task id from `task_list`.
+        :param payload: read the task's result payload (`tasks/result`) instead of its status.
+        """
+        try:
+            if payload:
+                result = await session.get_task_payload(task_id)
+                return json.dumps(result, ensure_ascii=False)
+            status = await session.get_task(task_id)
+            return status.model_dump_json(by_alias=True, exclude_none=True)
+        except Exception as e:
+            return f"[mcp:{server_name}] task_read failed: {e}"
+
+    return chan
 
 
 def _reconcile_children(hub: MCPHub, chan: Channel) -> None:

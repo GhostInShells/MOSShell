@@ -223,3 +223,88 @@ def auth_server(name: str = typer.Argument(..., help='MCP server name')):
             return f"[mcp] {name} auth failed: {session.error}"
 
     echo(asyncio.run(_run()))
+
+
+# ---------------------------------------------------------------------------
+# connect — an MCP server as a node cell on the mesh
+# ---------------------------------------------------------------------------
+
+@mcp_app.command(
+    'connect',
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    short_help='Connect an MCP server as a node cell on the mesh.',
+)
+def connect_server(
+    ctx: typer.Context,
+    name: str = typer.Argument(..., help='Server / cell name (valid channel name).'),
+):
+    """Connect an MCP server and expose it on the mesh as cell `node/mcp/<name>/<uid>`.
+
+    Everything after `--` is the MCP server's stdio command line:
+
+        moss mcp connect github -- npx -y @modelcontextprotocol/server-github
+
+    Without `-- ...`, an existing `moss mcp add` config named <name> is used.
+
+    Start it as a background job (your harness's background job — not `nohup ... &`);
+    the cell stays on the mesh until the process exits (job kill / SIGTERM). Its
+    channel exposes one `call(name, text__)` command (JSON arguments) — the channel's
+    instruction carries the tool JSON schemas.
+    """
+    from ghoshell_moss.channels.mcp_channel import (
+        MCPServerSession,
+        build_mcp_node_channel,
+        resolve_mcp_config_store,
+    )
+    from ghoshell_moss.core.blueprint.matrix import Matrix
+    from ghoshell_moss.mcp.config import MCPHubConfig, MCPServerConfig
+
+    depend_mcp()
+
+    if not _NAME_RE.fullmatch(name):
+        echo(f"[mcp] invalid server name `{name}` (must match `[a-zA-Z_][a-zA-Z0-9_]*`)")
+        raise typer.Exit(code=1)
+
+    extra = list(ctx.args)
+    env = _discover_env()
+    matrix = Matrix.new(
+        name,
+        description=f'MCP server {name}',
+        category='mcp',
+        env=env,
+        persist=True,
+    )
+
+    async def _serve(m: Matrix) -> None:
+        if extra:
+            config = MCPServerConfig(
+                name=name,
+                transport='stdio',
+                command=extra[0],
+                args=extra[1:],
+            )
+        else:
+            store = resolve_mcp_config_store(m)
+            hub_config = store.get_or_create(MCPHubConfig(servers={}))
+            config = hub_config.servers.get(name)
+            if config is None:
+                raise RuntimeError(
+                    f"[mcp] {name} is not configured; pass `-- <command...>` or `moss mcp add` it first."
+                )
+        session = MCPServerSession(config=config)
+        await session.connect()
+        if session.state != 'connected':
+            raise RuntimeError(f"[mcp] {name} connect failed: {session.error}")
+        echo(f"[mcp] {name} connected ({len(session.tools)} tools) — cell {m.this.address}")
+        channel = build_mcp_node_channel(session, name=name)
+        try:
+            # Blocks until the process is shut down externally (SIGTERM / job kill).
+            await m.provide_channel(channel)
+        finally:
+            await session.disconnect()
+
+    try:
+        matrix.run(_serve)
+    except Exception as e:
+        echo(f"[mcp] {e}")
+        raise typer.Exit(code=1)

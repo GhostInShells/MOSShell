@@ -244,9 +244,14 @@ class ProjectNodeManager(NodeManager):
             extra_args: list[str] | None = None,
             capture: Callable[[CellRuntimeInfo], CaptureSpec] | None = None,
             alias: str | None = None,
+            uid: str | None = None,
     ) -> tuple[CellRuntimeInfo, ManagedProcess]:
         """
         拉起一个 node cell — spawn 咽喉 (唯一入口).
+
+        uid: pin the cell's uid so a caller that pre-built the launcher (e.g. to print
+        launch debug before spawning) prints the same address the child actually gets.
+        None = a fresh random uid.
 
         只做: installed 校验 → NodeLauncher 打包 → probe 闸门 (manifest.check) →
         singleton 预检 (read-only is_locked, 撞锁抛 DuplicatedError) → 写第一笔账本
@@ -269,7 +274,7 @@ class ProjectNodeManager(NodeManager):
             raise RuntimeError(
                 f"node {manifest.name!r} not installed. See {install_path} for install steps."
             )
-        launcher = NodeLauncher.from_manifest(self._env, manifest)
+        launcher = NodeLauncher.from_manifest(self._env, manifest, uid=uid)
         while launcher.runtime.address in self._address_to_alias:
             # 6 位 uid 撞上已活 cell 的 address (概率极低), 重新生成.
             launcher = NodeLauncher.from_manifest(self._env, manifest)
