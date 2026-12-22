@@ -9,6 +9,7 @@ Without a subcommand, lists all available Ghosts.
 
 import asyncio
 import contextlib
+import json
 import os
 import signal
 import subprocess
@@ -74,9 +75,10 @@ def ghost_run_main(ctx, mode, scope, network, voice, sandbox):
 @click.option(
     "--surface",
     type=click.Choice(["tui", "output", "log"]),
-    default="tui",
+    default="output",
     show_default=True,
-    help="Interaction surface: interactive TUI, stdout output, or log file.",
+    help="Interaction surface: stdout output (default, supervised + sandboxed), "
+         "log file, or interactive TUI (human monitoring; not sandboxed).",
 )
 @click.pass_context
 def run_cmd(ctx, ghost, surface):
@@ -280,6 +282,18 @@ def _print_output_item(item: OutputItem) -> None:
     log = item.log
     if not text and not log:
         return
+    # A ghost-event item is the GhostEvent JSON. Print its one-line event + content
+    # instead of the whole envelope: the raw JSON stays on the item for tools that read it.
+    if item.role == "ghost-event" and text.lstrip().startswith("{"):
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            name = payload.get("event") or "ghost-event"
+            content = payload.get("content") or ""
+            click.echo(f"--- [ghost-event] {name}" + (f": {content}" if content else ""))
+            return
     if log:
         click.echo(f"--- [{item.role}] {log}")
     else:

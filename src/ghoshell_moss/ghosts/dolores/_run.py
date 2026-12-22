@@ -78,12 +78,12 @@ _CLOSING_TOOLS = frozenset({ReactToolCall.tool_name(), WaitNextToolCall.tool_nam
 _DOLORES_TOOL_NAMESPACE_PREFIX = "moss"
 
 # 转发到观测面的 dsh 事件 (moss-ghost run 的 output 直接可读, 迭代时不用反查 dsh log).
-# 只留**行动脊椎**: 一次 turn 里真正发生在世界上的事是 tool 调用. turn/* 和 assistant/message
-# 曾经也发, 那是为了给一个可以自己读的观测面; 现在这个面有了 lifecycle 事件和真实订阅方,
-# 多发的那几类就只剩流量了 —— 流量会把信号埋掉.
+# 行动脊椎: tool 调用 + 合并后的 assistant message (它带工具前的说明和答案文本).
+# 总线命中 (_PUBLISHED_EVENT_NAMES) 仍然只有 tool/call; 这里只影响 session output.
 # 注意 turn/end 仍然要**处理** (它让 logos() 收线), 只是不再转发.
 _FORWARDED_DSH_EVENTS = frozenset({
     "tool/call",
+    "assistant/message",
 })
 
 # event 名前缀: 观测面是共享流, 不带命名空间会和别的 ghost 事件撞名.
@@ -146,6 +146,18 @@ def _is_own_tool_call(event: Any) -> bool:
 def _event_content(event: Any) -> str:
     """One line a surface can render without opening the envelope."""
     kind = event.meta.type
+    if kind == "assistant/message":
+        from ghoshell_moss.deepseek_harness.v0_2_0.agent import assistant_text, is_final_answer
+
+        message = model_from_event(AssistantMessageEvent, event)
+        if message is not None:
+            text = " ".join(assistant_text(message).split())
+            if text:
+                label = "answer" if is_final_answer(message) else "assistant"
+                if len(text) > 80:
+                    text = text[:77] + "..."
+                return f"{label}: {text}"
+        return "assistant"
     if kind not in _TOOL_KINDS:
         return kind
     payload = _tool_payload(event)
