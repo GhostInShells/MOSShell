@@ -1173,7 +1173,7 @@ def new_matrix_channel(
         )
 
     @chan.build.command(name='wait_node_channel', always_observe=True)
-    async def wait_node_channel(address: str, timeout: float = 30.0) -> str:
+    async def wait_node_channel(address: str, timeout: float = 3.0) -> str:
         """Wait until a node cell's channel is on the mesh — use instead of sleeping.
 
         Polls the mesh until the cell's channel proxy exists, then refreshes this

@@ -111,3 +111,31 @@ Motivation (thirdgerb, 2026-12-22):
   outline and the `matrix` subtree facade; `observe` waited for a 2s `sleep` task-done event;
   `--nodes-path nodes/system` restricted discovery to 2 nodes; `--token` 403→ok; `exit` removed
   the registry; zenoh liveliness showed the nexus cell only in its own scope.
+
+## Design rework (2026-12-22 晚, thirdgerb)
+
+**The HTTP+text bearing is fundamentally wrong.** A bash command returns a string: it cannot
+carry real message bodies. Images and other rich content are lost — the ghost either sees
+nothing or sees JSON. The whole "nexus over HTTP, CTML in / text out" shape is wrong from the
+root, not a detail to patch.
+
+Candidates discussed:
+
+1. Return **jsonl of the moss message protocol**, plus a main-channel-level `read message`
+   (file or bash) bridge — high comprehension cost.
+2. `moss nexus serve` **is itself an MCP** (a lightweight moss-shell with simplified features);
+   its CTML json schema is a *string*, not an object, still going through the MCP bridge:
+   `moss mcp connect <name> -- moss nexus serve [name]` — ugly.
+3. Preferred direction: nexus **is itself an MCP** (so other projects can call it), and at the
+   same time starts a matrix and connects to the parent process's matrix. The actually-running
+   nexus process is an internal subprocess started over a **stdin protocol** (its scope is
+   changed); it accepts stdin jsonl ops, the CLI process is the bridge, giving a three-way
+   connection: MCP ↔ the spawning matrix mesh ↔ its own matrix mesh.
+
+**Mindflow cannot be dropped** in this shape: run a mindflow via the nexus matrix's
+`matrix.create_task`; register nuclei from the mode; loop pulling attention, `await ready`;
+when pulled, put the impulse into `dict[source, list[impulse]]`; then a `nuclei` channel in the
+nexus itself: named notices show per-nucleus impulse counts, and `nuclei.read(source, limit)`
+pulls the messages.
+
+Also noted: `wait_node_channel` default timeout is 3s (not 30s).
