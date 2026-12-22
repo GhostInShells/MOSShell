@@ -8,6 +8,7 @@ import pytest
 
 from ghoshell_moss.ghosts.dolores.mindset.ego_lifecycle import (
     CommitNoteEvent,
+    ShutdownEvent,
     StartupEvent,
     StepEndEvent,
     ThinkingStartEvent,
@@ -150,3 +151,45 @@ async def test_step_end_is_non_blocking_until_drained():
         await bus.wait_all_done(timeout=1.0)
 
     assert seen == [StepEndEvent(session_id="s-1", turn=1, step=2, seq=9)]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_checks_run_concurrently_and_collect_notes():
+    order: list[str] = []
+    gate = asyncio.Event()
+
+    async with EgoLifecycleBus() as bus:
+        async def slow(event: ShutdownEvent) -> str:
+            order.append("slow-start")
+            await gate.wait()
+            order.append("slow-end")
+            return f"slow done (reboot={event.reboot})"
+
+        def fast(event: ShutdownEvent) -> str:
+            order.append("fast")
+            return "fast done"
+
+        bus.on_shutdown(slow)
+        bus.on_shutdown(fast)
+
+        task = asyncio.create_task(bus.fire_shutdown(ShutdownEvent(reboot=True)))
+        await asyncio.sleep(0.02)
+        # fast finished while slow is still gated: the checks ran concurrently.
+        assert order == ["slow-start", "fast"]
+        gate.set()
+        notes = await task
+
+    assert set(notes) == {"slow done (reboot=True)", "fast done"}
+
+
+@pytest.mark.asyncio
+async def test_shutdown_check_exception_is_a_note_not_a_veto():
+    async with EgoLifecycleBus() as bus:
+        def broken(event: ShutdownEvent) -> str:
+            raise RuntimeError("boom")
+
+        bus.on_shutdown(broken)
+        notes = await bus.fire_shutdown()
+
+    assert len(notes) == 1
+    assert "error" in notes[0] and "boom" in notes[0]

@@ -101,3 +101,23 @@ shape carries the final commit note and the superego governance.
 4. `matrix.close` / host exit coordination and the forced-exit threshold.
 5. Dreamer definition/branch strategy — owned by `dolores-dreamers`.
 6. Superego dreamer scope: read-only trajectory or ground mutation.
+
+## 2026-12-22 — simplified shutdown landed (merged with host-sandbox/supervisor)
+
+thirdgerb simplified the first landing to the minimal loop (dreamers / grace window / veto
+phases stay deferred):
+
+- **`ghost:shutdown(reboot=False)`** on the ghost channel. Docstring stays short (remind
+  the ghost to wrap up in-flight work before shutdown).
+- **Pre-shutdown checks**: `EgoLifecycle.on_shutdown(callback)` — registered checks run
+  **concurrently** (`EgoLifecycleBus.fire_shutdown` → `asyncio.gather`); a check returns an
+  optional note (str), or raises (reported as an `error: ...` line — never a veto). Notes are
+  collected and returned as the `shutdown` command's result (printed to the ghost).
+- **Graceful exit signal = `matrix.close()`**: `MossRuntimeImpl` now watches
+  `matrix.wait_close()` and mirrors it into `close()`; the headless run loop (`wait_close`)
+  unwinds. `GhostTUI._runtime_stopped` also checks `moss.is_running()`, so TUI exits too.
+- **Reboot**: `Ghost.shutdown_exit_code()` (default 0) → Dolores returns
+  `REBOOT_EXIT_CODE = 42` when `reboot=True`. The `moss-ghost` supervisor restarts the
+  worker on exit code 42; other codes pass through (no crash auto-restart yet).
+- Not implemented from the table above: `on_sleep`/dreamers, grace window, veto
+  (`ShutdownVote`), forced-exit threshold, dsh orphan process record.

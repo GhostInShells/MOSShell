@@ -27,6 +27,8 @@ __all__ = [
     "Discard",
     "EgoLifecycle",
     "ListenerResult",
+    "PreShutdownResult",
+    "ShutdownEvent",
     "StartupEvent",
     "StepEndEvent",
     "ThinkingExitEvent",
@@ -38,6 +40,9 @@ Discard: TypeAlias = Callable[[], None]
 
 ListenerResult: TypeAlias = Awaitable[None] | None
 """A listener may be async or sync; a sync listener returns None and runs in a thread."""
+
+PreShutdownResult: TypeAlias = Awaitable[str | None] | str | None
+"""A pre-shutdown check may return an optional note (str) — shown to the ghost."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +108,13 @@ class StepEndEvent:
     seq: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class ShutdownEvent:
+    """The ghost is shutting down; pre-shutdown checks run before the close."""
+
+    reboot: bool = False
+
+
 class EgoLifecycle(ABC):
     """Register lifecycle listeners. The ego fires; this surface only observes.
 
@@ -164,4 +176,14 @@ class EgoLifecycle(ABC):
         awaits each handler, so a slow listener would stall every later event. The bus
         schedules listeners as tasks; they must not block the dispatch (spawn, do not
         await model calls). Exceptions are logged and never propagated to the ego.
+        """
+
+    @abstractmethod
+    def on_shutdown(self, callback: Callable[[ShutdownEvent], PreShutdownResult]) -> Discard:
+        """Register a pre-shutdown check.
+
+        **Blocking phase**: when the ghost shuts down, every registered check is called
+        *concurrently* and the shutdown waits for all of them. A check returns an optional
+        note (str) — the notes are collected and shown to the ghost as the shutdown
+        command's result. Raising is reported as an error line, never a veto.
         """

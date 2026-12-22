@@ -33,6 +33,8 @@ from .ego_lifecycle import (
     Discard,
     EgoLifecycle,
     ListenerResult,
+    PreShutdownResult,
+    ShutdownEvent,
     StartupEvent,
     StepEndEvent,
     ThinkingExitEvent,
@@ -55,6 +57,7 @@ class EgoLifecycleBus(EgoLifecycle):
         self._commit: list[Listener] = []
         self._commit_note: list[Listener] = []
         self._step_end: list[Listener] = []
+        self._shutdown: list[Callable[[ShutdownEvent], PreShutdownResult]] = []
         self._tasks: set[asyncio.Task[None]] = set()
         self._closing = False
 
@@ -86,7 +89,43 @@ class EgoLifecycleBus(EgoLifecycle):
     ) -> Discard:
         return self._register(self._step_end, callback)
 
+    def on_shutdown(
+            self, callback: Callable[[ShutdownEvent], PreShutdownResult],
+    ) -> Discard:
+        def _remove() -> None:
+            with contextlib.suppress(ValueError):
+                self._shutdown.remove(callback)
+
+        self._shutdown.append(callback)
+        return _remove
+
     # ── firing ──────────────────────────────────────────────────────
+
+    async def fire_shutdown(self, event: ShutdownEvent | None = None) -> list[str]:
+        """Blocking phase: run every pre-shutdown check concurrently; collect their notes.
+
+        A check may be sync or async and returns an optional note (str). Exceptions are
+        logged and reported as an ``error: ...`` note — never a veto. Registration order
+        is not promised; checks must be independent of each other.
+        """
+        event = event or ShutdownEvent()
+        checks = list(self._shutdown)
+        if not checks:
+            return []
+
+        async def _check(callback: Callable[[ShutdownEvent], PreShutdownResult]) -> str:
+            try:
+                result = callback(event)
+                if inspect.isawaitable(result):
+                    result = await result
+                return "" if result is None else str(result)
+            except Exception as error:
+                self._logger.exception("pre-shutdown check failed")
+                return f"error: {type(error).__name__}: {error}"
+
+        notes = await asyncio.gather(*[_check(check) for check in checks])
+        return [note for note in notes if note]
+
 
     async def fire_startup(self, event: StartupEvent | None = None) -> None:
         """Blocking phase: await every startup listener before returning."""

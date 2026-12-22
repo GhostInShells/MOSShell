@@ -324,6 +324,15 @@ class GhostTUI(MossHostTUI[IGhostRuntime]):
     def _get_session(self):
         return self.runtime.moss.session
 
+    def _runtime_stopped(self) -> bool:
+        """A graceful `ghost:shutdown` closes the moss runtime: exit the TUI instead of idling."""
+        try:
+            if not self.runtime.moss.is_running():
+                return True
+        except Exception:
+            pass
+        return super()._runtime_stopped()
+
     def _log_loop_exception(self, message: str, exception: BaseException | None) -> None:
         self.runtime.moss.matrix.logger.exception("%s: %s", message, exception)
 

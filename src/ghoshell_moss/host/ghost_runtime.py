@@ -290,6 +290,13 @@ class GhostInShellDrivenByMindflow(IGhostRuntime, MindflowInShell):
             self._loop_status["mindflow"] = 'stopped'
         logger.info("%r closed", self)
 
+    def shutdown_exit_code(self) -> int:
+        """The host process exit code after a graceful close (REBOOT_EXIT_CODE = come back)."""
+        ghost = self._ghost_instance
+        if ghost is None:
+            return 0
+        return ghost.shutdown_exit_code()
+
     def inspect_loop_health(self) -> LoopHealth:
         return self._loop_status.copy()
 

@@ -328,6 +328,8 @@ class Dolores(Ghost):
         self._routines: RoutinesManager | None = None
         # The step-end listener that feeds the registry; released when this runtime closes.
         self._step_end_discard: Callable[[], None] | None = None
+        # `ghost:shutdown(reboot=True)` asked the supervisor to bring the host back up.
+        self._shutdown_reboot: bool = False
         # opening-context cache — rendered async by the ego at every epoch boundary through
         # ``refresh_memory`` and read synchronously by ``memories()``. ``_journal_view`` is the
         # ``<journal>`` that rides ``<memory>``; the memento is the ego's ``<memento>`` epoch
@@ -546,6 +548,15 @@ class Dolores(Ghost):
                 """
                 return self._install_idle(text__)
 
+            @channel.build.command(name="shutdown")
+            async def shutdown(reboot: bool = False) -> str:
+                """Shut this ghost down gracefully — `reboot=True` asks the supervisor to bring it back.
+
+                Before calling it, wrap up anything you still have in flight (pending anchors,
+                unfinished work, leftover state) — this is your last turn.
+                """
+                return await self._request_shutdown(reboot=reboot)
+
             # Mount what exists right now.
             channel.import_channels(*(
                 organ for organ in (
@@ -565,6 +576,30 @@ class Dolores(Ghost):
                 channel.build.virtual_children(lambda: {"journal": journal})
             self._channel = channel
         return self._channel
+
+    # ── shutdown ───────────────────────────────────────────────────────
+
+    async def _request_shutdown(self, *, reboot: bool = False) -> str:
+        """Run the lifecycle's pre-shutdown checks concurrently, then signal a graceful exit."""
+        from .mindset.ego_lifecycle import ShutdownEvent
+
+        notes: list[str] = []
+        if self._lifecycle is not None:
+            notes = await self._lifecycle.fire_shutdown(ShutdownEvent(reboot=reboot))
+        self._shutdown_reboot = reboot
+        # The graceful exit signal: Matrix.close() → MossRuntime.close() → the run loop unwinds.
+        self._matrix.close()
+        lines = [f"shutdown requested (reboot={'true' if reboot else 'false'})"]
+        lines.extend(f"- {note}" for note in notes)
+        if not notes:
+            lines.append("- no pre-shutdown checks registered")
+        return "\n".join(lines)
+
+    def shutdown_exit_code(self) -> int:
+        """Process exit code for the supervisor: REBOOT_EXIT_CODE when a reboot was asked."""
+        from ghoshell_moss.core.blueprint.ghost import REBOOT_EXIT_CODE
+
+        return REBOOT_EXIT_CODE if self._shutdown_reboot else 0
 
     # ── organ sources ────────────────────────────────────────────────────
     #

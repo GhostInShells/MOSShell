@@ -10,7 +10,10 @@ from ghoshell_moss.core.blueprint.channel_builder import Channel, ChannelFactory
 from ghoshell_moss.message import Message
 from pydantic import BaseModel, Field
 
-__all__ = ['Ghost', 'GhostMeta', 'GhostEvent', 'GhostHome', 'Logos']
+__all__ = ['Ghost', 'GhostMeta', 'GhostEvent', 'GhostHome', 'Logos', 'REBOOT_EXIT_CODE']
+
+REBOOT_EXIT_CODE = 42
+"""The host worker's exit code meaning "come back up" — the supervisor restarts it."""
 
 
 @runtime_checkable
@@ -240,6 +243,14 @@ class Ghost(ABC):
         that boot with an initial action.
         """
         return None
+
+    def shutdown_exit_code(self) -> int:
+        """Exit code the host process uses after a graceful close (0 = normal).
+
+        Override to return ``REBOOT_EXIT_CODE`` when `ghost.shutdown(reboot=True)` was
+        asked: the supervisor restarts the worker instead of leaving it dead.
+        """
+        return 0
 
     # ── observability surface ──────────────────────────────
     #

@@ -72,3 +72,33 @@ MOSS 的 agent 能力会让模型产生并执行 shell 命令 / 子进程。执�
   - Linux 部署是否允许安装 bwrap？内核是否 ≥ 6.7（决定 sandlock 是否可选）？
   - 是否需要 seccomp 级系统调用过滤，还是文件写策略已足够？
 - 在以上问题确认前，不写实现代码。
+
+## 2026-12-22 — host sandbox landed (first slice)
+
+thirdgerb merged this with `dolores-shutdown`: sandbox the **host worker** itself via a
+supervisor in `moss-ghost`, so `exec` can open up later and exit codes can drive reboot.
+
+- **Supervisor** (`cli/ghost_run.py`): `moss-ghost run` for headless surfaces
+  (`output`/`log`) re-spawns itself as a worker (`MOSS_GHOST_WORKER=1`), forwards
+  SIGINT/SIGTERM/SIGHUP to the worker's process group, and restarts on
+  `REBOOT_EXIT_CODE` (42). Non-42 exit codes pass through; crash auto-restart is not
+  implemented. TUI (`--surface tui`) is **not** sandboxed/supervised (it is the human's
+  monitoring surface; per thirdgerb, can be skipped).
+- **`--sandbox=on|off`** on the `moss-ghost` group (`on` by default; `off` = supervisor
+  only, unconfined) — needed to feel the runtime before merging main without the OS layer.
+- **Boundary**: writes allowed only under the project home (workspace + ghost home are
+  inside it), temp dirs and `/dev/null`; reads and network stay open. The confinement is
+  inherited by all descendants (nodes, dsh, shells), so children cannot widen it by
+  spawning. Root list: `host/sandbox.py:default_writable_roots`.
+- **Profiles** (dsh shape, `host/sandbox.py`): macOS Seatbelt `sandbox-exec -p "(version 1)
+  (allow default) (deny file-write*) ..."` with canonicalized `(subpath ...)` grants;
+  Linux `bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent
+  --tmpfs /tmp --bind <root> <root> ...`. Missing runner / unsupported platform raises
+  `SandboxUnavailable` (fail closed; message points at `--sandbox=off`).
+- **Not yet verified live from this session**: our own tool shell already runs under a
+  Seatbelt sandbox, so nested `sandbox-exec` returns EPERM here; argv/profile shape is
+  covered by `tests/ghoshell_moss/host/test_sandbox.py`. Needs a normal terminal
+  (`moss-ghost run <ghost> --surface log`) to feel the runtime.
+- Next: reopen `exec`'s `import`/IoC once the sandbox is felt; add cross-platform Windows
+  later; denial-vs-runner-failure classification if the agent-driven subprocess sandbox
+  (dsh-style `confine(argv)`) is built on top.

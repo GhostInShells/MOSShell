@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import os
 import signal
+import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 
@@ -18,6 +19,7 @@ import click
 import janus
 
 from ghoshell_moss.core.blueprint.environment import Environment
+from ghoshell_moss.core.blueprint.ghost import REBOOT_EXIT_CODE
 from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.blueprint.mindflow import Priority
 from ghoshell_moss.core.blueprint.session import OutputItem, Session
@@ -27,6 +29,9 @@ from ghoshell_moss.core.mindflow.aside_nucleus import new_aside_signal
 from ghoshell_moss.core.mindflow.knock_nucleus import new_knock_signal
 from ghoshell_moss.host import Host
 from ghoshell_moss.cli.utils import voice_flags
+
+_WORKER_ENV = "MOSS_GHOST_WORKER"
+"""Set in the supervised worker's environment — the inner process runs the real surface."""
 
 
 @click.group(invoke_without_command=True)
@@ -40,8 +45,16 @@ from ghoshell_moss.cli.utils import voice_flags
     show_default=True,
     help="Voice wiring: none=off, speak=output only, listen=input only, all=interleaved.",
 )
+@click.option(
+    "--sandbox",
+    type=click.Choice(["on", "off"]),
+    default="on",
+    show_default=True,
+    help="OS file-write boundary for the headless host worker: project home + temp dirs writable, "
+         "everything else denied; reads/network open. TUI is not sandboxed. off = run unconfined.",
+)
 @click.pass_context
-def ghost_run_main(ctx, mode, scope, network, voice):
+def ghost_run_main(ctx, mode, scope, network, voice, sandbox):
     """Launch a Ghost and inject input signals.
 
     Without a subcommand, lists all available Ghosts.
@@ -51,6 +64,7 @@ def ghost_run_main(ctx, mode, scope, network, voice):
     ctx.obj["scope"] = scope
     ctx.obj["network"] = network
     ctx.obj["voice"] = voice
+    ctx.obj["sandbox"] = sandbox
     if ctx.invoked_subcommand is None:
         _resolve(ctx.obj, None)
 
@@ -73,6 +87,12 @@ def run_cmd(ctx, ghost, surface):
     if ghost is None:
         _resolve(ctx.obj, None)
         return
+    # Headless surfaces run under a supervisor: the worker can be confined to the host's
+    # file-write boundary (--sandbox=on) and an exit-code reboot request restarts it.
+    # TUI is the human's monitoring surface — no sandbox, no supervisor (it is interactive).
+    if surface != "tui" and os.environ.get(_WORKER_ENV) != "1":
+        sys.exit(_supervise_run(ctx.obj, ghost, surface))
+
     resolved = _resolve(ctx.obj, ghost)
     if resolved is None:
         return
@@ -84,6 +104,80 @@ def run_cmd(ctx, ghost, surface):
         _run_output(host, ghost_name, ctx.obj)
     else:  # log
         _run_log(host, ghost_name, ctx.obj)
+
+
+# ── supervisor: sandbox + exit-code reboot ────────────────────────
+
+
+def _supervise_run(obj: dict, ghost_name: str, surface: str) -> int:
+    """Spawn the headless worker (optionally sandboxed), restart it on a reboot exit code."""
+    from ghoshell_moss.host.sandbox import (
+        SandboxUnavailable,
+        build_sandbox_argv,
+        default_writable_roots,
+    )
+
+    env = Environment(
+        mode=obj["mode"],
+        ghost=ghost_name,
+        scope=obj["scope"],
+        network=obj["network"],
+    )
+    env.seal()
+
+    worker_argv = [sys.executable, sys.argv[0], *sys.argv[1:]]
+    if obj.get("sandbox", "on") == "on":
+        roots = default_writable_roots(env.project_path, env.workspace_path, env.ghost_home)
+        try:
+            worker_argv = build_sandbox_argv(worker_argv, roots)
+        except SandboxUnavailable as error:
+            click.echo(f"moss-ghost: sandbox unavailable: {error}", err=True)
+            return 1
+
+    child_env = dict(os.environ)
+    child_env[_WORKER_ENV] = "1"
+
+    while True:
+        try:
+            proc = subprocess.Popen(worker_argv, env=child_env, start_new_session=True)
+        except OSError as error:
+            click.echo(f"moss-ghost: cannot start worker: {error}", err=True)
+            return 1
+
+        def _forward(signum, _frame):
+            try:
+                os.killpg(proc.pid, signum)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+        prev_handlers = {
+            sig: signal.signal(sig, _forward)
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        }
+        try:
+            code = proc.wait()
+        finally:
+            for sig, handler in prev_handlers.items():
+                with contextlib.suppress(ValueError):
+                    signal.signal(sig, handler)
+
+        if code == REBOOT_EXIT_CODE:
+            click.echo("[moss-ghost] worker asked to reboot — restarting", err=True)
+            continue
+        if code < 0:  # killed by a signal — follow the shell convention
+            return 128 + (-code)
+        return code
+
+
+def _raise_shutdown_code(runtime) -> None:
+    """Exit with the runtime's shutdown exit code (REBOOT_EXIT_CODE asks the supervisor)."""
+    code = 0
+    try:
+        code = runtime.shutdown_exit_code() if runtime is not None else 0
+    except Exception:
+        code = 0
+    if code:
+        raise SystemExit(code)
 
 
 @ghost_run_main.command("send")
@@ -238,7 +332,9 @@ def _run_tui(host: Host, ghost_name: str, ctx: dict) -> None:
     from ghoshell_moss.host.tui_entries.ghost_ui import GhostTUI
 
     speech, listen = voice_flags(ctx["voice"])
-    GhostTUI(host=host, speech=speech, listen=listen).run()
+    ui = GhostTUI(host=host, speech=speech, listen=listen)
+    ui.run()
+    _raise_shutdown_code(getattr(ui, "runtime", None))
 
 
 def _run_output(host: Host, ghost_name: str, ctx: dict) -> None:
@@ -264,6 +360,7 @@ def _run_output(host: Host, ghost_name: str, ctx: dict) -> None:
                 await printer
 
     _run_ghost_headless(ghost_runtime, _main)
+    _raise_shutdown_code(ghost_runtime)
 
 
 def _run_log(host: Host, ghost_name: str, ctx: dict) -> None:
@@ -285,6 +382,7 @@ def _run_log(host: Host, ghost_name: str, ctx: dict) -> None:
             await ghost_runtime.moss.wait_close()
 
     _run_ghost_headless(ghost_runtime, _main)
+    _raise_shutdown_code(ghost_runtime)
 
 
 # ── send: 输入注入 ──────────────────────────────────

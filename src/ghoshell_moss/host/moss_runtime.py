@@ -572,6 +572,12 @@ class ShellRuntimeImpl(MOSShellRuntime):
             self._log_sink = sink if sink.start() else None
         # 启动 matrix
         await self._async_exit_stack.enter_async_context(self._matrix)
+        # matrix.close() is the graceful-exit signal (SIGTERM and `ghost:shutdown` both send it):
+        # watch it so the runtime unwinds as soon as someone asks the matrix to close.
+        self._matrix_close_watch: asyncio.Task | None = asyncio.create_task(
+            self._watch_matrix_close(),
+        )
+        self._async_exit_stack.push_async_callback(self._stop_matrix_close_watch)
         # 补 IoC 注册 (system prompter / MOSShell) — 之前挂 _app_store 的位置
         self._bootstrap_after_matrix()
         # resolve Voice 总装 (内核 contract) — speech 装 shell / 听侧 channel 挂 main.
@@ -587,6 +593,22 @@ class ShellRuntimeImpl(MOSShellRuntime):
         # 挂死 (如 probe 不退出) 只钉住自己的 task, 不再阻塞 shell 启动.
         self._start_bringup_tasks()
         return self
+
+    async def _watch_matrix_close(self) -> None:
+        """Mirror matrix.close() into this runtime's closing event."""
+        try:
+            await self._matrix.wait_close()
+        except asyncio.CancelledError:
+            return
+        self.close()
+
+    async def _stop_matrix_close_watch(self) -> None:
+        task = getattr(self, "_matrix_close_watch", None)
+        self._matrix_close_watch = None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         # 进入即标记 closing, 通知依赖方提前结束运行时逻辑.
