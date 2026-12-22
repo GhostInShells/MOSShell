@@ -177,8 +177,8 @@ async def test_an_unknown_channel_or_command_is_a_command_error():
 
 
 @pytest.mark.asyncio
-async def test_the_script_has_no_import_but_the_common_modules_are_in_scope():
-    blocked = await _exec_script(
+async def test_the_script_can_import_and_has_the_common_modules_in_scope():
+    imported = await _exec_script(
         "async def run(channels) -> str:\n"
         "    import os\n"
         "    return os.getcwd()\n"
@@ -189,8 +189,23 @@ async def test_the_script_has_no_import_but_the_common_modules_are_in_scope():
         '    return json.dumps({"n": math.floor(2.9)}, sort_keys=True)\n'
     )
 
-    assert "ImportError" in blocked
+    assert "ImportError" not in imported
     assert result == '{"n": 2}'
+
+
+@pytest.mark.asyncio
+async def test_the_script_gets_the_shell_ioc_container():
+    via_global = await _exec_script(
+        "async def run(channels) -> str:\n"
+        "    return 'con' if con is not None else 'no con'\n"
+    )
+    via_arg = await _exec_script(
+        "async def run(channels, con) -> str:\n"
+        "    return 'arg' if con is not None else 'no arg'\n"
+    )
+
+    assert via_global == "con"
+    assert via_arg == "arg"
 
 
 @pytest.mark.asyncio

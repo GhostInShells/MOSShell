@@ -172,18 +172,22 @@ async def exec(text__: str) -> str:
             await channels['chan.two'].another(chunks__=first)
             return first
 
-    The script is plain Python, not CTML: loops, conditions, comprehensions and `asyncio`
-    work as usual, and the returned string is this command's result. `channels['__main__']`
-    is refused. `import` is unavailable; `asyncio`, `json`, `re`, `time`, `math`, `datetime`,
-    `collections`, `itertools`, `functools` and `random` are already in scope.
+    The script is plain Python, not CTML: loops, conditions, comprehensions, imports and
+    `asyncio` work as usual, and the returned string is this command's result. `channels['__main__']`
+    is refused. `con` is this shell's IoC container (`con.force_fetch(...)` reaches the live
+    runtime objects); `asyncio`, `json`, `re`, `time`, `math`, `datetime`, `collections`,
+    `itertools`, `functools` and `random` are pre-imported. `run` may also take the container as
+    a second positional argument: `async def run(channels, con) -> str`.
     """
     shell = ChannelCtx.get_contract(MOSShell)
     channels = _Channels(shell)
 
-    box = Sandbox("exec", source=text__)
+    # The host runs under the OS sandbox: full Python builtins (import included) are safe here.
+    box = Sandbox("exec", source=text__, builtins=None)
     try:
         for name, module in _PREIMPORTED.items():
             box.set(name, module)
+        box.set("con", shell.container)
         compiled = box.exec(text__)
         if compiled.exception is not None:
             detail = compiled.exception
@@ -193,8 +197,21 @@ async def exec(text__: str) -> str:
         if "run" not in box.module.__dict__:
             return "exec: the script must define `async def run(channels) -> str`"
         run = box.get("run")
+        args: list[Any] = [channels]
         try:
-            result = run(channels)
+            positional = [
+                param for param in inspect.signature(run).parameters.values()
+                if param.kind in (
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                )
+            ]
+            if len(positional) >= 2:
+                args.append(shell.container)
+        except (TypeError, ValueError):
+            pass
+        try:
+            result = run(*args)
             if inspect.isawaitable(result):
                 result = await result
         except Exception as error:
