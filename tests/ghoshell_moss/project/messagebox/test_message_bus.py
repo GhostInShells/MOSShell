@@ -366,3 +366,66 @@ class TestPerceiveAndMentions:
         view = worker.view(room.address)
         assert (view.unread, view.mentioned, view.total) == (0, 0, 1)
 
+
+class TestWait:
+    @pytest.mark.asyncio
+    async def test_wait_returns_existing_unread_without_advancing_the_cursor(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("seat-3",))
+        worker = bus.account(WORKER)
+
+        room.send("hello")
+        got = await worker.wait(room.address, timeout=1.0)
+
+        assert got is not None and got.body == "hello"
+        assert worker.view(room.address).unread == 1  # wait does not consume
+        assert [m.body for m in worker.read(room.address)] == ["hello"]
+
+    @pytest.mark.asyncio
+    async def test_wait_wakes_on_a_new_message_from_another_thread(self, bus):
+        import threading
+        import time
+
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("seat-3",))
+        worker = bus.account(WORKER)
+
+        def _later():
+            time.sleep(0.05)
+            room.send("from other thread")
+
+        threading.Thread(target=_later, daemon=True).start()
+        got = await worker.wait(room.address, timeout=2.0)
+
+        assert got is not None and got.body == "from other thread"
+
+    @pytest.mark.asyncio
+    async def test_wait_times_out_with_none(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER, roles=("seat-3",))
+        worker = bus.account(WORKER)
+
+        assert await worker.wait(room.address, timeout=0.05) is None
+
+    @pytest.mark.asyncio
+    async def test_wait_without_view_raises_permission_error(self, bus):
+        owner = bus.account()
+        room = owner.room("general")
+        worker = bus.account(WORKER)
+
+        with pytest.raises(PermissionError):
+            await worker.wait(room.address, timeout=0.05)
+
+    @pytest.mark.asyncio
+    async def test_wait_empty_room_means_own_inbox(self, bus):
+        owner = bus.account()
+        other = bus.account(WORKER)
+        other.send(owner.address, "to your inbox")
+
+        got = await owner.wait(timeout=1.0)
+
+        assert got is not None and got.body == "to your inbox"
+

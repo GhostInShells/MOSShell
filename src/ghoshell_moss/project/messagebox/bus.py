@@ -7,7 +7,9 @@ the truth; the broadcaster is best-effort.
 
 from __future__ import annotations
 
+import asyncio
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from typing import Sequence
@@ -23,9 +25,11 @@ from ghoshell_moss.core.blueprint.message_bus import (
     Room,
     RoomInfo,
     View,
+    inbox_address,
     resolve_room_address,
     validate_address,
 )
+from ghoshell_moss.core.helpers.asyncio_utils import ThreadSafeEvent
 
 __all__ = ["LocalMessageBus"]
 
@@ -339,6 +343,43 @@ class SqliteMessageBox(MessageBox):
 
     def on_update(self, callback: Callable[[Message], None]) -> Callable[[], None]:
         return self._bus.register_listener(self._info.address, callback)
+
+    async def wait(self, room: str = "", timeout: float = 10.0) -> Message | None:
+        account = self._info.address
+        resolved = resolve_room_address(room) if room else inbox_address(account)
+        # An account without a view never gets update callbacks — fail early.
+        self._view_or_error(resolved)
+        event = ThreadSafeEvent()
+
+        def _on_update(message: Message) -> None:
+            if message.room == resolved and message.sender != account:
+                event.set()
+
+        discard = self.on_update(_on_update)
+        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+        try:
+            while True:
+                view = self._bus.store.get_view(account, resolved)
+                if view is None:
+                    raise PermissionError(
+                        f"messagebox: account {account!r} has no view in room {resolved!r}"
+                    )
+                for message in self._bus.store.fetch(account, resolved, view.cursor, 20):
+                    if message.sender != account:
+                        return message
+                if deadline is None:
+                    await event.wait()
+                else:
+                    left = deadline - time.monotonic()
+                    if left <= 0.0:
+                        return None
+                    try:
+                        await asyncio.wait_for(event.wait(), timeout=left)
+                    except asyncio.TimeoutError:
+                        return None
+                event.clear()
+        finally:
+            discard()
 
     def send(
         self,

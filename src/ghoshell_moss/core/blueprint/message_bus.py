@@ -596,6 +596,17 @@ class MessageBox(ABC):
         ...
 
     @abstractmethod
+    async def wait(self, room: str = "", timeout: float = 10.0) -> Message | None:
+        """Wait until the room has a message this account has not read yet.
+
+        Empty ``room`` means this account's own inbox. Returns one visible message from
+        another sender; the read cursor is not advanced (``read`` does that). Returns
+        ``None`` when ``timeout`` seconds pass without a message. Raises ``PermissionError``
+        when the account has no view in the room.
+        """
+        ...
+
+    @abstractmethod
     def send(
         self,
         room: str,

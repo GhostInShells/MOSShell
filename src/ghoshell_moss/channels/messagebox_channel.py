@@ -484,6 +484,28 @@ def new_messagebox_channel(
             ]
         )
 
+    @chan.build.command(name="wait", always_observe=True)
+    async def wait(room: str = "", timeout: float = 10.0) -> str:
+        """Wait until a room has a message you have not read yet.
+
+        Returns the message (the read cursor is not advanced — `read` does that), or a
+        timeout note. An empty room waits on your own inbox.
+
+        :param room: the full room address (`owner:name`), or a bare account address for its inbox.
+        :param timeout: seconds to wait before giving up.
+        """
+        current = _box()
+        if current is None:
+            return _missing()
+        try:
+            message = await current.wait(room, timeout=timeout)
+        except Exception as error:
+            return f"error: {error}"
+        if message is None:
+            return f"{room or current.address}: no new message after {timeout}s"
+        cache.invalidate()
+        return _render_message(message)
+
     @chan.build.command(name="send", always_observe=False)
     async def send(
         room: str,
