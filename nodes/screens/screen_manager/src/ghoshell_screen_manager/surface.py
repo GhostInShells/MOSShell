@@ -39,7 +39,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 from ghoshell_moss.message import Message
-from ghoshell_moss.signals import AsideSignalMeta
+from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta
 
 from . import projection as P
 from .audio import AudioSource
@@ -261,6 +261,22 @@ class ScreenSurface:
         """
         self._aside(f"human tapped #{item_id} on the desktop")
 
+    def _say(self, text: str) -> None:
+        """A human typed a line on the screen — the same thing as speaking it.
+
+        Goes in as an ordinary input signal (NOTICE): the ghost turns toward it
+        like any message from outside, and it is not an interruption of an
+        ongoing thought — input queues while the ghost is busy.
+        """
+        text = text.strip()
+        if not text or self._send_signal is None:
+            return
+        signal = InputSignalMeta().to_signal(
+            Message.new(tag="webview_screen", name=self._identity).with_content(text),
+            description=f"[screen] {text[:120]}",
+        )
+        self._send_signal(signal)
+
     def _aside(self, text: str) -> None:
         if self._send_signal is None:
             return
@@ -478,6 +494,8 @@ class ScreenSurface:
                     await self._dismiss(str(frame.get("id", "")))
                 elif kind == "tap":
                     await self._tap(str(frame.get("id", "")))
+                elif kind == "say":
+                    self._say(str(frame.get("text", "")))
                 elif kind == "rail":
                     # 侧栏的展开/收起由人在页面里做，服务端看不到 —— 所以由页面上报。
                     # 这条不是 debug：它改变舞台的可用区，是要进 notice 的状态。

@@ -814,7 +814,12 @@ def new_svg_works_channel(store: WorkStore, server: SurfaceServer, matrix: Matri
         await server.start()
         await WebViewServer.serve(
             matrix,
-            WebViewDeclaration(url=server.url, title="svg works", icon="svg works"),
+            WebViewDeclaration(
+                url=server.url,
+                title="svg works",
+                description="a vector drawing you can watch being made — every stroke is an action that can be replayed",
+                icon="svg works",
+            ),
         )
 
     @chan.build.close

@@ -96,6 +96,8 @@ class Item:
     group: str = ""
     service: str = ""
     icon: str | None = None
+    description: str = ""
+    """Human-facing explanation of the window — shown on hover, never as chrome."""
     face_line: str | None = None
     """What the tile says about itself right now — a node's own words, when it has any."""
     face_art: str | None = None
@@ -137,6 +139,8 @@ class Group:
     ids: list[str] = field(default_factory=list)
     family: str = DEFAULT_LAYOUT[0]
     dir: str = DEFAULT_LAYOUT[1]
+    description: str = ""
+    """What this group is for — the human-facing line the sidebar shows on hover."""
 
 
 def compute_layout(n: int, family: str, dir: str) -> Layout:
@@ -301,6 +305,10 @@ class ScreenModel:
     def groups(self) -> list[str]:
         """Group names in creation order."""
         return list(self._groups.keys())
+
+    def group_description(self, group: str) -> str:
+        g = self._groups.get(group)
+        return g.description if g is not None else ""
 
     def group_items(self, group: str) -> list[str]:
         """The ordered id list of a group (empty if the group does not exist)."""
@@ -527,6 +535,7 @@ class ScreenModel:
         group: str = "",
         service: str = "",
         icon: str | None = None,
+        description: str = "",
     ) -> Item:
         """Materialize a window into the pool; the store assigns its handle.
 
@@ -544,7 +553,7 @@ class ScreenModel:
         self._next_index += 1
         item = Item(
             id=item_id, url=url, label=label or item_id, group=group,
-            service=service, icon=icon,
+            service=service, icon=icon, description=description,
         )
         self._items[item_id] = item
         # 新的落在最前面：池子是"我正在看的东西"，刚出现的东西本来就该离眼睛最近。
@@ -602,6 +611,7 @@ class ScreenModel:
         *,
         label: str,
         icon: str | None = None,
+        description: str = "",
     ) -> Item | None:
         """Materialize a window discovered on the mesh (webview service).
 
@@ -614,7 +624,9 @@ class ScreenModel:
             return None
         if self.item_of_service(address) is not None:
             return None
-        return self.open(url, label=label, service=address, icon=icon)
+        return self.open(
+            url, label=label, service=address, icon=icon, description=description
+        )
 
     def set_face(self, item_id: str, line: str | None, art: str | None) -> Item | None:
         """Record what an item says about itself — a face, not a move.
@@ -705,6 +717,7 @@ class ScreenModel:
         *,
         family: str,
         dir: str,
+        description: str = "",
         by: str = "model",
     ) -> Layout:
         """Put ``ids`` into ``group``, in that order, with that layout, and show it.
@@ -744,6 +757,8 @@ class ScreenModel:
         target.ids = list(ids)
         target.family = family
         target.dir = dir
+        if description:
+            target.description = description
         for item_id in ids:
             self._items[item_id].group = group
         self._prune_empty_groups()

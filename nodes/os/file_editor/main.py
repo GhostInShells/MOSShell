@@ -88,7 +88,12 @@ async def main(matrix: Matrix) -> None:
     # Announce this node's page on the mesh so any screen adopts it as a window.
     server = await WebViewServer.serve(
         matrix,
-        WebViewDeclaration(url=surface.url, title="file editor", icon="editor"),
+        WebViewDeclaration(
+            url=surface.url,
+            title="file editor",
+            description="a shared copy of some text — every edit becomes a card you can watch",
+            icon="editor",
+        ),
     )
     _mirror_store_to_webview(store, server, surface.url)
     await matrix.provide_channel(channel)

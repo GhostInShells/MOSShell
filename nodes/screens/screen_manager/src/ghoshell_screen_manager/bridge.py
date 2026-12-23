@@ -100,6 +100,7 @@ class WebViewBridge:
                 item.declaration.url,
                 label=item.declaration.title,
                 icon=item.declaration.icon,
+                description=getattr(item.declaration, "description", "") or "",
             )
             if adopted is not None:
                 face = self._model.set_face(

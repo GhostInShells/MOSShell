@@ -11,7 +11,7 @@
      下面这份默认值等于 kawaii-shell 主题，所以即使主题文件没取到，屏也不会变成透明。 */
   :root {
     --rail-w: 200px;
-    --slotbar-h: 26px;
+    --slotbar-h: 30px;
     --gap: 6px;
 
     --accent: #9b8cff;
@@ -174,6 +174,52 @@
   }
   #nav-hint.on { display: block; animation: nav-hint-fly .42s cubic-bezier(.2, .8, .25, 1) both; }
   @keyframes nav-hint-fly { from { opacity: 0; transform: translateX(140px); } to { opacity: 1; transform: translateX(0); } }
+  /* ===== drawer：右上角图标点开的右侧抽屉 =====
+     顶部条是图标的家；点开图标，右边滑出属于它的抽屉。 */
+  #drawer {
+    position: fixed; top: var(--nav-h); right: 0; bottom: 0; width: min(420px, 86vw);
+    z-index: 9; display: flex; flex-direction: column;
+    background: rgba(16, 14, 30, .97); border-left: 1px solid var(--rail-border);
+    box-shadow: -18px 0 44px rgba(0, 0, 0, .55);
+    transform: translateX(102%); transition: transform .18s ease-out;
+    color: #d6cffb; font: 14px/1.5 -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  }
+  #drawer.open { transform: translateX(0); }
+  #drawer-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; border-bottom: 1px solid var(--rail-border); font-weight: 600;
+  }
+  #drawer-close { background: transparent; border: 0; color: #8a97a4; font-size: 20px; cursor: pointer; line-height: 1; }
+  #drawer-body { flex: 1 1 auto; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .drawer-line {
+    max-width: 82%; padding: 6px 12px; border-radius: 14px;
+    background: rgba(255,255,255,.06); align-self: flex-start;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .drawer-line.me {
+    background: rgba(155,140,255,.22); align-self: flex-end;
+    border-bottom-right-radius: 4px;
+  }
+  .drawer-line.ghost {
+    background: rgba(74,222,128,.12); align-self: flex-start;
+    border-bottom-left-radius: 4px;
+  }
+  .drawer-danmaku {
+    padding: 6px 10px; border-radius: 10px; background: rgba(255,255,255,.04);
+    cursor: pointer; white-space: pre-wrap; word-break: break-word;
+  }
+  .drawer-danmaku:hover { background: rgba(155,140,255,.16); }
+  .drawer-group { padding: 6px 10px; border-radius: 8px; cursor: pointer; background: rgba(255,255,255,.04); border: 1px dashed transparent; }
+  .drawer-group:hover { background: rgba(155,140,255,.14); border-color: var(--rail-border); }
+  .drawer-group small { display: block; color: #8f88ab; }
+  #drawer-say { display: none; gap: 6px; padding: 8px; border-top: 1px solid var(--rail-border); }
+  #drawer.talk #drawer-say { display: flex; }
+  #drawer-say input {
+    flex: 1; background: rgba(255,255,255,.07); border: 1px solid var(--rail-border);
+    border-radius: 8px; color: #eee; padding: 6px 10px; font: inherit; outline: none;
+  }
+  #drawer-say button { background: var(--accent); color: #0b1a12; border: 0; border-radius: 8px; padding: 6px 14px; font-weight: 600; cursor: pointer; }
   #scrim    { position: fixed; inset: 0; z-index: 3; display: none; background: rgba(0,0,0,.55); }
   #scrim-exit { position: fixed; top: 12px; right: 12px; z-index: 6; }  /* 按钮必须在页面之上 */
   /* The state light: 2px on the top edge, moving only while I am thinking.
@@ -393,6 +439,16 @@
     border-radius: 2px; background: var(--accent);
     box-shadow: 0 0 10px var(--accent);
   }
+  /* 焦点在某一个窗口上时，那个窗口所在的组要被人看出来：一圈亮边 + 窗口名。 */
+  .rail-item.has-focus {
+    box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 16px var(--tile-glow);
+    color: var(--tile-lit);
+  }
+  .rail-focus {
+    display: block; margin-top: 2px; font-size: 11px; line-height: 1.3;
+    color: var(--accent); opacity: .9;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   .rail-empty { color: #55636f; font-size: 11px; padding: 6px 9px; }
   #rail-foot { padding: 6px; border-top: 1px solid var(--border); }
   #rail-toggle {
@@ -428,9 +484,9 @@
        顶边那条 1px 高光把栏和内容分开，又不制造第二道框。 */
     background: var(--win-bar-a); border-bottom: 1px solid var(--win-bar-b);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
-    color: var(--win-bar-ink); font-size: 11.5px; user-select: none; white-space: nowrap;
+    color: var(--win-bar-ink); font-size: 14px; user-select: none; white-space: nowrap;
   }
-  .slot-bar .name { color: var(--win-name); overflow: hidden; text-overflow: ellipsis; }
+  .slot-bar .name { color: var(--win-name); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
   .slot-bar .sp { flex: 1; }
   /* 按钮平时不吵、指到就有：默认无边框、低对比；hover 才亮边框。
      accent 只留给"这个窗口正在被放大"这一个状态 —— 颜色要有分工，
@@ -649,17 +705,19 @@
   .slot.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35); }
   .tile .tile-status, .slot-bar .slot-status { display: none; }
 
-  /* 悬停说明：一条独立的提示，落在屏幕底部、弹幕上方。 */
+  /* 悬停说明：跟着指针走的提示条。固定在屏幕下方时眼睛要从鼠标移开一遍，
+     所以它贴着指针出现（偏移一点），眼睛不用离开正在看的东西。 */
   #hint {
-    position: fixed; left: calc(var(--rail-w) + 24px); right: 24px; bottom: 190px;
-    z-index: 9; display: none; text-align: center; pointer-events: none;
-    font: 600 14px/1.4 -apple-system, "PingFang SC", "Hiragino Sans GB",
+    position: fixed; left: 0; top: 0;
+    z-index: 9; display: none; text-align: left; pointer-events: none;
+    font: 600 18px/1.4 -apple-system, "PingFang SC", "Hiragino Sans GB",
       "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
     color: var(--tile-text);
+    max-width: 70vw; white-space: normal;
   }
   #hint.on { display: block; }
   #hint span {
-    padding: 4px 14px; border-radius: 10px; background: rgba(10, 7, 22, .78);
+    padding: 6px 14px; border-radius: 10px; background: rgba(10, 7, 22, .82);
     box-shadow: 0 0 0 1px var(--talk-rim), 0 8px 26px rgba(0, 0, 0, .55);
     color: var(--tile-text);
   }
@@ -732,7 +790,7 @@
   }
 </style>
 </head>
-<body>
+<body class="rail-collapsed">
 
 <canvas id="bg"></canvas>
 <div id="think"></div>
@@ -752,11 +810,18 @@
 <nav id="navbar">
   <span id="nav-expect" aria-live="polite"></span>
   <div class="sp"></div>
+  <button id="nav-danmaku" class="nav-widget" data-hint="弹幕列表" aria-label="danmaku"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.9" fill="currentColor"/><path d="M9.5 12H20" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
+  <button id="nav-talk" class="nav-widget" data-hint="对话 · 弹幕列表" aria-label="talk"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 10.2h8M8 13.2h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   <button id="nav-watch" class="nav-widget" data-hint="watch — 自动跟随正在活动的屏" aria-label="watch"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg></button>
 </nav>
 <div id="nav-hint"></div>
+<aside id="drawer" aria-hidden="true">
+  <div id="drawer-head"><span id="drawer-title"></span><button id="drawer-close" aria-label="close">×</button></div>
+  <div id="drawer-body"></div>
+  <form id="drawer-say" autocomplete="off"><input id="drawer-input" type="text" placeholder="打一句话，对 moss 说…"/><button type="submit">说</button></form>
+</aside>
 <aside id="rail">
-  <div id="rail-hint" title="expand">›</div>
+  <div id="rail-hint" title="expand"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 3h8M2 6h8M2 9h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></div>
   <div id="rail-dot" class="dot"></div>
   <div id="rail-groups"></div>
   <div id="rail-diagnostics">
@@ -764,7 +829,7 @@
     <div id="link"></div>
     <div id="log"><span id="log-badge">0</span><div id="log-list"></div></div>
   </div>
-  <div id="rail-foot"><button id="rail-toggle" title="collapse / expand">‹</button></div>
+  <div id="rail-foot"><button id="rail-toggle" title="collapse / expand">›</button></div>
 </aside>
 
 <script>
@@ -1061,6 +1126,7 @@ let groupNames = [];       // 全部 group（创建序）—— 侧栏读它。d
                            // 否则新起的组要等下一次刷新才看得见。
 let focusId = null;        // 焦点视图：被"单独看"的那一个 item（与分组无关）
 let stageIds = [];         // 最近一次 state 的舞台 ids —— focus 变化时要重算可见性
+let groupDescs = {};       // group 名 → 人话说明（悬停时出提示条）
 let stageLayout = null;
 let desktopIds = [];       // 未入组的 item id，顺序即 recency
 
@@ -1108,6 +1174,16 @@ function makeSlot(it) {
   stage.appendChild(slot);
   it.slot = slot; it.iframe = fr; it.barName = name; it.barBtn = btn;
   it.barStatus = status;
+  // 窗口悬停：和瓷砖一样，在底部提示条上亮出它的 description / 状态。
+  // 只有 home（桌面池）里悬停才出 description：已经摆上舞台的窗口是"正在看的"，
+  // 再弹一遍说明只会挡视线。
+  slot.addEventListener('pointerenter', (ev) => {
+    if (poolOn()) hintShow(items.get(it.id), ev);
+  });
+  slot.addEventListener('pointermove', (ev) => {
+    if (poolOn()) hintPlace(ev.clientX, ev.clientY);
+  });
+  slot.addEventListener('pointerleave', () => hintShow(null));
   itemStatus(it.id);
 }
 
@@ -1311,6 +1387,7 @@ function setFocus(id) {
   if (on && !wasOn) { railBeforeFocus = railCollapsed(); setRailCollapsed(true); }
   if (!on && wasOn) { setRailCollapsed(railBeforeFocus); }
   renderStage(stageIds, stageLayout);
+  renderRail();
   syncPool();
 }
 
@@ -2508,19 +2585,38 @@ function itemStatus(id) {
 }
 
 // 悬停说明：把“在做什么/在等什么”挂在屏幕底部、弹幕上方的一行，不塞进砖里。
-function hintShow(it) {
+function hintPlace(x, y) {
   const hint = document.getElementById('hint');
   if (!hint) return;
-  const waiting = it && it.awaiting ? (it.awaiting.description || 'awaiting') : '';
-  const acting = it && it.action !== null && it.action !== undefined ? (it.action || 'working') : '';
-  const text = waiting || acting;
-  hint.className = text ? (waiting ? 'on awaiting' : 'on acting') : '';
+  const r = hint.getBoundingClientRect();
+  let left = x + 18, top = y + 22;
+  if (left + r.width > window.innerWidth - 12) left = Math.max(12, x - r.width - 12);
+  if (top + r.height > window.innerHeight - 12) top = Math.max(12, y - r.height - 14);
+  hint.style.left = left + 'px';
+  hint.style.top = top + 'px';
+}
+
+function hintShowText(text, ev, extraClass) {
+  const hint = document.getElementById('hint');
+  if (!hint) return;
+  hint.className = text ? ('on' + (extraClass ? ' ' + extraClass : '')) : '';
   hint.innerHTML = '';
   if (text) {
     const span = document.createElement('span');
     span.textContent = text;
     hint.appendChild(span);
+    if (ev) hintPlace(ev.clientX, ev.clientY);
   }
+}
+
+function hintShow(it, ev) {
+  const waiting = it && it.awaiting ? (it.awaiting.description || 'awaiting') : '';
+  const acting = it && it.action !== null && it.action !== undefined ? (it.action || 'working') : '';
+  const desc = (it && it.description) || '';
+  const parts = [];
+  if (desc) parts.push(desc);
+  if (waiting || acting) parts.push(waiting || acting);
+  hintShowText(parts.join(' · '), ev, waiting ? 'awaiting' : acting ? 'acting' : '');
 }
 
 function el_setText(el, text) { if (el.textContent !== text) el.textContent = text; }
@@ -2538,11 +2634,14 @@ function makeTile(it) {
   el.append(art, caption);
   // hover = 焦点拉伸的入口，也是"醒"的计时器起点。只做"变大变清"，**绝不移动**
   // （理由见 layoutPool）。亮不亮由"停够没有"决定，不由"碰到了没有"决定。
-  el.addEventListener('pointerenter', () => {
+  el.addEventListener('pointerenter', (ev) => {
     poolHover = it.id;
     hoverSince = performance.now();      // 每进一块砖，重新起算"停"了多久
     hoverTravel = 0;
-    hintShow(items.get(it.id));
+    hintShow(items.get(it.id), ev);
+  });
+  el.addEventListener('pointermove', (ev) => {
+    if (poolHover === it.id) hintPlace(ev.clientX, ev.clientY);
   });
   el.addEventListener('pointerleave', () => {
     if (poolHover === it.id) poolHover = null;
@@ -2824,6 +2923,90 @@ function syncWatchWidget() {
 document.getElementById('nav-watch')?.addEventListener('click', () => {
   send({ type: 'watch', on: !watchOn });
 });
+// ===== drawer：右上角图标 -> 右侧抽屉 =====
+let talkLog = [];       // 屏上收到过的对话（页面这一侧留下的记录，供抽屉查看）
+let danmakuLog = [];    // 飞过的弹幕（最近的在最后），点一条可重发
+let drawerKind = null;  // null | 'talk' | 'danmaku' | 'groups'
+
+function drawerLine(cls, text) {
+  const d = document.createElement('div');
+  d.className = 'drawer-line' + (cls ? ' ' + cls : '');
+  d.textContent = text;
+  return d;
+}
+
+function renderDrawer() {
+  const dr = document.getElementById('drawer');
+  const body = document.getElementById('drawer-body');
+  const title = document.getElementById('drawer-title');
+  if (!dr || !body || !title) return;
+  dr.classList.toggle('open', !!drawerKind);
+  dr.classList.toggle('talk', drawerKind === 'talk');
+  document.getElementById('nav-talk')?.classList.toggle('on', drawerKind === 'talk');
+  document.getElementById('nav-danmaku')?.classList.toggle('on', drawerKind === 'danmaku');
+  dr.setAttribute('aria-hidden', drawerKind ? 'false' : 'true');
+  if (!drawerKind) return;
+  body.textContent = '';
+  if (drawerKind === 'talk') {
+    title.textContent = '对话';
+    talkLog.forEach((ln) => body.appendChild(drawerLine(ln.role === 'ghost' ? 'ghost' : 'me', ln.text)));
+    body.scrollTop = body.scrollHeight;
+  } else if (drawerKind === 'danmaku') {
+    title.textContent = '弹幕';
+    if (!danmakuLog.length) body.appendChild(drawerLine('', '还没有飞过弹幕'));
+    danmakuLog.slice().reverse().forEach((dm) => {
+      const d = document.createElement('div');
+      d.className = 'drawer-danmaku';
+      d.textContent = dm.content;
+      d.addEventListener('click', () => replayDanmaku(dm));
+      body.appendChild(d);
+    });
+  } else if (drawerKind === 'groups') {
+    title.textContent = '窗口与分组';
+    const mk = (label, sub, group) => {
+      const d = document.createElement('div');
+      d.className = 'drawer-group';
+      d.textContent = label;
+      if (sub) { const sm = document.createElement('small'); sm.textContent = sub; d.appendChild(sm); }
+      d.addEventListener('click', () => send({ type: 'switch_view', group }));
+      body.appendChild(d);
+    };
+    mk('home（桌面）', `${desktopIds.length} 个窗口在桌面上`, '');
+    groupNames.forEach((g) => {
+      const desc = groupDescs[g] || '';
+      mk('#' + g, desc || '', g);
+    });
+    if (!groupNames.length) body.appendChild(drawerLine('', '还没有分组'));
+  }
+}
+
+function replayDanmaku(dm) {
+  const id = 'replay-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+  veilDanmaku(id, dm.content || '', dm.motion || '', 8000, dm.color || '',
+              dm.size || 30, 0, dm.item || '', 1,
+              undefined, undefined, 0, dm.region || '', !!dm.overlap);
+}
+
+function toggleDrawer(kind) {
+  drawerKind = (drawerKind === kind) ? null : kind;
+  renderDrawer();
+}
+
+document.getElementById('nav-talk')?.addEventListener('click', () => toggleDrawer('talk'));
+document.getElementById('nav-danmaku')?.addEventListener('click', () => toggleDrawer('danmaku'));
+document.getElementById('nav-groups')?.addEventListener('click', () => toggleDrawer('groups'));
+document.getElementById('drawer-close')?.addEventListener('click', () => { drawerKind = null; renderDrawer(); });
+document.getElementById('drawer-say')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = document.getElementById('drawer-input');
+  const text = (input.value || '').trim();
+  if (!text) return;
+  input.value = '';
+  talkLog.push({ role: 'me', text });
+  renderDrawer();
+  send({ type: 'say', text });
+});
+
 document.querySelectorAll('.nav-widget').forEach((b) => {
   const hint = document.getElementById('nav-hint');
   const show = () => {
@@ -2846,6 +3029,7 @@ function applyState(f) {
   if ('watch' in f) { watchOn = !!f.watch; syncWatchWidget(); }
   arena = f.arena || '';
   if (f.groups) groupNames = f.groups;
+  if (f.group_descriptions) groupDescs = f.group_descriptions;
   if (f.order) poolIds = f.order;
   const ids = f.ids || [];
   desktopIds = f.desktop || [];
@@ -2865,11 +3049,39 @@ function applyState(f) {
 // 也不需要页面自己维护"当前在哪"：arena 永远从帧里来。
 function railButton(label, group, extraClass) {
   const b = document.createElement('button');
+  const desc = groupDescs[group] || '';
+  const focusedHere = !!focusId && (() => {
+    const it = items.get(String(focusId));
+    return it && (it.group || '') === group;
+  })();
   b.className = 'rail-item' + (extraClass ? ' ' + extraClass : '')
-    + (group === arena ? ' active' : '');
+    + (group === arena ? ' active' : '')
+    + (focusedHere ? ' has-focus' : '');
   b.textContent = label;
-  b.title = group || 'home';
+  if (focusedHere) {
+    const it = items.get(String(focusId));
+    const sub = document.createElement('span');
+    sub.className = 'rail-focus';
+    sub.textContent = '● ' + (it.label || it.id);
+    b.appendChild(sub);
+  }
   b.addEventListener('click', () => send({ type: 'switch_view', group }));
+  // 悬停一会儿就切过去（macOS dock 式的「停一下」），路过不算。
+  let hoverSwitchTimer = null;
+  b.addEventListener('pointerenter', () => {
+    if (group === arena) return;
+    hoverSwitchTimer = setTimeout(() => send({ type: 'switch_view', group }), 450);
+  });
+  b.addEventListener('pointerleave', () => { clearTimeout(hoverSwitchTimer); });
+  // 组的 description：贴着指针出提示条（和窗口同一套），没有就走原生 title
+  if (desc) {
+    b.title = desc;
+    b.addEventListener('pointerenter', (ev) => hintShowText(desc, ev));
+    b.addEventListener('pointermove', (ev) => hintPlace(ev.clientX, ev.clientY));
+    b.addEventListener('pointerleave', () => hintShowText(''));
+  } else {
+    b.title = group || 'home';
+  }
   return b;
 }
 
@@ -2877,7 +3089,12 @@ function railButton(label, group, extraClass) {
 // 后面在错误或调试时带一行字。它表达的是"我在不在"，而不是"有哪些地方"。
 function homeButton() {
   const b = document.createElement('button');
-  b.className = 'rail-item rail-home' + (arena === '' ? ' active' : '');
+  const focusedDesktop = !!focusId && (() => {
+    const it = items.get(String(focusId));
+    return it && !it.group;
+  })();
+  b.className = 'rail-item rail-home' + (arena === '' ? ' active' : '')
+    + (focusedDesktop ? ' has-focus' : '');
   b.title = 'home';
   const dot = document.createElement('span');
   dot.className = 'dot' + (linkDown ? ' down' : '');
@@ -2888,6 +3105,11 @@ function homeButton() {
   note.textContent = linkText;
   b.append(dot, label, note);
   b.addEventListener('click', () => send({ type: 'switch_view', group: '' }));
+  let homeTimer = null;
+  b.addEventListener('pointerenter', () => {
+    if (arena !== '') homeTimer = setTimeout(() => send({ type: 'switch_view', group: '' }), 450);
+  });
+  b.addEventListener('pointerleave', () => { clearTimeout(homeTimer); });
   return b;
 }
 
@@ -2971,6 +3193,10 @@ function route(f) {
       if (f.clear) { box.replaceChildren(); break; }
       // 只带 size 的帧到此为止: 它是"现在的字号", 不是一句话.
       if (!f.text) break;
+      talkLog.push({ role: f.role || 'user', text: f.text || '' });
+      if (talkLog.length > 300) talkLog.splice(0, talkLog.length - 300);
+      if (drawerKind === 'talk') renderDrawer();
+      if (f.log_only) break;      // 只进对话列表（比如 ghost 的话已经飞成弹幕了）
       const line = document.createElement('div');
       line.className = 'line';
       line.textContent = f.text || '';
@@ -3004,11 +3230,13 @@ function route(f) {
         if (items.has(it.id)) {
           const cur = items.get(it.id);
           cur.label = it.label; cur.group = it.group; cur.url = it.url;
+          cur.description = it.description || '';
           cur.face_line = it.face_line; cur.face_art = it.face_art;
           cur.action = it.action ?? null; cur.awaiting = it.awaiting || null;
           tileFace(it.id); itemStatus(it.id);
         } else {
           const entry = { id: it.id, url: it.url, label: it.label, group: it.group, icon: it.icon,
+                          description: it.description || '',
                           face_line: it.face_line, face_art: it.face_art,
                           action: it.action ?? null, awaiting: it.awaiting || null };
           items.set(it.id, entry); makeSlot(entry);
@@ -3022,6 +3250,7 @@ function route(f) {
       const it = f.item;
       if (!items.has(it.id)) {
         const entry = { id: it.id, url: it.url, label: it.label, group: it.group, icon: it.icon,
+                        description: it.description || '',
                         face_line: it.face_line, face_art: it.face_art,
                         action: it.action ?? null, awaiting: it.awaiting || null };
         items.set(it.id, entry); makeSlot(entry);
@@ -3062,6 +3291,13 @@ function route(f) {
                   d, f.color, w);
       } else if (f.gesture === 'danmaku') {
         ghostBeat();      // 我说的话、我做的动作 —— 都是"我还在"的证据
+        if (f.content) {
+          danmakuLog.push({ content: f.content, motion: f.motion || '', color: f.color || '',
+                            size: f.size || 30, item: f.item || '', region: f.region || '',
+                            overlap: !!f.overlap });
+          if (danmakuLog.length > 100) danmakuLog.splice(0, danmakuLog.length - 100);
+          if (drawerKind === 'danmaku') renderDrawer();
+        }
         veilDanmaku(id, f.content || '', f.motion || '', d, f.color,
                     f.size || 30, f.lane || 0, f.item || '', f.turns || 1,
                     f.at_x, f.at_y, f.angle || 0, f.region || '', !!f.overlap);
@@ -3129,17 +3365,21 @@ rail.addEventListener('pointermove', railPoke);
 rail.addEventListener('pointerleave', railPoke);
 railPoke();
 
-// 收起后，指针停在边条上约 1 秒自动展开。计时挂在 pointerenter 上：刚点完
-// 「收起」时指针已经在栏上了，不会再来一次 pointerenter —— 栏不会当场弹回来。
+// macOS 式侧边栏：收起后指针移到边条上就展开（短延迟，避免擦边弹开），
+// 指针离开时如果是被悬停唤出的，就自己收回去。点了展开/收起按钮算手动，不收。
 let railExpandTimer = null;
+let railAutoOpen = false;     // 这次展开是悬停唤出的，离开时要自己收
 rail.addEventListener('pointerenter', () => {
   if (!railCollapsed()) return;
   clearTimeout(railExpandTimer);
   railExpandTimer = setTimeout(() => {
-    if (railCollapsed()) setRailCollapsed(false);
-  }, 1000);
+    if (railCollapsed()) { railAutoOpen = true; setRailCollapsed(false); }
+  }, 160);
 });
-rail.addEventListener('pointerleave', () => { clearTimeout(railExpandTimer); });
+rail.addEventListener('pointerleave', () => {
+  clearTimeout(railExpandTimer);
+  if (railAutoOpen) { railAutoOpen = false; setRailCollapsed(true); }
+});
 
 function setRailCollapsed(v) {
   document.body.classList.toggle('rail-collapsed', v);
@@ -3153,6 +3393,7 @@ function setRailCollapsed(v) {
 }
 $('#rail-toggle').addEventListener('click', (e) => {
   e.stopPropagation();
+  railAutoOpen = false;
   setRailCollapsed(!railCollapsed());
 });
 // 收起后整条边条就是"展开"的按钮 —— 收起是手动的，展开也是。

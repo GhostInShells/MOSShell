@@ -59,7 +59,12 @@ async def main(matrix: Matrix) -> None:
     print(f"[shell] sessions at {surface.url} — project {matrix.project_home}", flush=True)
     server = await WebViewServer.serve(
         matrix,
-        WebViewDeclaration(url=surface.url, title="shell", icon="terminal"),
+        WebViewDeclaration(
+            url=surface.url,
+            title="shell",
+            description="persistent terminal sessions — you approve each open, then watch it run",
+            icon="terminal",
+        ),
     )
     # awaiting/action conditions: an approval card or an active waiting session
     # lifts the tile; we keep it simple and mark it awaiting while an approval

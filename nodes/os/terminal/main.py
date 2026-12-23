@@ -98,7 +98,12 @@ async def main(matrix: Matrix) -> None:
     # The url is runtime data (an ephemeral port), so the declaration is built here.
     server = await WebViewServer.serve(
         matrix,
-        WebViewDeclaration(url=surface.url, title="terminal", icon="terminal"),
+        WebViewDeclaration(
+            url=surface.url,
+            title="terminal",
+            description="shell commands as cards — you watch them run and can accept or deny",
+            icon="terminal",
+        ),
     )
     _mirror_store_to_webview(store, server, surface.url)
     await matrix.provide_channel(channel)

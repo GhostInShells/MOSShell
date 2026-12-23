@@ -325,7 +325,9 @@ def build_screen_channel(
         return f"[screen] #{item.id} → {url}"
 
     @windows.build.command(name="arrange")
-    async def arrange(ids: str, group: str, family: str = "grid", dir: str = "lr") -> str:
+    async def arrange(
+        ids: str, group: str, family: str = "grid", dir: str = "lr", description: str = ""
+    ) -> str:
         """Pull items into a group, in order, and show it. Your main move.
 
         ``ids`` is a ``|``-separated list of item ids in display order — any subset
@@ -342,10 +344,12 @@ def build_screen_channel(
         tl (a corner of the stage) or rail (the bottom of the left sidebar — it
         takes nothing from the stage, and it comes and goes with the sidebar).
         The shape is derived from the count — you never give sizes.
+        ``description`` is the one line the sidebar shows when the human hovers the
+        group — write it for a person ("终端 + 编辑器：一起改代码"), not as a log.
         """
         try:
             layout = model.arrange(
-                group, _split_ids(ids), family=family, dir=dir
+                group, _split_ids(ids), family=family, dir=dir, description=description
             )
         except (ValueError, KeyError) as e:
             CommandUtil.raise_observe(str(e))
@@ -772,6 +776,10 @@ def build_screen_channel(
             ))
             _live_bullets.add(bullet)
             bullet.add_done_callback(_live_bullets.discard)
+            # 我的句子飞成弹幕，不入底部的字幕框；但对话列表（抽屉）要看到双方，
+            # 所以带一个 log_only 帧，页面只把它记进列表，不画到舞台上。
+            await _emit({"type": "talk", "text": text, "role": "ghost",
+                         "size": stage_flags["size"], "log_only": True})
             return
         await _emit({"type": "talk", "text": text, "role": role or "user",
                      "size": stage_flags["size"]})

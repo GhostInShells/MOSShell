@@ -50,6 +50,7 @@ def item_view(item: Item) -> dict:
         "label": item.label,
         "group": item.group,
         "icon": item.icon,
+        "description": item.description,
         # The face travels with the item's identity: the same node speaks the same
         # line in every view, so it is not a property of an arrangement.
         "face_line": item.face_line,
@@ -94,6 +95,7 @@ def _state(model: ScreenModel) -> dict:
         "watch": model.watch_on(),
         "desktop": model.desktop_items(),
         "groups": model.groups(),
+        "group_descriptions": {g: model.group_description(g) for g in model.groups()},
         # The pool order travels with the state rather than being re-derived on the
         # page: "what is near the eye" is the model's decision (``raise``), and a
         # page-side guess from insertion time would be a second authority over it.

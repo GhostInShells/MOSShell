@@ -561,7 +561,12 @@ def new_artifacts_channel(store: ArtifactStore, server: SurfaceServer, matrix: M
         # The url is runtime data (an ephemeral port), so it is only known here.
         await WebViewServer.serve(
             matrix,
-            WebViewDeclaration(url=server.url, title="artifacts", icon="artifacts"),
+            WebViewDeclaration(
+                url=server.url,
+                title="artifacts",
+                description="streamed visual artifacts — the ghost streams a drawing, diagram or page and you watch it form",
+                icon="artifacts",
+            ),
         )
 
     @chan.build.close

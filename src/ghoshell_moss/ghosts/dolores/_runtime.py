@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from ghoshell_moss.core.blueprint.channel_builder import MutableChannel
     from ghoshell_moss.core.concepts.channel import Channel
     from ghoshell_moss.deepseek_harness.v0_2_0 import DshLauncher
+    from ghoshell_moss.services.webview import WebViewServer
 
     from ._ego import DoloresConfig
     from ._meta import DoloresMeta
@@ -353,6 +354,10 @@ class Dolores(Ghost):
         self._channel: PrimeChannel | None = None
         # startup doc (StartupDoc) — loaded once in __aenter__, read by channel() and startup().
         self._startup_doc: StartupDoc | None = None
+        # the reasoning kernel's webview server — its action is set at the think() boundary,
+        # so the screen tile shows it spinning while the ghost thinks.
+        self._dsh_webview: "WebViewServer | None" = None
+        self._approval_discard: Callable[[], None] | None = None
         # one gate for every unit built in __aenter__; public methods require it instead of
         # re-checking each field on every call.
         self._entered: bool = False
@@ -975,8 +980,64 @@ class Dolores(Ghost):
         if ego is None:  # narrowed by _require_entered; kept for the type checker
             raise RuntimeError("Dolores ego is not running.")
         async with ego.run_thinking(thinking) as run:
-            async for delta in run.logos():
-                yield delta
+            # The reasoning kernel's tile is "in action" for exactly as long as the
+            # thought runs — the think() boundary is the lifecycle fact, so no bus
+            # subscription is needed to learn what this object itself is doing.
+            server = self._dsh_webview
+            token = server.begin_action("thinking") if server is not None else None
+            discard = self._watch_approval_cleared(ego, server)
+            try:
+                async for delta in run.logos():
+                    yield delta
+            finally:
+                if discard is not None:
+                    discard()
+                if server is not None:
+                    server.clear_awaiting()
+                    if token is not None:
+                        server.end_action(token)
+
+    def _watch_approval_cleared(
+        self, ego: DoloresEgo, server: "WebViewServer | None"
+    ) -> Callable[[], None] | None:
+        """Clear the reasoning kernel's awaiting once the tool it gated has run.
+
+        An approval request sets the yellow gate (see ``_on_remote_waterfall``); the
+        next ``tool/result`` is the fact that the human answered and the call went
+        through. A no-op when nothing was awaiting.
+        """
+        if server is None:
+            return None
+        session = ego.current_session()
+        if session is None:
+            return None
+
+        async def _cleared(_event: object) -> None:
+            server.clear_awaiting()
+
+        return session.on_session_event("tool/result", _cleared)
+
+    async def _on_remote_waterfall(self, event: str, request: dict) -> dict | None:
+        """Observe dsh's approval requests — the reasoning kernel's own gate.
+
+        Approval travels the connection's ``$events`` waterfall stream. The dsh web
+        UI answers it (we return ``None`` → outcome stays ``next``); we only surface
+        the fact as the tile's awaiting state while a human decision is pending.
+        """
+        if event != "approval/request":
+            return None
+        server = self._dsh_webview
+        ego = self._ego
+        if server is None or ego is None:
+            return None
+        session = ego.current_session()
+        if session is None or str(request.get("sessionId") or "") != session.session_id:
+            return None
+        tool = str(request.get("toolName") or "").strip() or "tool"
+        reason = str(request.get("reason") or "").strip()
+        description = f"{tool} — {reason}" if reason else tool
+        server.set_awaiting(description=description, url=self._dsh_surface_url())
+        return None
 
     def runtime_contracts(self) -> Contracts:
         """Non-lifecycle contracts the ghost needs; the runtime instantiates them at boot."""
@@ -1261,7 +1322,7 @@ class Dolores(Ghost):
         url = self._dsh_surface_url()
         if not url:
             return
-        await WebViewServer.serve(
+        self._dsh_webview = await WebViewServer.serve(
             self._matrix,
             WebViewDeclaration(
                 url=url,
@@ -1270,6 +1331,12 @@ class Dolores(Ghost):
                 icon="brain",
             ),
         )
+        if self._approval_discard is None:
+            # observe only: return None from the handler → the waterfall carries on
+            # to the dsh web UI, which is the one that actually answers the human.
+            self._approval_discard = self.dsh_launcher.on_remote_waterfall(
+                self._on_remote_waterfall
+            )
 
     def _with_dsh_surface(self, instruction: str) -> str:
         """Append the dsh web surface URL to the boot instruction.
