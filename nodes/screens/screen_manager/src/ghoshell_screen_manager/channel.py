@@ -127,14 +127,16 @@ _SPEECH_BREAKS = "，。！？；：、,.!?;: \t\n"
 def _cut_speech(buf: str, max_chars: int) -> tuple[str, str]:
     """Cut one spoken piece off ``buf`` at a punctuation/whitespace break.
 
-    Returns ``("", buf)`` while the buffer is still too short and has no break —
-    the caller keeps reading. A piece is capped at ``max_chars``.
+    Takes the *last* break inside the cap, not the first: a complete sentence in
+    the buffer should leave as one readable piece instead of being shredded at
+    every comma. Returns ``("", buf)`` while the buffer is still too short and
+    has no break — the caller keeps reading. A piece is capped at ``max_chars``.
     """
     text = buf.lstrip()
     if not text:
         return "", ""
     limit = min(len(text), max_chars)
-    for i in range(limit):
+    for i in range(limit - 1, -1, -1):
         if text[i] in _SPEECH_BREAKS:
             return text[: i + 1].strip(), text[i + 1 :]
     if len(text) > max_chars:

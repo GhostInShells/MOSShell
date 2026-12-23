@@ -882,6 +882,33 @@ async def test_say_splits_speech_into_queued_rtl_bullets():
     assert elapsed >= 0.2, "the command blocks until the last piece has flown"
 
 
+@pytest.mark.asyncio
+async def test_say_does_not_shred_a_sentence_at_every_comma():
+    """A complete line arrives as a whole readable piece, not one word per comma."""
+    chan, rec = _channel()
+
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+
+        async def chunks():
+            yield "收到：以后弹幕用 say，从右边飞。"
+
+        await runtime.execute_command(
+            "say", args=(chunks(),), kwargs={"duration": 0.1, "gap": 0}
+        )
+
+    bullets = rec.of("veil")
+    assert [b["content"] for b in bullets] == ["收到：以后弹幕用 say，从右边飞。"]
+
+
+def test_cut_speech_takes_the_last_break_inside_the_cap():
+    from ghoshell_screen_manager.channel import _cut_speech
+
+    piece, rest = _cut_speech("你好，今天天气很好。我们出去走走吧", max_chars=20)
+    assert piece == "你好，今天天气很好。"
+    assert rest == "我们出去走走吧"
+
+
 
 @pytest.mark.asyncio
 async def test_stage_watch_toggles_auto_follow_and_emits_state():
