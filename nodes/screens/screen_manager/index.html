@@ -192,6 +192,30 @@
   }
   #vision-prompt button:hover, #camera-prompt button:hover { background: rgba(61, 220, 143, .26); }
 
+  /* ===== voice-bar: 右下角话筒 (push-to-talk) ===== */
+  #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 35; display: flex; align-items: flex-end; gap: 10px; }
+  #mic-btn {
+    width: 48px; height: 48px; border-radius: 50%; cursor: pointer;
+    background: rgba(20, 18, 38, .92); color: #93a4b5;
+    border: 1px solid rgba(150, 140, 255, .35);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    display: flex; align-items: center; justify-content: center;
+    transition: background .16s, color .16s, box-shadow .16s, transform .12s;
+  }
+  #mic-btn:hover { color: #dfe9f2; transform: scale(1.05); }
+  #mic-btn.on {
+    background: rgba(255, 92, 107, .22); color: #ff8893;
+    border-color: rgba(255, 92, 107, .6);
+    box-shadow: 0 0 18px rgba(255, 92, 107, .45), 0 8px 24px rgba(0, 0, 0, .5);
+  }
+  #mic-heard {
+    max-width: 320px; padding: 6px 10px; border-radius: 10px;
+    background: rgba(12, 12, 22, .88); border: 1px solid var(--rail-border);
+    color: #c3d1e2; font-size: 12px; line-height: 1.4; display: none;
+    word-break: break-word;
+  }
+  #mic-heard.on { display: block; }
+
   /* ===== shot-flash: 截图时右上角短暂亮一下的小缩略图 ===== */
   #shot-flash {
     position: fixed; top: calc(var(--nav-h) + 10px); right: 16px; z-index: 40;
@@ -890,6 +914,10 @@
   <button id="camera-allow" type="button">打开摄像头</button>
 </div>
 <div id="shot-view" aria-hidden="true"><img id="shot-view-img" alt=""></div>
+<div id="voice-bar">
+  <div id="mic-heard"></div>
+  <button id="mic-btn" type="button" aria-label="mic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+</div>
 <div id="cam-float" aria-hidden="true">
   <div class="cam-head">
     <span class="cam-title">camera</span>
@@ -3317,6 +3345,126 @@ function scheduleDrawerClose() {
   }
 }
 
+// ===== push-to-talk: browser mic -> PCM16 16k mono -> WS -> node ASR =====
+let micOn = false;
+let micCtx = null, micStream = null, micNode = null;
+const micBtn = document.getElementById('mic-btn');
+const micHeard = document.getElementById('mic-heard');
+
+function b64FromU8(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) {
+    s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+}
+
+function downsampleTo16k(f32, srcRate) {
+  if (srcRate === 16000) return f32;
+  const ratio = srcRate / 16000;
+  const outLen = Math.floor(f32.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(f32.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += f32[j];
+    out[i] = sum / Math.max(1, end - start);
+  }
+  return out;
+}
+
+async function startMic() {
+  if (micOn) return;
+  stopSpeech();
+  if (!navigator.mediaDevices?.getUserMedia) return;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = micCtx.createMediaStreamSource(micStream);
+    micNode = micCtx.createScriptProcessor(4096, 1, 1);
+    micNode.onaudioprocess = (e) => {
+      if (!micOn) return;
+      const f32 = e.inputBuffer.getChannelData(0);
+      const ds = downsampleTo16k(f32, micCtx.sampleRate);
+      const i16 = new Int16Array(ds.length);
+      for (let i = 0; i < ds.length; i++) {
+        const v = Math.max(-1, Math.min(1, ds[i]));
+        i16[i] = v < 0 ? v * 32768 : v * 32767;
+      }
+      send({ type: 'mic_audio', data: b64FromU8(new Uint8Array(i16.buffer)) });
+    };
+    src.connect(micNode);
+    micNode.connect(micCtx.destination);
+    send({ type: 'mic_start' });
+    micOn = true;
+    micBtn.classList.add('on');
+    micHeard.classList.add('on');
+    micHeard.textContent = '在听…';
+  } catch (err) {
+    micOn = false;
+    micBtn.classList.remove('on');
+    micHeard.classList.add('on');
+    micHeard.textContent = '麦克风打不开：' + (err && err.message ? err.message : err);
+  }
+}
+
+function stopMic() {
+  if (!micOn) return;
+  micOn = false;
+  micBtn.classList.remove('on');
+  send({ type: 'mic_stop' });
+  try { micNode && micNode.disconnect(); } catch (e) {}
+  try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  try { micCtx && micCtx.close(); } catch (e) {}
+  micNode = null; micStream = null; micCtx = null;
+  micHeard.textContent = '';
+  micHeard.classList.remove('on');
+}
+
+micBtn?.addEventListener('click', () => { if (micOn) stopMic(); else startMic(); });
+
+function onMicPartial(f) {
+  if (!micOn) return;
+  const t = (f.text || '').trim();
+  if (t) { micHeard.classList.add('on'); micHeard.textContent = t; }
+}
+function onMicFinal(f) {
+  micHeard.classList.remove('on');
+  micHeard.textContent = '';
+  if (f.text) stopMic();
+  else {
+    micHeard.classList.add('on');
+    micHeard.textContent = '没听清，再说一次';
+    setTimeout(() => { if (!micOn) micHeard.classList.remove('on'); }, 1500);
+  }
+}
+
+// ===== speech: page-side playback queue for the screen speech channel =====
+const speechQueue = [];
+let speechPlaying = false;
+let currentSpeech = null;
+function enqueueSpeech(mime, b64) {
+  speechQueue.push({ mime, b64 });
+  if (!speechPlaying) playNextSpeech();
+}
+function playNextSpeech() {
+  const item = speechQueue.shift();
+  if (!item) { speechPlaying = false; currentSpeech = null; return; }
+  speechPlaying = true;
+  const a = new Audio(`data:${item.mime};base64,${item.b64}`);
+  currentSpeech = a;
+  a.onended = () => playNextSpeech();
+  a.onerror = () => playNextSpeech();
+  a.play().catch(() => playNextSpeech());
+}
+function stopSpeech() {
+  speechQueue.length = 0;
+  if (currentSpeech) { try { currentSpeech.pause(); } catch (e) {} }
+  speechPlaying = false;
+  currentSpeech = null;
+}
+
 function setExpect(text) {
   const el = document.getElementById('nav-expect');
   if (el) { el.textContent = text || ''; el.title = text || ''; }
@@ -3530,6 +3678,17 @@ function route(f) {
         clearTimeout(visionPromptTimer);
         visionPromptTimer = setTimeout(() => el.classList.remove('on'), 15000);
       }
+      break;
+    }
+    case 'mic_partial': { onMicPartial(f); break; }
+    case 'mic_final': { onMicFinal(f); break; }
+    case 'mic_error': {
+      micHeard.classList.add('on');
+      micHeard.textContent = 'ASR 出错：' + (f.message || '');
+      break;
+    }
+    case 'speech_audio': {
+      if (f.data) enqueueSpeech(f.mime || 'audio/wav', f.data);
       break;
     }
     case 'capture': {

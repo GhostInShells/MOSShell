@@ -82,6 +82,7 @@ class _Surface(Protocol):
 
     async def capture(self, timeout: float = 8.0) -> str: ...
     async def request_share(self) -> None: ...
+    async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None: ...
     async def request_camera(self) -> None: ...
 
     def viewport_state(self) -> str:
@@ -107,6 +108,9 @@ class _NoSurface:
         return None
 
     async def request_camera(self) -> None:
+        return None
+
+    async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None:
         return None
 
     def rail_state(self) -> str:
@@ -179,6 +183,7 @@ def build_screen_channel(
     clauses: "_ClauseFeed | None" = None,
     events: "_EventFeed | None" = None,
     surface_url: str | Callable[[], str] | None = None,
+    tts: Any = None,
     name: str = "webview_screen",
     description: str | None = None,
 ) -> Channel:
@@ -256,6 +261,10 @@ def build_screen_channel(
     vision = new_channel(
         name="vision",
         description="screen vision — ask the screen page for a screenshot (human shares the tab first)",
+    )
+    speech = new_channel(
+        name="speech",
+        description="screen speech — speak a line through the screen's own voice (TTS from the IoC container)",
     )
 
     @chan.build.instruction
@@ -1331,6 +1340,49 @@ def build_screen_channel(
             CommandUtil.raise_observe(f"screen screenshot could not be decoded: {exc}")
         return CommandUtil.observe_image("screen capture", image, format="JPEG")
 
+    @speech.build.command(name="say")
+    async def speech_say(text: str) -> str:
+        """Speak a line through the screen's own voice: the host IoC's TTS renders it,
+        the page plays the audio. Does not touch the main speech channel."""
+        if tts is None:
+            CommandUtil.raise_observe("screen speech: no TTS bound in this container")
+        try:
+            import io as _io
+            import wave
+
+            import numpy as np
+
+            info = tts.get_info()
+            await tts.start()
+            try:
+                batch = tts.new_batch(batch_id=f"screen-speech-{id(text)}")
+                batch.feed(text)
+                batch.commit()
+                await batch.start()
+                chunks = []
+                async for item in batch.items():
+                    a = item.get("audio")
+                    if a is not None and len(a):
+                        chunks.append(np.asarray(a, dtype=np.int16))
+                if not chunks:
+                    CommandUtil.raise_observe("screen speech: TTS produced no audio")
+                audio = np.concatenate(chunks)
+                buf = _io.BytesIO()
+                with wave.open(buf, "wb") as wf:
+                    wf.setnchannels(int(info.channels))
+                    wf.setsampwidth(2)
+                    wf.setframerate(int(info.sample_rate))
+                    wf.writeframes(audio.tobytes())
+                await surface.speech_audio(buf.getvalue())
+                return f"[screen] spoke {len(text)} chars"
+            finally:
+                try:
+                    await tts.close()
+                except Exception:
+                    pass
+        except Exception as exc:
+            CommandUtil.raise_observe(f"screen speech failed: {exc}")
+
     chan.build.virtual_children(
         lambda: {
             "windows": windows,
@@ -1338,6 +1390,7 @@ def build_screen_channel(
             "draw": draw,
             "debug": debug,
             "vision": vision,
+            "speech": speech,
         }
     )
 

@@ -26,6 +26,7 @@ screen by hand. Uplink from a masked page is refused, not silently obeyed.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import re
@@ -90,6 +91,7 @@ class ScreenSurface:
         session: str = "",
         themes_dir: Path | None = None,
         brand: str = "",
+        asr: Any = None,
     ) -> None:
         self._model = model
         self._audio = audio
@@ -120,6 +122,9 @@ class ScreenSurface:
         self._clients: set[ServerConnection] = set()
         self._captures: dict[str, asyncio.Future] = {}
         self._capture_seq = 0
+        self._asr = asr
+        self._mic_queue: asyncio.Queue | None = None
+        self._mic_task: asyncio.Task | None = None
         self._current: ServerConnection | None = None
         """The one window that *is* the screen. Every other page is told to mask."""
         self._uids: dict[ServerConnection, str] = {}
@@ -459,6 +464,14 @@ class ScreenSurface:
         except OSError:
             return ""
 
+    async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None:
+        """Push one synthesized speech clip to the screen page for playback."""
+        await self.broadcast({
+            "type": "speech_audio",
+            "mime": mime,
+            "data": base64.b64encode(data).decode("ascii"),
+        })
+
     async def request_share(self) -> None:
         """Ask the screen page to show its "allow screen sharing" prompt."""
         if self._current is not None:
@@ -468,6 +481,78 @@ class ScreenSurface:
         """Ask the screen page to show its "ghost wants the camera" prompt."""
         if self._current is not None:
             await self._send(self._current, {"type": "camera_request"})
+
+    async def _mic_start(self) -> None:
+        """Push-to-talk started: open an ASR recognition stream over a queue."""
+        if self._mic_task is not None:
+            return
+        if self._asr is None:
+            await self._send(self._current, {"type": "mic_error", "message": "no ASR bound"})
+            return
+        q: asyncio.Queue = asyncio.Queue()
+        self._mic_queue = q
+
+        async def _chunks():
+            while True:
+                item = await q.get()
+                if item is None:
+                    break
+                yield item
+
+        try:
+            stream = self._asr.recognize(_chunks())
+            self._mic_task = asyncio.create_task(self._mic_loop(stream))
+        except Exception as exc:
+            self._mic_queue = None
+            self._mic_task = None
+            await self._send(self._current, {"type": "mic_error", "message": str(exc)})
+
+    def _mic_push(self, b64: str) -> None:
+        if self._mic_queue is None or not b64:
+            return
+        try:
+            import base64 as _b64
+
+            import numpy as np
+
+            from ghoshell_moss.contracts.audio import AudioChunk, AudioFrameMeta
+
+            raw = _b64.b64decode(b64)
+            samples = np.frombuffer(raw, dtype=np.int16).copy()
+            if samples.size == 0:
+                return
+            f = samples.astype(np.float32) / 32768.0
+            rms_db = float(20.0 * np.log10(max(float(np.sqrt(np.mean(f * f))), 1e-10)))
+            chunk = AudioChunk(
+                samples=samples,
+                meta=AudioFrameMeta(rms_db=rms_db, is_silent=rms_db < -50.0),
+            )
+            self._mic_queue.put_nowait(chunk)
+        except Exception:
+            pass
+
+    def _mic_stop(self) -> None:
+        if self._mic_queue is not None:
+            self._mic_queue.put_nowait(None)
+
+    async def _mic_loop(self, stream: Any) -> None:
+        try:
+            async for ev in stream:
+                phase = getattr(ev.phase, "value", ev.phase)
+                text = (ev.text or "").strip()
+                if phase == "clause" and ev.clause is not None and ev.clause.text:
+                    self._say(ev.clause.text)
+                await self._send(self._current, {"type": "mic_partial", "text": text, "phase": phase})
+                if phase == "tail":
+                    if text:
+                        self._say(text)
+                    await self._send(self._current, {"type": "mic_final", "text": text})
+                    break
+        except Exception as exc:  # noqa: BLE001
+            await self._send(self._current, {"type": "mic_error", "message": str(exc)})
+        finally:
+            self._mic_task = None
+            self._mic_queue = None
 
     async def capture(self, timeout: float = 8.0) -> str:
         """Ask the current screen page for a screenshot; returns a data URL.
@@ -530,6 +615,12 @@ class ScreenSurface:
                     # 侧栏的展开/收起由人在页面里做，服务端看不到 —— 所以由页面上报。
                     # 这条不是 debug：它改变舞台的可用区，是要进 notice 的状态。
                     await self._set_rail(bool(frame.get("collapsed")))
+                elif kind == "mic_start":
+                    await self._mic_start()
+                elif kind == "mic_audio":
+                    self._mic_push(str(frame.get("data", "")))
+                elif kind == "mic_stop":
+                    self._mic_stop()
                 elif kind == "capture_result":
                     fut = self._captures.pop(str(frame.get("id", "")), None)
                     if fut is not None and not fut.done():

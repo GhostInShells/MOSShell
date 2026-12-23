@@ -38,6 +38,8 @@ from pathlib import Path
 _NODE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_NODE_DIR / "src"))
 
+from ghoshell_moss.contracts.asr import ASR  # noqa: E402
+from ghoshell_moss.contracts.speech import TTS  # noqa: E402
 from ghoshell_moss.core.blueprint.matrix import Matrix  # noqa: E402
 from ghoshell_moss.services.webview import WebViewClient  # noqa: E402
 
@@ -162,6 +164,13 @@ async def main(matrix: Matrix) -> None:
         await audio.start()
         print("[webview_screen] audio: live (AudioSampleTopic)", flush=True)
 
+    try:
+        asr = matrix.container.get(ASR)
+    except Exception as e:  # noqa: BLE001
+        print(f"[webview_screen] no ASR: {e!r}", flush=True)
+        asr = None
+    print(f"[webview_screen] asr: {type(asr).__name__ if asr else None}", flush=True)
+
     surface = ScreenSurface(
         model,
         audio,
@@ -173,6 +182,7 @@ async def main(matrix: Matrix) -> None:
         session=_SESSION,
         themes_dir=_THEMES,
         brand=ghost_brand(),
+        asr=asr,
     )
     await surface.start()
     print(f"[webview_screen] surface at {surface.url}", flush=True)
@@ -217,6 +227,13 @@ async def main(matrix: Matrix) -> None:
     bridge = WebViewBridge(model, client, emit=surface.broadcast)
     await bridge.start()
 
+    try:
+        tts = matrix.container.get(TTS)
+    except Exception as e:  # noqa: BLE001 — a screen without TTS still works
+        print(f"[webview_screen] no TTS: {e!r}", flush=True)
+        tts = None
+    print(f"[webview_screen] tts: {type(tts).__name__ if tts else None}", flush=True)
+
     channel = build_screen_channel(
         model,
         surface=surface,
@@ -224,6 +241,7 @@ async def main(matrix: Matrix) -> None:
         clauses=clauses,
         events=events,
         surface_url=lambda: surface.url,
+        tts=tts,
     )
     await matrix.provide_channel(channel)
 
