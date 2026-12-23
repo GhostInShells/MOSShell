@@ -39,8 +39,10 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.http11 import Response
 
+from ghoshell_moss.core.mindflow.interrupt_nucleus import new_interrupt_signal
 from ghoshell_moss.message import Message
 from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta
+from ghoshell_moss.types.topics.audio import ClauseTopic
 
 from . import projection as P
 from .audio import AudioSource
@@ -92,6 +94,7 @@ class ScreenSurface:
         themes_dir: Path | None = None,
         brand: str = "",
         asr: Any = None,
+        topics: Any = None,
     ) -> None:
         self._model = model
         self._audio = audio
@@ -123,6 +126,10 @@ class ScreenSurface:
         self._captures: dict[str, asyncio.Future] = {}
         self._capture_seq = 0
         self._asr = asr
+        self._topics = topics
+        """The conversation bus, so free-listening sentences can enter ClauseTopic
+        and be seen by conversation pages (the stage's danmaku, voice_state, ...)."""
+        self._clause_pub: Any = None
         self._mic_queue: asyncio.Queue | None = None
         self._mic_task: asyncio.Task | None = None
         self._mic_mode = "ptt"
@@ -296,6 +303,18 @@ class ScreenSurface:
             description=text[:120],
         )
         self._send_signal(signal)
+
+    def _interrupt(self) -> None:
+        """The human pressed the screen's interrupt button — stop the ghost now.
+
+        A FATAL interrupt signal (the same one the TUI's Ctrl-C sends): mindflow
+        preempts the current attention and the shell clears what is running, so a
+        wrong direction (a bad search, a file being read for no reason) can be
+        stopped from the screen instead of switching back to the reasoning kernel.
+        """
+        if self._send_signal is None:
+            return
+        self._send_signal(new_interrupt_signal(description="from webview_screen"))
 
     # -- audio pump ---------------------------------------------------------
 
@@ -549,6 +568,21 @@ class ScreenSurface:
         self._mic_buf = []
         if text:
             self._say(text)
+            self._publish_clause(text)
+
+    def _publish_clause(self, text: str) -> None:
+        """Publish a user sentence to ClauseTopic so conversation pages see it.
+
+        The screen's own mic is a second ear beside the listener: without this the
+        words reach the ghost as input signals but never enter the shared
+        conversation trajectory (the stage's danmaku, voice_state, ...).
+        """
+        if self._clause_pub is None:
+            return
+        try:
+            self._clause_pub.pub(ClauseTopic(text=text, role="user", speaker_name="human"))
+        except Exception:                              # noqa: BLE001 — a dead bus must not kill the mic
+            pass
 
     async def _mic_loop(self, stream: Any) -> None:
         said = False
@@ -557,22 +591,31 @@ class ScreenSurface:
                 phase = getattr(ev.phase, "value", ev.phase)
                 text = (ev.text or "").strip()
                 if phase == "clause" and ev.clause is not None and ev.clause.text:
+                    clause_text = (ev.clause.text or "").strip()
                     if self._mic_mode == "free_auto":
-                        self._say(ev.clause.text)
-                    elif self._mic_mode == "free_manual":
-                        self._mic_buf.append(ev.clause.text)
+                        self._say(clause_text)
+                        self._publish_clause(clause_text)
+                    elif self._mic_mode in ("ptt", "free_manual"):
+                        # ptt: 按住期间先攒着, 松手（tail）再整段发送;
+                        # free_manual: 同样攒着, 等页面按 send.
+                        self._mic_buf.append(clause_text)
                     said = True
                 await self._send(self._current, {"type": "mic_partial", "text": text, "phase": phase})
                 if phase == "tail":
                     if self._mic_mode == "ptt":
-                        # Clause 已经逐句送过了; 只在没发过 clause 时用整段兜底, 别重复。
-                        if text and not said:
-                            self._say(text)
+                        # 松手发送: 优先用攒下的 clause 全文, 没有再拿 tail 兜底.
+                        buffered = "".join(self._mic_buf).strip()
+                        self._mic_buf = []
+                        out = buffered or text
+                        if out:
+                            self._say(out)
+                            self._publish_clause(out)
                         await self._send(self._current, {"type": "mic_final", "text": text})
                         break
                     # free_*: 一段结束, 继续听; 没发出过的整段兜底说一次。
                     if self._mic_mode == "free_auto" and text and not said:
                         self._say(text)
+                        self._publish_clause(text)
                     await self._send(self._current, {"type": "mic_final", "text": text})
                     said = False
         except Exception as exc:  # noqa: BLE001
@@ -638,6 +681,8 @@ class ScreenSurface:
                     await self._tap(str(frame.get("id", "")))
                 elif kind == "say":
                     self._say(str(frame.get("text", "")))
+                elif kind == "interrupt":
+                    self._interrupt()
                 elif kind == "rail":
                     # 侧栏的展开/收起由人在页面里做，服务端看不到 —— 所以由页面上报。
                     # 这条不是 debug：它改变舞台的可用区，是要进 notice 的状态。
@@ -713,6 +758,14 @@ class ScreenSurface:
             self.port = sockets[0].getsockname()[1]
         self._audio_task = asyncio.create_task(self._audio_loop())
         self._rev_task = asyncio.create_task(self._watch_rev())
+        if self._topics is not None:
+            try:
+                self._clause_pub = self._topics.model_publisher(
+                    creator="webview_screen", model=ClauseTopic
+                )
+                await self._clause_pub.__aenter__()
+            except Exception:                      # noqa: BLE001 — no bus still leaves a working screen
+                self._clause_pub = None
 
     async def _watch_rev(self) -> None:
         """Tell the open window to reload when this file changes on disk.
@@ -738,6 +791,12 @@ class ScreenSurface:
             self._audio_task.cancel()
         if getattr(self, "_rev_task", None) is not None:
             self._rev_task.cancel()
+        if self._clause_pub is not None:
+            try:
+                await self._clause_pub.__aexit__(None, None, None)
+            except Exception:                      # noqa: BLE001
+                pass
+            self._clause_pub = None
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()

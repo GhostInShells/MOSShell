@@ -45,3 +45,96 @@ def test_theme_refuses_anything_that_is_not_a_bare_name(tmp_path: Path):
 def test_theme_missing_file_is_none_not_an_error(tmp_path: Path):
     surface = _surface(tmp_path)
     assert surface.theme("nope") is None
+
+
+# -- screen mic: ptt sends once on release, free listening sends clause by clause --
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+
+def _event(phase: str, text: str = "", clause: str = ""):
+    return SimpleNamespace(
+        phase=phase,
+        text=text,
+        clause=SimpleNamespace(text=clause) if clause else None,
+    )
+
+
+async def _astream(events):
+    for ev in events:
+        yield ev
+
+
+def _mic_surface():
+    said: list[str] = []
+    surface = _surface(Path("."))
+    surface._say = lambda text, *a, **k: said.append(text)
+    return surface, said
+
+
+@pytest.mark.asyncio
+async def test_ptt_accumulates_clauses_and_sends_once_on_tail():
+    surface, said = _mic_surface()
+    surface._mic_mode = "ptt"
+    published: list[str] = []
+    surface._publish_clause = published.append
+    await surface._mic_loop(_astream([
+        _event("clause", "你好", "你好"),
+        _event("clause", "世界", "世界"),
+        _event("tail", "你好世界"),
+    ]))
+    assert said == ["你好世界"]
+    assert published == ["你好世界"]
+
+
+@pytest.mark.asyncio
+async def test_free_listening_sends_and_publishes_each_clause():
+    surface, said = _mic_surface()
+    surface._mic_mode = "free_auto"
+    published: list[str] = []
+    surface._publish_clause = published.append
+    await surface._mic_loop(_astream([
+        _event("clause", "第一句", "第一句"),
+        _event("clause", "第二句", "第二句"),
+        _event("tail", "第一句第二句"),
+    ]))
+    assert said == ["第一句", "第二句"]
+    assert published == ["第一句", "第二句"]
+
+
+@pytest.mark.asyncio
+async def test_free_listening_falls_back_to_tail_when_no_clause_arrived():
+    surface, said = _mic_surface()
+    surface._mic_mode = "free_auto"
+    published: list[str] = []
+    surface._publish_clause = published.append
+    await surface._mic_loop(_astream([_event("tail", "整段")]))
+    assert said == ["整段"]
+    assert published == ["整段"]
+
+
+def test_publish_clause_goes_to_clause_topic_as_user():
+    surface, _ = _mic_surface()
+    seen = []
+    surface._clause_pub = SimpleNamespace(pub=seen.append)
+    surface._publish_clause("你好")
+    assert len(seen) == 1
+    assert seen[0].text == "你好"
+    assert seen[0].role == "user"
+
+
+def test_interrupt_button_sends_an_interrupt_signal():
+    sent = []
+    surface = ScreenSurface(
+        ScreenModel(),
+        MockAudioSource(),
+        send_signal=sent.append,
+        self_identity="test",
+        html_path=Path("."),
+    )
+    surface._interrupt()
+    assert len(sent) == 1
+    assert sent[0].name == "interrupt"

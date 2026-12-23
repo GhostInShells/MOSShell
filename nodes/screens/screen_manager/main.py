@@ -105,15 +105,19 @@ def theme_name() -> str:
     return DEFAULT_THEME
 
 
-def ghost_brand() -> str:
+def ghost_brand(matrix: Matrix) -> str:
     """Whose desk this is — the ghost name, for the lettering at the centre of the page.
 
     The word in the middle of an empty desk is not decoration: it says *who lives
     here*. A screen that always says ``MOSS`` says the framework's name, not the
-    occupant's, so the name comes from the runtime (``MOSS_GHOST_NAME``) and the
-    framework is only the fallback — an unghosted screen is still MOSS's.
+    occupant's, so the name comes from the runtime's Environment
+    (``matrix.env.ghost_name``) and the framework is only the fallback — an
+    unghosted screen is still MOSS's.
     """
-    return (os.getenv("MOSS_GHOST_NAME") or "").strip() or "MOSS"
+    env = matrix.env
+    if env.no_ghost:
+        return "MOSS"
+    return (env.ghost_name or "").strip() or "MOSS"
 
 
 def presence_path() -> str:
@@ -181,8 +185,9 @@ async def main(matrix: Matrix) -> None:
         html_path=_INDEX_HTML,
         session=_SESSION,
         themes_dir=_THEMES,
-        brand=ghost_brand(),
+        brand=ghost_brand(matrix),
         asr=asr,
+        topics=matrix.session.topics,
     )
     await surface.start()
     print(f"[webview_screen] surface at {surface.url}", flush=True)

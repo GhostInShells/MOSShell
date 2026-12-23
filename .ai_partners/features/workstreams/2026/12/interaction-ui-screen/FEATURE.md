@@ -65,6 +65,58 @@ stream player 套进这套逻辑。
 没有统一大按钮/打断图标切换；自由聆听未接 clause topic；静音输入（打字）走的是旧的
 `drawer` say 那一路。
 
+### 已落地（12-23 夜，未提交，待 thirdgerb 验收）
+
+按上面的目标设计重做了 `#voice-bar`（`nodes/screens/screen_manager/index.html`）：
+
+- **大按钮 + 模式选择**：右下角 58px 圆形大按钮，上方胶囊按钮显示当前模式；点开是
+  条状三选一（自由聆听 / 按住说话 / 静音输入）。点外面收起。
+- **大按钮随状态变**：
+  - ghost 在说话（`speechPlaying`）→ 红底方形打断图标，点一下 `stopSpeech()`；
+    三种模式共用这一下（pointerdown 时记 suppressClick，避免同一次按下又触发切换）。
+  - `free_auto` → 话筒；亮蓝表示正在聆听；点击开关。
+  - `ptt` → 话筒；按住开麦（`pttHolding`，松手前授权没回来就放弃开麦），松开停麦发送；
+    旁边 `#mic-heard` 实时显示 ASR partial。
+  - `silent` → 键盘图标；旁边出现 `#voice-input` 输入框，回车/箭头 `send({type:'say'})`
+    走原来的 `_say` 输入信号。
+- **ASR 一有输入就打断**：`onMicPartial` 收到非空文本时若 `speechPlaying` 就 `stopSpeech()`。
+- **选择自由聆听即开麦**；切模式会先 `stopMic()`。
+- **后端**（`surface.py`）：
+  - 修了 ptt 的缺口：原来 clause 只置 `said=True` 却不发，导致 ptt 常什么都不发；
+    现在 ptt / free_manual 把 clause 攒进 `_mic_buf`，ptt 在 tail 时取攒下的全文（否则
+    tail 文本）**整段发一次**。
+  - free_auto 每句 clause `_say` 并 `_publish_clause`；tail 兜底也发+发布。
+  - `ScreenSurface(topics=...)`：`start()` 里 `model_publisher(creator="webview_screen",
+    model=ClauseTopic)`，`stop()` 退出；`_publish_clause` 发 `ClauseTopic(role="user",
+    speaker_name="human")`。`main.py` 传 `matrix.session.topics` —— 于是自由聆听的句子
+    会进对话页面（stage danmaku / voice_state / 其它订阅者）。
+  - 旧 `free_manual` 从页面 UI 移除（后端仍兼容），静音输入取代「记录」。
+- **测试**：`tests/test_surface.py` 加了 4 条（ptt 攒句发送、free 分句发送+发布、
+  tail 兜底、ClauseTopic 发布）；screen_manager 121 passed。
+
+**仍未做**：`screen.speech.say` 的双向打断（页面侧打断只是 `stopSpeech()`，模型侧
+`speech_say` 已合成完的 WAV 仍在路上；要双向得让 speech 走 WS stream player）。
+
+### 21:30–21:35 追加（同一晚）
+
+- **常驻打断按钮**：右下角语音区最上面（模式选择按钮上方，隔 22px）加了一个 36px 的
+  红色方框按钮 `#voice-interrupt`，平时压暗、hover 变亮、点击闪一下；点击发
+  `{type:'interrupt'}` 帧，`surface._interrupt()` 构造 `new_interrupt_signal
+  (description="from webview_screen")` 经 `matrix.send_signal_to_ghost` 发给 ghost
+  （FATAL interrupt：停在手头的事，不用切 reasoning kernel）。同时页面 `stopSpeech()`。
+  - 没放顶栏：顶栏图标挤、旁边是常点的弹幕/vision，易误触；语音区上方和模式/大按钮
+    有间隔。模式菜单展开在它下面，不重叠。
+  - 单测：`test_interrupt_button_sends_an_interrupt_signal`。
+- **静音输入框**：换成 `<textarea>`，随内容自增高（最高 160px 再滚动）；Enter 发送、
+  Shift+Enter 换行；IME 选词期间不误发；整条胶囊可点聚焦；有 focus 描边；
+  宽度 300px、字号 14。
+- **talk 抽屉里的旧输入框 `#drawer-say` 删掉**（静音输入取代）；`#drawer-input` 引用一并清。
+- **名字**：placeholder / 桌面字都从 `/__brand`（`matrix.env.ghost_name`）来，不再写死
+  moss；`main.py:ghost_brand(matrix)` 直接取 `matrix.env.ghost_name`（不再自读 env）。
+- **`#mic-heard`**（自由聆听/PTT 文字气泡）max-width 440px、max-height 180px 可滚。
+- 真机：`screen.speech.say` 确认通了（`[screen] spoke 45 chars`）；重启节点 j80w3q，
+  faces 已挂。
+
 ## Exploration paths
 
 - 12-23 白天：vision/ camera / speech / mic 都是「先用最直的路做出来」：
