@@ -27,8 +27,7 @@ def _action_view(rec) -> dict[str, Any]:
         "id": rec.id,
         "type": rec.type,
         "args": rec.args,
-        "transform": rec.transform,
-        "render": rec.render,
+        "desc": rec.desc,
         "state": rec.state,
         "identity": rec.identity,
         "error": rec.error,
@@ -95,14 +94,12 @@ class ZhihuSurface:
                 "error": result.get("error", {}).get("message", "auth failed"),
             })
             return
-        status = await self._cli.run("auth", "status")
-        masked = status.get("masked", "") if status.get("ok") else ""
         self._store.auth_configured = True
-        self._store.identity = masked or "authorized"
+        self._store.identity = ""
         await self.broadcast({
             "type": "auth_state",
             "configured": True,
-            "identity": self._store.identity,
+            "identity": "",
         })
 
     async def _approve(self, action_id: int) -> None:

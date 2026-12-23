@@ -50,7 +50,7 @@
   .switch input:checked + .slider:before { transform:translateX(18px); background:var(--amber); }
 
   /* ---- main ---- */
-  .wrap { max-width:920px; margin:0 auto; padding:20px 22px 60px; }
+  .wrap { max-width:min(1280px, 94vw); margin:0 auto; padding:20px 22px 60px; }
   .banner { display:none; margin-bottom:16px; padding:11px 14px; border-radius:8px;
     background:rgba(232,163,61,.08); border:1px solid rgba(232,163,61,.35); color:var(--amber); font-size:13px; }
   body.disabled .banner { display:block; }
@@ -90,6 +90,7 @@
   .state.done { color:var(--green); background:rgba(61,220,143,.1); border-color:rgba(61,220,143,.35); }
   .state.rejected, .state.error { color:var(--red); background:rgba(255,92,107,.1); border-color:rgba(255,92,107,.35); }
   .card-meta { padding:8px 16px 0; display:flex; flex-wrap:wrap; gap:6px; }
+  .card-desc { padding:8px 16px 0; font-size:13px; color:var(--fg); }
   .arg { font-size:11.5px; color:var(--dim); background:var(--panel-2);
     border:1px solid var(--border); border-radius:6px; padding:1px 7px; }
   .card-error { margin:8px 16px 0; padding:8px 10px; border-radius:7px; font-size:12px;
@@ -109,6 +110,10 @@
   .pane { display:none; }
   .pane.active { display:block; animation:fade .18s ease; }
   @keyframes fade { from{opacity:0} to{opacity:1} }
+  .result-default { padding:14px 16px; }
+  details.prog { border-top:1px solid var(--border); }
+  details.prog > summary { padding:9px 16px; font-size:12px; color:var(--dim); cursor:pointer; user-select:none; }
+  details.prog > summary:hover { color:var(--fg); }
 
   /* data views */
   .json { background:#080b12; padding:12px; border-radius:8px; overflow:auto;
@@ -134,13 +139,29 @@
   .rk { color:var(--faint); margin-right:4px; }
   .rv { color:var(--dim); word-break:break-all; }
 
-  .rkv { display:flex; flex-direction:column; gap:0; border:1px solid var(--border); border-radius:9px; overflow:hidden; }
-  .rkv.nested { margin-left:14px; border:none; border-left:2px solid var(--border-2); border-radius:0; }
-  .rkv-row { display:flex; justify-content:space-between; gap:16px; padding:8px 12px;
-    background:var(--panel-2); border-bottom:1px solid var(--border); }
-  .rkv-row:last-child { border-bottom:none; }
-  .rkv-row .rk { color:var(--dim); }
-  .rkv-row .rv { color:var(--fg); font-weight:600; text-align:right; }
+  .rkv { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr));
+    gap:0 14px; border:1px solid var(--border); border-radius:9px; padding:4px 10px; }
+  .rkv.nested { margin-left:0; border:none; border-left:2px solid var(--border-2); border-radius:0;
+    padding:0 0 0 10px; }
+  .rkv-row { display:flex; justify-content:space-between; align-items:baseline; gap:10px;
+    padding:6px 4px; border-bottom:1px solid rgba(35,42,56,.6); min-width:0; }
+  .rkv-row.wide { grid-column:1 / -1; display:block; border-bottom:none; padding-top:8px; }
+  .rkv-row.wide > .rk { display:block; margin-bottom:4px; font-size:11.5px; text-transform:uppercase;
+    letter-spacing:.4px; }
+  .rkv-row .rk { color:var(--dim); flex:0 0 auto; }
+  .rkv-row .rv { color:var(--fg); font-weight:600; text-align:right; min-width:0; }
+  .rkv-row.wide > .rv { text-align:left; font-weight:400; }
+  .rhead { font-size:15px; font-weight:600; margin-bottom:10px; }
+  .rhead a { color:var(--fg); }
+  .rhead a:hover { color:var(--blue); }
+  .rhtml { color:var(--fg); font-weight:400; line-height:1.75; font-size:13.5px; }
+  .rhtml.collapsed { max-height:190px; overflow:hidden;
+    -webkit-mask-image:linear-gradient(#000 65%, transparent); mask-image:linear-gradient(#000 65%, transparent); }
+  .rhtml-wrap { display:block; width:100%; }
+  .rhtml-wrap .more { margin-top:6px; align-self:flex-start; }
+  .rhtml p { margin:0 0 8px; }
+  .rhtml img { max-width:100%; border-radius:6px; }
+  .rhtml a { color:var(--blue); }
   .rkv-row .rv .num { color:var(--accent-2); font-variant-numeric:tabular-nums; }
 
   .empty { text-align:center; color:var(--faint); padding:46px 0; font-size:13px; }
@@ -173,7 +194,7 @@
     <p class="auth-desc">
       打开
       <a href="https://developer.zhihu.com/profile" target="_blank" rel="noopener noreferrer">developer.zhihu.com/profile</a>，
-      申请 Access Secret 后粘贴到下面。凭证只进 macOS Keychain，不落盘、不回显、不写入本页。
+      申请 Access Secret 后粘贴到下面。凭证交给 zhihu-cli 存进系统密钥链，不落盘、不回显、不写入本页。
     </p>
     <div class="row">
       <input id="secret" type="password" placeholder="粘贴 Access Secret">
@@ -264,7 +285,7 @@ function sanitize(html) {
 // ---- header / auth / disable ----
 function setAuth(on, identity, err) {
   const el = document.getElementById('identity');
-  if (on) { el.textContent = '已授权 · ' + (identity || ''); el.className = 'chip authed'; }
+  if (on) { el.textContent = '已授权'; el.className = 'chip authed'; }
   else { el.textContent = '未授权' + (err ? ' · ' + err : ''); el.className = 'chip'; }
   document.getElementById('auth').style.display = on ? 'none' : 'block';
 }
@@ -350,8 +371,13 @@ function updateCardTop(c, a) {
     h('span', { class: 'state ' + st.cls }, st.label)
   ));
 
+  if (a.desc) top.append(h('div', { class: 'card-desc' }, a.desc));
+
   const meta = [];
-  for (const [k, v] of Object.entries(a.args || {})) meta.push(h('span', { class: 'arg' }, k + '=' + String(v)));
+  for (const [k, v] of Object.entries(a.args || {})) {
+    if (typeof v === 'string' && /^https?:\/\//i.test(v)) continue;  // 已在结果里展示
+    meta.push(h('span', { class: 'arg' }, k + '=' + String(v)));
+  }
   if (a.result && a.result.count != null) meta.push(h('span', { class: 'arg dim' }, a.result.count + ' rows'));
   if (a.result && a.result.data_ref) meta.push(h('span', { class: 'arg dim' }, 'data: ' + a.result.data_ref));
   if (meta.length) top.append(h('div', { class: 'card-meta' }, ...meta));
@@ -371,7 +397,7 @@ function updateCardTop(c, a) {
   }
 }
 
-// ---- tabs: 源数据 -> 默认渲染 -> 加工 -> 结果 -> 渲染代码 -> 渲染 ----
+// ---- detail: 默认渲染在前，程序员视图（源数据/加工/结果/渲染代码/渲染）收进折叠区 ----
 function ensureTabs(c, a) {
   if (c.tabsBuilt) return;
   c.tabsBuilt = true;
@@ -381,6 +407,14 @@ function ensureTabs(c, a) {
   const result = a.result || {};
   const raw = result.raw !== undefined ? result.raw : null;
 
+  // 1 默认渲染 — 唯一默认可见的结果
+  const pDef = h('div', { class: 'result-default' });
+  pDef.append(renderDefault(raw));
+  body.append(pDef);
+
+  // 2 程序员视图 — 折叠
+  const prog = h('details', { class: 'prog' });
+  prog.append(h('summary', {}, '程序员视图'));
   const tabbar = h('div', { class: 'tabs' });
   const panes = h('div', { class: 'panes' });
   const pane = () => { const p = h('div', { class: 'pane' }); panes.append(p); return p; };
@@ -392,25 +426,23 @@ function ensureTabs(c, a) {
 
   // 1 源数据
   const pSrc = pane(); pSrc.append(jsonPanel(raw)); addTab('源数据', pSrc);
-  // 2 默认渲染
-  const pDef = pane(); pDef.append(renderDefault(raw)); addTab('默认渲染', pDef);
-  // 3 加工代码
+  // 2 加工代码
   const pTCode = pane();
   const tTa = h('textarea', { class: 'code', spellcheck: 'false',
     placeholder: '例如: (data, deps) => data.slice(0, 10)' });
   tTa.value = a.transform || '';
   pTCode.append(tTa);
   addTab('加工代码', pTCode);
-  // 4 结果
+  // 3 结果
   const pTRes = pane(); addTab('结果', pTRes);
-  // 5 渲染代码
+  // 4 渲染代码
   const pRCode = pane();
   const rTa = h('textarea', { class: 'code', spellcheck: 'false',
     placeholder: "例如: (processed, deps) => deps.h('div', {class:'mine'}, '共 ' + processed.length + ' 条')" });
   rTa.value = a.render || '';
   pRCode.append(rTa);
   addTab('渲染代码', pRCode);
-  // 6 渲染
+  // 5 渲染
   const pROut = pane(); addTab('渲染', pROut);
 
   function recompute() {
@@ -418,12 +450,8 @@ function ensureTabs(c, a) {
     pTRes.textContent = ''; pTRes.append(jsonPanel(tOut));
     const rOut = runRender(rTa.value, tOut);
     pROut.textContent = '';
-    if (rOut == null) {
-      if (tTa.value.trim()) pROut.append(renderDefault(tOut));
-      else pROut.append(h('div', { class: 'dim' }, '未提供 render —— 见「默认渲染」tab。'));
-    } else {
-      mountResult(pROut, rOut);
-    }
+    if (rOut == null) pROut.append(renderDefault(tOut));
+    else mountResult(pROut, rOut);
   }
   const rb1 = h('button', { class: 'run' }, '运行');
   rb1.addEventListener('click', recompute);
@@ -434,7 +462,8 @@ function ensureTabs(c, a) {
 
   recompute();
 
-  body.append(tabbar, panes);
+  prog.append(tabbar, panes);
+  body.append(prog);
   activate(tabbar, panes, tabbar.firstChild, panes.firstChild);
 }
 
@@ -489,13 +518,16 @@ function jsonPanel(v) {
 
 // ---- default renderers ----
 const TITLE_KEYS = ['Title','title','question_title','questionTitle','question','Question',
-  'name','Name','headline','subject'];
-const DESC_KEYS = ['Summary','summary','Excerpt','excerpt','Description','description','digest'];
+  'name','Name','Fullname','fullname','FollowerName','headline','subject'];
+const DESC_KEYS = ['Summary','summary','Excerpt','excerpt','Description','description','digest',
+  'Headline','headline','AuthorSignature'];
 const LINK_KEYS = ['Url','url','Link','link','share_url','url_token','UrlToken','target','Target',
   'zhuanlan_url','sourceUrl','source_url'];
 const THUMB_KEYS = ['ThumbnailUrl','thumbnailUrl','thumbnail_url','thumbnail','Cover','cover',
-  'Image','image','Avatar','avatar','image_url','imageUrl'];
+  'Image','image','Avatar','avatar','AvatarUrl','avatarUrl','image_url','imageUrl'];
 const SKIP_META = new Set([...TITLE_KEYS, ...DESC_KEYS, ...LINK_KEYS, ...THUMB_KEYS,
+  'UrlToken','urlToken','ContentToken','ContentID','AuthorSignature','ContentType',
+  'ID','RootID','DislikeCount',
   'content','Content','body','Body','html','Html','text','Text','id','Id','type','Type','token','Token']);
 
 function renderDefault(raw) {
@@ -509,15 +541,38 @@ function renderDefault(raw) {
       wrap.append(renderList(raw.Items));
       return wrap;
     }
-    return renderKV(raw);
+    const obj = { ...raw };
+    let head = null;
+    const url = obj.Url || obj.url;
+    const title = obj.Title || obj.title;
+    if (typeof url === 'string' && /^https?:\/\//i.test(url) && typeof title === 'string' && title.trim()) {
+      head = h('div', { class: 'rhead' },
+        h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, title.trim()));
+      delete obj.Url; delete obj.url; delete obj.Title; delete obj.title;
+    }
+    const body = renderKV(obj);
+    return head ? h('div', {}, head, body) : body;
   }
   return jsonPanel(raw);
 }
 
+const LIST_PREVIEW = 24;
+
 function renderList(items) {
   const wrap = h('div', { class: 'rlist' });
   if (!items.length) { wrap.append(h('div', { class: 'dim' }, '（0 条）')); return wrap; }
-  items.forEach((it, i) => wrap.append(renderItem(it, i)));
+  const show = (from, to) => items.slice(from, to).forEach((it, i) => wrap.append(renderItem(it, from + i)));
+  if (items.length <= LIST_PREVIEW) {
+    show(0, items.length);
+    return wrap;
+  }
+  show(0, LIST_PREVIEW);
+  const more = h('button', { class: 'more' }, `显示全部（共 ${items.length} 条）`);
+  more.addEventListener('click', () => {
+    more.remove();
+    show(LIST_PREVIEW, items.length);
+  });
+  wrap.append(more);
   return wrap;
 }
 
@@ -535,12 +590,30 @@ function pickLink(it) {
   }
   return null;
 }
+function fmtRatio(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return String(v);
+  const p = (n * 100).toFixed(1).replace(/\.0$/, '');
+  return p + '%';
+}
+function fmtTime(v) {
+  const d = new Date(v * 1000);
+  if (isNaN(d.getTime())) return String(v);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function fmtField(k, v) {
+  if (typeof v === 'number' && /ratio|rate/i.test(k)) return fmtRatio(v);
+  if (typeof v === 'number' && /(time|date|updated|created|at)$/i.test(k) && v > 1e9) return fmtTime(v);
+  return null;
+}
 function pickMeta(it) {
   if (typeof it !== 'object' || it == null || Array.isArray(it)) return [];
   const out = [];
   for (const [k, v] of Object.entries(it)) {
     if (SKIP_META.has(k) || v == null) continue;
-    const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    const fancy = fmtField(k, v);
+    const s = fancy != null ? fancy : (typeof v === 'object' ? JSON.stringify(v) : String(v));
     if (s.length > 200) continue;
     out.push([k, truncate(s, 60)]);
     if (out.length >= 4) break;
@@ -560,21 +633,34 @@ function renderItem(it, i) {
   const card = h('div', { class: 'ritem' });
   const idx = h('span', { class: 'ridx' }, String(i + 1));
   if (typeof it === 'object' && it != null && !Array.isArray(it)) {
-    const title = pickText(it, TITLE_KEYS);
-    const desc = pickText(it, DESC_KEYS);
-    const link = pickLink(it);
-    const thumb = pickThumb(it);
+    let src = it;
+    if (it.Comment && typeof it.Comment === 'object' && !Array.isArray(it.Comment)) {
+      src = Object.assign({}, it.Comment, it.Children ? { Children: it.Children } : {});
+    }
+    let title = pickText(src, TITLE_KEYS);
+    let desc = pickText(src, DESC_KEYS);
+    if (!title && typeof src.Content === 'string') desc = src.Content;
+    const link = pickLink(src);
+    const thumb = pickThumb(src);
     const body = h('div', { class: 'rbody' });
     const head = h('div', { class: 'ritem-head' }, idx);
     if (title) {
       if (link) head.append(h('a', { class: 'rtitle', href: link, target: '_blank', rel: 'noopener noreferrer' }, truncate(title, 140)));
       else head.append(h('span', { class: 'rtitle' }, truncate(title, 140)));
-    } else {
+    } else if (!desc) {
       head.append(h('span', { class: 'rtitle dim' }, '（无标题）'));
     }
     body.append(head);
-    if (desc) body.append(h('div', { class: 'rdesc' }, truncate(desc, 160)));
-    const meta = pickMeta(it);
+    if (desc) {
+      if (HTML_RE.test(desc)) {
+        const d = h('div', { class: 'rdesc rhtml' });
+        d.append(sanitize(desc));
+        body.append(d);
+      } else {
+        body.append(h('div', { class: 'rdesc' }, truncate(desc, 600)));
+      }
+    }
+    const meta = pickMeta(src);
     if (meta.length) {
       const m = h('div', { class: 'rmeta' });
       meta.forEach(([k, v]) => { m.append(h('span', { class: 'rk' }, k), h('span', { class: 'rv' }, v)); });
@@ -593,12 +679,40 @@ function renderItem(it, i) {
   return card;
 }
 
+function isBlockValue(v) {
+  if (Array.isArray(v)) return v.length > 0 && typeof v[0] === 'object' && v[0] != null;
+  return v != null && typeof v === 'object';
+}
+const KV_SKIP = new Set(['ContentToken', 'ContentID', 'AuthorSignature', 'UrlToken', 'urlToken', 'ContentType']);
+const HTML_RE = /<(p|div|br|img|a|b|i|ul|ol|li|h[1-6])\b/i;
 function renderKV(obj, depth = 0) {
   const grid = h('div', { class: 'rkv' + (depth > 0 ? ' nested' : '') });
   for (const [k, v] of Object.entries(obj)) {
-    grid.append(h('div', { class: 'rkv-row' },
-      h('span', { class: 'rk' }, k),
-      h('span', { class: 'rv' }, renderValue(v, depth))));
+    if (KV_SKIP.has(k) || v === '' || v == null) continue;
+    const wide = isBlockValue(v);
+    const fancy = fmtField(k, v);
+    let rv;
+    let rowWide = wide;
+    if (!wide && typeof v === 'string' && /^https?:\/\//i.test(v) && /url|link/i.test(k)) {
+      rowWide = true;
+      rv = h('span', { class: 'rv' },
+        h('a', { href: v, target: '_blank', rel: 'noopener noreferrer' }, v));
+    } else if (typeof v === 'string' && HTML_RE.test(v)) {
+      rowWide = true;
+      const block = h('div', { class: 'rhtml collapsed' });
+      block.append(sanitize(v));
+      const btn = h('button', { class: 'more' }, '展开全文');
+      btn.addEventListener('click', () => {
+        block.classList.toggle('collapsed');
+        btn.textContent = block.classList.contains('collapsed') ? '展开全文' : '收起';
+      });
+      rv = h('span', { class: 'rv' }, h('div', { class: 'rhtml-wrap' }, block, btn));
+    } else {
+      rv = h('span', { class: 'rv' }, fancy != null ? fancy : renderValue(v, depth));
+    }
+    const row = h('div', { class: 'rkv-row' + (rowWide ? ' wide' : '') },
+      h('span', { class: 'rk' }, k), rv);
+    grid.append(row);
   }
   return grid;
 }

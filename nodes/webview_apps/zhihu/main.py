@@ -21,6 +21,7 @@ _NODE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_NODE_DIR / "src"))
 
 from ghoshell_moss.core.blueprint.matrix import Matrix  # noqa: E402
+from ghoshell_moss.services.webview import WebViewDeclaration, WebViewServer  # noqa: E402
 
 from ghoshell_zhihu.channel import build_channel  # noqa: E402
 from ghoshell_zhihu.cli import ZhihuCli  # noqa: E402
@@ -61,15 +62,24 @@ async def main(matrix: Matrix) -> None:
         signaler=matrix.send_signal_to_ghost,
         broadcast=surface.broadcast,
         identity=matrix.this.address,
+        url=lambda: surface.url,
     )
-
-    await surface.start()
-    print(f"[zhihu] surface at {surface.url}", flush=True)
 
     status = await cli.run("auth", "status")
     if status.get("ok"):
         store.auth_configured = True
-        store.identity = status.get("masked", "authorized")
+
+    await surface.start()
+    print(f"[zhihu] surface at {surface.url}", flush=True)
+    await WebViewServer.serve(
+        matrix,
+        WebViewDeclaration(
+            url=surface.url,
+            title="知乎",
+            description="知乎内容 node — 人类授权、审批看结果的地方（凭证引导卡 + action 卡流）",
+            icon="zhihu",
+        ),
+    )
 
     await matrix.provide_channel(channel)
 

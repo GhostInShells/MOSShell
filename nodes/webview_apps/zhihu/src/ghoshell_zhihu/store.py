@@ -29,8 +29,7 @@ class ActionRecord:
     id: int
     type: str
     args: dict[str, Any]
-    transform: str | None
-    render: str | None
+    desc: str
     state: str
     at: float
     identity: str = ""
@@ -58,6 +57,7 @@ class ZhihuStore:
         self.identity = ""
         self.disabled = False
         self.capabilities: dict[str, str] = {}  # type -> identity
+        self.on_auto_changed = None  # callback: set by the channel when auto set changes
 
     # -- identity ----------------------------------------------------------
 
@@ -72,6 +72,12 @@ class ZhihuStore:
             self._auto.add(type_)
         else:
             self._auto.discard(type_)
+        cb = self.on_auto_changed
+        if cb is not None:
+            try:
+                cb()
+            except Exception:
+                pass
 
     def set_capabilities(self, mapping: dict[str, str]) -> None:
         self.capabilities = mapping
@@ -87,8 +93,7 @@ class ZhihuStore:
             id=self._counter,
             type=action.type,
             args=action.args,
-            transform=action.transform,
-            render=action.render,
+            desc=getattr(action, "desc", ""),
             state=STATE_PENDING,
             at=time.time(),
             identity=self.capabilities.get(action.type) or _guess_identity(action.type),

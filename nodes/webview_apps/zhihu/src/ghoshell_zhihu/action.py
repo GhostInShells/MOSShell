@@ -20,18 +20,16 @@ class Action(BaseModel):
 
     - ``type``: 命令族名，与 ``capabilities`` 返回的 ``name`` 对齐（如 "me stats"）。
     - ``args``: skill 参数平铺 dict，参数名见 ``help <type>``。
-    - ``transform``: 可选 TS 源码 ``(data, deps) => processed``，加工返回值。
-    - ``render``: 可选 TS 源码 ``(processed, deps) => element``，渲染成界面元素。
+    - ``desc``: 一句给人看的自然语言说明（卡片标题）；不写的话页面只显示 type 名。
     """
 
     type: str
     args: dict[str, Any] = Field(default_factory=dict)
-    transform: str | None = None
-    render: str | None = None
+    desc: str = ""
 
 
 class ActionResult(BaseModel):
-    """一次 action 取回的数据，带结构与样本（模型据此写 transform/render）。"""
+    """一次 action 取回的数据，带结构与样本（模型据此分页取或决定下一步）。"""
 
     type: str = ""
     count: int | None = None
@@ -53,6 +51,20 @@ def extract(data: Any) -> ActionResult:
             fields=list(data[0].keys()) if data else [],
             sample=data[:2],
             raw=data,
+        )
+    if isinstance(data, dict) and isinstance(data.get("choices"), list):
+        rows = []
+        for c in data["choices"]:
+            msg = c.get("message") or {}
+            rows.append({
+                "Role": msg.get("role", ""),
+                "Content": msg.get("content", ""),
+            })
+        return ActionResult(
+            count=len(rows),
+            fields=["Role", "Content"],
+            sample=rows[:2],
+            raw=rows,
         )
     if isinstance(data, dict):
         items = data.get("Items")
