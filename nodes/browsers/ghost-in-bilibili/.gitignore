@@ -12,3 +12,7 @@ __pycache__/
 # runtime artifacts (ledger, logs) — keep dir, ignore contents.
 runtime/*
 !runtime/.gitignore
+
+# cached subtitle / danmaku tracks fetched from bilibili (runtime data)
+subtitles/
+danmaku/

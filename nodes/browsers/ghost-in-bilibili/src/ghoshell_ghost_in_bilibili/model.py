@@ -144,3 +144,26 @@ class BridgeModel:
     def granted(self, label: str, group: str) -> bool:
         page = self.page_by_label(label)
         return page is not None and page.grants.get(group, False)
+
+    # -- read model for the human page -----------------------------------
+
+    def snapshot(self) -> dict:
+        """Label -> page as plain JSON-able data, for the web surface."""
+        return {
+            "pages": [
+                {
+                    "label": p.label,
+                    "bvid": p.bvid,
+                    "title": p.title,
+                    "url": p.url,
+                    "presence": p.presence,
+                    "grants": dict(p.grants),
+                    "reachable": p.reachable,
+                    "t": p.t,
+                    "paused": p.paused,
+                    "rate": p.rate,
+                    "duration": p.duration,
+                }
+                for p in self.all_pages().values()
+            ]
+        }

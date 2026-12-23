@@ -46,6 +46,7 @@ def build_channel(
     model: BridgeModel,
     subtitles: SubtitleStore,
     *,
+    danmaku: SubtitleStore | None = None,
     dispatch: Dispatcher | None = None,
     name: str = "ghost_in_bilibili",
 ) -> Channel:
@@ -150,6 +151,21 @@ def build_channel(
         if not lines:
             return f"[ghost] {page} {start:.0f}~{end:.0f}s 无字幕(或字幕未加载)"
         return "\n".join(f"[{l['from']:.1f}-{l['to']:.1f}] {l['content']}" for l in lines)
+
+    @chan.build.command(name="danmaku")
+    async def danmaku_cmd(page: str, start: float, end: float, limit: int = 30) -> str:
+        """查询页面当前视频在 [start, end] 秒区间内的弹幕(按时间排序,最多 limit 条)。需 interact 授权。"""
+        p = _require_group(page, "interact")
+        if not p.bvid:
+            CommandUtil.raise_observe(f"{page!r} 还没有 bvid(页面刚打开,稍等)")
+        if danmaku is None:
+            return f"[ghost] {page} 弹幕未接入"
+        lines = danmaku.query(p.bvid, start, end)
+        if not lines:
+            return f"[ghost] {page} {start:.0f}~{end:.0f}s 无弹幕(或弹幕未加载)"
+        if limit and len(lines) > limit:
+            lines = lines[:limit]
+        return "\n".join(f"[{l['from']:.0f}s] {l['content']}" for l in lines)
 
     @chan.build.command(name="say")
     async def say(page: str, text: str) -> str:

@@ -41,12 +41,16 @@ class BilibiliServer:
         model: BridgeModel,
         *,
         send_signal: Callable[[Any], None] | None = None,
+        on_subtitle: Callable[[str, list], None] | None = None,
+        on_danmaku: Callable[[str, list], None] | None = None,
         host: str = "127.0.0.1",
         port: int = 0,
         origins: list[str] | None = None,
     ) -> None:
         self._model = model
         self._send_signal = send_signal
+        self._on_subtitle = on_subtitle
+        self._on_danmaku = on_danmaku
         self._host = host
         self._port = port
         self._origins = origins
@@ -96,6 +100,35 @@ class BilibiliServer:
             return {"ok": False, "error": "timeout"}
         finally:
             self._pending.pop(cid, None)
+
+    async def ghost_event(self, event: str, content: str) -> None:
+        """One ghost event, relayed to every live browser session for the ball."""
+        payload = json.dumps(
+            {"type": "ghost_event", "event": event, "content": (content or "")[:200]},
+            ensure_ascii=False,
+        )
+        for conn in list(self._conn.values()):
+            if conn.state is not State.OPEN:
+                continue
+            try:
+                await conn.send(payload)
+            except Exception:
+                pass
+
+    async def open_url(self, url: str) -> bool:
+        """Ask the browser to open a tab at ``url`` — a human pasted a link on the
+        node's page. Goes to every live session; a session opens one tab."""
+        sent = False
+        payload = json.dumps({"type": "open", "url": url})
+        for conn in list(self._conn.values()):
+            if conn.state is not State.OPEN:
+                continue
+            try:
+                await conn.send(payload)
+                sent = True
+            except Exception:
+                pass
+        return sent
 
     async def say(self, label: str, text: str) -> None:
         loc = self._model.location_of(label)
@@ -172,6 +205,17 @@ class BilibiliServer:
                 rate=msg.get("rate", 1.0),
                 duration=msg.get("duration", 0.0),
             )
+        elif kind == "subtitle":
+            bvid = msg.get("bvid")
+            lines = msg.get("lines") or []
+            print(f"[ghost-in-bilibili] subtitle {bvid}: {len(lines)} lines", flush=True)
+            if bvid and self._on_subtitle is not None:
+                self._on_subtitle(bvid, lines)
+        elif kind == "danmaku":
+            bvid = msg.get("bvid")
+            lines = msg.get("lines") or []
+            if bvid and self._on_danmaku is not None:
+                self._on_danmaku(bvid, lines)
         elif kind == "input":
             self._on_input(session, tab, msg.get("text", ""))
         elif kind == "bye":

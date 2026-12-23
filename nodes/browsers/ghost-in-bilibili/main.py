@@ -22,11 +22,16 @@ _NODE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_NODE_DIR / "src"))
 
 from ghoshell_moss.core.blueprint.matrix import Matrix  # noqa: E402
+from ghoshell_moss.services.webview import WebViewDeclaration, WebViewServer  # noqa: E402
 
 from ghoshell_ghost_in_bilibili.channel import build_channel  # noqa: E402
+from ghoshell_ghost_in_bilibili.events import GhostEventFeed  # noqa: E402
 from ghoshell_ghost_in_bilibili.model import BridgeModel  # noqa: E402
 from ghoshell_ghost_in_bilibili.server import BilibiliServer  # noqa: E402
 from ghoshell_ghost_in_bilibili.subtitle import SubtitleStore  # noqa: E402
+from ghoshell_ghost_in_bilibili.surface import BilibiliSurface  # noqa: E402
+
+_INDEX_HTML = _NODE_DIR / "index.html"
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 23880
@@ -52,10 +57,13 @@ def resolve_origins() -> list[str] | None:
 async def main(matrix: Matrix) -> None:
     model = BridgeModel()
     subtitles = SubtitleStore(matrix.home / "subtitles")
+    danmaku = SubtitleStore(matrix.home / "danmaku")
 
     server = BilibiliServer(
         model,
         send_signal=matrix.send_signal_to_ghost,
+        on_subtitle=subtitles.save,
+        on_danmaku=danmaku.save,
         host=HOST,
         port=resolve_port(),
         origins=resolve_origins(),
@@ -63,7 +71,32 @@ async def main(matrix: Matrix) -> None:
     await server.start()
     print(f"[ghost-in-bilibili] ws at {server.url}", flush=True)
 
-    await matrix.provide_channel(build_channel(model, subtitles, dispatch=server))
+    surface = BilibiliSurface(
+        model,
+        html_path=_INDEX_HTML,
+        on_open=server.open_url,
+        host=HOST,
+        port=0,
+    )
+    await surface.start()
+    print(f"[ghost-in-bilibili] page at {surface.url}", flush=True)
+    await WebViewServer.serve(
+        matrix,
+        WebViewDeclaration(
+            url=surface.url,
+            title="ghost in bilibili",
+            description="shared watching — pages the ghost is authorized to see, and a link to open",
+            icon="ghost",
+        ),
+    )
+
+    async def _relay(event) -> None:
+        await server.ghost_event(event.event, event.content)
+
+    events = GhostEventFeed(matrix.session.topics, on_event=_relay)
+    events.start()
+
+    await matrix.provide_channel(build_channel(model, subtitles, danmaku=danmaku, dispatch=server))
 
 
 if __name__ == "__main__":
