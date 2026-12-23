@@ -25,9 +25,13 @@ The chosen shape for the issue account is a default `MessageBoxScript` (a CAP; i
 - keeps the issue ledger (open / acknowledged / closed) and the matching receipts;
 - the ghost answers on the same room, so a reporter sees the resolution where they wrote.
 
-This default is **not built yet** — it is recorded as an open item in the
-`dolores-home-seed-design` workstream; do not assume the ledger process is running until it
-is.
+The ledger keeper is `DOLORES/message_box_scripts/issue_ledger.py` (built 2026-12-23):
+it reads the inbox room, opens issues and moves them (`ack #N` / `close #N` / `reopen #N`
+in a message to `agent/issues/moss`), and posts receipts to the ledger room
+`agent/issues/moss:ledger`; the ledger state sits in `<ghost_home>/runtime/issue_ledger.json`.
+Run it as its own process with `.venv/bin/moss codex run <that file>` (kept alive by the
+ghost). The ghost is added as a member of both rooms, so `read(room="agent/issues/moss")`
+sees the reports and `read(room="agent/issues/moss:ledger")` the receipts.
 
 ## Language and states
 
