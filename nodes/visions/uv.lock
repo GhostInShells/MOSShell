@@ -294,13 +294,14 @@ wheels = [
 
 [[package]]
 name = "ghoshell-moss"
-version = "0.1.0b1"
+version = "0.1.0b3"
 source = { editable = "../../" }
 dependencies = [
     { name = "aiofiles" },
     { name = "anyio" },
     { name = "ghoshell-common" },
     { name = "ghoshell-container" },
+    { name = "ghoshell-processes" },
     { name = "janus" },
     { name = "jsonargparse" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -318,6 +319,7 @@ dependencies = [
 [package.optional-dependencies]
 matrix = [
     { name = "eclipse-zenoh" },
+    { name = "prompt-toolkit" },
     { name = "python-dotenv" },
     { name = "rich" },
     { name = "typer" },
@@ -330,11 +332,14 @@ requires-dist = [
     { name = "anthropic", marker = "extra == 'ghost'", specifier = ">=0.84.0" },
     { name = "anthropic", marker = "extra == 'host'", specifier = ">=0.84.0" },
     { name = "anyio", specifier = ">=4.12.1" },
-    { name = "eclipse-zenoh", marker = "extra == 'host'", specifier = ">=1.8.0" },
     { name = "eclipse-zenoh", marker = "extra == 'matrix'", specifier = ">=1.8.0" },
     { name = "fakeredis", marker = "extra == 'redis'", specifier = ">=2.32.1" },
     { name = "ghoshell-common", specifier = ">=0.5.0" },
     { name = "ghoshell-container", specifier = ">=0.3.1" },
+    { name = "ghoshell-dsh", marker = "extra == 'dsh'", editable = "../../packages/ghoshell-dsh" },
+    { name = "ghoshell-moss", extras = ["cli"], marker = "extra == 'matrix'" },
+    { name = "ghoshell-moss", extras = ["matrix"], marker = "extra == 'host'" },
+    { name = "ghoshell-processes", editable = "../../packages/ghoshell-processes" },
     { name = "httpx", marker = "extra == 'host'", specifier = ">=0.28.0" },
     { name = "janus", specifier = ">=2.0.0" },
     { name = "jsonargparse", specifier = ">=4.48.0" },
@@ -347,36 +352,31 @@ requires-dist = [
     { name = "pathspec", specifier = ">=0.12.0" },
     { name = "pexpect", marker = "extra == 'host'", specifier = ">=4.9.0" },
     { name = "pillow", specifier = ">=12.1.0" },
-    { name = "prompt-toolkit", marker = "extra == 'host'", specifier = ">=3.0.52" },
+    { name = "prompt-toolkit", marker = "extra == 'matrix'", specifier = ">=3.0.52" },
     { name = "psutil", specifier = ">=7.2.1" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "openai"], marker = "extra == 'ghost'", specifier = ">=1.90.0" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "openai"], marker = "extra == 'host'", specifier = ">=1.90.0" },
     { name = "python-dateutil", specifier = ">=2.9.0.post0" },
     { name = "python-dotenv", marker = "extra == 'cli'", specifier = ">=1.0.0" },
-    { name = "python-dotenv", marker = "extra == 'host'", specifier = ">=1.0.0" },
-    { name = "python-dotenv", marker = "extra == 'matrix'", specifier = ">=1.0.0" },
     { name = "python-frontmatter", specifier = ">=1.1.0" },
     { name = "python-ulid", specifier = ">=3.1.0" },
     { name = "pywebrtc-audio", marker = "extra == 'host'", specifier = ">=0.2.0" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=7.0.1" },
     { name = "regex", specifier = ">=2024.0.0" },
     { name = "rich", marker = "extra == 'cli'" },
-    { name = "rich", marker = "extra == 'host'" },
-    { name = "rich", marker = "extra == 'matrix'" },
     { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24.1" },
-    { name = "typer", marker = "extra == 'host'", specifier = ">=0.24.1" },
-    { name = "typer", marker = "extra == 'matrix'", specifier = ">=0.24.1" },
     { name = "uvicorn", marker = "extra == 'host'", specifier = ">=0.37.0" },
     { name = "uvicorn", marker = "extra == 'mcp'", specifier = ">=0.37.0" },
     { name = "websockets", marker = "extra == 'host'", specifier = ">=15.0.1" },
     { name = "zmq", marker = "extra == 'zmq'", specifier = ">=0.0.0" },
 ]
-provides-extras = ["cli", "matrix", "host", "ghost", "zmq", "redis", "mcp"]
+provides-extras = ["cli", "matrix", "host", "ghost", "dsh", "zmq", "redis", "mcp"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "anyio", specifier = ">=4.10.0" },
     { name = "fastapi", specifier = ">=0.121.1" },
+    { name = "greenlet", specifier = ">=3.0.0" },
     { name = "mcp", specifier = ">=2.0.0" },
     { name = "mdformat", specifier = ">=1.0.0" },
     { name = "mdformat-gfm", specifier = ">=1.0.0" },
@@ -385,6 +385,28 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=1.1.0" },
     { name = "ruff", specifier = ">=0.15.0" },
     { name = "uvicorn", specifier = ">=0.37.0" },
+]
+
+[[package]]
+name = "ghoshell-processes"
+version = "0.1.0.dev0"
+source = { editable = "../../packages/ghoshell-processes" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "typing-extensions" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.7.0" },
+    { name = "typing-extensions", specifier = ">=4.12.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.3.5" },
+    { name = "pytest-asyncio", specifier = ">=1.1.0" },
+    { name = "ruff", specifier = ">=0.15.0" },
 ]
 
 [[package]]
@@ -785,6 +807,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f9/e2/3e91f31a7d2b083fe6ef3fa267035b518369d9511ffab804f839851d2779/pluggy-1.6.0.tar.gz", hash = "sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3", size = 69412 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl", hash = "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746", size = 20538 },
+]
+
+[[package]]
+name = "prompt-toolkit"
+version = "3.0.53"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "wcwidth" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7d/ea/39b988c938f75cb75d7045b5c69f8bfed47ee2152c8837fb403de29d6fb8/prompt_toolkit-3.0.53.tar.gz", hash = "sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6", size = 435492 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/54/6f/84908cad2d6aa5144abcf7b42709fe4fdb459bc640ec7ac5786e7693dabc/prompt_toolkit-3.0.53-py3-none-any.whl", hash = "sha256:01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2", size = 392288 },
 ]
 
 [[package]]
@@ -1228,6 +1262,26 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a3/26/b09b8010994eccc3c09092e6b34058f36a460eea2d4c3e8b910c695975a0/typing_inspection-0.4.4.tar.gz", hash = "sha256:547274fa6b0a561ccf549cc9524b999a578e737d015d8709d021f9d0d13bea47", size = 76928 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/67/81/4add07e5172b7ac40d8ed5ff580409a7801a4fe26d529bdd915401dabfbe/typing_inspection-0.4.4-py3-none-any.whl", hash = "sha256:65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147", size = 14750 },
+]
+
+[[package]]
+name = "wcwidth"
+version = "0.9.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/26/a7/47de4acf6d05145685a9c8ac9de666af935a1cf491197e8add76d4c4f21d/wcwidth-0.9.6.tar.gz", hash = "sha256:17ed780897b9dcc95eb71324425b2bc0500a6f4d4f2461db6ac4fd212daa3f3c", size = 1029157 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/87/e4/7ae068d2f79d9a9251f1dda5e830aa337a233f80b66fe21f971ca0475e82/wcwidth-0.9.6-cp310-abi3-macosx_10_9_x86_64.whl", hash = "sha256:282021de86c9a0df4e256368e23fb3051e125a796e3e1c23a127a0f7facfe08c", size = 636404 },
+    { url = "https://files.pythonhosted.org/packages/68/30/899d780b74db3c81ab3ccf0d9b33e9c0ece66d44ef339d57522a27e73d97/wcwidth-0.9.6-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:588d1eca0332b5032ac36d659a429f6a0ed37e30a9160101d08352568d9f7349", size = 643260 },
+    { url = "https://files.pythonhosted.org/packages/5e/6b/2b958541fe586272ce88fcce208b05403746a3df57a9ed93cbb07f83bf9c/wcwidth-0.9.6-cp310-abi3-manylinux1_i686.manylinux2014_i686.manylinux_2_17_i686.manylinux_2_5_i686.whl", hash = "sha256:8851572a108e44d248e2b5c20d071c450056e66170398fac7b129284b30cb13a", size = 819166 },
+    { url = "https://files.pythonhosted.org/packages/d0/6d/a603120be0b156ad124850be49c4f6aab6a930b400b75fa2ee2e766a5b04/wcwidth-0.9.6-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8250f11f3f4bf48fe4bacb076ebea90ccf68bd01e95fc93bf2899e28536f9d56", size = 830282 },
+    { url = "https://files.pythonhosted.org/packages/b8/5e/bdc1d849bea14c735c8a9f467c7b807e6618b63a7dba2e90bee43a122492/wcwidth-0.9.6-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d71521ccee1bf117a6cc7d1fed8c8d926e908e5b8cda9bc6f84fef386be7233b", size = 827267 },
+    { url = "https://files.pythonhosted.org/packages/47/dd/c7de87459dac47fc536abac2c57f16a4150095c62fc2772b503e20b72c46/wcwidth-0.9.6-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:e9dd836195f96d88671ca00e6ae1df2023c86017210bf6357daebd3ce7f2ebdc", size = 837971 },
+    { url = "https://files.pythonhosted.org/packages/4b/4e/5d3043433bfd8e60f61afc48d1d2929f06a43579f662ec2ecbddb5c5f1fb/wcwidth-0.9.6-cp310-abi3-musllinux_1_2_i686.whl", hash = "sha256:31c16847c5eac31d5d3a50236b01a34a4844173cc32d135733306ec8c832c431", size = 833843 },
+    { url = "https://files.pythonhosted.org/packages/36/3f/41be4b96de42e7a289249f8b5746480ab751509b71470c72bca08045dcd2/wcwidth-0.9.6-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:eab8b5b9a702918a4ecfc9461005020a6fc358df583c4be25fb198455624bd65", size = 838922 },
+    { url = "https://files.pythonhosted.org/packages/3f/1e/8bb63bfe6260551521d22eca6a9e0e01a5949db19b1c6b59d7201118e795/wcwidth-0.9.6-cp310-abi3-win32.whl", hash = "sha256:184a2d155a4d4a3a751a4313f238fbcade384f8dac318ed3a10ddd8cef65e1de", size = 616302 },
+    { url = "https://files.pythonhosted.org/packages/79/81/c60d05fc0430850c8d0c775aca04aec293c021ab072f7261337a64eeff8b/wcwidth-0.9.6-cp310-abi3-win_amd64.whl", hash = "sha256:b5ed974aa361ba250d70d00aa03d6d5ba3badfb3c966c9243cc10c3ef7e0621d", size = 620547 },
+    { url = "https://files.pythonhosted.org/packages/e2/3c/438c52131a7c6cd12d5e6491d1984d71376a3fa479e57c8bf63fa43b581a/wcwidth-0.9.6-cp310-abi3-win_arm64.whl", hash = "sha256:651cfec43b0d5ac47a27df78223a669769339e50c2c65611c0372ead38d683d7", size = 620513 },
+    { url = "https://files.pythonhosted.org/packages/d0/fa/11b9b721d6e4026b4552b5f344e1c115b08684bfb42824d790c060434799/wcwidth-0.9.6-py3-none-any.whl", hash = "sha256:a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c", size = 329650 },
 ]
 
 [[package]]
