@@ -164,6 +164,69 @@
     box-shadow: 0 0 16px rgba(74, 222, 128, .32);
   }
   /* 悬停说明做成顶部居中的一行弹幕，不用浏览器原生的小 tooltip。 */
+  #shot-view {
+    position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
+    background: rgba(5, 6, 10, .84); cursor: zoom-out;
+  }
+  #shot-view.on { display: flex; }
+  #shot-view img { max-width: 94vw; max-height: 92vh; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.7); }
+  .drawer-shot { border: 1px solid var(--rail-border); border-radius: 8px; overflow: hidden; cursor: pointer; background: #04060a; }
+  .drawer-shot img { display: block; width: 100%; }
+  .drawer-shot:hover { border-color: rgba(150,140,255,.5); }
+  .drawer-shot .cap { padding: 3px 6px; font-size: 10px; color: #7e8ea0; }
+
+  /* ===== vision-prompt: ghost 想截屏时请人点一下的提示 ===== */
+  #vision-prompt, #camera-prompt {
+    position: fixed; top: calc(var(--nav-h) + 10px); right: 16px; z-index: 41;
+    display: none; align-items: center; gap: 10px; padding: 9px 12px;
+    background: rgba(16, 14, 30, .96); border: 1px solid rgba(150, 140, 255, .45);
+    border-radius: 11px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+    color: #dfe9f2; font-size: 12px;
+  }
+  #camera-prompt { top: calc(var(--nav-h) + 62px); }
+  #vision-prompt.on, #camera-prompt.on { display: flex; }
+  #vision-prompt button, #camera-prompt button {
+    background: rgba(61, 220, 143, .16); color: #3ddc8f;
+    border: 1px solid rgba(61, 220, 143, .45); border-radius: 8px;
+    padding: 4px 10px; font: inherit; cursor: pointer;
+  }
+  #vision-prompt button:hover, #camera-prompt button:hover { background: rgba(61, 220, 143, .26); }
+
+  /* ===== shot-flash: 截图时右上角短暂亮一下的小缩略图 ===== */
+  #shot-flash {
+    position: fixed; top: calc(var(--nav-h) + 10px); right: 16px; z-index: 40;
+    width: 190px; max-height: 140px; object-fit: cover; border-radius: 8px;
+    border: 1px solid rgba(150, 140, 255, .45); background: #000;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+    opacity: 0; pointer-events: none; transform: translateY(-6px) scale(.96);
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  #shot-flash.on { opacity: 1; transform: translateY(0) scale(1); }
+
+  /* ===== cam-float: 页面里 getUserMedia 开的小窗, 可拖 ===== */
+  #cam-float {
+    position: fixed; z-index: 30; width: 240px; display: none; overflow: hidden;
+    background: #05070c; border: 1px solid var(--rail-border); border-radius: 12px;
+    box-shadow: 0 14px 40px rgba(0,0,0,.55); font-size: 11px; color: #9fb0c0;
+  }
+  #cam-float.show { display: block; }
+  #cam-float .cam-head {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+    background: rgba(16,14,30,.92); cursor: grab; user-select: none;
+  }
+  #cam-float .cam-head:active { cursor: grabbing; }
+  #cam-float .cam-title { flex: 1; }
+  #cam-float .cam-head button {
+    background: transparent; border: none; color: #8a97a6; cursor: pointer;
+    font: inherit; line-height: 1; padding: 0 4px;
+  }
+  #cam-float .cam-head button:hover { color: #fff; }
+  #cam-float video { display: block; width: 100%; aspect-ratio: 4/3; object-fit: cover; background: #000; }
+  #cam-float.min video { display: none; }
+  #cam-float .cam-msg { padding: 10px; display: none; line-height: 1.5; }
+  #cam-float.err video { display: none; }
+  #cam-float.err .cam-msg { display: block; }
+
   #nav-hint {
     position: fixed; top: calc(var(--nav-h) + 12px); right: 18px;
     z-index: 11; pointer-events: none; display: none; white-space: nowrap;
@@ -812,9 +875,30 @@
   <div class="sp"></div>
   <button id="nav-danmaku" class="nav-widget" data-hint="弹幕列表" aria-label="danmaku"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.9" fill="currentColor"/><path d="M9.5 12H20" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
   <button id="nav-talk" class="nav-widget" data-hint="对话 · 弹幕列表" aria-label="talk"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 10.2h8M8 13.2h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+  <button id="nav-vision" class="nav-widget" data-hint="vision — 共享当前标签页，供 ghost 截图" aria-label="vision"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
+  <button id="nav-cam" class="nav-widget" data-hint="camera — 用这个设备的摄像头开个小窗" aria-label="camera"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h3l1.4-2h7.2L17 7.5h3a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.1" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
   <button id="nav-watch" class="nav-widget" data-hint="watch — 自动跟随正在活动的屏" aria-label="watch"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg></button>
 </nav>
 <div id="nav-hint"></div>
+<img id="shot-flash" alt="">
+<div id="vision-prompt">
+  <span>ghost 想截屏</span>
+  <button id="vision-allow" type="button">共享当前标签页</button>
+</div>
+<div id="camera-prompt">
+  <span>ghost 想用摄像头</span>
+  <button id="camera-allow" type="button">打开摄像头</button>
+</div>
+<div id="shot-view" aria-hidden="true"><img id="shot-view-img" alt=""></div>
+<div id="cam-float" aria-hidden="true">
+  <div class="cam-head">
+    <span class="cam-title">camera</span>
+    <button id="cam-min" title="收起" aria-label="minimize">–</button>
+    <button id="cam-close" title="关闭" aria-label="close">×</button>
+  </div>
+  <video id="cam-video" autoplay playsinline muted></video>
+  <div class="cam-msg" id="cam-msg"></div>
+</div>
 <aside id="drawer" aria-hidden="true">
   <div id="drawer-head"><span id="drawer-title"></span><button id="drawer-close" aria-label="close">×</button></div>
   <div id="drawer-body"></div>
@@ -2942,6 +3026,7 @@ function renderDrawer() {
   dr.classList.toggle('talk', drawerKind === 'talk');
   document.getElementById('nav-talk')?.classList.toggle('on', drawerKind === 'talk');
   document.getElementById('nav-danmaku')?.classList.toggle('on', drawerKind === 'danmaku');
+  document.getElementById('nav-vision')?.classList.toggle('on', drawerKind === 'vision' || !!visionStream);
   dr.setAttribute('aria-hidden', drawerKind ? 'false' : 'true');
   if (!drawerKind) return;
   body.textContent = '';
@@ -2957,6 +3042,26 @@ function renderDrawer() {
       d.className = 'drawer-danmaku';
       d.textContent = dm.content;
       d.addEventListener('click', () => replayDanmaku(dm));
+      body.appendChild(d);
+    });
+  } else if (drawerKind === 'vision') {
+    title.textContent = 'vision 截图';
+    if (!shots.length) body.appendChild(drawerLine('', '还没有截图'));
+    shots.slice().reverse().forEach((sh) => {
+      const d = document.createElement('div');
+      d.className = 'drawer-shot';
+      const img = document.createElement('img');
+      img.src = sh.data;
+      const cap = document.createElement('div');
+      cap.className = 'cap';
+      const ts = new Date(sh.at);
+      cap.textContent = ts.toLocaleTimeString();
+      d.appendChild(img); d.appendChild(cap);
+      d.addEventListener('click', () => {
+        const v = document.getElementById('shot-view');
+        document.getElementById('shot-view-img').src = sh.data;
+        v?.classList.add('on');
+      });
       body.appendChild(d);
     });
   } else if (drawerKind === 'groups') {
@@ -3023,6 +3128,155 @@ document.getElementById('drawer-say')?.addEventListener('submit', (e) => {
   send({ type: 'say', text });
 });
 
+// ===== vision: getDisplayMedia 共享当前标签页, 响应服务端的 capture 请求 =====
+let visionStream = null;
+let visionVideo = null;
+const visionBtn = document.getElementById('nav-vision');
+
+function visionStop() {
+  if (visionStream) visionStream.getTracks().forEach((t) => t.stop());
+  visionStream = null;
+  if (visionVideo) { visionVideo.srcObject = null; visionVideo = null; }
+  visionBtn?.classList.remove('on');
+}
+
+async function visionStart() {
+  if (!navigator.mediaDevices?.getDisplayMedia) return;
+  try {
+    visionStream = await navigator.mediaDevices.getDisplayMedia({
+      video: true, audio: false, preferCurrentTab: true,
+    });
+    visionVideo = document.createElement('video');
+    visionVideo.muted = true;
+    visionVideo.srcObject = visionStream;
+    await visionVideo.play();
+    const track = visionStream.getVideoTracks()[0];
+    if (track) track.addEventListener('ended', visionStop);
+    visionBtn?.classList.add('on');
+  } catch (e) {
+    visionStop();
+  }
+}
+
+visionBtn?.addEventListener('click', () => {
+  if (visionStream) toggleDrawer('vision'); else visionStart();
+});
+let visionPromptTimer = null;
+document.getElementById('vision-allow')?.addEventListener('click', () => {
+  document.getElementById('vision-prompt')?.classList.remove('on');
+  visionStart();
+});
+let cameraPromptTimer = null;
+document.getElementById('camera-allow')?.addEventListener('click', () => {
+  document.getElementById('camera-prompt')?.classList.remove('on');
+  camOpen();
+});
+
+let shots = [];
+document.getElementById('shot-view')?.addEventListener('click', (e) => {
+  document.getElementById('shot-view')?.classList.remove('on');
+});
+
+function captureFrame() {
+  if (!visionVideo || !visionVideo.videoWidth) return '';
+  const maxW = 1600;
+  const scale = Math.min(1, maxW / visionVideo.videoWidth);
+  const w = Math.round(visionVideo.videoWidth * scale);
+  const h = Math.round(visionVideo.videoHeight * scale);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d').drawImage(visionVideo, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', 0.86);
+}
+
+let shotFlashTimer = null;
+function flashShot(data) {
+  const el = document.getElementById('shot-flash');
+  if (!el) return;
+  el.src = data;
+  el.classList.add('on');
+  clearTimeout(shotFlashTimer);
+  shotFlashTimer = setTimeout(() => el.classList.remove('on'), 1600);
+}
+
+// ===== camera widget: getUserMedia 开个小窗, 可拖 =====
+let camStream = null;
+let camPos = null;
+const camFloat = document.getElementById('cam-float');
+const camVideo = document.getElementById('cam-video');
+const camMsgEl = document.getElementById('cam-msg');
+const camBtn = document.getElementById('nav-cam');
+
+function camPlace(left, top) {
+  if (!camFloat) return;
+  const w = camFloat.offsetWidth || 240, h = camFloat.offsetHeight || 220;
+  left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
+  top = Math.max(40, Math.min(window.innerHeight - h - 8, top));
+  camPos = { left, top };
+  camFloat.style.left = left + 'px';
+  camFloat.style.top = top + 'px';
+}
+
+function camClose() {
+  if (camStream) {
+    camStream.getTracks().forEach((t) => t.stop());
+    camStream = null;
+  }
+  if (camVideo) camVideo.srcObject = null;
+  if (camFloat) {
+    camFloat.classList.remove('show', 'err', 'min');
+    camFloat.setAttribute('aria-hidden', 'true');
+  }
+  camBtn?.classList.remove('on');
+}
+
+async function camOpen() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    camFloat.classList.add('show', 'err');
+    camMsgEl.textContent = '这个页面里拿不到 getUserMedia（需要 https 或 localhost）。';
+    return;
+  }
+  camFloat.classList.remove('err', 'min');
+  camFloat.classList.add('show');
+  camFloat.setAttribute('aria-hidden', 'false');
+  if (!camPos) camPlace(window.innerWidth - 256, 48);
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: true });
+    camVideo.srcObject = camStream;
+    camBtn?.classList.add('on');
+  } catch (err) {
+    camFloat.classList.add('err');
+    camMsgEl.textContent = '摄像头没打开：' + (err && err.message ? err.message : err);
+  }
+}
+
+camBtn?.addEventListener('click', () => {
+  if (camStream) camClose(); else camOpen();
+});
+document.getElementById('cam-close')?.addEventListener('click', camClose);
+document.getElementById('cam-min')?.addEventListener('click', () => {
+  camFloat?.classList.toggle('min');
+});
+
+// 拖动标题栏移动小窗
+(() => {
+  const head = camFloat?.querySelector('.cam-head');
+  if (!head) return;
+  let drag = null;
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.tagName === 'BUTTON') return;
+    const r = camFloat.getBoundingClientRect();
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    head.setPointerCapture(e.pointerId);
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    camPlace(e.clientX - drag.dx, e.clientY - drag.dy);
+  });
+  head.addEventListener('pointerup', () => { drag = null; });
+  head.addEventListener('pointercancel', () => { drag = null; });
+})();
+
 document.querySelectorAll('.nav-widget').forEach((b) => {
   const hint = document.getElementById('nav-hint');
   const show = () => {
@@ -3035,6 +3289,33 @@ document.querySelectorAll('.nav-widget').forEach((b) => {
   b.addEventListener('focus', show);
   b.addEventListener('blur', hide);
 });
+
+// ===== hover 抽屉: 悬停有内容的图标自动开, 移开自动关 =====
+let hoverCloseTimer = null;
+function openDrawerHover(kind) {
+  if (kind === 'vision' && !visionStream) return;
+  clearTimeout(hoverCloseTimer);
+  if (drawerKind !== kind) { drawerKind = kind; renderDrawer(); }
+}
+function scheduleDrawerClose() {
+  clearTimeout(hoverCloseTimer);
+  hoverCloseTimer = setTimeout(() => {
+    if (drawerKind) { drawerKind = null; renderDrawer(); }
+  }, 300);
+}
+[['nav-talk', 'talk'], ['nav-danmaku', 'danmaku'], ['nav-vision', 'vision']].forEach(([id, kind]) => {
+  const b = document.getElementById(id);
+  if (!b) return;
+  b.addEventListener('mouseenter', () => openDrawerHover(kind));
+  b.addEventListener('mouseleave', scheduleDrawerClose);
+});
+{
+  const dr = document.getElementById('drawer');
+  if (dr) {
+    dr.addEventListener('mouseenter', () => clearTimeout(hoverCloseTimer));
+    dr.addEventListener('mouseleave', scheduleDrawerClose);
+  }
+}
 
 function setExpect(text) {
   const el = document.getElementById('nav-expect');
@@ -3233,6 +3514,30 @@ function route(f) {
     case 'theme': applyTheme(f.name || ''); break;
     // 服务端盯着 index.html：它一变就让我重载。页面自己那份轮询是上一版的做法，
     // 实测会静默失效（人以为没生效，其实只是旧代码还在跑）。
+    case 'camera_request': {
+      const el = document.getElementById('camera-prompt');
+      if (el) {
+        el.classList.add('on');
+        clearTimeout(cameraPromptTimer);
+        cameraPromptTimer = setTimeout(() => el.classList.remove('on'), 15000);
+      }
+      break;
+    }
+    case 'vision_request': {
+      const el = document.getElementById('vision-prompt');
+      if (el) {
+        el.classList.add('on');
+        clearTimeout(visionPromptTimer);
+        visionPromptTimer = setTimeout(() => el.classList.remove('on'), 15000);
+      }
+      break;
+    }
+    case 'capture': {
+      const data = captureFrame();
+      send({ type: 'capture_result', id: f.id, data });
+      if (data) { shots.push({ data, at: Date.now() }); if (shots.length > 12) shots.shift(); flashShot(data); if (drawerKind === 'vision') renderDrawer(); }
+      break;
+    }
     case 'reload': location.reload(); break;
     case 'mask': setMasked(true, f.reason); break;
     case 'snapshot': {

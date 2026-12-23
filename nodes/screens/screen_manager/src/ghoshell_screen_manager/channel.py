@@ -80,6 +80,10 @@ class _Surface(Protocol):
         """
         ...
 
+    async def capture(self, timeout: float = 8.0) -> str: ...
+    async def request_share(self) -> None: ...
+    async def request_camera(self) -> None: ...
+
     def viewport_state(self) -> str:
         """The current screen window's size — ``1815x1352@1``, empty until said.
 
@@ -94,6 +98,15 @@ class _Surface(Protocol):
 
 class _NoSurface:
     async def broadcast(self, frame: dict[str, Any]) -> None:
+        return None
+
+    async def capture(self, timeout: float = 8.0) -> str:
+        raise RuntimeError("no screen surface (headless)")
+
+    async def request_share(self) -> None:
+        return None
+
+    async def request_camera(self) -> None:
         return None
 
     def rail_state(self) -> str:
@@ -240,6 +253,10 @@ def build_screen_channel(
         name="debug",
         description="screen debug aids — mock_scene / mock_audio / probe_audio",
     )
+    vision = new_channel(
+        name="vision",
+        description="screen vision — ask the screen page for a screenshot (human shares the tab first)",
+    )
 
     @chan.build.instruction
     def instruction() -> str:
@@ -252,7 +269,7 @@ def build_screen_channel(
             "adopted (its url belongs to that node and cannot be re-pointed) and ones "
             "you opened yourself. A group's shape is derived from how many ids it "
             "holds — sizes are never yours to give. Commands are grouped into gated "
-            "faces (windows / stage / draw / debug) — mount a face with "
+            "faces (windows / stage / draw / debug / vision) — mount a face with "
             "mount_child(name) before using its commands."
         )
 
@@ -1268,12 +1285,59 @@ def build_screen_channel(
         """
         await _apply_stage(stage_flags["talk"])
 
+    @vision.build.command(name="ask")
+    async def vision_ask(kind: str = "screen") -> str:
+        """Ask the screen page to prompt the human for a permission it does not have yet.
+
+        ``kind`` is ``screen`` (share the current tab for screenshots) or ``camera``
+        (open the browser camera in a small window). The page shows a one-click
+        button; nothing is granted until the human clicks it.
+        """
+        if kind == "camera":
+            await surface.request_camera()
+            return "[screen] asked the page to prompt for the camera"
+        await surface.request_share()
+        return "[screen] asked the page to prompt for tab sharing"
+
+    @vision.build.command(name="screenshot")
+    async def vision_screenshot() -> str:
+        """Ask the screen page for a screenshot, returned as an image observation.
+
+        The human first turns on sharing on the screen page (the vision button in
+        its navbar calls getDisplayMedia). The capture is whatever that page shows,
+        including the pages inside its iframes — no playwright needed.
+        """
+        try:
+            data = await surface.capture()
+        except Exception as exc:
+            CommandUtil.raise_observe(f"screen screenshot failed: {exc}")
+        if not data:
+            try:
+                await surface.request_share()
+            except Exception:
+                pass
+            CommandUtil.raise_observe(
+                "screen page returned no picture — asked the page to show its share prompt"
+            )
+        try:
+            import base64
+            import io as _io
+            from PIL import Image
+
+            raw = base64.b64decode(data.split(",", 1)[1] if "," in data else data)
+            image = Image.open(_io.BytesIO(raw))
+            image.load()
+        except Exception as exc:
+            CommandUtil.raise_observe(f"screen screenshot could not be decoded: {exc}")
+        return CommandUtil.observe_image("screen capture", image, format="JPEG")
+
     chan.build.virtual_children(
         lambda: {
             "windows": windows,
             "stage": stage_chan,
             "draw": draw,
             "debug": debug,
+            "vision": vision,
         }
     )
 

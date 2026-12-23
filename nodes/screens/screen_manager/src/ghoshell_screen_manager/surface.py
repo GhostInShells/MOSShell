@@ -118,6 +118,8 @@ class ScreenSurface:
         button sends ``claim``, which is always honoured.
         """
         self._clients: set[ServerConnection] = set()
+        self._captures: dict[str, asyncio.Future] = {}
+        self._capture_seq = 0
         self._current: ServerConnection | None = None
         """The one window that *is* the screen. Every other page is told to mask."""
         self._uids: dict[ServerConnection, str] = {}
@@ -457,6 +459,34 @@ class ScreenSurface:
         except OSError:
             return ""
 
+    async def request_share(self) -> None:
+        """Ask the screen page to show its "allow screen sharing" prompt."""
+        if self._current is not None:
+            await self._send(self._current, {"type": "vision_request"})
+
+    async def request_camera(self) -> None:
+        """Ask the screen page to show its "ghost wants the camera" prompt."""
+        if self._current is not None:
+            await self._send(self._current, {"type": "camera_request"})
+
+    async def capture(self, timeout: float = 8.0) -> str:
+        """Ask the current screen page for a screenshot; returns a data URL.
+
+        Raises when no screen page is connected or it does not answer in time.
+        """
+        conn = self._current
+        if conn is None:
+            raise RuntimeError("no screen page connected")
+        self._capture_seq += 1
+        cid = str(self._capture_seq)
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._captures[cid] = fut
+        try:
+            await self._send(conn, {"type": "capture", "id": cid})
+            return await asyncio.wait_for(fut, timeout=timeout)
+        finally:
+            self._captures.pop(cid, None)
+
     async def _handler(self, connection: ServerConnection) -> None:
         self._clients.add(connection)
         try:
@@ -500,6 +530,10 @@ class ScreenSurface:
                     # 侧栏的展开/收起由人在页面里做，服务端看不到 —— 所以由页面上报。
                     # 这条不是 debug：它改变舞台的可用区，是要进 notice 的状态。
                     await self._set_rail(bool(frame.get("collapsed")))
+                elif kind == "capture_result":
+                    fut = self._captures.pop(str(frame.get("id", "")), None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(frame.get("data") or "")
                 elif kind == "viewport":
                     # 当前屏的画幅同理：也只有页面知道。它一变就说明屏幕换了人。
                     await self._set_viewport(frame)
