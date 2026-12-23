@@ -3422,7 +3422,16 @@ function stopMic() {
   micHeard.classList.remove('on');
 }
 
-micBtn?.addEventListener('click', () => { if (micOn) stopMic(); else startMic(); });
+// 按住说话: pointerdown 开麦, 松开(或移出/取消)就停并发送.
+micBtn?.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  try { micBtn.setPointerCapture(e.pointerId); } catch (err) {}
+  if (!micOn) startMic();
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) => {
+  micBtn?.addEventListener(evt, () => { if (micOn) stopMic(); });
+});
+micBtn?.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function onMicPartial(f) {
   if (!micOn) return;
