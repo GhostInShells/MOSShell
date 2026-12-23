@@ -150,4 +150,5 @@ dev = [
     "mdformat>=1.0.0",
     "mdformat-gfm>=1.0.0",
     "pre-commit>=4.6.0",
+    "greenlet>=3.0.0",  # test_module_eval_interrupt: a real foreign greenlet
 ]

@@ -124,6 +124,11 @@ class JsonLineProcess:
         except asyncio.TimeoutError:
             self._pending.pop(rid, None)
             raise
+        except asyncio.CancelledError:
+            # The waiter was cancelled: nobody will read the response. The late
+            # response (if any) arrives unmatched and goes to ``on_result``.
+            self._pending.pop(rid, None)
+            raise
 
     async def fire(self, msg: dict) -> str:
         """Send a request without waiting.  Returns the id; the response goes to
@@ -262,7 +267,10 @@ class ModuleEval:
         except asyncio.TimeoutError:
             # The child is a single serial loop: the code that timed out here is
             # still running there and would hold every later request behind it.
-            # SIGINT aborts it so the loop becomes free again.
+            # SIGINT asks it to abort so the loop becomes free again. If the code
+            # is inside a foreign greenlet (e.g. Playwright's sync dispatcher) the
+            # eval server drops the signal rather than killing that greenlet —
+            # the call runs on until its own timeout, and the loop recovers then.
             self.interrupt()
             self._record(code, f"(timeout after {timeout}s)")
             raise
@@ -271,10 +279,14 @@ class ModuleEval:
         return text
 
     def interrupt(self) -> bool:
-        """SIGINT the eval server — abort the code it is running right now.
+        """SIGINT the eval server — ask it to abort the code it is running now.
 
-        Returns whether the signal was sent. The child reports the aborted call
-        as an exception result and keeps serving the next request.
+        Returns whether the signal was sent. In plain Python code the child reports
+        the aborted call as an exception result and keeps serving the next request.
+        A call sitting in a foreign greenlet (Playwright's sync API) is not
+        aborted — raising there would kill the library's dispatcher greenlet and
+        wedge every later call; the eval server drops the signal instead and the
+        call ends on its own timeout.
         """
         proc = self._proc
         if proc is None or proc.returncode is not None:

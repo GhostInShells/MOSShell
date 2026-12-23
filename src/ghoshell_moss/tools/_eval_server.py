@@ -18,12 +18,45 @@ No whitelist — containment is not this layer's job.
 
 import json as _json
 import os
+import signal as _signal
 import sys
 import traceback as _traceback
 from pathlib import Path
 
 from ghoshell_moss.core.codex.compiler import Compiler
 from ghoshell_moss.core.codex.sandbox import Sandbox
+
+# ── SIGINT: abort user code, never a foreign greenlet ──────────────────
+#
+# The host aborts a running request by sending SIGINT (timeout / cancel).
+# Python's default handler raises KeyboardInterrupt in whatever execution
+# context is running on the main thread. That is right while it is our own
+# code, but some libraries switch into a greenlet of their own on the same
+# thread — Playwright's sync API runs its event loop in a dispatcher
+# greenlet. An exception raised there kills that greenlet and leaves the
+# library wedged forever: every later call spins on the dead greenlet
+# instead of returning (and its own timeout cannot fire — the loop is dead).
+#
+# So raise only when the current greenlet IS the main one; inside any
+# foreign greenlet drop the interrupt. The call then ends on its own (its
+# own timeout) and the eval loop stays healthy.
+try:
+    from greenlet import getcurrent as _greenlet_getcurrent
+except Exception:  # greenlet is not a dependency of every domain
+    _greenlet_getcurrent = None
+
+_main_greenlet = _greenlet_getcurrent() if _greenlet_getcurrent is not None else None
+
+
+def _on_sigint(signum, frame):
+    if _main_greenlet is None or _greenlet_getcurrent() is _main_greenlet:
+        raise KeyboardInterrupt
+    # os.write: async-signal-safe-ish, and stdout is the JSON-line protocol.
+    os.write(2, b"[eval_server] SIGINT dropped: a foreign greenlet is running "
+                b"(the call finishes on its own timeout)\n")
+
+
+_signal.signal(_signal.SIGINT, _on_sigint)
 
 # ── Resolve module file ─────────────────────────────────────────────────
 
