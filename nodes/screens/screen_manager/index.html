@@ -1653,10 +1653,8 @@ function compilePaint(src) {
 function veilPaint(id, script, item, durMs, color) {
   addBlock(id, (c, a, t) => {
     const g = item ? geometry()[item] : null;
-    const full = g ? { x: g.x, y: g.y, w: g.w, h: g.h }
-                   : { x: 0, y: 0, w: viewW, h: viewH };
-    const box = { x: full.x + reg[0] * full.w, y: full.y + reg[1] * full.h,
-                  w: full.w * reg[2], h: full.h * reg[3] };
+    const box = g ? { x: g.x, y: g.y, w: g.w, h: g.h }
+                  : { x: 0, y: 0, w: viewW, h: viewH };
     c.globalAlpha = a;
     c.fillStyle = veilColor('paint', color);
     c.strokeStyle = veilColor('paint', color);

@@ -974,8 +974,8 @@ def build_screen_channel(
         """Hand-draw on the veil: ``script`` is JavaScript, called once per frame.
 
         It receives ``(ctx, box, t, dpr)`` — the veil's 2D context, the target item's
-        box in page pixels (or the whole stage when ``item`` is empty), how long this
-        block has been alive in ms, and the device pixel ratio. Whatever it draws
+        box ``{x, y, w, h}`` in page pixels (or the whole stage when ``item`` is empty),
+        how long this block has been alive in ms, and the device pixel ratio. Whatever it draws
         rides the veil, so it can be aimed at a window and it moves with the pool.
 
         There is no library of canned animations on purpose: an animation here is
