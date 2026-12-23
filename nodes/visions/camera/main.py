@@ -86,6 +86,13 @@ async def main(matrix: Matrix) -> None:
         producer.latest_jpeg,
         host=cfg["viewer_host"],
         port=cfg["viewer_port"],
+        fps=cfg["fps"],
+        info=lambda: {
+            "camera": cfg["index"],
+            "width": cfg["width"],
+            "height": cfg["height"],
+            "fps": cfg["fps"],
+        },
     )
     await viewer.start()
 

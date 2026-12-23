@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera</title>
+<style>
+  :root {
+    --bg:#0a0e14; --panel:#111823; --panel-2:#0d141d; --border:#1e2a38; --border-2:#2a3a4d;
+    --fg:#dce6f2; --dim:#7f8fa4; --faint:#566477;
+    --accent:#3ddc8f; --accent-2:#2f8cff; --gold:#e8b34c; --red:#ff5c6b;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:radial-gradient(1200px 600px at 80% -10%, #12202c 0%, var(--bg) 60%);
+    color:var(--fg); font:14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    display:flex; flex-direction:column; }
+  .mono { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+  header { display:flex; align-items:center; gap:14px; padding:14px 26px;
+    border-bottom:1px solid var(--border); background:linear-gradient(180deg, rgba(19,28,40,.95), rgba(10,14,20,.6));
+    flex:0 0 auto; }
+  .logo { width:42px; height:42px; border-radius:13px; flex:0 0 auto; display:grid; place-items:center;
+    background:linear-gradient(140deg, #1c3d33, #122a3d);
+    box-shadow:0 0 0 1px rgba(61,220,143,.35), 0 0 24px rgba(61,220,143,.22); }
+  .brand { display:flex; flex-direction:column; line-height:1.2; }
+  .title { font-size:16px; font-weight:700; letter-spacing:.2px; }
+  .subtitle { font-size:11px; color:var(--dim); letter-spacing:.3px; margin-top:2px; }
+  .head-right { margin-left:auto; display:flex; align-items:center; gap:12px; }
+  .conn { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--dim);
+    padding:5px 12px; border:1px solid var(--border-2); border-radius:999px; background:var(--panel-2); }
+  .conn .dot { width:7px; height:7px; border-radius:50%; background:var(--faint); }
+  .conn.up .dot { background:var(--accent); box-shadow:0 0 8px rgba(61,220,143,.7); }
+  .conn.up { color:var(--accent); border-color:rgba(61,220,143,.35); }
+
+  .wrap { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; align-items:center;
+    padding:22px 26px 20px; gap:14px; }
+  .stage { position:relative; flex:1 1 auto; min-height:0; width:100%; max-width:1160px;
+    border-radius:18px; overflow:hidden; background:#05080c;
+    border:1px solid var(--border); box-shadow:0 18px 48px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.04); }
+  .stage img { width:100%; height:100%; object-fit:contain; display:block; background:#05080c; }
+  .placeholder { position:absolute; inset:0; display:none; flex-direction:column; align-items:center;
+    justify-content:center; gap:10px; color:var(--dim); font-size:13px; background:#05080c; }
+  .placeholder.show { display:flex; }
+  .placeholder svg { width:38px; height:38px; color:var(--faint); opacity:.7; }
+  .placeholder .hint { color:var(--faint); font-size:12px; }
+
+  .stats { flex:0 0 auto; display:flex; flex-wrap:wrap; gap:10px; justify-content:center; }
+  .stat { display:flex; align-items:center; gap:8px; padding:6px 13px; border-radius:999px;
+    background:var(--panel-2); border:1px solid var(--border-2); font-size:12px; }
+  .stat .k { color:var(--faint); }
+  .stat .v { color:var(--fg); font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .stat .v.live { color:var(--accent); }
+  .stat .v.warn { color:var(--gold); }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+      <rect x="2.5" y="6.5" width="13" height="11" rx="2.5" stroke="#3ddc8f" stroke-width="1.6"/>
+      <path d="M15.5 10.2 21 7.5v9l-5.5-2.7" stroke="#3ddc8f" stroke-width="1.6" stroke-linejoin="round"/>
+      <circle cx="7.6" cy="10.6" r="1" fill="#3ddc8f"/>
+    </svg>
+  </div>
+  <div class="brand">
+    <div class="title">Camera</div>
+    <div class="subtitle">camera stream producer · 实时画面</div>
+  </div>
+  <div class="head-right">
+    <div id="conn" class="conn"><span class="dot"></span><span id="connText">连接中</span></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <img id="feed" src="/stream" alt="camera stream">
+    <div id="placeholder" class="placeholder">
+      <svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M15.5 10.2 21 7.5v9l-5.5-2.7" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      <div>等待画面…</div>
+      <div class="hint">摄像头还没有出帧，或者已经停止。</div>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><span class="k">分辨率</span><span class="v" id="sRes">—</span></div>
+    <div class="stat"><span class="k">帧率</span><span class="v" id="sFps">—</span></div>
+    <div class="stat"><span class="k">设备</span><span class="v" id="sCam">—</span></div>
+    <div class="stat"><span class="k">最近帧</span><span class="v" id="sAge">—</span></div>
+  </div>
+</div>
+
+<script>
+const $conn = document.getElementById('conn');
+const $connText = document.getElementById('connText');
+const $feed = document.getElementById('feed');
+const $placeholder = document.getElementById('placeholder');
+const $res = document.getElementById('sRes');
+const $fps = document.getElementById('sFps');
+const $cam = document.getElementById('sCam');
+const $age = document.getElementById('sAge');
+
+function fmtAge(sec) {
+  if (sec == null || isNaN(sec)) return '—';
+  if (sec < 1) return '刚刚';
+  if (sec < 60) return sec.toFixed(1) + 's 前';
+  return Math.floor(sec / 60) + 'm 前';
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/state', { cache: 'no-store' });
+    const s = await r.json();
+    const fps = Number(s.fps || 0);
+    const last = s.last_frame_at;
+    const now = Date.now() / 1000;
+    const age = last ? now - last : null;
+    const live = age != null && age <= Math.max(3, (fps ? 2 / fps : 1) + 1.5);
+
+    $conn.classList.toggle('up', live);
+    $connText.textContent = live ? '在线' : (last ? '已停' : '等待画面');
+    $placeholder.classList.toggle('show', !live);
+    $res.textContent = (s.width && s.height) ? s.width + '×' + s.height : '—';
+    $fps.textContent = fps ? fps.toFixed(1) + ' fps' : '—';
+    $cam.textContent = (s.camera != null) ? ('摄像 ' + s.camera) : '—';
+    $age.textContent = fmtAge(age);
+    $age.className = 'v ' + (live ? 'live' : (last ? 'warn' : ''));
+  } catch (e) {
+    $conn.classList.remove('up');
+    $connText.textContent = '断开';
+    $placeholder.classList.add('show');
+  }
+}
+
+let retryTimer = null;
+$feed.addEventListener('error', () => {
+  $placeholder.classList.add('show');
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => { $feed.src = '/stream?t=' + Date.now(); }, 2000);
+});
+
+poll();
+setInterval(poll, 1500);
+</script>
+</body>
+</html>

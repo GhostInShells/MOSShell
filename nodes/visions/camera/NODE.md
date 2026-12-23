@@ -46,7 +46,9 @@ Two launch arguments override env defaults:
 
 ## View
 
-Open `http://127.0.0.1:8765/stream` in a browser for the live field of view (MJPEG).
+Open `http://127.0.0.1:8765/` in a browser for the viewer page: live MJPEG field
+of view, plus a status bar (resolution / fps / device / last frame age) polled
+from `/state`. The raw stream is still `http://127.0.0.1:8765/stream` (MJPEG).
 
 ## Debug
 
