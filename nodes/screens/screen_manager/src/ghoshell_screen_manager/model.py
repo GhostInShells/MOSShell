@@ -470,14 +470,17 @@ class ScreenModel:
         self._view_by = by
 
     def _choosing_a_view_drops_the_override(self, by: str) -> None:
-        """Picking a base view cancels the focus.
+        """Picking a base view cancels the focus and the watch wall.
 
         Two view-setters must not stack: the rail says "show me this group", the
-        focus says "show me this one item". The later one wins — otherwise clicking
-        home while focused leaves you staring at the same item, which reads as a
-        broken button.
+        focus says "show me this one item", the watch wall says "show me what is
+        active". The later one wins — otherwise clicking home while focused or
+        while watch has a wall up leaves you staring at the same thing, which
+        reads as a broken button (hover kept re-sending switch_view, the view
+        never changed). Watch stays on: the next activity folds in again.
         """
         self._focus = None
+        self._watch_added = []
         self._view_by = by
 
     def family(self) -> str:

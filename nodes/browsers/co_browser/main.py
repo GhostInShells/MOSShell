@@ -4,9 +4,10 @@ Start:  moss nodes run nodes/browsers/co_browser
 Debug:  python main.py
 Port:   --port N, else MOSS_CO_BROWSER_PORT, else an ephemeral port (0).
 
-Two things pop open on startup: the playwright headed browser (the model's
-canvas) and this node's own surface (the human's observation deck) in the
-user's default browser.
+One thing pops open on startup: the playwright headed browser (the model's
+canvas). The surface (the human's observation deck) is announced on the mesh
+and adopted as a window by the screen — it is not opened in the system browser
+unless `--open` is passed.
 """
 
 from __future__ import annotations
@@ -48,8 +49,10 @@ def resolve_port() -> int:
 def _auto_open() -> bool:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--open", action="store_true",
+                        help="open the surface page in the system browser too (off by default)")
     args, _ = parser.parse_known_args()
-    return not args.no_open
+    return args.open and not args.no_open
 
 
 async def main(matrix: Matrix) -> None:
@@ -77,7 +80,7 @@ async def main(matrix: Matrix) -> None:
         WebViewDeclaration(
             url=surface.url,
             title="co_browser",
-            description="what the ghost ran, and what came back",
+            description="a browser the model manages itself — every step it runs and the result stream here",
             icon="browser",
         ),
     )

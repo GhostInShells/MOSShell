@@ -2992,6 +2992,24 @@ function toggleDrawer(kind) {
   renderDrawer();
 }
 
+// 点别处就收起抽屉 —— 和人直觉一致：点开弹幕列表，再点屏幕中间就收回去。
+// 窗口是 iframe，点进 iframe 时 document 收不到 click（焦点离开本窗口），
+// 所以同时听 window blur：焦点落进任何一扇窗也算"点了别处"。
+// 抽屉自己、顶栏图标不算别处（点图标走 toggle，点抽屉里照常选弹幕）。
+document.addEventListener('click', (e) => {
+  if (!drawerKind) return;
+  if (e.target.closest('#drawer') || e.target.closest('#navbar')) return;
+  drawerKind = null;
+  renderDrawer();
+});
+window.addEventListener('blur', () => {
+  if (!drawerKind) return;
+  // 延迟一拍：焦点可能是被抽屉里的输入框之外的控件抢走，也可能是 iframe。
+  setTimeout(() => {
+    if (drawerKind && !document.hasFocus()) { drawerKind = null; renderDrawer(); }
+  }, 0);
+});
+
 document.getElementById('nav-talk')?.addEventListener('click', () => toggleDrawer('talk'));
 document.getElementById('nav-danmaku')?.addEventListener('click', () => toggleDrawer('danmaku'));
 document.getElementById('nav-groups')?.addEventListener('click', () => toggleDrawer('groups'));

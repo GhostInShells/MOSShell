@@ -506,6 +506,26 @@ def test_watch_folds_active_items_into_the_base_arena():
     assert m.arena_items() == [a.id, b.id]
 
 
+def test_choosing_a_view_drops_the_watch_wall():
+    """Home stays reachable while watch is on: picking a view cancels the wall."""
+    m = ScreenModel()
+    m.open("http://a", group="g")
+    c = m.open("http://c")
+    m.activate("g")
+    m.set_watch(True)
+    m.set_status(c.id, "working", None)
+    assert m.arena() == WATCH_ARENA
+
+    m.activate("")          # human goes home
+    assert m.arena() == ""
+    assert m.arena_items() == []
+    assert m.layout() is None
+
+    # watch is still on: the next activity folds in again
+    m.set_status(c.id, "working", Awaiting(description="approve"))
+    assert m.arena() == WATCH_ARENA
+
+
 def test_set_watch_clears_focus_and_reports_change():
     m = ScreenModel()
     a = m.open("http://a")
