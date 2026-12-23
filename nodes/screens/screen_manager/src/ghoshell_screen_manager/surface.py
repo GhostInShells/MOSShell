@@ -125,6 +125,8 @@ class ScreenSurface:
         self._asr = asr
         self._mic_queue: asyncio.Queue | None = None
         self._mic_task: asyncio.Task | None = None
+        self._mic_mode = "ptt"
+        self._mic_buf: list[str] = []
         self._current: ServerConnection | None = None
         """The one window that *is* the screen. Every other page is told to mask."""
         self._uids: dict[ServerConnection, str] = {}
@@ -482,8 +484,14 @@ class ScreenSurface:
         if self._current is not None:
             await self._send(self._current, {"type": "camera_request"})
 
-    async def _mic_start(self) -> None:
-        """Push-to-talk started: open an ASR recognition stream over a queue."""
+    async def _mic_start(self, mode: str = "ptt") -> None:
+        """Mic turned on: open an ASR recognition stream over a queue.
+
+        ``mode``: ``ptt`` (one turn then stop), ``free_auto`` (stream stays on,
+        every VAD clause is sent), ``free_manual`` (stream stays on, clauses
+        accumulate until the page asks to send).
+        """
+        self._mic_mode = mode or "ptt"
         if self._mic_task is not None:
             return
         if self._asr is None:
@@ -535,19 +543,38 @@ class ScreenSurface:
         if self._mic_queue is not None:
             self._mic_queue.put_nowait(None)
 
+    def _mic_send(self) -> None:
+        """free_manual: send what has been accumulated so far."""
+        text = "".join(self._mic_buf).strip()
+        self._mic_buf = []
+        if text:
+            self._say(text)
+
     async def _mic_loop(self, stream: Any) -> None:
+        said = False
         try:
             async for ev in stream:
                 phase = getattr(ev.phase, "value", ev.phase)
                 text = (ev.text or "").strip()
                 if phase == "clause" and ev.clause is not None and ev.clause.text:
-                    self._say(ev.clause.text)
+                    if self._mic_mode == "free_auto":
+                        self._say(ev.clause.text)
+                    elif self._mic_mode == "free_manual":
+                        self._mic_buf.append(ev.clause.text)
+                    said = True
                 await self._send(self._current, {"type": "mic_partial", "text": text, "phase": phase})
                 if phase == "tail":
-                    if text:
+                    if self._mic_mode == "ptt":
+                        # Clause 已经逐句送过了; 只在没发过 clause 时用整段兜底, 别重复。
+                        if text and not said:
+                            self._say(text)
+                        await self._send(self._current, {"type": "mic_final", "text": text})
+                        break
+                    # free_*: 一段结束, 继续听; 没发出过的整段兜底说一次。
+                    if self._mic_mode == "free_auto" and text and not said:
                         self._say(text)
                     await self._send(self._current, {"type": "mic_final", "text": text})
-                    break
+                    said = False
         except Exception as exc:  # noqa: BLE001
             await self._send(self._current, {"type": "mic_error", "message": str(exc)})
         finally:
@@ -616,7 +643,9 @@ class ScreenSurface:
                     # 这条不是 debug：它改变舞台的可用区，是要进 notice 的状态。
                     await self._set_rail(bool(frame.get("collapsed")))
                 elif kind == "mic_start":
-                    await self._mic_start()
+                    await self._mic_start(str(frame.get("mode", "ptt")))
+                elif kind == "mic_send":
+                    self._mic_send()
                 elif kind == "mic_audio":
                     self._mic_push(str(frame.get("data", "")))
                 elif kind == "mic_stop":

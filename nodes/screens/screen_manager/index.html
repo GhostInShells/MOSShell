@@ -208,6 +208,27 @@
     border-color: rgba(255, 92, 107, .6);
     box-shadow: 0 0 18px rgba(255, 92, 107, .45), 0 8px 24px rgba(0, 0, 0, .5);
   }
+  #mic-modes {
+    position: absolute; right: 0; bottom: 58px; display: none; flex-direction: row; gap: 6px;
+    padding: 6px; border-radius: 12px; background: rgba(14, 13, 28, .94);
+    border: 1px solid rgba(150, 140, 255, .3); box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  }
+  #voice-bar:hover #mic-modes { display: flex; }
+  .mode-btn {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    color: #93a4b5; font-size: 9px; padding: 4px 6px; line-height: 1.2;
+  }
+  .mode-btn:hover { background: rgba(255,255,255,.06); color: #dfe9f2; }
+  .mode-btn.on { color: #8fd0ff; border-color: rgba(120, 200, 255, .45); background: rgba(120,200,255,.1); }
+  #mic-side {
+    width: 38px; height: 38px; border-radius: 50%; cursor: pointer; display: none;
+    background: rgba(20, 18, 38, .92); color: #93a4b5;
+    border: 1px solid rgba(150, 140, 255, .35); box-shadow: 0 8px 24px rgba(0,0,0,.5);
+    align-items: center; justify-content: center; padding: 0;
+  }
+  #mic-side.on { display: flex; }
+  #mic-side:hover { color: #dfe9f2; }
   #mic-heard {
     max-width: 320px; padding: 6px 10px; border-radius: 10px;
     background: rgba(12, 12, 22, .88); border: 1px solid var(--rail-border);
@@ -916,6 +937,12 @@
 <div id="shot-view" aria-hidden="true"><img id="shot-view-img" alt=""></div>
 <div id="voice-bar">
   <div id="mic-heard"></div>
+  <div id="mic-modes">
+    <button class="mode-btn on" data-mode="ptt" type="button" title="按住说话">按住</button>
+    <button class="mode-btn" data-mode="free_auto" type="button" title="自由聆听 · 分句即发">聆听</button>
+    <button class="mode-btn" data-mode="free_manual" type="button" title="自由聆听 · 只记录，按发送">记录</button>
+  </div>
+  <button id="mic-side" type="button" title=""></button>
   <button id="mic-btn" type="button" aria-label="mic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
 </div>
 <div id="cam-float" aria-hidden="true">
@@ -3345,11 +3372,14 @@ function scheduleDrawerClose() {
   }
 }
 
-// ===== push-to-talk: browser mic -> PCM16 16k mono -> WS -> node ASR =====
+// ===== mic: browser mic -> PCM16 16k mono -> WS -> node ASR =====
+// 三种模式: ptt(按住说话) / free_auto(自由聆听, 分句即发) / free_manual(只记录, 按发送)
 let micOn = false;
+let micMode = 'ptt';
 let micCtx = null, micStream = null, micNode = null;
 const micBtn = document.getElementById('mic-btn');
 const micHeard = document.getElementById('mic-heard');
+const micSide = document.getElementById('mic-side');
 
 function b64FromU8(u8) {
   let s = '';
@@ -3374,6 +3404,37 @@ function downsampleTo16k(f32, srcRate) {
   return out;
 }
 
+function syncMicUI() {
+  document.querySelectorAll('#mic-modes .mode-btn').forEach((b) => {
+    b.classList.toggle('on', b.dataset.mode === micMode);
+  });
+  if (!micSide) return;
+  if (micMode === 'ptt') {
+    micSide.classList.remove('on');
+    micSide.onclick = null;
+  } else {
+    micSide.classList.add('on');
+    if (micMode === 'free_auto') {
+      micSide.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
+      micSide.title = '打断';
+      micSide.onclick = () => { stopSpeech(); if (micOn) stopMic(); };
+    } else {
+      micSide.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      micSide.title = '发送';
+      micSide.onclick = () => { send({ type: 'mic_send' }); stopSpeech(); micHeard.textContent = ''; micHeard.classList.remove('on'); };
+    }
+  }
+}
+
+document.querySelectorAll('#mic-modes .mode-btn').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (micOn) stopMic();
+    micMode = b.dataset.mode || 'ptt';
+    syncMicUI();
+  });
+});
+
 async function startMic() {
   if (micOn) return;
   stopSpeech();
@@ -3396,11 +3457,11 @@ async function startMic() {
     };
     src.connect(micNode);
     micNode.connect(micCtx.destination);
-    send({ type: 'mic_start' });
+    send({ type: 'mic_start', mode: micMode });
     micOn = true;
     micBtn.classList.add('on');
     micHeard.classList.add('on');
-    micHeard.textContent = '在听…';
+    micHeard.textContent = micMode === 'ptt' ? '在听…' : (micMode === 'free_auto' ? '聆听中…' : '记录中…');
   } catch (err) {
     micOn = false;
     micBtn.classList.remove('on');
@@ -3422,16 +3483,22 @@ function stopMic() {
   micHeard.classList.remove('on');
 }
 
-// 按住说话: pointerdown 开麦, 松开(或移出/取消)就停并发送.
+// ptt: 按下开始, 松开/移出结束; free 模式: 点一下开关.
 micBtn?.addEventListener('pointerdown', (e) => {
+  if (micMode !== 'ptt') return;
   e.preventDefault();
   try { micBtn.setPointerCapture(e.pointerId); } catch (err) {}
   if (!micOn) startMic();
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) => {
-  micBtn?.addEventListener(evt, () => { if (micOn) stopMic(); });
+  micBtn?.addEventListener(evt, () => { if (micMode === 'ptt' && micOn) stopMic(); });
+});
+micBtn?.addEventListener('click', () => {
+  if (micMode === 'ptt') return;
+  if (micOn) stopMic(); else startMic();
 });
 micBtn?.addEventListener('contextmenu', (e) => e.preventDefault());
+syncMicUI();
 
 function onMicPartial(f) {
   if (!micOn) return;
@@ -3439,13 +3506,20 @@ function onMicPartial(f) {
   if (t) { micHeard.classList.add('on'); micHeard.textContent = t; }
 }
 function onMicFinal(f) {
-  micHeard.classList.remove('on');
-  micHeard.textContent = '';
-  if (f.text) stopMic();
-  else {
-    micHeard.classList.add('on');
-    micHeard.textContent = '没听清，再说一次';
-    setTimeout(() => { if (!micOn) micHeard.classList.remove('on'); }, 1500);
+  if (micMode === 'ptt') {
+    micHeard.classList.remove('on');
+    micHeard.textContent = '';
+    if (f.text) stopMic();
+    else {
+      micHeard.classList.add('on');
+      micHeard.textContent = '没听清，再说一次';
+      setTimeout(() => { if (!micOn) micHeard.classList.remove('on'); }, 1500);
+    }
+  } else if (micMode === 'free_auto') {
+    micHeard.textContent = micOn ? '聆听中…' : '';
+  } else {
+    // free_manual: 只记录 — 把收到的整段文本留在框里, 等按发送
+    micHeard.textContent = (micHeard.textContent || '') + (f.text || '');
   }
 }
 
