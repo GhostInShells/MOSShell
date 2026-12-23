@@ -925,6 +925,11 @@ class CommandTaskResult(BaseModel):
     def to_raw_result(self) -> Any:
         if macro_result := self.macro_result():
             return macro_result
+        # An always_observe command keeps its return value in `result`; its `observe`
+        # flag is for the interpreter (need_observe), not a reason to hand an empty
+        # Observe back to direct callers (exec / await task).
+        if self.result is not None:
+            return self.result
         elif observe := self.to_observe():
             return observe
         else:
@@ -1444,7 +1449,8 @@ class BaseCommandTask(Generic[RESULT], CommandTask[RESULT]):
         if throw:
             self.raise_exception()
         if self.done() and self.__result is None and self.errcode == 0:
-            return self.task_result().to_observe()
+            tr = self.task_result()
+            return tr.to_raw_result() if tr is not None else None
         return self.__result
 
     def add_done_callback(self, fn: Callable[[CommandTask], None]):

@@ -222,3 +222,19 @@ async def test_pycommand_argument_parser():
     assert 'docstring as help' in command.cli_argument_parser().format_help()
     assert await command.cli("123") == 246
     assert "docstring as help" in await command.cli("--help")
+
+
+def test_to_raw_result_returns_result_for_always_observe():
+    """An always_observe command keeps its return value even though observe=True."""
+    from ghoshell_moss.core.concepts.command import CommandTaskResult
+    from ghoshell_moss.message import Message
+
+    # always_observe: result is present, messages empty, observe flag is for the interpreter.
+    result = CommandTaskResult(result="hello", observe=True)
+    assert result.to_raw_result() == "hello"
+
+    # An explicit Observe return: no result, messages carry the content.
+    message = Message.new().with_content("observed")
+    observed = CommandTaskResult(result=None, observe=True, messages=[message])
+    raw = observed.to_raw_result()
+    assert getattr(raw, "messages", None) == [message]
