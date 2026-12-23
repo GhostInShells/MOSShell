@@ -533,3 +533,39 @@ def test_set_watch_clears_focus_and_reports_change():
     assert m.set_watch(True) is True
     assert m.focus() is None
     assert m.set_watch(True) is False
+
+
+def test_watch_pins_awaiting_and_orders_the_gallery_by_activity():
+    import time
+
+    from ghoshell_screen_manager.model import WATCH_QUIET_SECONDS  # noqa: F401
+
+    m = ScreenModel()
+    a = m.open("http://a")
+    b = m.open("http://b")
+    m.set_watch(True)
+
+    m.set_status(a.id, None, Awaiting(description="approve"))
+    time.sleep(0.01)
+    m.set_status(b.id, "working", None)
+    time.sleep(0.01)
+    m.set_status(b.id, "working 2", None)
+    assert m.arena_items() == [a.id, b.id], "awaiting stays pinned in front of newer activity"
+
+
+def test_watch_retires_a_long_quiet_item():
+    import time
+
+    from ghoshell_screen_manager.model import WATCH_QUIET_SECONDS
+
+    m = ScreenModel()
+    a = m.open("http://a")
+    m.set_watch(True)
+    m.set_status(a.id, "working", None)
+    assert m.arena_items() == [a.id]
+
+    m.set_status(a.id, None, None)
+    item = next(i for i in m.items() if i.id == a.id)
+    item.status_at = time.time() - WATCH_QUIET_SECONDS - 1
+    assert m.arena_items() != [a.id], "a long-quiet tile retires on its own"
+    assert m.arena() != WATCH_ARENA

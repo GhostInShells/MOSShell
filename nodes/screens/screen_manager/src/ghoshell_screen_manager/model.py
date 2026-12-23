@@ -56,6 +56,8 @@ WATCH_ARENA = "@watch"
 """The pseudo-arena watch mode presents while something is active — never a real group."""
 WATCH_LIMIT = 8
 """How many watched tiles the wall keeps before the oldest quiet one is squeezed out."""
+WATCH_QUIET_SECONDS = 120.0
+"""A watched tile retires by itself once it has been quiet this long."""
 """A group that was never arranged: equal split, left-to-right."""
 
 DEFAULT_THEME = "moss"
@@ -365,17 +367,54 @@ class ScreenModel:
         self._view_by = "model"
         return True
 
-    def watch_presentation(self) -> list[str]:
-        """The watch wall: awaiting lane first, then the gallery, then the base arena.
+    def _watch_prune(self) -> None:
+        """Drop watched items that have gone quiet for longer than the quiet window."""
+        now = time.time()
+        kept = []
+        for item_id in self._watch_added:
+            item = self._items.get(item_id)
+            if item is None:
+                continue
+            if item.awaiting is not None or item.action is not None:
+                kept.append(item_id)
+            elif now - item.status_at < WATCH_QUIET_SECONDS:
+                kept.append(item_id)
+        self._watch_added = kept
 
-        Watched items are never retracted when their activity ends — a newer one
-        simply takes the main slot and pushes them along; only when the wall is
-        over WATCH_LIMIT does the oldest quiet one get squeezed out.
+    def watch_next_expiry(self) -> float | None:
+        """Seconds until the next watched item goes quiet for longer than the window."""
+        if not self._watch:
+            return None
+        now = time.time()
+        expiries = []
+        for item_id in self._watch_added:
+            item = self._items.get(item_id)
+            if item is None or item.awaiting is not None or item.action is not None:
+                continue
+            expiries.append(item.status_at + WATCH_QUIET_SECONDS - now)
+        if not expiries:
+            return None
+        return max(0.0, min(expiries))
+
+    def watch_presentation(self) -> list[str]:
+        """The watch wall: awaiting lane first (pinned), then the gallery, then the base arena.
+
+        Awaiting items are pinned in front, oldest waiting first, and never moved by
+        other activity. The gallery is ordered by most recent activity. A watched item
+        is not retracted the moment it stops, but retires on its own once quiet for
+        WATCH_QUIET_SECONDS; over WATCH_LIMIT the oldest quiet one is squeezed out.
         """
+        self._watch_prune()
         base = self.group_items(self._arena) if self._arena else []
         watched = [i for i in self._watch_added if i in self._items]
-        waiting = [i for i in watched if self._items[i].awaiting is not None]
-        gallery = [i for i in watched if i not in waiting]
+        waiting = sorted(
+            [i for i in watched if self._items[i].awaiting is not None],
+            key=lambda i: self._items[i].status_at,
+        )
+        gallery = sorted(
+            [i for i in watched if i not in waiting],
+            key=lambda i: -self._items[i].status_at,
+        )
         kept = (waiting + gallery)[:WATCH_LIMIT]
         rest = [i for i in base if i not in kept]
         return kept + rest

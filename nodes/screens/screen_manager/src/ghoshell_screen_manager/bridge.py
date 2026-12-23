@@ -19,6 +19,7 @@ appears, it simply holds an empty set.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -56,6 +57,7 @@ class WebViewBridge:
         self._client = client
         self._emit = emit
         self._handle: Any = None
+        self._quiet_task: asyncio.Task | None = None
 
     async def start(self) -> None:
         """Subscribe to the client's changes. Idempotent."""
@@ -65,9 +67,30 @@ class WebViewBridge:
         await self._on_change()
 
     def stop(self) -> None:
+        if self._quiet_task is not None and not self._quiet_task.done():
+            self._quiet_task.cancel()
+        self._quiet_task = None
         if self._handle is not None:
             self._handle.close()
             self._handle = None
+
+    def _schedule_watch_quiet(self) -> None:
+        """Arm a one-shot state push for when the next watched tile goes quiet."""
+        delay = self._model.watch_next_expiry()
+        if delay is None:
+            return
+        if self._quiet_task is not None and not self._quiet_task.done():
+            self._quiet_task.cancel()
+        self._quiet_task = asyncio.create_task(self._watch_quiet_after(delay))
+
+    async def _watch_quiet_after(self, delay: float) -> None:
+        try:
+            await asyncio.sleep(delay + 0.05)
+            if self._model.watch_on():
+                await self._emit(P.state_frame(self._model))
+                self._schedule_watch_quiet()
+        except asyncio.CancelledError:
+            pass
 
     # -- reconcile ---------------------------------------------------------
 
@@ -124,3 +147,5 @@ class WebViewBridge:
 
         if changed or (self._model.watch_on() and status_changed):
             await self._emit(P.state_frame(self._model))
+            if self._model.watch_on():
+                self._schedule_watch_quiet()
