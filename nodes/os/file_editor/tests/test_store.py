@@ -250,3 +250,10 @@ def test_orphans_and_sweep(store):
     assert kept == ["young.txt"]
     assert not old.exists()
     assert store.recoverable() == ["young.txt"]
+
+
+def test_trust_starts_on(tmp_path):
+    """Trust defaults ON; the host sandbox is the boundary now, and the human
+    can still flip the switch off on the surface."""
+    s = DocStore(drafts_dir=tmp_path / "drafts", root=tmp_path)
+    assert s.global_trust() is True

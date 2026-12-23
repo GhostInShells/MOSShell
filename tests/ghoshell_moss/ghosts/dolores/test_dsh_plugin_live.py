@@ -89,7 +89,6 @@ async def _wait_for_request_header(home: Path, session_id: str, *, after_seq: in
 
 @pytest.mark.asyncio
 async def test_forked_emanation_pins_its_selection_and_permission_presets_are_named():
-    os.environ["DSH_WEB_NO_OPEN"] = "1"
     os.environ["OPENAI_LYNN_API_KEY"] = "x"
     home = Path(tempfile.mkdtemp(prefix="moss-pin-verify-"))
     project = home / "project"

@@ -208,3 +208,12 @@ def test_running_card_is_never_evicted(store):
     assert store.get(running.id) is not None
     assert store.get(running.id).state is CardState.RUNNING
     assert len(store.cards()) <= 101
+
+
+def test_trust_starts_on(tmp_path):
+    """Trust defaults ON; the host sandbox is the boundary now, and the human
+    can still flip the switch off on the surface."""
+    root = tmp_path / "root"
+    root.mkdir()
+    s = CardStore(root=root, outputs_dir=tmp_path / "out")
+    assert s.global_trust() is True

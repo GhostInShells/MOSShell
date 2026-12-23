@@ -11,7 +11,11 @@ from fakes import Recorder, chunks
 
 @pytest.fixture
 def store(tmp_path):
-    return DocStore(drafts_dir=tmp_path / "drafts", root=tmp_path)
+    s = DocStore(drafts_dir=tmp_path / "drafts", root=tmp_path)
+    # Most tests here exercise the approval path; trust now starts ON, so the
+    # fixture turns it off and the default gets its own test in test_store.
+    s.set_global_trust(False)
+    return s
 
 
 def _channel(store, rec=None, enabled=None):
@@ -176,6 +180,41 @@ async def test_write_and_append_land_in_memory(store):
         assert store.get("t").content == "all\nmore\n"
         assert store.get("t").version == 2
         assert rec.types().count("action") >= 2
+
+
+@pytest.mark.asyncio
+async def test_write_through_lands_every_change_on_disk(store, tmp_path):
+    """A thread opened with write_through has no export step: the edit is the write."""
+    target = tmp_path / "note.md"
+    target.write_text("v0\n", encoding="utf-8")
+    chan, _ = _channel(store)
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        opened = await runtime.execute_command(
+            "open", args=("t", str(target)), kwargs={"write_through": True}
+        )
+        assert "write-through" in opened
+        out = await runtime.execute_command("write", args=("t", chunks(["v1\n"])))
+        assert "write-through: written to" in out
+        assert target.read_text(encoding="utf-8") == "v1\n"
+        assert store.get("t").exported_at == store.get("t").version
+        out = await runtime.execute_command("append", args=("t", chunks(["v2\n"])))
+        assert "write-through: written to" in out
+        assert target.read_text(encoding="utf-8") == "v1\nv2\n"
+        assert store.get("t").unsaved is False
+
+
+@pytest.mark.asyncio
+async def test_staged_thread_says_it_is_not_on_disk_yet(store, tmp_path):
+    target = tmp_path / "note.md"
+    target.write_text("v0\n", encoding="utf-8")
+    chan, _ = _channel(store)
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await runtime.execute_command("open", args=("t", str(target)))
+        out = await runtime.execute_command("write", args=("t", chunks(["v1\n"])))
+        assert "in memory only" in out
+        assert target.read_text(encoding="utf-8") == "v0\n"
 
 
 @pytest.mark.asyncio

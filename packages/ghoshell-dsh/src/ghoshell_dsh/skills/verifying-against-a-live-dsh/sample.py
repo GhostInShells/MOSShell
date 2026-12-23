@@ -73,7 +73,6 @@ def session_dirs(home: Path) -> int:
 
 async def run(args: argparse.Namespace) -> int:
     home = Path(args.home) if args.home else Path(tempfile.mkdtemp(prefix="dsh-baseline-"))
-    os.environ["DSH_WEB_NO_OPEN"] = "1"
     patch = install_plugin(home=home, profile=args.profile)
     others = home / "other-workspace"
     others.mkdir(parents=True, exist_ok=True)

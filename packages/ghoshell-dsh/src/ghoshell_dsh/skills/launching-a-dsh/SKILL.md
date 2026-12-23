@@ -19,7 +19,7 @@ websocket accepting connections, and the gap is where "connection refused" comes
 ## Method
 
 ```
-pick an isolated DSH_HOME ──▶ pick a free port ──▶ set DSH_WEB_NO_OPEN
+pick an isolated DSH_HOME ──▶ pick a free port ──▶ (DSH_WEB_OPEN stays off: no browser)
         │
         ▼
 DshLauncher(config) — constructing it touches nothing: no PATH lookup, no spawn

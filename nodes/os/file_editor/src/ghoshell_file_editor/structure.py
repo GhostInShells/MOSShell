@@ -153,6 +153,13 @@ class Thread:
 
     Only meaningful when ``path`` is set — auto without a final target would be
     trust without an object, so a pathless thread can never be auto."""
+
+    write_through: bool = False
+    """Every text change lands on ``path`` the moment it is recorded.
+
+    A thread-level convention declared at ``open`` time: on means edits are
+    direct side effects, off means the working copy stays staged until
+    ``export``. Only meaningful when ``path`` is set."""
     draft: str = ""
     base: str = ""
     """The text at open time — what v0 of the line holds."""

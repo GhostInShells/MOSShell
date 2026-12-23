@@ -96,7 +96,10 @@ class CardStore:
         self._cards: dict[int, Card] = {}
         self._order: list[int] = []
         self._rules: list[Card] = []
-        self._global_trust = False
+        # Trust starts on: the host sandbox is the boundary now, and a terminal
+        # that asks on every command is friction the model has to narrate around.
+        # The human can still flip it off on the surface.
+        self._global_trust = True
         self._mode = Mode.APPROVAL
         self._waiters: dict[int, asyncio.Future] = {}
         self._verdicts: dict[int, str] = {}

@@ -345,35 +345,54 @@ function updateNewChip() {
     : fresh.length + " command(s) arrived since you opened this card — click to go back to the list";
 }
 
-// How many of the newest cards stay in the list. Older settled ones fold behind a
-// single line; a card still waiting for a verdict is never folded away, however
-// old — it is the one thing in the list that needs the human.
+// How many of the newest non-awaiting cards stay in the list. Older settled ones
+// fold behind a single line at the bottom; a card still waiting for a verdict sits
+// at the top and is never folded away, however old — it is the one thing in the
+// list that needs the human.
 const AGED_KEEP = 12;
 const LIVE_STATES = new Set(["awaiting", "running"]);
 let showEarlier = false;
 let agedEl = null;
 
+// The list is a queue for attention, not a ledger: what waits for a verdict sits
+// at the top, then everything else newest first.
+function orderedIds() {
+  const awaiting = [];
+  const rest = [];
+  for (const id of cards.keys()) {
+    if ((cards.get(id) || {}).state === "awaiting") awaiting.push(id);
+    else rest.push(id);
+  }
+  awaiting.sort((a, b) => a - b);
+  rest.sort((a, b) => b - a);
+  return awaiting.concat(rest);
+}
+
 function refreshAged() {
-  const ids = [...nodes.keys()];
-  const cutoff = Math.max(0, ids.length - AGED_KEEP);
+  const ordered = orderedIds();
+  const rest = ordered.filter((id) => (cards.get(id) || {}).state !== "awaiting");
+  const foldedIds = new Set(rest.slice(AGED_KEEP));
   let folded = 0;
-  ids.forEach((id, i) => {
+  for (const id of ordered) {
     const card = cards.get(id) || {};
-    const foldable = i < cutoff && !LIVE_STATES.has(card.state);
+    const foldable = foldedIds.has(id) && !LIVE_STATES.has(card.state);
     if (foldable) folded += 1;
     const box = nodes.get(id);
-    if (box) box.classList.toggle("aged", foldable && !showEarlier);
-  });
+    if (box) {
+      box.classList.toggle("aged", foldable && !showEarlier);
+      streamEl.append(box);
+    }
+  }
   if (!agedEl) {
     agedEl = make("button", "aged-more", "");
     agedEl.addEventListener("click", () => {
       showEarlier = !showEarlier;
       refreshAged();
     });
-    streamEl.prepend(agedEl);
   }
+  streamEl.append(agedEl);
   agedEl.hidden = folded === 0;
-  agedEl.textContent = showEarlier ? "hide the earlier " + folded + " — back to the top" : "earlier: " + folded + " — show";
+  agedEl.textContent = showEarlier ? "hide the earlier " + folded : "earlier: " + folded + " — show";
 }
 const analyzeHistory = new Map();
 const analyzePending = new Set();
@@ -727,7 +746,7 @@ function closeDetail() {
 
 // Trust here is one question: does every command run without asking? The switch
 // is the human's; the model reads it and says what it means, nothing more.
-let globalTrust = false;
+let globalTrust = true;
 const trustEl = document.getElementById("trust-global");
 function setGlobalTrust(on) {
   globalTrust = on;
@@ -738,7 +757,7 @@ function setGlobalTrust(on) {
     : "trust is off — commands wait for your click unless their thread or a rule is trusted";
 }
 trustEl.addEventListener("click", () => send({ type: "global_trust", on: !globalTrust }));
-setGlobalTrust(false);
+setGlobalTrust(true);
 
 function setMode(mode) {
   currentMode = mode;

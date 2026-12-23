@@ -16,7 +16,11 @@ from fakes import FakeSubprocesses, Recorder, chunks
 def store(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
-    return CardStore(root=root, outputs_dir=tmp_path / "out")
+    s = CardStore(root=root, outputs_dir=tmp_path / "out")
+    # Most tests here exercise the approval path; trust now starts ON, so the
+    # fixture turns it off and the default gets its own test in test_store.
+    s.set_global_trust(False)
+    return s
 
 
 def _channel(store, processes, rec=None, enabled=None, groundset=None):

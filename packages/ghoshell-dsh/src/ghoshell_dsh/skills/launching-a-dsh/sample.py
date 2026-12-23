@@ -55,8 +55,6 @@ async def main() -> int:
     home = Path(args.home) if args.home else Path(tempfile.mkdtemp(prefix="dsh-skill-"))
     port = args.port or free_port()
 
-    # dsh opens a browser by default; a sample must never do that on somebody's desktop.
-    os.environ["DSH_WEB_NO_OPEN"] = "1"
 
     config = DshLauncherConfig(
         home=home,

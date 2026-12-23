@@ -332,6 +332,24 @@ def build_file_editor_channel(
             )
         return thread
 
+    def _after_change(target: Thread) -> str:
+        """Flush a write-through thread and return the receipt's disk hint.
+
+        Every text-changing receipt says where the text stands: written through
+        (with the path), or still staged in memory. Silence is the one thing a
+        caller must not be left to infer.
+        """
+        if target.write_through and target.path:
+            try:
+                written = store.flush_write_through(target.id)
+            except OSError as e:
+                return f" — WRITE-THROUGH FAILED: {e}"
+            if written:
+                return f" — write-through: written to {written}"
+        if target.path:
+            return " — in memory only (export to write)"
+        return ""
+
     # The faces are gated so the root stays thin: the notice lists them and
     # `mount_child(name)` opens one.
     chan = new_prime_channel(
@@ -339,7 +357,8 @@ def build_file_editor_channel(
         description=description
         or (
             "a shared working copy of some text: every action becomes a card the "
-            "human watches, and export is the only step that touches the disk"
+            "human watches; write_through opens a thread that writes each edit "
+            "immediately, otherwise export is the step that touches the disk"
         ),
         gate=True,
     )
@@ -381,7 +400,11 @@ def build_file_editor_channel(
 
     @edit_chan.build.command(name="open", always_observe=True, available=enabled)
     async def open_thread(
-        thread: str, path: str = "", label: str = "", draft: str = ""
+        thread: str,
+        path: str = "",
+        label: str = "",
+        draft: str = "",
+        write_through: bool = False,
     ) -> str:
         """Start an editable object. ``thread`` is your handle for every later
         command.
@@ -390,15 +413,27 @@ def build_file_editor_channel(
         from a working copy left behind by a crash (see the drafts notice); with
         neither, the thread starts blank. An editable object does not have to come
         from a document — ``label`` is what the human sees it called.
+
+        ``write_through`` declares the thread's side-effect level once, at open:
+        true means every later edit is written to ``path`` the moment it lands
+        (the receipt says so), false means the working copy stays staged until
+        ``export``. It needs a ``path``.
         """
         try:
-            opened = store.open(thread, label, path=path or None, draft=draft or None)
+            opened = store.open(
+                thread,
+                label,
+                path=path or None,
+                draft=draft or None,
+                write_through=write_through,
+            )
         except (KeyError, ValueError) as e:
             CommandUtil.raise_observe(str(e))
         await _threads()
         loc = f" @ {opened.path}" if opened.path else ""
+        mode = "write-through" if opened.write_through else "staged"
         return (
-            f"[{name}] thread {opened.id!r} open{loc} — v0, "
+            f"[{name}] thread {opened.id!r} open{loc} — {mode}, v0, "
             f"{line_count(opened.content)} lines. read({opened.id!r}) to see it."
         )
 
@@ -779,7 +814,7 @@ def build_file_editor_channel(
         await _threads()
         return (
             f"[{name}] {thread!r} v{target.version} — {action.fact}, "
-            f"{line_count(target.content)} lines"
+            f"{line_count(target.content)} lines" + _after_change(target)
         )
 
     # -- mutations ----------------------------------------------------------
@@ -834,7 +869,7 @@ def build_file_editor_channel(
         await _threads()
         return (
             f"[{name}] {thread!r} v{target.version} — {label} "
-            f"({line_count(target.content)} lines)"
+            f"({line_count(target.content)} lines)" + _after_change(target)
         )
 
     @edit_chan.build.command(name="str_replace", always_observe=True, available=enabled)
@@ -877,7 +912,7 @@ def build_file_editor_channel(
         await _threads()
         return (
             f"[{name}] {thread!r} v{target.version} — {len(actions)} card(s), "
-            f"{line_count(target.content)} lines"
+            f"{line_count(target.content)} lines" + _after_change(target)
         )
 
     @edit_chan.build.command(name="rewind", always_observe=True, available=enabled)
@@ -898,7 +933,7 @@ def build_file_editor_channel(
         action.fact = change_stat(action.effect)
         await _card(target, action)
         await _threads()
-        return f"[{name}] {thread!r} v{target.version} — back to v{n}"
+        return f"[{name}] {thread!r} v{target.version} — back to v{n}" + _after_change(target)
 
     # -- the one side effect ------------------------------------------------
 

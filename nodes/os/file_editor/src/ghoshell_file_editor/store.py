@@ -113,7 +113,10 @@ class DocStore:
         # two different questions — "this area is mine to approve" and "I hand the
         # approvals over" — so they are two different pieces of state.
         self._trusted: list[str] = []
-        self._global_trust = False
+        # Trust starts on: the host sandbox is the boundary now, and an export
+        # that asks every time is friction the model has to narrate around. The
+        # human can still flip it off on the surface.
+        self._global_trust = True
         self._listeners: list[Callable[[], None]] = []
 
     def add_listener(self, callback: Callable[[], None]) -> None:
@@ -222,15 +225,26 @@ class DocStore:
         *,
         path: str | None = None,
         draft: str | None = None,
+        write_through: bool = False,
     ) -> Thread:
         """Start an editable object.
 
         ``draft`` adopts a working copy left behind by a crash (its text is the
         baseline); ``path`` loads a readable text file as the baseline; neither
         starts blank — an editable object does not have to come from a document.
+
+        ``write_through`` is the thread's side-effect level, declared once here:
+        on means every text change is written to ``path`` the moment it lands,
+        off (the default) leaves the working copy staged until ``export``. It
+        needs a path — there is nothing to write through to otherwise.
         """
         if not thread_id:
             raise ValueError("thread id is required")
+        if write_through and not path:
+            raise ValueError(
+                "write_through needs a path — there is nothing to write the "
+                "working copy through to"
+            )
         if thread_id in self._threads:
             raise ValueError(f"thread {thread_id!r} already exists")
         if len(self.live()) >= self._max_live:
@@ -270,6 +284,7 @@ class DocStore:
             bytes=len(base.encode("utf-8")),
             lines=line_count(base),
             disk_sig=_disk_sig(path) if path else "",
+            write_through=write_through,
         )
         self._threads[thread_id] = thread
         self._mirror(thread)
@@ -305,7 +320,23 @@ class DocStore:
         thread = self._require(thread_id)
         thread.exported_to = path
         thread.exported_at = n
+        thread.disk_sig = _disk_sig(path)
         return thread
+
+    def flush_write_through(self, thread_id: str) -> str | None:
+        """Write a write-through thread's working copy to its path, right now.
+
+        Returns the path it wrote, or None when the thread is not write-through
+        (or has no path). A thread that declared ``write_through`` at open time
+        has no separate approval step: the edit *is* the write, so this is called
+        after every text-changing action.
+        """
+        thread = self._require_live(thread_id)
+        if not thread.write_through or not thread.path:
+            return None
+        Path(thread.path).write_text(thread.content, encoding="utf-8")
+        self.note_export(thread_id, thread.path, thread.version)
+        return thread.path
 
     def _trim_ended(self) -> None:
         """Silently drop the oldest ended threads past the reclamation window.

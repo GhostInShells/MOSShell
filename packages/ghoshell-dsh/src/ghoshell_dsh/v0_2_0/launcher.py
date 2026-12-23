@@ -144,9 +144,10 @@ __all__ = [
 # stdout — see DshLauncher._maybe_capture_token).
 DSH_WEB_TOKEN_ENV = "DSH_WEB_TOKEN"
 
-# Whether dsh web opens a browser by itself (true → --no-open). Decided by the ghost home's
-# .env, and on by default.
-DSH_WEB_NO_OPEN_ENV = "DSH_WEB_NO_OPEN"
+# Whether dsh web opens a browser by itself (true → no --no-open). Off by default:
+# the screen shows the dsh surface, so a browser tab on every boot is noise. Decided
+# by the ghost home's .env.
+DSH_WEB_OPEN_ENV = "DSH_WEB_OPEN"
 
 # The environment variable that names the dsh executable: unset means `dsh` on PATH (see
 # resolve_dsh_binary). It pins one ghost to a specific dsh installation (local 0.2.0, say)
@@ -1390,10 +1391,11 @@ class DshLauncher(DshConnection):
         for patch in self._patch_layers():
             args.extend(["--patch", str(patch)])
         args.extend(["--port", str(self.config.port)])
-        # Whether a browser opens by itself is decided by the ghost home's .env (a truthy
-        # DSH_WEB_NO_OPEN → --no-open); on by default. dsh builds the tokenised URL itself; the
-        # only choice here is whether to add the flag.
-        if _env_flag(DSH_WEB_NO_OPEN_ENV):
+        # Whether a browser opens by itself is decided by the ghost home's .env: a
+        # truthy DSH_WEB_OPEN drops the --no-open flag. Off by default — the screen
+        # shows the dsh surface, so booting a browser tab would be noise. dsh builds
+        # the tokenised URL itself; the only choice here is whether to add the flag.
+        if not _env_flag(DSH_WEB_OPEN_ENV):
             args.append("--no-open")
         args.extend(self.config.args)
         extra_env: dict[str, str] = {}

@@ -675,7 +675,7 @@ const AGED_KEEP = 12;               // newest cards kept in the list; older ones
 
 let selected = null;                // {thread, n}
 let focusThread = null;
-let view = "document";              // document | history | meta — three readings of one thread
+let view = "effects";               // document | history | meta | effects — the page opens on what has been done
 let viewBy = "default";             // who moved the page last: human or model
 // Where the reading is. One band, two authors: I point at what I am talking
 // about, they scroll to what they are reading — and both read back as the same
@@ -700,7 +700,7 @@ let showEarlier = false;            // the fold line's own state, page-local
 let agedEl = null;
 let drafts = [];
 let trusted = [];   // directories the human trusted: exports there write at once
-let globalTrust = false;  // the whole surface handed over: every export writes at once                    // unclaimed working copies, from the server
+let globalTrust = true;   // the whole surface handed over: every export writes at once                    // unclaimed working copies, from the server
 
 const streamEl = document.getElementById("stream");
 const detailEl = document.createElement("div");
@@ -2003,7 +2003,22 @@ function requestEffects() {
   send({ type: "effects" });
 }
 
+// One pull at a time, and not for every chunk: a streaming write can land a
+// dozen actions a second, and re-rendering the whole face on each one made the
+// list flicker and the count seem to dance.
+let effectsTimer = 0;
+function scheduleEffects() {
+  if (view !== "effects") return;
+  clearTimeout(effectsTimer);
+  effectsTimer = setTimeout(requestEffects, 250);
+}
+
+// Rows the reader opened or closed by hand. Kept across re-renders so a fresh
+// pull does not collapse what they just opened (or re-open what they closed).
+const effectsToggled = new Map();
+
 function renderEffects() {
+  const prevScroll = fxEl.scrollTop;
   fxEl.replaceChildren();
   const rows = fxRows;
   if (!rows.length) {
@@ -2016,7 +2031,8 @@ function renderEffects() {
   // ones stay one click away, closed.
   const OPEN_TAIL = 3;
   rows.slice().reverse().forEach((a, i) => {
-    const shown = i < OPEN_TAIL;
+    const key = (a.thread || "") + "#" + a.n;
+    const shown = effectsToggled.has(key) ? effectsToggled.get(key) : i < OPEN_TAIL;
     const item = make("div", "fx-item" + (shown ? " open" : ""));
     const head = make("div", "fx-head");
     // 三角管展开, 其余整条管「跳过去」: 在这张卡上面真正要做的事是回到那个 thread
@@ -2026,6 +2042,7 @@ function renderEffects() {
     caret.addEventListener("click", (e) => {
       e.stopPropagation();
       const open = item.classList.toggle("open");
+      effectsToggled.set(key, open);
       caret.textContent = open ? "▾" : "▸";
     });
     head.append(caret);
@@ -2067,6 +2084,7 @@ function renderEffects() {
     item.append(body);
     fxEl.append(item);
   });
+  fxEl.scrollTop = prevScroll;
 }
 
 // 从副作用面跳回那张卡: 换到那个 thread, 选中那一版, 回到文档面 —— accept / deny
@@ -2400,8 +2418,9 @@ function onFrame(frame) {
       renderGate();
       // A new action on the thread the side-effect face is showing is exactly
       // what that face is for: pull it again, or the reader watches a frozen
-      // list while the model keeps working.
-      if (view === "effects") requestEffects();
+      // list while the model keeps working. Debounced — a streaming write lands
+      // many actions, and each pull redraws the whole face.
+      scheduleEffects();
       const a = frame;
       // Something that needs a human jumps the page to itself — a card waiting for a
       // verdict with nobody looking at it is the one thing worth interrupting for.

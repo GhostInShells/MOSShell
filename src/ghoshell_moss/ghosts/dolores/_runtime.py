@@ -1265,7 +1265,7 @@ class Dolores(Ghost):
             self._matrix,
             WebViewDeclaration(
                 url=url,
-                title="dsh",
+                title="reasoning kernel",
                 description="what the ghost is thinking, as it thinks it",
                 icon="brain",
             ),

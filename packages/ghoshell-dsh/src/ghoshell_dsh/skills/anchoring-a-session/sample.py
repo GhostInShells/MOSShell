@@ -69,7 +69,6 @@ async def main() -> int:
     args = parser.parse_args()
 
     home = Path(args.home) if args.home else Path(tempfile.mkdtemp(prefix="dsh-anchor-"))
-    os.environ["DSH_WEB_NO_OPEN"] = "1"
 
     # The plugin must be in place *before* the process starts: the patch layer is read at boot.
     patch = install_plugin(home=home, profile=args.profile)

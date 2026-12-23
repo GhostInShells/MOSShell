@@ -9,8 +9,9 @@ exec:
 ---
 
 You and the human share one working copy per thread. Every move you make becomes
-a **card** on their surface; `export()` is the only step that touches the disk,
-so it is the only step that asks.
+a **card** on their surface. A thread opened with `write_through=true` writes every
+edit to disk the moment it lands; otherwise the working copy stays staged and
+`export()` is the step that touches the disk.
 
 ```
 <file_editor:mount_child name="edit"/>

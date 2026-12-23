@@ -372,7 +372,7 @@ class TerminalSurface:
         if t is None:
             await self.broadcast({"type": "error", "text": f"no thread {thread!r}"})
             return
-        root = _ground_root_for(Path(t.cwd))
+        root = self._groundset.ground_at(t.cwd)
         if root is None:
             await self.broadcast({
                 "type": "ground", "thread": thread,
@@ -380,8 +380,7 @@ class TerminalSurface:
             })
             return
         try:
-            opened = await self._groundset.open(root)
-            view = await opened.render(cwd=Path(t.cwd))
+            view = await self._groundset.render(t.cwd)
         except Exception as e:
             await self.broadcast({"type": "error", "text": f"ground failed: {e}"})
             return

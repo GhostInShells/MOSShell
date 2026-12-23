@@ -56,6 +56,7 @@ def thread_view(thread: Thread) -> dict[str, Any]:
         "path": thread.path,
         "state": thread.state,
         "auto": thread.auto,
+        "write_through": thread.write_through,
         "version": thread.version,
         "lines": line_count(thread.content),
         "chars": len(thread.content),

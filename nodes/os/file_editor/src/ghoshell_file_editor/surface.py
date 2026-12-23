@@ -94,7 +94,7 @@ class FileEditorSurface:
         # Which of the three readings a page is on. The human's click moves it,
         # and so may the model: showing the other side *the thing you are talking
         # about* is half of being understood.
-        self._view = "document"
+        self._view = "effects"
         self._view_by = "default"
         # Where the reader is in the text. One point, two authors: the model
         # moves it to show what it is talking about, the human moves it by

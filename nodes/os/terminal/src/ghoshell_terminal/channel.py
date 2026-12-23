@@ -427,11 +427,10 @@ def build_terminal_channel(
         t = store.get_thread(thread)
         if t is None:
             CommandUtil.raise_observe(f"no thread {thread!r} — open() one first")
-        root = _ground_root_for(Path(t.cwd))
+        root = groundset.ground_at(t.cwd)
         if root is None:
             return f"no ground (no GROUND.md) from {t.cwd} up to the filesystem root"
-        opened = await groundset.open(root)
-        view = await opened.render(cwd=Path(t.cwd))
+        view = await groundset.render(t.cwd)
         return str(view)
 
     # -- commands -----------------------------------------------------------
