@@ -68,6 +68,7 @@ async def main(matrix: Matrix) -> None:
         matrix.processes,
         store=store,
         surface=surface,
+        signaler=matrix.send_signal_to_ghost,
         surface_url=lambda: surface.url,
     )
 

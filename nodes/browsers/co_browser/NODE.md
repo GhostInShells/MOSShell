@@ -10,7 +10,7 @@ exec:
 
 Co-browser is the "there is a human in the room" sibling of the `playwright`
 node. The runtime is the same live browser (headed by default), but every
-`exec`/`aexec` streams onto a small web surface — the human sees the code
+`exec` streams onto a small web surface — the human sees the code
 that ran and the result. The surface page pops open automatically at
 startup.
 
@@ -25,11 +25,13 @@ drops out of the model's interface until it is switched back on.
 page.goto("https://example.com")
 print(page.title())
 ]]></co_browser:exec>
-<co_browser:aexec><![CDATA[
-page.wait_for_load_state("networkidle")
-]]></co_browser:aexec>
 <co_browser:history/>
 ```
+
+`exec` is **async by default**: it returns a receipt and the result comes back
+as a notify signal. Pass `wait=True` only when the result is needed in this same
+turn. The runtime is serial and Playwright's default timeout is 5s — a call
+waiting on a missing element holds every later call behind it.
 
 The surface binds an **ephemeral port by default**; read its live URL from
 the channel's `url` notice. To pin, start with `--port N` or set

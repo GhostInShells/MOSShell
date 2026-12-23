@@ -1,4 +1,4 @@
-"""The co_browser channel: exec/aexec become observable frames.
+"""The co_browser channel: every call becomes an observable frame.
 
 The channel is a thin wrapper over the module_eval runtime: every call is
 mirrored to the web surface as a frame, so the human sees the source code
@@ -6,6 +6,9 @@ and the result. There is **no per-command approval** — audit is the point,
 not consent. Control lives at one place: the store's ``enabled`` flag,
 wired into every command's ``available``. Flip it off and the channel
 disappears from the model's interface entirely.
+
+``exec`` is async by default: it returns a receipt and the run's end reaches
+the ghost as a ``notify`` signal (pass ``wait=True`` to block instead).
 """
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ from PIL import Image
 from ghoshell_moss.contracts.subprocesses import Subprocesses
 from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, new_channel
 from ghoshell_moss.core.concepts.channel import Channel
+from ghoshell_moss.message import Message
+from ghoshell_moss.signals import NotifySignalMeta
 from ghoshell_moss.tools.module_eval import ModuleEval
 
 from .frame import Frame, FrameKind, FrameState
@@ -45,6 +50,7 @@ def build_co_browser_channel(
     *,
     store: FrameStore,
     surface: _Surface | None = None,
+    signaler: Callable[[Any], None] | None = None,
     name: str = "co_browser",
     description: str | None = None,
     history_size: int = 20,
@@ -53,6 +59,27 @@ def build_co_browser_channel(
     """Compose the co_browser channel over a store and a ModuleEval runtime."""
     eval = ModuleEval(module_path, subprocesses=processes, history_size=history_size)
     surface = surface or _NoSurface()
+
+    def _notify(frame: Frame, text: str, *, description: str) -> None:
+        """Tell the ghost a background exec ended — a notify survives a busy turn."""
+        if signaler is None:
+            return
+        signal = NotifySignalMeta(next=True).to_signal(
+            Message.new(tag=name, name=name).with_content(text),
+            description=description,
+        )
+        signaler(signal)
+
+    def _signal_ended(frame: Frame) -> None:
+        if frame.state is FrameState.DONE:
+            head = f"[{name} #{frame.id}] {frame.kind.value} done ({frame.elapsed()}s)"
+        else:
+            head = f"[{name} #{frame.id}] {frame.kind.value} error ({frame.elapsed()}s)"
+        result = frame.result.strip()
+        if len(result) > 1500:
+            result = result[:1500] + "… (truncated; read the frame on the surface)"
+        text = f"{head}\n{result}" if result else head
+        _notify(frame, text, description=f"{name} frame #{frame.id} {frame.state.value}")
 
     enabled = lambda: store.enabled
 
@@ -67,7 +94,7 @@ def build_co_browser_channel(
     async def _full(frame: Frame) -> None:
         await surface.broadcast({"type": "frame.full", "frame": frame.view()})
 
-    async def _run_frame(frame: Frame, timeout: float | None, code: str | None = None) -> str:
+    async def _run_frame(frame: Frame, timeout: float | None, code: str | None = None, *, notify: bool = False) -> str:
         try:
             # ``code`` lets a frame show the human a readable summary while the
             # runtime receives the fully-expanded call (e.g. screenshot's temp path).
@@ -85,16 +112,34 @@ def build_co_browser_channel(
                                           "its output is not coming back")
             store.set_state(frame.id, FrameState.ERROR)
             await _full(frame)
+            if notify:
+                _signal_ended(frame)
             raise
         except Exception as e:
             store.append_result(frame.id, f"[error] {e}")
             store.set_state(frame.id, FrameState.ERROR)
             await _full(frame)
+            if notify:
+                _signal_ended(frame)
             raise
         store.append_result(frame.id, result)
         store.set_state(frame.id, FrameState.DONE)
         await _full(frame)
+        if notify:
+            _signal_ended(frame)
         return result
+
+    def _fire(frame: Frame, timeout: float | None, code: str | None = None) -> None:
+        """Run one frame in the background; its end reaches the ghost as a signal."""
+        async def runner() -> None:
+            try:
+                await _run_frame(frame, timeout, code, notify=True)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                # The frame itself already carries the error; the signal reported it.
+                pass
+        asyncio.create_task(runner())
 
     chan = new_channel(name=name, description=description or (
         "Playwright browser under human observation. Every exec streams onto a "
@@ -110,7 +155,13 @@ def build_co_browser_channel(
             "source and result appears there. There is no per-command approval "
             "— the human's single control is a master switch. If these commands "
             "vanish from your interface, they turned the channel off; do "
-            "something else.\n\n"
+            "something else.\n"
+            "exec is async by default: it returns a receipt at once and a notify "
+            "signal brings the result when the code finishes; pass wait=True only "
+            "when you truly need the result in this turn.\n"
+            "The runtime is serial: a Playwright call waiting for a missing element "
+            "holds every later call behind it — the default timeout is 5s, keep "
+            "waits short and explicit.\n\n"
             f"{eval.source}"
         )
 
@@ -123,8 +174,12 @@ def build_co_browser_channel(
         await eval.shutdown()
 
     @chan.build.command(name="exec", always_observe=True, available=enabled)
-    async def exec_code(text__: str, timeout: float = 30.0, desc: str = "") -> str:
-        """Execute Python code in the live browser runtime. Blocks until done.
+    async def exec_code(text__: str, timeout: float = 30.0, desc: str = "", wait: bool = False) -> str:
+        """Run Python code in the live browser runtime — async by default.
+
+        It returns a receipt at once; when the code finishes (or fails), a
+        notify signal carries the result. Pass ``wait=True`` only when you
+        really need the result in this same turn — it blocks the main track.
 
         Wrap the body in CDATA so CTML doesn't chew it:
             <co_browser:exec><![CDATA[
@@ -135,28 +190,17 @@ def build_co_browser_channel(
         Variables persist across calls. The source and the result show on the
         human's surface.
 
-        :param timeout: seconds before the call raises TimeoutError.
+        :param timeout: seconds before the call gives up.
         :param desc: one line saying why this call is made — the human sees it as
             the frame's title on the surface; empty falls back to the source summary.
+        :param wait: true = block until the code ends and return its result.
         """
         frame = store.new_frame(FrameKind.EXEC, text__, desc=desc)
         await _head(frame)
-        return await _run_frame(frame, timeout=timeout)
-
-    @chan.build.command(name="aexec", always_observe=False, available=enabled)
-    async def exec_async(text__: str, desc: str = "") -> str:
-        """Fire Python code in the background. Returns a receipt id immediately.
-
-        The frame streams onto the surface as it runs; the result is recorded
-        into ``history`` when it finishes.
-
-        :param desc: one line saying why this call is made — the frame's title on
-            the surface; empty falls back to the source summary.
-        """
-        frame = store.new_frame(FrameKind.AEXEC, text__, desc=desc)
-        await _head(frame)
-        asyncio.create_task(_run_frame(frame, timeout=None))
-        return f"[{name} #{frame.id}] queued"
+        if wait:
+            return await _run_frame(frame, timeout=timeout)
+        _fire(frame, timeout)
+        return f"[{name} #{frame.id}] running — the result will arrive as a signal"
 
     @chan.build.command(name="history", always_observe=True, available=enabled)
     def history(n: int = 10) -> str:

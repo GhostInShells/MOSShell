@@ -2,7 +2,7 @@
 
 The human is watching; there is no silent variant. Top-level names
 (playwright, browser, context, page, json, urllib) are the runtime's
-pre-loaded objects; the model drives them via exec/aexec.
+pre-loaded objects; the model drives them via exec.
 """
 
 import json
@@ -23,6 +23,11 @@ playwright = sync_playwright().start()
 # only when it needs a deterministic frame for a measurement.
 browser = playwright.chromium.launch(headless=False, args=["--start-maximized"])
 context = browser.new_context(no_viewport=True)
+# Short default waits: the runtime is a serial loop, so a locator waiting for a
+# missing element would hold every later call behind it. Pin a longer timeout on
+# one call only when it really has to wait that long.
+context.set_default_timeout(5000)
+context.set_default_navigation_timeout(15000)
 page = context.new_page()
 
 
