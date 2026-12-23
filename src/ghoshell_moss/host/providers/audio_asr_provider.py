@@ -23,12 +23,26 @@ class AudioASRProvider(Provider[ASR]):
             VolcengineSaucASR,
             VolcengineSaucConfig,
         )
+        from ghoshell_moss.host.listener.deepseek_asr import (
+            DeepSeekASR,
+            DeepSeekASRConf,
+        )
 
         logger = con.force_fetch(LoggerItf)
         config = get_or_create_conf(con, VolcengineSaucConfig())
         try:
             config.validate_configuration()
+            return VolcengineSaucASR(config=config, logger=logger)
+        except ValueError as e:
+            logger.warning(
+                "Volcengine ASR unavailable (%s) — trying DeepSeek ASR fallback", e,
+            )
+
+        ds_config = get_or_create_conf(con, DeepSeekASRConf())
+        try:
+            ds_config.validate_configuration()
         except ValueError as e:
             logger.warning("ASR degraded to NullASR: %s", e)
             return NullASR()
-        return VolcengineSaucASR(config=config, logger=logger)
+        logger.warning("ASR falling back to DeepSeek (DEEPSEEK_API_KEY)")
+        return DeepSeekASR(config=ds_config, logger=logger)

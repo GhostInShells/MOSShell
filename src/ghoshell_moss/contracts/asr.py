@@ -35,6 +35,7 @@ __all__ = [
     "AudioGate",
     "AudioGateFactory",
     "silence_gate_factory",
+    "adaptive_noise_gate_factory",
 ]
 
 
@@ -54,6 +55,58 @@ def silence_gate_factory(threshold_db: float = -50.0) -> AudioGateFactory:
         def gate(chunk: AudioChunk) -> AudioChunk | None:
             return None if chunk.meta.rms_db < threshold_db else chunk
         return gate
+    return factory
+
+
+def adaptive_noise_gate_factory(
+        *,
+        margin_db: float = 8.0,
+        init_floor_db: float = -50.0,
+        floor_min_db: float = -60.0,
+        floor_max_db: float = -20.0,
+        down_rate: float = 0.3,
+        up_rate: float = 0.05,
+        hold_rate: float = 0.0005,
+) -> AudioGateFactory:
+    """Noise-floor adaptive gate — drop frames below a moving background level.
+
+    Unlike ``silence_gate_factory`` (one fixed dB threshold), this tracks the room's
+    background level per stream and gates relative to it:
+
+    - ``floor_db`` starts at ``init_floor_db`` and stays within
+      ``[floor_min_db, floor_max_db]``.
+    - each frame: ``threshold = floor_db + margin_db``.
+    - frame at/above threshold → speech (放行).  The floor only drifts *very* slowly
+      toward it (``hold_rate``) so a long sustained signal cannot raise the gate fast
+      enough to cut itself, while a persistent steady noise eventually gets absorbed.
+    - frame below threshold → silence (返回 None).  The floor tracks it: fast when the
+      frame is quieter (``down_rate``), slower when it is louder (``up_rate``).
+
+    This is what a non-streaming ASR backend (no server-side VAD) should use: a room
+    whose noise sits above any fixed threshold is learned as background instead of
+    constantly looking like speech.  The energy is read from
+    ``AudioChunk.meta.rms_db`` (computed once at capture); the gate never recomputes it.
+    """
+    def clamp(value: float) -> float:
+        return max(floor_min_db, min(floor_max_db, value))
+
+    def factory() -> AudioGate:
+        floor = clamp(init_floor_db)
+
+        def gate(chunk: AudioChunk) -> AudioChunk | None:
+            nonlocal floor
+            rms = chunk.meta.rms_db
+            if rms >= floor + margin_db:
+                floor = clamp(floor + hold_rate * (rms - floor))
+                return chunk
+            if rms < floor:
+                floor = clamp(floor + down_rate * (rms - floor))
+            else:
+                floor = clamp(floor + up_rate * (rms - floor))
+            return None
+
+        return gate
+
     return factory
 
 
