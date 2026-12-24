@@ -1,5 +1,5 @@
 import asyncio
-from typing import Any, Iterable, Type
+from typing import Any
 
 from ghoshell_common.helpers import generate_import_path, import_from_path
 from ghoshell_container import IoCContainer, Provider, INSTANCE
@@ -8,6 +8,9 @@ from pydantic import Field
 from ghoshell_moss.contracts.configs import ConfigType, ConfigStore
 from ghoshell_moss.contracts.logger import LoggerItf
 from ghoshell_moss.contracts.speech import TTS, TTSAudioCallback, TTSBatch, TTSInfo
+from ghoshell_moss.host.speech.deepseek_tts.tts import DeepSeekTTS
+from ghoshell_moss.host.speech.mimo_tts.tts import MiMoTTS
+from ghoshell_moss.host.speech.volcengine_tts.tts import VolcengineTTS
 
 __all__ = [
     'TTSServiceProvider', 'TTSManagerConfig', 'TTSManager',
@@ -15,20 +18,19 @@ __all__ = [
 ]
 
 
-class SeedTTSV2ServiceProvider(Provider[TTS]):
-    """Volcengine seed-tts-2.0 provider (the default)."""
+class SeedTTSV2ServiceProvider(Provider[VolcengineTTS]):
+    """Volcengine seed-tts-2.0 provider (the default).
+
+    Its contract is its own class — no shared ``TTS`` slot, no side effect at
+    registration; the config is read and validated only when fetched.
+    """
 
     def singleton(self) -> bool:
         # TTS carries mutable per-consumer state (current tone / voice), same as ASR.
         return False
 
-    def aliases(self) -> Iterable[Type[INSTANCE]]:
-        from ghoshell_moss.host.speech.volcengine_tts.tts import VolcengineTTS
-        yield VolcengineTTS
-
-    def factory(self, con: IoCContainer) -> INSTANCE:
+    def factory(self, con: IoCContainer) -> VolcengineTTS:
         from ghoshell_moss.host.speech.volcengine_tts.config import VolcengineTTSConf
-        from ghoshell_moss.host.speech.volcengine_tts.tts import VolcengineTTS
         store = con.force_fetch(ConfigStore)
         logger = con.force_fetch(LoggerItf)
         conf = store.get_or_create(VolcengineTTSConf())
@@ -38,19 +40,14 @@ class SeedTTSV2ServiceProvider(Provider[TTS]):
         return VolcengineTTS(conf=conf, logger=logger)
 
 
-class DeepSeekTTSServiceProvider(Provider[TTS]):
+class DeepSeekTTSServiceProvider(Provider[DeepSeekTTS]):
     """DeepSeek native TTS — the credential-free fallback (needs only DEEPSEEK_API_KEY)."""
 
     def singleton(self) -> bool:
         return False
 
-    def aliases(self) -> Iterable[Type[INSTANCE]]:
-        from ghoshell_moss.host.speech.deepseek_tts.tts import DeepSeekTTS
-        yield DeepSeekTTS
-
-    def factory(self, con: IoCContainer) -> INSTANCE:
+    def factory(self, con: IoCContainer) -> DeepSeekTTS:
         from ghoshell_moss.host.speech.deepseek_tts.config import DeepSeekTTSConf
-        from ghoshell_moss.host.speech.deepseek_tts.tts import DeepSeekTTS
         store = con.force_fetch(ConfigStore)
         logger = con.force_fetch(LoggerItf)
         conf = store.get_or_create(DeepSeekTTSConf())
@@ -60,17 +57,13 @@ class DeepSeekTTSServiceProvider(Provider[TTS]):
         return DeepSeekTTS(conf=conf, logger=logger)
 
 
-class MiMoTTSServiceProvider(Provider[TTS]):
+class MiMoTTSServiceProvider(Provider[MiMoTTS]):
+    """MiMo TTS — the last fallback in the chain."""
 
     def singleton(self) -> bool:
         return False
 
-    def aliases(self) -> Iterable[Type[INSTANCE]]:
-        from ghoshell_moss.host.speech.mimo_tts.tts import MiMoTTS
-        yield MiMoTTS
-
-    def factory(self, con: IoCContainer) -> INSTANCE:
-        from ghoshell_moss.host.speech.mimo_tts.tts import MiMoTTS
+    def factory(self, con: IoCContainer) -> MiMoTTS:
         from ghoshell_moss.host.speech.mimo_tts.config import MiMoTTSConf
         store = con.force_fetch(ConfigStore)
         logger = con.force_fetch(LoggerItf)
@@ -84,22 +77,31 @@ class MiMoTTSServiceProvider(Provider[TTS]):
         )
 
 
+def _default_providers() -> dict[str, str]:
+    """alias -> import path of the TTS implementation class (the container contract)."""
+    return {
+        "seed_tts_v2": generate_import_path(VolcengineTTS),
+        "deepseek_tts": generate_import_path(DeepSeekTTS),
+        "mimo_tts": generate_import_path(MiMoTTS),
+    }
+
+
 class TTSManagerConfig(ConfigType):
     """
     tts manager config
+
+    ``providers`` maps an alias to the import path of a TTS implementation
+    class. The manager resolves each alias through the IoC container
+    (``con.force_fetch(cls)``) — the class is the contract the openbox
+    provider binds to, so the implementation is built (and validated) by its
+    own provider, and a missing credential only raises at fetch time.
     """
 
     DefaultEnvValues = {
         "MOSS_TTS_PROVIDER": "seed_tts_v2",
     }
 
-    providers: dict[str, str] = Field(
-        default_factory=lambda: {
-            "seed_tts_v2": generate_import_path(SeedTTSV2ServiceProvider),
-            "deepseek_tts": generate_import_path(DeepSeekTTSServiceProvider),
-            "mimo_tts": generate_import_path(MiMoTTSServiceProvider),
-        },
-    )
+    providers: dict[str, str] = Field(default_factory=_default_providers)
 
     use: str = Field(
         default="$MOSS_TTS_PROVIDER",
@@ -123,6 +125,10 @@ class TTSManager(TTS):
     container as ``TTSManager`` (``con.force_fetch(TTSManager)``), which is how
     `exec` inspects providers()/current_provider() or switches without a
     command on any channel.
+
+    Switching is container-driven: ``con.force_fetch(<class>)`` raises when the
+    implementation is unavailable (missing credential, unregistered provider),
+    and the manager moves on to the next candidate in ``use`` / ``fallback``.
     """
 
     def __init__(
@@ -131,12 +137,10 @@ class TTSManager(TTS):
             con: IoCContainer,
             conf: TTSManagerConfig,
             logger: LoggerItf,
-            providers: dict[str, Provider],
     ):
         self._con = con
         self._conf = conf
         self._logger = logger
-        self._providers = providers
         self._current: TTS | None = None
         self._current_alias = ""
         self._lock: asyncio.Lock | None = None
@@ -146,7 +150,7 @@ class TTSManager(TTS):
 
     def providers(self) -> list[str]:
         """Registered provider aliases, in config order."""
-        return list(self._providers)
+        return list(self._conf.providers)
 
     def current_provider(self) -> str:
         return self._current_alias
@@ -224,13 +228,16 @@ class TTSManager(TTS):
 
     # ── internals ──
 
-    def _build(self, alias: str) -> TTS:
-        provider = self._providers.get(alias)
-        if provider is None:
+    def _contract(self, alias: str) -> type:
+        path = self._conf.providers.get(alias)
+        if not path:
             raise LookupError(
                 f"TTS provider {alias!r} not registered — available: {self.providers()}",
             )
-        return provider.factory(self._con)
+        return import_from_path(path)
+
+    def _build(self, alias: str) -> TTS:
+        return self._con.force_fetch(self._contract(alias))
 
     def _select_initial(self) -> None:
         candidates = [self._conf.use]
@@ -239,12 +246,8 @@ class TTSManager(TTS):
                 candidates.append(name)
         reasons: list[str] = []
         for name in candidates:
-            provider = self._providers.get(name)
-            if provider is None:
-                reasons.append(f"{name}: not registered")
-                continue
             try:
-                instance = provider.factory(self._con)
+                instance = self._build(name)
             except Exception as e:
                 self._logger.warning("TTS provider %s unavailable: %s", name, e)
                 reasons.append(f"{name}: {e}")
@@ -261,30 +264,13 @@ class TTSManager(TTS):
         )
 
 
-def _load_providers(
-        registry: dict[str, str],
-        logger: LoggerItf,
-        kind: str,
-) -> dict[str, Provider]:
-    providers: dict[str, Provider] = {}
-    for key, import_path in registry.items():
-        try:
-            loaded = import_from_path(import_path)
-            # import paths usually point at a Provider class; accept an instance too.
-            provider = loaded() if isinstance(loaded, type) else loaded
-            if not isinstance(provider, Provider):
-                logger.warning(
-                    "%s provider %s (%s) is not a Provider — skipped", kind, key, import_path,
-                )
-                continue
-            providers[key] = provider
-        except Exception as e:
-            logger.warning("%s provider %s (%s) failed to load: %s", kind, key, import_path, e)
-    return providers
-
-
 class TTSServiceProvider(Provider[TTS]):
-    """tts service provider — builds the runtime-switchable ``TTSManager``."""
+    """tts service provider — builds the runtime-switchable ``TTSManager``.
+
+    The manager holds no provider objects of its own: it resolves the configured
+    implementation classes through the container (`con.force_fetch`) and falls
+    through the chain on error.
+    """
 
     def singleton(self) -> bool:
         return False
@@ -293,9 +279,8 @@ class TTSServiceProvider(Provider[TTS]):
         store = con.force_fetch(ConfigStore)
         manager_conf = store.get_or_create(TTSManagerConfig())
         logger = con.force_fetch(LoggerItf)
-        providers = _load_providers(manager_conf.providers, logger, "TTS")
         manager = TTSManager(
-            con=con, conf=manager_conf, logger=logger, providers=providers,
+            con=con, conf=manager_conf, logger=logger,
         )
         # One manager per container: re-fetching TTS or TTSManager gets the same instance.
         con.set(TTS, manager)

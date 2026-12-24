@@ -1,5 +1,5 @@
 import asyncio
-from typing import Any, AsyncIterable, Callable, Iterable, Type
+from typing import Any, AsyncIterable, Callable
 
 from ghoshell_common.helpers import generate_import_path, import_from_path
 from ghoshell_container import IoCContainer, Provider, INSTANCE
@@ -15,6 +15,8 @@ from ghoshell_moss.contracts.asr import (
 from ghoshell_moss.contracts.audio import AudioChunk
 from ghoshell_moss.contracts.configs import ConfigType, ConfigStore
 from ghoshell_moss.contracts.logger import LoggerItf
+from ghoshell_moss.host.listener.deepseek_asr.asr import DeepSeekASR
+from ghoshell_moss.host.listener.volcengine_sauc.recognizer import VolcengineSaucASR
 
 __all__ = [
     "AudioASRProvider", "ASRManagerConfig", "ASRManager",
@@ -22,22 +24,19 @@ __all__ = [
 ]
 
 
-class SeedASRServiceProvider(Provider[ASR]):
-    """Volcengine SAUC streaming ASR (the default)."""
+class SeedASRServiceProvider(Provider[VolcengineSaucASR]):
+    """Volcengine SAUC streaming ASR (the default).
+
+    Its contract is its own class — no shared ``ASR`` slot, no side effect at
+    registration; the config is read and validated only when fetched.
+    """
 
     def singleton(self) -> bool:
         # 非单例: ASR 实例上有每消费者的可变面 (热词/上下文 corpus、error 回调、关闭状态).
         return False
 
-    def aliases(self) -> Iterable[Type[INSTANCE]]:
-        from ghoshell_moss.host.listener.volcengine_sauc import VolcengineSaucASR
-        yield VolcengineSaucASR
-
-    def factory(self, con: IoCContainer) -> INSTANCE:
-        from ghoshell_moss.host.listener.volcengine_sauc import (
-            VolcengineSaucASR,
-            VolcengineSaucConfig,
-        )
+    def factory(self, con: IoCContainer) -> VolcengineSaucASR:
+        from ghoshell_moss.host.listener.volcengine_sauc import VolcengineSaucConfig
         store = con.force_fetch(ConfigStore)
         logger = con.force_fetch(LoggerItf)
         config = store.get_or_create(VolcengineSaucConfig())
@@ -47,18 +46,14 @@ class SeedASRServiceProvider(Provider[ASR]):
         return VolcengineSaucASR(config=config, logger=logger)
 
 
-class DeepSeekASRServiceProvider(Provider[ASR]):
+class DeepSeekASRServiceProvider(Provider[DeepSeekASR]):
     """DeepSeek whole-utterance ASR — the credential-free fallback."""
 
     def singleton(self) -> bool:
         return False
 
-    def aliases(self) -> Iterable[Type[INSTANCE]]:
-        from ghoshell_moss.host.listener.deepseek_asr import DeepSeekASR
-        yield DeepSeekASR
-
-    def factory(self, con: IoCContainer) -> INSTANCE:
-        from ghoshell_moss.host.listener.deepseek_asr import DeepSeekASR, DeepSeekASRConf
+    def factory(self, con: IoCContainer) -> DeepSeekASR:
+        from ghoshell_moss.host.listener.deepseek_asr import DeepSeekASRConf
         store = con.force_fetch(ConfigStore)
         logger = con.force_fetch(LoggerItf)
         config = store.get_or_create(DeepSeekASRConf())
@@ -68,19 +63,27 @@ class DeepSeekASRServiceProvider(Provider[ASR]):
         return DeepSeekASR(config=config, logger=logger)
 
 
+def _default_providers() -> dict[str, str]:
+    """alias -> import path of the ASR implementation class (the container contract)."""
+    return {
+        "seed_asr": generate_import_path(VolcengineSaucASR),
+        "deepseek_asr": generate_import_path(DeepSeekASR),
+    }
+
+
 class ASRManagerConfig(ConfigType):
-    """asr manager config — which ASR provider to use, and what to try next."""
+    """asr manager config — which ASR provider to use, and what to try next.
+
+    ``providers`` maps an alias to the import path of an ASR implementation
+    class; the manager resolves it through ``con.force_fetch(cls)``, so the
+    implementation is built and validated by its own provider.
+    """
 
     DefaultEnvValues = {
         "MOSS_ASR_PROVIDER": "seed_asr",
     }
 
-    providers: dict[str, str] = Field(
-        default_factory=lambda: {
-            "seed_asr": generate_import_path(SeedASRServiceProvider),
-            "deepseek_asr": generate_import_path(DeepSeekASRServiceProvider),
-        },
-    )
+    providers: dict[str, str] = Field(default_factory=_default_providers)
 
     use: str = Field(
         default="$MOSS_ASR_PROVIDER",
@@ -116,12 +119,10 @@ class ASRManager(ASRWithCorpus):
             con: IoCContainer,
             conf: ASRManagerConfig,
             logger: LoggerItf,
-            providers: dict[str, Provider],
     ):
         self._con = con
         self._conf = conf
         self._logger = logger
-        self._providers = providers
         self._current: ASR | None = None
         self._current_alias = ""
         self._lock: asyncio.Lock | None = None
@@ -133,7 +134,7 @@ class ASRManager(ASRWithCorpus):
     # ── manager surface (runtime-readable) ──
 
     def providers(self) -> list[str]:
-        return list(self._providers)
+        return list(self._conf.providers)
 
     def current_provider(self) -> str:
         return self._current_alias
@@ -206,13 +207,16 @@ class ASRManager(ASRWithCorpus):
 
     # ── internals ──
 
-    def _build(self, alias: str) -> ASR:
-        provider = self._providers.get(alias)
-        if provider is None:
+    def _contract(self, alias: str) -> type:
+        path = self._conf.providers.get(alias)
+        if not path:
             raise LookupError(
                 f"ASR provider {alias!r} not registered — available: {self.providers()}",
             )
-        return provider.factory(self._con)
+        return import_from_path(path)
+
+    def _build(self, alias: str) -> ASR:
+        return self._con.force_fetch(self._contract(alias))
 
     def _select_initial(self) -> None:
         candidates = [self._conf.use]
@@ -221,12 +225,8 @@ class ASRManager(ASRWithCorpus):
                 candidates.append(name)
         reasons: list[str] = []
         for name in candidates:
-            provider = self._providers.get(name)
-            if provider is None:
-                reasons.append(f"{name}: not registered")
-                continue
             try:
-                instance = provider.factory(self._con)
+                instance = self._build(name)
             except Exception as e:
                 self._logger.warning("ASR provider %s unavailable: %s", name, e)
                 reasons.append(f"{name}: {e}")
@@ -243,31 +243,12 @@ class ASRManager(ASRWithCorpus):
         )
 
 
-def _load_providers(
-        registry: dict[str, str],
-        logger: LoggerItf,
-) -> dict[str, Provider]:
-    providers: dict[str, Provider] = {}
-    for key, import_path in registry.items():
-        try:
-            loaded = import_from_path(import_path)
-            provider = loaded() if isinstance(loaded, type) else loaded
-            if not isinstance(provider, Provider):
-                logger.warning(
-                    "ASR provider %s (%s) is not a Provider — skipped", key, import_path,
-                )
-                continue
-            providers[key] = provider
-        except Exception as e:
-            logger.warning("ASR provider %s (%s) failed to load: %s", key, import_path, e)
-    return providers
-
-
 class AudioASRProvider(Provider[ASR]):
     """ASR service provider — builds the runtime-switchable ``ASRManager``.
 
     对称 TTSServiceProvider: 链上全部不可用时降级成 NullASR (空转消费音频, 不产 event),
-    而不是抛错——耳朵缺席不该阻塞 runtime 启动.
+    而不是抛错——耳朵缺席不该阻塞 runtime 启动. 管理器的发现走 con.force_fetch(类),
+    实现由各自的 provider 构建; 这里不再持有任何 provider 对象.
     """
 
     def singleton(self) -> bool:
@@ -277,10 +258,9 @@ class AudioASRProvider(Provider[ASR]):
         store = con.force_fetch(ConfigStore)
         manager_conf = store.get_or_create(ASRManagerConfig())
         logger = con.force_fetch(LoggerItf)
-        providers = _load_providers(manager_conf.providers, logger)
         try:
             manager = ASRManager(
-                con=con, conf=manager_conf, logger=logger, providers=providers,
+                con=con, conf=manager_conf, logger=logger,
             )
         except RuntimeError as e:
             from ghoshell_moss.core.asr import NullASR

@@ -13,8 +13,12 @@ from ghoshell_moss.host.providers.tts_service_provider import (
     TTSManager,
     TTSManagerConfig,
     TTSServiceProvider,
+    SeedTTSV2ServiceProvider,
+    DeepSeekTTSServiceProvider,
+    MiMoTTSServiceProvider,
 )
 from ghoshell_moss.host.speech.deepseek_tts import DeepSeekTTS
+from ghoshell_moss.host.speech.mimo_tts.tts import MiMoTTS
 from ghoshell_moss.host.speech.volcengine_tts.config import VolcengineTTSConf
 from ghoshell_moss.host.speech.volcengine_tts.tts import VolcengineTTS
 
@@ -24,7 +28,35 @@ def _make_con(tmp_path, environ):
     con = Container()
     con.set(ConfigStore, store)
     con.set(LoggerItf, logging.getLogger("test"))
+    # openbox-registered implementation providers: each binds its own class.
+    con.register(
+        SeedTTSV2ServiceProvider(),
+        DeepSeekTTSServiceProvider(),
+        MiMoTTSServiceProvider(),
+    )
     return con
+
+
+def test_each_provider_contracts_its_own_implementation_class():
+    assert SeedTTSV2ServiceProvider().contract() is VolcengineTTS
+    assert DeepSeekTTSServiceProvider().contract() is DeepSeekTTS
+    assert MiMoTTSServiceProvider().contract() is MiMoTTS
+
+
+def test_registration_builds_nothing(tmp_path):
+    """Registering the providers must not construct implementations or read config."""
+    con = _make_con(tmp_path, {})
+    assert con.bound(VolcengineTTS)
+    assert not con.bound(TTS)  # the manager has not been fetched
+
+
+def test_manager_config_maps_aliases_to_implementation_classes():
+    from ghoshell_common.helpers import import_from_path
+
+    conf = TTSManagerConfig()
+    assert import_from_path(conf.providers["seed_tts_v2"]) is VolcengineTTS
+    assert import_from_path(conf.providers["deepseek_tts"]) is DeepSeekTTS
+    assert import_from_path(conf.providers["mimo_tts"]) is MiMoTTS
 
 
 def test_manager_use_defaults_to_seed_tts_v2():

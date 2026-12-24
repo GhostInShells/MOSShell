@@ -28,12 +28,21 @@ from ghoshell_moss.project.providers import (
     RuntimeErrorLogProvider,
 )
 from ghoshell_moss.resources.memory_registry import InMemoryResourceRegistryProvider
-from ghoshell_moss.host.providers.tts_service_provider import TTSServiceProvider
+from ghoshell_moss.host.providers.tts_service_provider import (
+    TTSServiceProvider,
+    SeedTTSV2ServiceProvider,
+    DeepSeekTTSServiceProvider,
+    MiMoTTSServiceProvider,
+)
 from ghoshell_moss.host.providers.speech_service_provider import TTSSpeechServiceProvider
 from ghoshell_moss.host.providers.audio_factory_provider import MiniAudioFactoryProvider
 from ghoshell_moss.host.providers.audio_player_provider import MiniAudioPlayerProvider
 from ghoshell_moss.host.providers.audio_capture_provider import MiniAudioCaptureProvider
-from ghoshell_moss.host.providers.audio_asr_provider import AudioASRProvider
+from ghoshell_moss.host.providers.audio_asr_provider import (
+    AudioASRProvider,
+    SeedASRServiceProvider,
+    DeepSeekASRServiceProvider,
+)
 from ghoshell_moss.host.providers.listener_provider import ListenerProvider
 from ghoshell_moss.host.providers.voice_provider import VoiceProvider
 
@@ -50,11 +59,16 @@ __all__ = [
     'job_supervisor_provider',
     'llm_funcs_provider',
     'tts_service_provider',
+    'seed_tts_v2_provider',
+    'deepseek_tts_provider',
+    'mimo_tts_provider',
     'speech_service_provider',
     'miniaudio_factory_provider',
     'player_service_provider',
     'audio_capture_provider',
     'asr_provider',
+    'seed_asr_provider',
+    'deepseek_asr_provider',
     'listener_provider',
     'voice_provider',
 ]
@@ -92,7 +106,13 @@ llm_funcs_provider = ProjectLLMFuncsProvider()
 
 # -- 音频/语音基线能力 (实现留 host 作为依赖路径, 模块顶层无重 import) -- #
 
-# text-to-speech
+# TTS implementation providers — each binds its own class; registration has no
+# side effect, the implementation is built (and validated) only when fetched.
+seed_tts_v2_provider = SeedTTSV2ServiceProvider()
+deepseek_tts_provider = DeepSeekTTSServiceProvider()
+mimo_tts_provider = MiMoTTSServiceProvider()
+
+# text-to-speech manager — resolves the configured class chain via con.force_fetch
 tts_service_provider = TTSServiceProvider()
 
 # speech service
@@ -108,7 +128,11 @@ player_service_provider = MiniAudioPlayerProvider()
 # audio capture source
 audio_capture_provider = MiniAudioCaptureProvider()
 
-# asr (speech recognition)
+# ASR implementation providers — each binds its own class, same as TTS.
+seed_asr_provider = SeedASRServiceProvider()
+deepseek_asr_provider = DeepSeekASRServiceProvider()
+
+# asr manager (speech recognition)
 asr_provider = AudioASRProvider()
 
 # listener (耳朵 — 缝合 capture + asr)

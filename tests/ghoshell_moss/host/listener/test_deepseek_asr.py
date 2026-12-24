@@ -177,11 +177,17 @@ def _provider(tmp_path, environ):
     from ghoshell_moss.contracts.configs import ConfigStore, YamlConfigStore
     from ghoshell_moss.contracts.logger import LoggerItf
     from ghoshell_moss.contracts.workspace import LocalStorage
+    from ghoshell_moss.host.providers.audio_asr_provider import (
+        SeedASRServiceProvider,
+        DeepSeekASRServiceProvider,
+    )
 
     store = YamlConfigStore(LocalStorage(tmp_path), environ=environ)
     con = Container()
     con.set(ConfigStore, store)
     con.set(LoggerItf, logging.getLogger("test"))
+    # openbox-registered implementation providers: each binds its own class.
+    con.register(SeedASRServiceProvider(), DeepSeekASRServiceProvider())
     return AudioASRProvider().factory(con)
 
 
