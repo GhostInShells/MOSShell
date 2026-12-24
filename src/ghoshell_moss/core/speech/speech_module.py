@@ -427,6 +427,10 @@ class SpeechChannelModule(ChannelModule):
             tts = self._speech.tts()
             result["voice"] = f"Current voice: {json.dumps(tts.get_voice(), ensure_ascii=False)}"
             result["tone"] = f"Current tone: `{tts.current_tone()}`"
+            # 可切换的 TTS manager 会把当前 provider 暴露出来 (普通 TTS 没有这个方法).
+            provider_of = getattr(tts, "current_provider", None)
+            if callable(provider_of):
+                result["provider"] = f"Speech provider: `{provider_of()}`"
         return result
 
     async def _mute(self, on: bool = True) -> str:

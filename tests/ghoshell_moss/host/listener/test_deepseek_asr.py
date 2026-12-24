@@ -187,7 +187,8 @@ def _provider(tmp_path, environ):
 
 def test_asr_provider_falls_back_to_deepseek(tmp_path):
     asr = _provider(tmp_path, {"DEEPSEEK_API_KEY": "sk-test"})
-    assert isinstance(asr, DeepSeekASR)
+    assert isinstance(asr.current(), DeepSeekASR)
+    assert asr.current_provider() == "deepseek_asr"
 
 
 def test_asr_provider_degrades_to_null_without_any_key(tmp_path):
@@ -201,7 +202,7 @@ def test_asr_provider_stays_volcengine_with_seed_key(tmp_path):
     from ghoshell_moss.host.listener.volcengine_sauc import VolcengineSaucASR
 
     asr = _provider(tmp_path, {"SEED_API_KEY": "seed-key"})
-    assert isinstance(asr, VolcengineSaucASR)
+    assert isinstance(asr.current(), VolcengineSaucASR)
 
 
 def test_asr_provider_use_env_picks_deepseek(tmp_path):
@@ -210,7 +211,28 @@ def test_asr_provider_use_env_picks_deepseek(tmp_path):
         "DEEPSEEK_API_KEY": "sk-test",
         "MOSS_ASR_PROVIDER": "deepseek_asr",
     })
-    assert isinstance(asr, DeepSeekASR)
+    assert isinstance(asr.current(), DeepSeekASR)
+
+
+@pytest.mark.asyncio
+async def test_asr_manager_switches_provider_at_runtime(tmp_path):
+    asr = _provider(tmp_path, {
+        "SEED_API_KEY": "seed-key",
+        "DEEPSEEK_API_KEY": "sk-test",
+    })
+    assert asr.current_provider() == "seed_asr"
+    result = await asr.switch("deepseek_asr")
+    assert "deepseek_asr" in result
+    assert asr.current_provider() == "deepseek_asr"
+    assert isinstance(asr.current(), DeepSeekASR)
+
+
+@pytest.mark.asyncio
+async def test_asr_manager_switch_to_unknown_alias_keeps_current(tmp_path):
+    asr = _provider(tmp_path, {"DEEPSEEK_API_KEY": "sk-test"})
+    with pytest.raises(LookupError, match="nope"):
+        await asr.switch("nope")
+    assert asr.current_provider() == "deepseek_asr"
 
 
 @pytest.mark.asyncio

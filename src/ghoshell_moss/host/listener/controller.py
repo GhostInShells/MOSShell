@@ -145,6 +145,7 @@ class ListenerSnapshot:
     listening: bool
     paused: bool
     asr_params: dict
+    asr_provider: str = ""
 
     def render_notice(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -813,11 +814,13 @@ class ListenerController(ListenLifecycle):
         """
         info = self._asr.get_info()
         active = self._active_etiquette
+        provider_of = getattr(self._asr, "current_provider", None)
         return ListenerSnapshot(
             etiquette=active.name if active is not None else "off",
             listening=self._listener.is_listening(),
             paused=self._human_paused,
             asr_params=dict(info.params),
+            asr_provider=provider_of() if callable(provider_of) else "",
         )
 
     # ── 观察面 (供外部消费者) ──

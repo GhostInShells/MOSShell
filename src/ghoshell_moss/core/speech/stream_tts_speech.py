@@ -390,11 +390,14 @@ class BaseTTSSpeech(TTSSpeech):
     def new_tts_stream(self, batch: TTSBatch) -> SpeechStream:
         # 新的一句开口: 被掐断的是「上一句」, 它不再是 speech 的最新事实.
         self._last_interruption = None
+        # 每句重读 TTS info: 运行时切 provider 后, 音频契约 (采样率/格式) 可能变.
+        info = self._tts.get_info()
+        self._tts_info = info
         stream = TTSSpeechStream(
             loop=self._running_loop,
-            audio_format=self._tts_info.audio_format,
-            channels=self._tts_info.channels,
-            sample_rate=self._tts_info.sample_rate,
+            audio_format=info.audio_format,
+            channels=info.channels,
+            sample_rate=info.sample_rate,
             player=self._player,
             tts_batch=batch,
             logger=self.logger,
