@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import re
@@ -139,6 +140,7 @@ class ScreenSurface:
         """
         self._clients: set[ServerConnection] = set()
         self._captures: dict[str, asyncio.Future] = {}
+        self._speech_waiters: dict[str, list[asyncio.Event]] = {}
         self._capture_seq = 0
         self._asr = asr
         self._topics = topics
@@ -583,13 +585,33 @@ class ScreenSurface:
                 continue
         return digest.hexdigest()[:10]
 
-    async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None:
+    async def speech_audio(self, data: bytes, mime: str = "audio/wav", speech_id: str = "") -> None:
         """Push one synthesized speech clip to the screen page for playback."""
         await self.broadcast({
             "type": "speech_audio",
             "mime": mime,
+            "speech_id": speech_id,
             "data": base64.b64encode(data).decode("ascii"),
         })
+
+    def add_speech_waiter(self, speech_id: str) -> asyncio.Event:
+        """Wait until the page acknowledges it finished playing ``speech_id``."""
+        event = asyncio.Event()
+        self._speech_waiters.setdefault(speech_id, []).append(event)
+        return event
+
+    def discard_speech_waiter(self, speech_id: str, event: asyncio.Event) -> None:
+        waiters = self._speech_waiters.get(speech_id)
+        if waiters is None:
+            return
+        with contextlib.suppress(ValueError):
+            waiters.remove(event)
+        if not waiters:
+            self._speech_waiters.pop(speech_id, None)
+
+    def _speech_done(self, speech_id: str) -> None:
+        for event in self._speech_waiters.pop(speech_id, []):
+            event.set()
 
     async def request_share(self) -> None:
         """Ask the screen page to show its "allow screen sharing" prompt."""
@@ -797,6 +819,8 @@ class ScreenSurface:
                     fut = self._captures.pop(str(frame.get("id", "")), None)
                     if fut is not None and not fut.done():
                         fut.set_result(frame.get("data") or "")
+                elif kind == "speech_done":
+                    self._speech_done(str(frame.get("speech_id", "")))
                 elif kind == "viewport":
                     # 当前屏的画幅同理：也只有页面知道。它一变就说明屏幕换了人。
                     await self._set_viewport(frame)

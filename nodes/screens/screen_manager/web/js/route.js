@@ -117,7 +117,7 @@ function route(f) {
       break;
     }
     case 'speech_audio': {
-      if (f.data) enqueueSpeech(f.mime || 'audio/wav', f.data);
+      if (f.data) enqueueSpeech(f.mime || 'audio/wav', f.data, f.speech_id || '');
       break;
     }
     case 'speech_stop': {
