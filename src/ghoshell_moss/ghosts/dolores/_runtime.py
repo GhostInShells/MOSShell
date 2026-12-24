@@ -92,9 +92,30 @@ _DSH_PLUGIN_ENTRY = "dolores-ghost-plugin"
 # It is a second package on purpose: those verbs belong to dsh sessions in general, not to this
 # ghost, and a ghost that wants them installs them instead of reimplementing them.
 _DSH_SERVICE_NAME = "@local/ghoshell-dsh"
+# The page bridge bundle shares the same built-in/installed lifecycle as the two above.
+_DSH_BRIDGE_NAME = "@local/ghoshell-dsh-bridge"
+_BUILTIN_KERNEL_BUNDLES: tuple[str, ...] = (
+    _DSH_PLUGIN_NAME,
+    _DSH_SERVICE_NAME,
+    _DSH_BRIDGE_NAME,
+)
 # The previous generation copied a bare .ts into the profile dir and registered it by
 # relative path in the profile patch. Migration removes exactly those two things.
 _LEGACY_PLUGIN_FILE = "moss-dolores-ghost-plugin.ts"
+
+
+def _kernel_has_builtin_plugins() -> bool:
+    """Whether an installed ghoshell-dolores-kernel ships these bundles in its web profile.
+
+    Defensive on purpose: an absent or broken optional package must leave the copied-bundle
+    path exactly as it was.
+    """
+    try:
+        kernel_runtime = importlib.import_module("ghoshell_dolores_kernel.runtime")
+        checker = getattr(kernel_runtime, "has_builtin_plugins", None)
+        return bool(checker()) if callable(checker) else False
+    except Exception:
+        return False
 
 # Host-plane suppressions (dsh web is not the first citizen). These are the *ghost's*
 # policy, so they stay in the ghost's own profile patch instead of our bundle's patch:
@@ -1608,44 +1629,93 @@ class Dolores(Ghost):
         home = self._resolve_dsh_home(config.home)
         profile = config.profile or "web"
         binary = resolve_dsh_binary()
-        refresh_bundle(
-            source=self._meta.dsh_plugin_bundle(),
-            name=_DSH_PLUGIN_NAME,
-            home=home,
-            profile=profile,
-            binary=binary,
-            init=True,
-            transform=_strip_types,
-            # verify by package name: the loader entry id is also carried by the legacy layer
-            # that migration has not removed yet, so it would not prove anything on the first
-            # migrated boot.
-            verify_marker=_DSH_PLUGIN_NAME,
-        )
-        self._plugin_patches = [installed_patch(home, _DSH_PLUGIN_NAME)]
-        # The session verbs (anchor / chat off record) live in the ghoshell-dsh bundle, not in the
-        # ghost's own plugin. Installing it here is what makes a ghost home able to talk to a past
-        # context without inventing a second implementation of the same verb.
-        #
-        # A failure here degrades, it does not stop the ghost: without the bundle the ego still
-        # boots, and only the verbs that ride on it answer with an error. That is the difference
-        # between a missing capability and a dead body.
-        try:
+        if _kernel_has_builtin_plugins():
+            # The optional ghoshell-dolores-kernel wheel already ships all three bundles in
+            # its web-app patch. Do not copy them into this home and do not pass their
+            # --patch layers: the same entry ids inserted twice would mount each plugin
+            # twice. Old copies left by earlier boots are retired so profile-local resolution
+            # cannot shadow the built-in code.
+            self._retire_installed_bundles(home)
+            self._plugin_patches = []
+            self._ensure_profile(home, profile, binary)
+        else:
             refresh_bundle(
-                source=bundle_dir(),
-                name=_DSH_SERVICE_NAME,
+                source=self._meta.dsh_plugin_bundle(),
+                name=_DSH_PLUGIN_NAME,
                 home=home,
                 profile=profile,
                 binary=binary,
                 init=True,
-                verify_marker=_DSH_SERVICE_NAME,
+                transform=_strip_types,
+                # verify by package name: the loader entry id is also carried by the legacy layer
+                # that migration has not removed yet, so it would not prove anything on the first
+                # migrated boot.
+                verify_marker=_DSH_PLUGIN_NAME,
             )
-        except Exception:  # a missing verb must not take the ego down
-            self.logger.exception("dolores: cannot install the %s bundle", _DSH_SERVICE_NAME)
-        else:
-            self._plugin_patches.append(installed_patch(home, _DSH_SERVICE_NAME))
+            self._plugin_patches = [installed_patch(home, _DSH_PLUGIN_NAME)]
+            # The session verbs (anchor / chat off record) live in the ghoshell-dsh bundle, not in the
+            # ghost's own plugin. Installing it here is what makes a ghost home able to talk to a past
+            # context without inventing a second implementation of the same verb.
+            #
+            # A failure here degrades, it does not stop the ghost: without the bundle the ego still
+            # boots, and only the verbs that ride on it answer with an error. That is the difference
+            # between a missing capability and a dead body.
+            try:
+                refresh_bundle(
+                    source=bundle_dir(),
+                    name=_DSH_SERVICE_NAME,
+                    home=home,
+                    profile=profile,
+                    binary=binary,
+                    init=True,
+                    verify_marker=_DSH_SERVICE_NAME,
+                )
+            except Exception:  # a missing verb must not take the ego down
+                self.logger.exception("dolores: cannot install the %s bundle", _DSH_SERVICE_NAME)
+            else:
+                self._plugin_patches.append(installed_patch(home, _DSH_SERVICE_NAME))
         self._retire_legacy_plugin(home, profile)
         self._seed_profile_suppressions(home, profile)
         self._sync_providers(home, profile)
+
+    def _retire_installed_bundles(self, home: Path) -> None:
+        """Remove old copied plugin bundles once a bundled kernel supplies them.
+
+        The launcher no longer passes their patch layers, and a leftover copy under
+        ``profiles/node_modules/@local`` could shadow the installation's built-in package
+        with stale code. Only our three exact package directories are removed.
+        """
+        root = home / "profiles" / "node_modules"
+        for name in _BUILTIN_KERNEL_BUNDLES:
+            target = root / name
+            if not target.exists():
+                continue
+            try:
+                shutil.rmtree(target)
+            except OSError:
+                self.logger.warning("dolores: cannot retire copied bundle %s", target)
+            else:
+                self.logger.info("dolores: retired copied bundle %s (bundled kernel)", name)
+
+    def _ensure_profile(self, home: Path, profile: str, binary: str) -> None:
+        """Provision the dsh home/profile through ``--dump-config`` when it does not exist yet."""
+        if (home / "profiles" / profile / "package.json").is_file():
+            return
+        home.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        env["DSH_HOME"] = str(home)
+        result = subprocess.run(
+            [str(binary), "--profile", profile, "--dump-config"],
+            cwd=str(home),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if result.returncode != 0:
+            tail = f"{result.stdout}\n{result.stderr}"[-2000:]
+            raise RuntimeError(f"dsh could not provision profile {profile!r}:\n{tail}")
 
     def _retire_legacy_plugin(self, home: Path, profile: str) -> None:
         """Remove the plugin registration an older build planted in the profile's own layer.

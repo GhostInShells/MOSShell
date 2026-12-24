@@ -180,23 +180,53 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def resolve_dsh_binary() -> str:
-    """Resolve the dsh executable to an absolute path: the ``DSH_BINARY`` env var → ``dsh`` on PATH.
+def _kernel_runtime_binary() -> str | None:
+    """Return the bundled executable of an installed ``ghoshell_dolores_kernel``, if usable.
 
-    One source chain only (there is no config field): the executable path is start-up
-    configuration, and it belongs in the ghost home's ``.env``.
-    A pure function — it does not spawn. When nothing is found it raises, naming both the
-    requested value and where it came from, so a typo surfaces on the spot instead of as a
-    context-free ``FileNotFoundError`` at spawn time.
+    The import is deliberately defensive: the kernel package is optional, and an absent or
+    broken installation must leave the existing dsh launch path untouched.
+    """
+    try:
+        from ghoshell_dolores_kernel import runtime as kernel_runtime
+        binary = kernel_runtime.bundled_runtime_path()
+    except Exception:
+        return None
+    if binary is None:
+        return None
+    path = Path(binary)
+    if not path.is_file():
+        return None
+    return str(path)
+
+
+def resolve_dsh_binary() -> str:
+    """Resolve the dsh executable to an absolute path.
+
+    Precedence: ``DSH_BINARY`` env → bundled ``ghoshell_dolores_kernel`` runtime → ``dsh`` on
+    PATH. One source chain, no config field: the executable path is start-up configuration and
+    belongs in the ghost home's ``.env``. A pure function — it does not spawn. When nothing
+    is found it raises, naming both the requested value and its source, so a typo surfaces on
+    the spot instead of as a context-free ``FileNotFoundError`` at spawn time.
     """
     requested = os.environ.get(DSH_BINARY_ENV, "").strip()
-    source = f"{DSH_BINARY_ENV} env"
-    if not requested:
-        requested, source = "dsh", "PATH default"
-    resolved = shutil.which(requested)
+    if requested:
+        resolved = shutil.which(requested)
+        if resolved is None:
+            raise RuntimeError(
+                f"dsh executable not found: {requested!r} (from {DSH_BINARY_ENV} env); "
+                f"set {DSH_BINARY_ENV} to an absolute executable path"
+            )
+        return resolved
+
+    bundled = _kernel_runtime_binary()
+    if bundled is not None:
+        return bundled
+
+    resolved = shutil.which("dsh")
     if resolved is None:
         raise RuntimeError(
-            f"dsh executable not found: {requested!r} (from {source}); "
+            "dsh executable not found: 'dsh' (from PATH default; "
+            "ghoshell_dolores_kernel runtime unavailable); "
             f"set {DSH_BINARY_ENV} to an absolute executable path"
         )
     return resolved

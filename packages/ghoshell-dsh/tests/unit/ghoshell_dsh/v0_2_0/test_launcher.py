@@ -15,11 +15,14 @@ import asyncio
 import contextlib
 import json
 import logging
+import sys
 import time
+import types
 
 import pytest
 import websockets
 
+import ghoshell_dsh.v0_2_0.launcher as launcher_mod
 from ghoshell_dsh.v0_2_0.launcher import (
     DSH_BINARY_ENV,
     DshConnection,
@@ -538,10 +541,58 @@ def test_resolve_dsh_binary_from_env(tmp_path, monkeypatch):
 
 
 def test_resolve_dsh_binary_path_default(tmp_path, monkeypatch):
-    """With the env unset, it falls back to `dsh` on PATH."""
+    """With the env unset and no kernel package, it falls back to `dsh` on PATH."""
+    path_dsh = _fake_exe(tmp_path, "dsh")
+    monkeypatch.delenv(DSH_BINARY_ENV, raising=False)
+    monkeypatch.setitem(sys.modules, "ghoshell_dolores_kernel", None)
+    monkeypatch.setitem(sys.modules, "ghoshell_dolores_kernel.runtime", None)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert resolve_dsh_binary() == path_dsh
+
+
+def _fake_kernel_package(monkeypatch, binary_path: str | None = None, error: Exception | None = None):
+    """Install a fake ``ghoshell_dolores_kernel.runtime`` module into sys.modules."""
+    package = types.ModuleType("ghoshell_dolores_kernel")
+    runtime = types.ModuleType("ghoshell_dolores_kernel.runtime")
+
+    def bundled_runtime_path():
+        if error is not None:
+            raise error
+        return binary_path
+
+    runtime.bundled_runtime_path = bundled_runtime_path
+    package.runtime = runtime
+    monkeypatch.setitem(sys.modules, "ghoshell_dolores_kernel", package)
+    monkeypatch.setitem(sys.modules, "ghoshell_dolores_kernel.runtime", runtime)
+
+
+def test_resolve_dsh_binary_prefers_bundled_kernel_over_path(tmp_path, monkeypatch):
+    """An importable kernel package supplies its bundled runtime ahead of PATH."""
+    kernel_exe = _fake_exe(tmp_path, "kernel-runtime")
     path_dsh = _fake_exe(tmp_path, "dsh")
     monkeypatch.delenv(DSH_BINARY_ENV, raising=False)
     monkeypatch.setenv("PATH", str(tmp_path))
+    _fake_kernel_package(monkeypatch, kernel_exe)
+    assert resolve_dsh_binary() == kernel_exe
+
+
+def test_resolve_dsh_binary_env_beats_bundled_kernel(tmp_path, monkeypatch):
+    """An explicit DSH_BINARY still wins over the kernel package."""
+    env_dsh = _fake_exe(tmp_path, "env-dsh")
+    kernel_exe = _fake_exe(tmp_path, "kernel-runtime")
+    monkeypatch.setenv(DSH_BINARY_ENV, env_dsh)
+    _fake_kernel_package(monkeypatch, kernel_exe)
+    assert resolve_dsh_binary() == env_dsh
+
+
+def test_resolve_dsh_binary_falls_back_when_kernel_package_broken(tmp_path, monkeypatch):
+    """A broken kernel package import or lookup must not break the fallback to PATH."""
+    path_dsh = _fake_exe(tmp_path, "dsh")
+    monkeypatch.delenv(DSH_BINARY_ENV, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _fake_kernel_package(monkeypatch, error=RuntimeError("broken runtime"))
+    assert resolve_dsh_binary() == path_dsh
+    _fake_kernel_package(monkeypatch, str(tmp_path / "missing-runtime"))
     assert resolve_dsh_binary() == path_dsh
 
 
