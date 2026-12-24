@@ -371,42 +371,48 @@ const VOICE_BAR_POS_KEY = 'moss-voice-bar-pos';
 const VOICE_BAR_OFF_KEY = 'moss-voice-bar-hidden';
 
 function syncHomeButton() {
-  if (voiceHome) voiceHome.classList.toggle('at-home', arena === '');
+  // home 是「回到瓷砖那层」：在组里、或在焦点视图里（arena 可能还是 desktop）
+  // 点它都应生效 —— 焦点态由 switch_view 一并清掉，与左上角 rail home 同一语义。
+  if (voiceHome) voiceHome.classList.toggle('at-home', arena === '' && !focusId);
 }
 voiceHome?.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (arena === '') return;
   send({ type: 'switch_view', group: '' });
 });
 
-function clampVoiceBar(left, top) {
+// 位置用「离右下角的距离」记，不用 left/top：输入框从组件左侧长出来，
+// 锚在右边时它只是向左伸展，控件不会跟着漂。拖拽时才临时换算。
+function clampVoiceBar(right, bottom) {
   const r = voiceBarEl.getBoundingClientRect();
   const w = r.width || 120, h = r.height || 120;
   const margin = 6;
   return [
-    Math.max(margin, Math.min(window.innerWidth - w - margin, left)),
-    Math.max(margin, Math.min(window.innerHeight - h - margin, top)),
+    Math.max(margin, Math.min(window.innerWidth - w - margin, right)),
+    Math.max(margin, Math.min(window.innerHeight - h - margin, bottom)),
   ];
 }
 
 function applyVoiceBarPos(pos) {
   if (!voiceBarEl) return;
-  if (!pos) {
+  if (!pos || pos.right == null || pos.bottom == null) {
     voiceBarEl.style.left = ''; voiceBarEl.style.top = '';
     voiceBarEl.style.right = ''; voiceBarEl.style.bottom = '';
     return;
   }
-  const [left, top] = clampVoiceBar(pos.left, pos.top);
-  voiceBarEl.style.left = left + 'px';
-  voiceBarEl.style.top = top + 'px';
-  voiceBarEl.style.right = 'auto';
-  voiceBarEl.style.bottom = 'auto';
+  const [right, bottom] = clampVoiceBar(pos.right, pos.bottom);
+  voiceBarEl.style.right = right + 'px';
+  voiceBarEl.style.bottom = bottom + 'px';
+  voiceBarEl.style.left = 'auto';
+  voiceBarEl.style.top = 'auto';
 }
 
 function saveVoiceBarPos() {
   const r = voiceBarEl.getBoundingClientRect();
   try {
-    localStorage.setItem(VOICE_BAR_POS_KEY, JSON.stringify({ left: r.left, top: r.top }));
+    localStorage.setItem(VOICE_BAR_POS_KEY, JSON.stringify({
+      right: window.innerWidth - r.right,
+      bottom: window.innerHeight - r.bottom,
+    }));
   } catch (e) { /* private mode: the drag still works for this page */ }
 }
 
@@ -431,11 +437,14 @@ if (voiceGrip && voiceBarEl) {
   voiceGrip.addEventListener('pointermove', (e) => {
     if (!drag) return;
     drag.moved = true;
-    const [left, top] = clampVoiceBar(e.clientX - drag.dx, e.clientY - drag.dy);
-    voiceBarEl.style.left = left + 'px';
-    voiceBarEl.style.top = top + 'px';
-    voiceBarEl.style.right = 'auto';
-    voiceBarEl.style.bottom = 'auto';
+    const r = voiceBarEl.getBoundingClientRect();
+    const left = e.clientX - drag.dx, top = e.clientY - drag.dy;
+    const [right, bottom] = clampVoiceBar(
+      window.innerWidth - left - r.width, window.innerHeight - top - r.height);
+    voiceBarEl.style.right = right + 'px';
+    voiceBarEl.style.bottom = bottom + 'px';
+    voiceBarEl.style.left = 'auto';
+    voiceBarEl.style.top = 'auto';
   });
   const endDrag = (e) => {
     if (!drag) return;

@@ -244,6 +244,7 @@ function setFocus(id) {
   renderStage(stageIds, stageLayout);
   renderRail();
   syncPool();
+  if (typeof syncHomeButton === 'function') syncHomeButton();
 }
 
 // Esc = 离开焦点：浏览器里唯一的"退出"直觉

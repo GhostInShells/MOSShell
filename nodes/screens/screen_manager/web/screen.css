@@ -176,10 +176,12 @@
   }
   /* ===== voice-bar 的扩展件：显隐开关 / 拖拽手柄 / home 捷径 / 输入框附件 ===== */
   #voice-bar.hidden { display: none; }
+  /* 两个小（grip / home 30px）+ 两个大（打断 / 大按钮 58px），同轴居中；
+     列里所有件都按中线对齐，不能按右边对齐 —— 否则宽度不同会让它们错位。 */
   #voice-grip {
     display: flex; align-items: center; justify-content: center;
-    width: 26px; height: 26px; padding: 0; cursor: grab; touch-action: none; user-select: none;
-    border-radius: 8px; background: rgba(14, 13, 28, .72); color: #7e8ea0;
+    width: 30px; height: 30px; padding: 0; cursor: grab; touch-action: none; user-select: none;
+    border-radius: 50%; background: rgba(14, 13, 28, .72); color: #7e8ea0;
     border: 1px solid rgba(150, 140, 255, .22);
     opacity: .72; transition: opacity .15s, color .15s, border-color .15s;
   }
@@ -187,9 +189,9 @@
   #voice-grip.dragging { cursor: grabbing; }
   #voice-home {
     display: flex; align-items: center; justify-content: center;
-    width: 44px; height: 44px; padding: 0; cursor: pointer;
+    width: 30px; height: 30px; padding: 0; cursor: pointer;
     border-radius: 50%; background: rgba(20, 18, 38, .94); color: #9fb4c8;
-    border: 1px solid rgba(150, 140, 255, .34); box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    border: 1px solid rgba(150, 140, 255, .34); box-shadow: 0 6px 16px rgba(0, 0, 0, .5);
     opacity: .82; transition: opacity .15s, color .15s, background .15s, transform .12s;
   }
   #voice-home:hover { opacity: 1; color: #e9f1f8; transform: scale(1.05); }
@@ -245,7 +247,7 @@
 
   /* ===== voice-bar: 右下角统一交互 —— 大按钮 + 模式选择 ===== */
   #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 35; display: flex; align-items: flex-end; gap: 10px; }
-  #voice-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  #voice-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
   #voice-big {
     width: 58px; height: 58px; border-radius: 50%; cursor: pointer; padding: 0;
     background: rgba(20, 18, 38, .94); color: #93a4b5;
