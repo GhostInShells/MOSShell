@@ -466,7 +466,7 @@ function drawListenThreshold(now) {
 let lastB = performance.now();
 let fpsFrames = 0, fpsAt = performance.now();
 function bgLoop() {
-  // start deferred to boot.js: requestAnimationFrame(bgLoop);
+  requestAnimationFrame(bgLoop);   // 自续帧：boot.js 只负责点火一次
   const now = performance.now();
   const dt = (now - lastB) / 1000; lastB = now;
 
@@ -494,5 +494,3 @@ function bgLoop() {
   // 池子：home 空闲时，所有 item 的那片场（缓慢漂移，视差分档）
   stepPool(dt);
 }
-requestAnimationFrame(bgLoop);
-

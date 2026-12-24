@@ -1235,7 +1235,12 @@ def build_screen_channel(
         """
         if audio is None or not hasattr(audio, "stats"):
             CommandUtil.raise_observe("audio source has no stats")
-        return json.dumps(audio.stats(), ensure_ascii=False)
+        data = audio.stats()
+        # 客户端侧同一组读数：数据到了节点，但画没动时，这里能看出"到没到页面、画没画"。
+        last_debug = getattr(surface, "last_debug", None)
+        if callable(last_debug):
+            data = {**data, "client": last_debug()}
+        return json.dumps(data, ensure_ascii=False)
 
     @debug.build.command(name="mock_audio")
     async def mock_audio(role: str = "idle") -> str:

@@ -152,7 +152,7 @@ function veilPaint(id, script, item, durMs, color) {
 }
 
 function veilLoop() {
-  // start deferred to boot.js: requestAnimationFrame(veilLoop);
+  requestAnimationFrame(veilLoop);   // 自续帧：boot.js 只负责点火一次
   const now = performance.now();
   vctx.clearRect(0, 0, viewW, viewH);
   veilBlocks.forEach((b, id) => {
@@ -164,5 +164,3 @@ function veilLoop() {
   });
   vctx.globalAlpha = 1;
 }
-requestAnimationFrame(veilLoop);
-

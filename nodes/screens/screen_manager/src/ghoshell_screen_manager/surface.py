@@ -144,6 +144,8 @@ class ScreenSurface:
         button sends ``claim``, which is always honoured.
         """
         self._clients: set[ServerConnection] = set()
+        self._last_debug: dict | None = None
+        """The newest client self-report (isCurrent page only) — read via probe_audio."""
         self._captures: dict[str, asyncio.Future] = {}
         self._speech_waiters: dict[str, list[asyncio.Event]] = {}
         self._capture_seq = 0
@@ -192,6 +194,10 @@ class ScreenSurface:
         which is exactly the confusion the current-screen rule exists to remove.
         """
         await self._send(self._current, frame)
+
+    def last_debug(self) -> dict | None:
+        """The newest client self-report — the page's own reading of what it got and drew."""
+        return self._last_debug
 
     async def _send(self, connection: ServerConnection | None, frame: dict[str, Any]) -> None:
         if connection is None:
@@ -852,6 +858,8 @@ class ScreenSurface:
                     # 客户端。先前只能让人念控制台 —— 人不该当模型的眼睛。让页面自己把
                     # 数报回来，落在 stdout 上，模型读 read_output 就行。
                     payload = frame.get("payload")
+                    if isinstance(payload, dict):
+                        self._last_debug = payload
                     print(
                         f"[client] {json.dumps(payload, ensure_ascii=False)}",
                         flush=True,

@@ -114,7 +114,7 @@ desktop.addEventListener('click', (e) => {
 // ---- 物理循环（desktop 与 bg 共享一个 rAF） ----
 let lastT = performance.now();
 function desktopLoop() {
-  // start deferred to boot.js: requestAnimationFrame(desktopLoop);
+  requestAnimationFrame(desktopLoop);   // 自续帧：boot.js 只负责点火一次
   const now = performance.now();
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   if (discs.length && !poolEl.classList.contains('on')) {
@@ -124,5 +124,3 @@ function desktopLoop() {
     dctx.clearRect(0, 0, viewW, viewH);
   }
 }
-requestAnimationFrame(desktopLoop);
-

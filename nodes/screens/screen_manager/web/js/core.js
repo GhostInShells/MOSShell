@@ -211,6 +211,14 @@ function debugPayload() {
       ? Math.max(...userFeed.spectrum_bins) : null,
     riseMax,
     userAge: typeof userAt !== 'undefined' ? Math.round(performance.now() - userAt) : null,
+    // 说侧（雨）的同一组数：上一条只报了听侧，雨不画时这里看不出是"没到"还是"到了没画"。
+    ghostRms: typeof feed !== 'undefined' ? feed.rms_db : null,
+    ghostRole: typeof feed !== 'undefined' ? feed.role : null,
+    ghostAge: typeof ghostAt !== 'undefined' ? Math.round(performance.now() - ghostAt) : null,
+    rainCols: typeof cols !== 'undefined' ? cols.length : -1,
+    rainParts: typeof cols !== 'undefined' ? cols.reduce((n, c) => n + c.parts.length, 0) : -1,
+    rainEnergy: typeof cols !== 'undefined'
+      ? Math.round(Math.max(0, ...cols.map((c) => c.e)) * 1000) / 1000 : null,
     railW: railWidth(),
     collapsed: railCollapsed(),
     groups: groupNames.length,
