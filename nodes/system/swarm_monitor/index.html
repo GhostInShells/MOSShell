@@ -2,89 +2,223 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>swarm monitor</title>
 <style>
   :root {
-    --ink: #E6ECFF;
-    --ink-dim: #8FA0C8;
-    --ink-faint: #4A5878;
-    --structure: #7AA2FF;
-    --accent: #FFB86B;
-    --ok: #5BE0A0;
-    --bad: #FF6B8A;
+    --bg-0: #04070F;
+    --bg-1: #0A1226;
+    --ink: #E9EFFF;
+    --ink-dim: #A3B2D4;
+    --ink-faint: #7788AE;
+    --line: rgba(126,162,255,.14);
+    --line-strong: rgba(126,162,255,.38);
+    --created: #93A3C8;
+    --input: #FFB86B;
+    --reasoning: #7FA8FF;
+    --running: #7FA8FF;
+    --tool_use: #C6A0FF;
+    --output: #5BE0A0;
+    --idle: #55658C;
+    --closed: #7C8199;
+    --error: #FF6B8A;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; height: 100%; overflow: hidden;
-    background: radial-gradient(circle at 50% 45%, #0A1224 0%, #060A14 72%);
+    background: radial-gradient(1200px 800px at 50% 42%, var(--bg-1) 0%, var(--bg-0) 75%);
     color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
   #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .hud { position: absolute; pointer-events: none; }
-  #hud-top { left: 28px; top: 22px; }
-  #hud-top .title {
-    font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-dim);
-  }
-  #hud-top .counts {
-    margin-top: 6px; font-size: 11px; color: var(--ink-faint); letter-spacing: .06em;
-    font-variant-numeric: tabular-nums;
-  }
-  #hud-top .counts b { color: var(--ink-dim); font-weight: 600; }
-  #ticker {
-    left: 28px; right: 28px; bottom: 18px; height: 22px; overflow: hidden;
-    font-size: 11px; color: var(--ink-dim); letter-spacing: .02em;
-    display: flex; align-items: center; gap: 28px; white-space: nowrap;
-  }
-  #ticker .item { opacity: .85; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
-  #ticker .item .who { color: var(--ink); }
-  #ticker .item .when { color: var(--ink-faint); font-size: 10px; }
-  #heartbeat {
-    right: 22px; bottom: 16px; width: 8px; height: 8px; border-radius: 50%;
-    background: var(--structure); box-shadow: 0 0 10px rgba(122,162,255,.6);
-    animation: breathe 4s ease-in-out infinite;
-  }
-  #tip {
-    position: absolute; display: none; pointer-events: none; z-index: 10;
-    background: rgba(10,18,36,.92); border: 1px solid rgba(122,162,255,.25);
-    border-radius: 6px; padding: 8px 10px; max-width: 320px;
-    font-size: 11px; line-height: 1.5; color: var(--ink);
-    box-shadow: 0 6px 24px rgba(0,0,0,.45);
-  }
-  #tip .t-name { font-weight: 600; letter-spacing: .04em; }
-  #tip .t-sub { color: var(--ink-dim); }
-  #tip .t-ev { color: var(--ink-faint); margin-top: 3px; }
-  #empty {
-    position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
-    color: var(--ink-faint); font-size: 12px; letter-spacing: .08em; text-align: center;
-  }
 
-  /* ambient breathing — never encodes state, only "alive" */
-  @keyframes breathe {
-    0%, 100% { opacity: .55; }
-    50% { opacity: 1; }
+  /* ── top ── */
+  #hud-top {
+    left: 28px; right: 28px; top: 22px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 24px;
   }
-  @keyframes drift {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
+  .brand .title {
+    font-size: 13px; letter-spacing: .22em; text-transform: uppercase;
+    color: var(--ink-dim); font-weight: 600;
   }
-  .core { animation: breathe 4.2s ease-in-out infinite; }
-  .orbit-ring { transform-origin: center; transform-box: fill-box; animation: drift 90s linear infinite; }
-  .label { font-size: 11px; letter-spacing: .08em; fill: var(--ink-dim); }
-  .label.strong { fill: var(--ink); font-size: 12px; }
-  .edge { stroke: var(--structure); stroke-opacity: .18; stroke-width: 1; }
-  .edge.hive { stroke-opacity: .28; }
-  .agent { cursor: pointer; }
-  .agent-ring { fill: none; stroke-width: 1; stroke-opacity: .5; }
+  .brand .subtitle { margin-top: 6px; font-size: 12px; color: var(--ink-dim); letter-spacing: .02em; }
+  .status {
+    display: inline-flex; align-items: center; gap: 8px; padding-top: 2px;
+    font-size: 12px; color: var(--ink-dim); white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  .conn { display: inline-flex; align-items: center; gap: 6px; }
+  .conn-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--output); box-shadow: 0 0 8px rgba(91,224,160,.55);
+  }
+  .conn.off .conn-dot { background: var(--input); box-shadow: none; }
+  .status-sep { color: var(--ink-faint); }
+
+  /* ── empty ── */
+  #empty {
+    position: absolute; left: 50%; top: 27%; transform: translate(-50%, -50%);
+    text-align: center; pointer-events: none;
+  }
+  #empty[hidden] { display: none; }
+  .empty-title { font-size: 14px; color: var(--ink-dim); letter-spacing: .06em; }
+  .empty-sub { margin-top: 8px; font-size: 12px; color: var(--ink-faint); }
+  .empty-hint { margin-top: 14px; font-family: var(--mono); font-size: 11px; color: var(--ink-faint); opacity: .8; }
+
+  /* ── legend ── */
+  #legend { left: 28px; bottom: 20px; max-width: min(620px, 44vw); }
+  .panel-label {
+    font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--ink-faint);
+  }
+  #legend-chips { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-dim); }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; }
+  .legend-hint { margin-top: 10px; font-size: 11px; line-height: 1.7; color: var(--ink-faint); }
+
+  /* ── feed ── */
+  #feed { right: 28px; bottom: 20px; width: min(420px, 40vw); pointer-events: auto;
+    transition: right .24s cubic-bezier(.2,.8,.2,1); }
+  body.drawer-open #feed { right: calc(min(420px, max(340px, 32vw)) + 28px); }
+  @media (max-width: 760px) {
+    body.drawer-open #feed, body.drawer-open #legend { opacity: 0; }
+  }
+  .feed-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  #feed-paused { font-size: 10px; color: var(--ink-faint); opacity: 0; transition: opacity .15s; }
+  #feed.paused #feed-paused { opacity: 1; }
+  #feed-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  #feed-list li {
+    display: flex; align-items: center; gap: 8px; font-size: 11px;
+    color: var(--ink-dim); min-width: 0;
+  }
+  .feed-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; }
+  .feed-who { flex: none; color: var(--ink); }
+  .feed-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .feed-time { flex: none; margin-left: auto; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+
+  /* ── drawer ── */
+  #drawer {
+    position: fixed; top: 0; right: 0; bottom: 0;
+    width: min(400px, 36vw); min-width: 320px;
+    background: linear-gradient(180deg, rgba(12,20,40,.97), rgba(8,13,28,.97));
+    border-left: 1px solid var(--line);
+    backdrop-filter: blur(14px);
+    transform: translateX(102%);
+    transition: transform .24s cubic-bezier(.2,.8,.2,1);
+    display: flex; flex-direction: column; z-index: 20;
+    box-shadow: -24px 0 60px rgba(0,0,0,.35);
+  }
+  #drawer.open { transform: translateX(0); }
+  .drawer-head { padding: 24px 24px 10px; }
+  .drawer-kicker { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--ink-faint); }
+  .drawer-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-top: 6px; }
+  #drawer-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; word-break: break-all; }
+  #drawer-close {
+    background: none; border: 1px solid var(--line); color: var(--ink-dim);
+    width: 26px; height: 26px; border-radius: 50%; font-size: 15px; line-height: 1;
+    cursor: pointer; flex: none; padding: 0;
+  }
+  #drawer-close:hover { color: var(--ink); border-color: var(--line-strong); }
+  .drawer-body { flex: 1; overflow-y: auto; padding: 6px 24px 20px; }
+  .drawer-foot {
+    padding: 10px 24px 16px; font-size: 11px; color: var(--ink-faint);
+    border-top: 1px solid var(--line);
+  }
+  .d-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; }
+  .d-tag { font-size: 11px; padding: 3px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--ink-dim); }
+  .d-lede { font-size: 12px; line-height: 1.65; color: var(--ink-dim); margin: 0 0 16px; }
+  .d-section { margin-top: 18px; }
+  .d-section-title {
+    font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
+    color: var(--ink-faint); margin-bottom: 8px;
+  }
+  .d-row {
+    display: flex; align-items: center; gap: 8px; padding: 6px 0;
+    font-size: 12px; color: var(--ink-dim);
+    border-bottom: 1px solid rgba(126,162,255,.07);
+  }
+  .d-row:last-child { border-bottom: 0; }
+  .d-row.clickable { cursor: pointer; }
+  .d-row.clickable:hover .d-row-name { color: var(--ink); }
+  .d-row-name { color: var(--ink); }
+  .d-row-meta { margin-left: auto; color: var(--ink-faint); font-size: 11px; text-align: right; word-break: break-all; }
+  .d-kv { display: grid; grid-template-columns: 74px 1fr; gap: 6px 10px; font-size: 12px; }
+  .d-kv dt { color: var(--ink-faint); }
+  .d-kv dd { margin: 0; color: var(--ink-dim); word-break: break-all; }
+  .d-mono { font-family: var(--mono); font-size: 11px; }
+  .d-events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .d-events li { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.5; color: var(--ink-dim); }
+  .d-events .when { flex: none; width: 52px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+  .d-ground {
+    font-size: 12px; line-height: 1.7; color: var(--ink-dim);
+    background: rgba(126,162,255,.05); border: 1px solid var(--line);
+    border-radius: 8px; padding: 12px 14px; max-height: 240px; overflow: auto;
+    white-space: pre-wrap;
+  }
+  .d-ground p { margin: 0 0 10px; }
+  .d-ground p:last-child { margin-bottom: 0; }
+  .d-ground-path { font-family: var(--mono); font-size: 10.5px; color: var(--ink-faint); margin-bottom: 6px; word-break: break-all; }
+  .d-pin { font-size: 11px; color: var(--ink-dim); padding: 6px 0; border-bottom: 1px solid rgba(126,162,255,.07); line-height: 1.5; }
+  .d-pin:last-child { border-bottom: 0; }
+  .d-pin .pin-label { color: var(--ink); }
+  .d-note { font-size: 11px; color: var(--ink-faint); font-style: italic; margin: 0; }
+  .d-back { font-size: 11px; color: var(--ink-dim); cursor: pointer; background: none; border: 0; padding: 0; margin-bottom: 10px; }
+  .d-back:hover { color: var(--ink); }
+  .t-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+
+  /* ── tooltip ── */
+  #tip {
+    position: fixed; display: none; pointer-events: none; z-index: 30;
+    background: rgba(9,15,31,.95); border: 1px solid var(--line-strong);
+    border-radius: 8px; padding: 10px 12px; max-width: 300px;
+    font-size: 12px; line-height: 1.5; color: var(--ink);
+    box-shadow: 0 10px 34px rgba(0,0,0,.5);
+  }
+  #tip .t-head { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  #tip .t-sub { color: var(--ink-dim); margin-top: 3px; }
+  #tip .t-ev { color: var(--ink-faint); margin-top: 4px; font-size: 11px; }
+  #tip .t-hint { color: var(--ink-faint); margin-top: 6px; font-size: 10.5px; }
+
+  /* ── svg ── */
+  .label { font-size: 11px; fill: var(--ink-dim); letter-spacing: .04em; }
+  .label.name { fill: var(--ink); font-size: 12px; font-weight: 500; }
+  .label.sub { fill: var(--ink-faint); font-size: 10.5px; letter-spacing: .02em; }
+  .label.agent-label { fill: var(--ink-dim); font-size: 11px; pointer-events: none; }
+  .edge { stroke: #7EA2FF; stroke-opacity: .16; stroke-width: 1; }
+  .hit { cursor: pointer; outline: none; }
+  .hit:focus-visible { stroke: var(--ink); stroke-opacity: .8; stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .agent-node { cursor: pointer; }
+  .agent-node:hover .agent-label { opacity: 1; fill: var(--ink); }
+  .agent-node.active .agent-label { fill: var(--ink); }
+  .agent-node.resting .agent-dot { opacity: .5; }
+  .agent-node.resting .agent-ring,
+  .agent-node.resting .agent-arc,
+  .agent-node.resting .agent-halo { opacity: 0; }
+  .agent-node.resting .agent-label { opacity: .5; }
+  .agent-node.active .agent-halo {
+    animation: halo 2s ease-out infinite;
+    transform-box: fill-box; transform-origin: center;
+  }
+  .core-breathe { animation: breathe 6s ease-in-out infinite; }
+  .core-breathe.quiet { animation-duration: 9s; opacity: .7; }
+  .orbit { stroke: #7EA2FF; stroke-opacity: .09; stroke-width: 1; stroke-dasharray: 2 9; }
+  .orbit.slow { animation: spin 160s linear infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+  @keyframes halo { 0% { opacity: .55; } 70% { opacity: 0; } 100% { opacity: 0; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>
-<svg id="stage" viewBox="0 0 1200 760" preserveAspectRatio="xMidYMid meet">
+<svg id="stage" aria-label="swarm 舞台">
   <defs>
     <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#B9CCFF" stop-opacity=".9"/>
-      <stop offset="35%" stop-color="#7AA2FF" stop-opacity=".35"/>
-      <stop offset="100%" stop-color="#7AA2FF" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#C4D4FF" stop-opacity=".85"/>
+      <stop offset="38%" stop-color="#7FA8FF" stop-opacity=".28"/>
+      <stop offset="100%" stop-color="#7FA8FF" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <g id="links"></g>
@@ -92,14 +226,48 @@
   <g id="pulses"></g>
 </svg>
 
-<div id="hud-top" class="hud">
-  <div class="title">swarm monitor</div>
-  <div class="counts" id="counts">—</div>
+<header class="hud" id="hud-top">
+  <div class="brand">
+    <div class="title">swarm monitor</div>
+    <div class="subtitle" id="subtitle">正在连接…</div>
+  </div>
+  <div class="status">
+    <span class="conn" id="conn"><span class="conn-dot"></span><span id="conn-text">连接中…</span></span>
+    <span class="status-sep">·</span>
+    <span id="last-event">还没有事件</span>
+  </div>
+</header>
+
+<div id="empty" hidden>
+  <div class="empty-title">还没有活着的 swarm</div>
+  <div class="empty-sub">启动一个 hive 之后，它和它的 agent 会出现在这里</div>
+  <div class="empty-hint">moss nodes run nodes/dsh-hives/v0_2_0</div>
 </div>
-<div id="ticker" class="hud"></div>
-<div id="heartbeat" class="hud"></div>
-<div id="empty">no live swarm hive in this scope</div>
-<div id="tip"></div>
+
+<div class="hud" id="legend">
+  <div class="panel-label">状态图例</div>
+  <div class="chips" id="legend-chips"></div>
+  <div class="legend-hint">外环弧 = 这个状态持续了多久 · 脉冲：向 hive = 输入，向外 = 产出<br>悬停看状态，点击 hive 或 agent 打开抽屉</div>
+</div>
+
+<section class="hud" id="feed">
+  <div class="feed-head"><span class="panel-label">最近事件</span><span id="feed-paused">更新已暂停，移开继续</span></div>
+  <ul id="feed-list"></ul>
+</section>
+
+<aside id="drawer" aria-hidden="true" aria-label="详情">
+  <div class="drawer-head">
+    <div class="drawer-kicker" id="drawer-kicker"></div>
+    <div class="drawer-title-row">
+      <h2 id="drawer-title"></h2>
+      <button id="drawer-close" type="button" aria-label="关闭抽屉">×</button>
+    </div>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+  <div class="drawer-foot">Esc 或点击空白处关闭</div>
+</aside>
+
+<div id="tip" role="tooltip"></div>
 
 <script>
 (function () {
@@ -110,237 +278,830 @@
   var links = document.getElementById("links");
   var topology = document.getElementById("topology");
   var pulses = document.getElementById("pulses");
-  var counts = document.getElementById("counts");
-  var ticker = document.getElementById("ticker");
-  var empty = document.getElementById("empty");
+  var emptyEl = document.getElementById("empty");
   var tip = document.getElementById("tip");
+  var feedEl = document.getElementById("feed");
+  var drawerEl = document.getElementById("drawer");
+  var REDUCED = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-  var CX = 600, CY = 360;
-  var phaseColor = {
-    input: "#FFB86B",
-    running: "#7AA2FF",
-    reasoning: "#7AA2FF",
-    tool_use: "#FFB86B",
-    output: "#5BE0A0",
-    idle: "#4A5878",
-    created: "#8FA0C8",
-    closed: "#FF6B8A"
+  var PHASES = {
+    created:   { label: "刚创建",   color: "#93A3C8" },
+    input:     { label: "收到输入", color: "#FFB86B" },
+    reasoning: { label: "在思考",   color: "#7FA8FF" },
+    running:   { label: "在运行",   color: "#7FA8FF" },
+    tool_use:  { label: "用工具",   color: "#C6A0FF" },
+    output:    { label: "出结果",   color: "#5BE0A0" },
+    idle:      { label: "空闲",     color: "#55658C" },
+    closed:    { label: "已结束",   color: "#7C8199" }
   };
+  var LEGEND = [
+    ["created", "刚创建"], ["input", "收到输入"], ["reasoning", "思考 / 运行"],
+    ["tool_use", "用工具"], ["output", "出结果"], ["idle", "空闲"], ["closed", "已结束"]
+  ];
+  var EVENT_TEXT = {
+    "turn/start": "开始一轮", "turn/end": "一轮结束", "user/message": "收到消息",
+    "assistant/message": "回复", "tool/call": "调用工具", "tool/result": "工具返回",
+    "session/created": "会话创建", "session/closed": "会话关闭", "error": "出错"
+  };
+  var ACTIVE = { input: 1, reasoning: 1, running: 1, tool_use: 1 };
+  var ACTIVE_OR_OUTPUT = { input: 1, reasoning: 1, running: 1, tool_use: 1, output: 1 };
 
+  // ── state ─────────────────────────────────────────────────────────────
   var state = null;
-  var positions = {};       // hive name -> [x, y]; "hive/agent" -> [x, y]
-  var seenEvents = null;    // Set of "hive:seq" already animated
-  var connected = false;
+  var positions = {};       // "hive:<name>" / "agent:<hive>/<agent>" -> [x, y]
+  var agentRefs = {};       // key -> { g, dot, arc, ring, label, edge }
+  var hovered = null;
+  var lastPointer = { x: 0, y: 0 };
+  var drawer = null;        // { kind: "hive"|"agent", hive, agent }
+  var drawerSeq = 0;
+  var hiveDetails = {};     // name -> { state: "loading"|"ok"|"missing"|"unavailable", data }
+  var groundCache = {};     // path -> { state: "loading"|"ok"|"missing", data }
+  var seenEvents = null;    // { "hive:seq": 1 }
+  var queue = [];
+  var draining = false;
+  var feedPaused = false;
+  var pendingFeed = false;
+  var hashApplied = false;
 
+  // ── helpers ───────────────────────────────────────────────────────────
   function el(name, attrs) {
     var node = document.createElementNS(SVG_NS, name);
     if (attrs) for (var k in attrs) node.setAttribute(k, attrs[k]);
     return node;
   }
-
-  function shortName(name) {
-    return name.length > 26 ? name.slice(0, 24) + "…" : name;
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
-
-  function layoutHive(hive, index, count) {
-    if (count <= 1) return [CX, CY - 96];
-    var angle = -Math.PI / 2 + index * (2 * Math.PI / count);
-    return [CX + Math.cos(angle) * 360, CY + Math.sin(angle) * 232];
+  function decodeEntities(s) {
+    var t = document.createElement("textarea");
+    t.innerHTML = s;
+    return t.value;
   }
-
-  function layoutAgents(hive, center, out) {
-    var agents = hive.agents || [];
-    var radius = agents.length > 1 ? 66 : 52;
-    for (var i = 0; i < agents.length; i++) {
-      var angle = -Math.PI / 2 + i * (2 * Math.PI / Math.max(1, agents.length));
-      out[hive.name + "/" + agents[i].name] = [
-        center[0] + Math.cos(angle) * radius,
-        center[1] + Math.sin(angle) * radius
-      ];
+  function nowSec() { return Date.now() / 1000; }
+  function ago(ts, compact) {
+    if (!ts) return "—";
+    var s = Math.max(0, Math.round(nowSec() - ts));
+    var t;
+    if (s < 2) t = "刚刚";
+    else if (s < 60) t = s + "s";
+    else if (s < 3600) t = Math.floor(s / 60) + "m";
+    else if (s < 86400) t = Math.floor(s / 3600) + "h";
+    else t = Math.floor(s / 86400) + "d";
+    if (!compact && t !== "刚刚") t += " 前";
+    return t;
+  }
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.round(sec));
+    if (sec < 60) return sec + "s";
+    var m = Math.floor(sec / 60);
+    if (m < 60) return m + "m" + (sec % 60 ? " " + (sec % 60) + "s" : "");
+    return Math.floor(m / 60) + "h" + (m % 60 ? " " + (m % 60) + "m" : "");
+  }
+  function shortName(name, n) {
+    name = String(name || "");
+    return name.length > n ? name.slice(0, n - 1) + "…" : name;
+  }
+  function allEvents() { return (state && state.events) || []; }
+  function eventsFor(hiveName, agentName) {
+    return allEvents().filter(function (e) {
+      return e.hive === hiveName && (agentName == null || e.agent === agentName);
+    });
+  }
+  function findHive(name) {
+    var hs = (state && state.hives) || [];
+    for (var i = 0; i < hs.length; i++) if (hs[i].name === name) return hs[i];
+    return null;
+  }
+  function findAgent(hiveName, agentName) {
+    var h = findHive(hiveName);
+    if (!h) return null;
+    var as = h.agents || [];
+    for (var i = 0; i < as.length; i++) if (as[i].name === agentName) return as[i];
+    return null;
+  }
+  function eventSummary(e) {
+    var label = EVENT_TEXT[e.event_name] || e.event_name || e.phase || "事件";
+    var d = String(e.description == null ? "" : e.description).replace(/\s+/g, " ").trim();
+    if (d.length > 90) d = d.slice(0, 88) + "…";
+    return d ? label + "：" + d : label;
+  }
+  function phaseStart(hiveName, agentName, phase) {
+    var evs = eventsFor(hiveName, agentName);
+    var start = null;
+    for (var i = 0; i < evs.length; i++) {
+      var e = evs[i];
+      if (e.phase === phase) { if (start === null) start = e.at; }
+      else { start = null; }
     }
+    if (start === null) {
+      var a = findAgent(hiveName, agentName);
+      if (a && a.last_event_at) start = a.last_event_at;
+    }
+    return start;
+  }
+  function isResting(a) {
+    if (a.phase !== "idle" && a.phase !== "created") return false;
+    if (!a.last_event_at) return true;
+    return nowSec() - a.last_event_at >= 10;
   }
 
-  function line(a, b, cls) {
-    var ln = el("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1], "class": cls });
-    return ln;
+  // ── legend (static) ───────────────────────────────────────────────────
+  (function buildLegend() {
+    var box = document.getElementById("legend-chips");
+    LEGEND.forEach(function (it) {
+      var p = PHASES[it[0]];
+      var chip = document.createElement("span");
+      chip.className = "chip";
+      chip.innerHTML = '<span class="dot" style="background:' + p.color + '"></span>' + esc(it[1]);
+      box.appendChild(chip);
+    });
+  })();
+
+  // ── metrics / layout ──────────────────────────────────────────────────
+  function metrics() {
+    var w = window.innerWidth, h = window.innerHeight;
+    var drawerW = 0;
+    if (drawer && w > 760) drawerW = Math.min(420, Math.max(340, w * 0.32));
+    var usable = w - drawerW;
+    var top = 96, bottom = 150;
+    var cx = usable / 2;
+    var cy = top + Math.max(220, h - top - bottom) * 0.46;
+    return { w: w, h: h, cx: cx, cy: cy };
   }
 
-  function showTip(evt, html) {
-    tip.innerHTML = html;
-    tip.style.display = "block";
-    tip.style.left = Math.min(window.innerWidth - 340, evt.clientX + 14) + "px";
-    tip.style.top = (evt.clientY + 14) + "px";
+  function hivePosition(i, n, m) {
+    if (n <= 1) return [m.cx, m.cy];
+    var rx = Math.min(380, m.cx * 0.58);
+    var ry = Math.min(230, (m.cy - 110) * 0.62);
+    var angle = -Math.PI / 2 + i * (2 * Math.PI / n);
+    return [m.cx + Math.cos(angle) * rx, m.cy + Math.sin(angle) * ry];
   }
 
-  function hideTip() { tip.style.display = "none"; }
-
-  function esc(text) {
-    return String(text == null ? "" : text)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // ── stage drawing ─────────────────────────────────────────────────────
+  function line(a, b) {
+    return el("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1], "class": "edge" });
   }
 
-  function render(s) {
-    state = s;
-    positions = {};
+  function drawStage() {
+    var m = metrics();
+    svg.setAttribute("viewBox", "0 0 " + m.w + " " + m.h);
+    svg.setAttribute("width", String(m.w));
+    svg.setAttribute("height", String(m.h));
+
     while (links.firstChild) links.removeChild(links.firstChild);
     while (topology.firstChild) topology.removeChild(topology.firstChild);
+    while (pulses.firstChild) pulses.removeChild(pulses.firstChild);
+    positions = {};
+    agentRefs = {};
 
-    var hives = s.hives || [];
-    empty.style.display = hives.length ? "none" : "block";
+    var hives = (state && state.hives) || [];
+    emptyEl.hidden = hives.length > 0;
 
-    // Ambient orbit ring around the swarm core.
-    topology.appendChild(el("circle", {
-      cx: CX, cy: CY, r: 24, fill: "url(#coreGlow)", "class": "core"
-    }));
-    var orbit = el("circle", {
-      cx: CX, cy: CY, r: 150, fill: "none",
-      stroke: "#7AA2FF", "stroke-opacity": ".10", "stroke-width": "1",
-      "stroke-dasharray": "2 9", "class": "orbit-ring"
-    });
-    topology.appendChild(orbit);
-    topology.appendChild(el("circle", {
-      cx: CX, cy: CY, r: 4, fill: "#E6ECFF", "class": "core"
-    }));
-    var coreLabel = el("text", { x: CX, y: CY + 44, "text-anchor": "middle", "class": "label" });
-    coreLabel.textContent = "swarm";
-    topology.appendChild(coreLabel);
-
-    var running = 0;
-
-    hives.forEach(function (hive, hi) {
-      var hc = layoutHive(hive, hi, hives.length);
-      positions[hive.name] = hc;
-      links.appendChild(line([CX, CY], hc, "edge hive"));
-
-      var agents = hive.agents || [];
-      agents.forEach(function (agent) {
-        var key = hive.name + "/" + agent.name;
-        if (agent.phase === "running" || agent.phase === "tool_use" || agent.phase === "reasoning") running++;
-      });
-      layoutAgents(hive, hc, positions);
-
-      // hive core
+    if (!hives.length) {
+      // sleeping observatory: a quiet core and two slow orbit rings
       topology.appendChild(el("circle", {
-        cx: hc[0], cy: hc[1], r: 17, fill: "url(#coreGlow)", "class": "core"
+        cx: m.cx, cy: m.cy, r: 66, fill: "url(#coreGlow)", "class": "core-breathe quiet"
       }));
-      var hiveDot = el("circle", {
-        cx: hc[0], cy: hc[1], r: 13, fill: "none",
-        stroke: "#7AA2FF", "stroke-opacity": ".8", "stroke-width": "1.2",
-        cursor: "pointer"
-      });
-      hiveDot.addEventListener("mousemove", function (evt) {
-        showTip(evt,
-          '<div class="t-name">' + esc(hive.name) + '</div>' +
-          '<div class="t-sub">' + esc(hive.engine || "?") + " · " + esc(hive.version || "") + "</div>" +
-          '<div class="t-ev">' + agents.length + " agent(s)</div>");
-      });
-      hiveDot.addEventListener("mouseleave", hideTip);
-      topology.appendChild(hiveDot);
-
-      var nameLabel = el("text", {
-        x: hc[0], y: hc[1] + 34, "text-anchor": "middle", "class": "label strong"
-      });
-      nameLabel.textContent = shortName(hive.name);
-      topology.appendChild(nameLabel);
-
-      // agents
-      agents.forEach(function (agent) {
-        var pos = positions[hive.name + "/" + agent.name];
-        links.appendChild(line(hc, pos, "edge"));
-        var color = phaseColor[agent.phase] || "#8FA0C8";
-        var dot = el("circle", {
-          cx: pos[0], cy: pos[1], r: 4.5, fill: color,
-          "fill-opacity": agent.phase === "idle" || agent.phase === "created" ? ".65" : "1"
-        });
-        var ring = el("circle", {
-          cx: pos[0], cy: pos[1], r: 9, "class": "agent-ring", stroke: color,
-          "stroke-opacity": agent.phase === "idle" || agent.phase === "created" ? ".18" : ".55"
-        });
-        var hit = el("circle", { cx: pos[0], cy: pos[1], r: 14, fill: "transparent", "class": "agent" });
-        hit.addEventListener("mousemove", function (evt) {
-          showTip(evt,
-            '<div class="t-name">' + esc(agent.name) + '</div>' +
-            '<div class="t-sub">' + esc(hive.name) + " · " + esc(agent.phase) +
-            (agent.preset ? " · preset " + esc(agent.preset) : "") + "</div>" +
-            (agent.last_event ? '<div class="t-ev">' + esc(agent.last_event) + "</div>" : ""));
-        });
-        hit.addEventListener("mouseleave", hideTip);
-        topology.appendChild(ring);
-        topology.appendChild(dot);
-        topology.appendChild(hit);
-      });
-    });
-
-    counts.innerHTML =
-      "<b>" + hives.length + "</b> hive(s) · <b>" + totalAgents(hives) +
-      "</b> agent(s) · <b>" + running + "</b> running";
-
-    renderTicker(s.events || []);
-    animateNewEvents(s);
-  }
-
-  function totalAgents(hives) {
-    return hives.reduce(function (n, hive) { return n + (hive.agents || []).length; }, 0);
-  }
-
-  function renderTicker(events) {
-    while (ticker.firstChild) ticker.removeChild(ticker.firstChild);
-    var recent = events.slice(-3).reverse();
-    recent.forEach(function (item) {
-      var div = document.createElement("div");
-      div.className = "item";
-      div.innerHTML = '<span class="who">' + esc(item.agent || "?") + '</span> · ' +
-        esc(item.description || item.event_name || item.phase || "");
-      ticker.appendChild(div);
-    });
-  }
-
-  function animateNewEvents(s) {
-    var events = s.events || [];
-    if (seenEvents === null) {
-      seenEvents = new Set();
-      events.forEach(function (e) { seenEvents.add(e.hive + ":" + e.seq); });
+      topology.appendChild(el("circle", {
+        cx: m.cx, cy: m.cy, r: 96, fill: "none", "class": "orbit slow"
+      }));
+      topology.appendChild(el("circle", {
+        cx: m.cx, cy: m.cy, r: 158, fill: "none", "class": "orbit slow"
+      }));
+      topology.appendChild(el("circle", {
+        cx: m.cx, cy: m.cy, r: 3, fill: "#C9D6FF", opacity: ".7"
+      }));
       return;
     }
-    var fresh = [];
-    events.forEach(function (e) {
-      var key = e.hive + ":" + e.seq;
-      if (!seenEvents.has(key)) { seenEvents.add(key); fresh.push(e); }
+
+    var n = hives.length;
+    hives.forEach(function (hive, hi) {
+      var hc = hivePosition(hi, n, m);
+      positions["hive:" + hive.name] = hc;
+      var agents = hive.agents || [];
+      var hiveActive = agents.some(function (a) { return ACTIVE[a.phase] === 1; });
+      var R = agents.length <= 1 ? 108 : Math.min(190, 76 + agents.length * 7);
+
+      // orbit decoration
+      topology.appendChild(el("circle", {
+        cx: hc[0], cy: hc[1], r: R, fill: "none", "class": "orbit slow"
+      }));
+
+      // agents first (edges + nodes go above hive decoration)
+      agents.forEach(function (a, i) {
+        var angle = agents.length === 1
+          ? -Math.PI / 2
+          : -Math.PI / 2 + i * (2 * Math.PI / agents.length);
+        var pos = [hc[0] + Math.cos(angle) * R, hc[1] + Math.sin(angle) * R];
+        var key = "agent:" + hive.name + "/" + a.name;
+        positions[key] = pos;
+        var p = PHASES[a.phase] || PHASES.created;
+        var active = ACTIVE[a.phase] === 1;
+
+        var edge = line(hc, pos);
+        links.appendChild(edge);
+
+        var g = el("g", { "class": "agent-node" + (active ? " active" : "") });
+        if (active) {
+          g.appendChild(el("circle", {
+            cx: pos[0], cy: pos[1], r: 14, fill: "none", stroke: p.color,
+            "stroke-width": "1", opacity: ".5", "class": "agent-halo"
+          }));
+        }
+        var ring = el("circle", {
+          cx: pos[0], cy: pos[1], r: 13, fill: "none", stroke: p.color,
+          "stroke-opacity": ".42", "stroke-width": "1", "class": "agent-ring"
+        });
+        var arc = el("circle", {
+          cx: pos[0], cy: pos[1], r: 13, fill: "none", stroke: p.color,
+          "stroke-opacity": ".9", "stroke-width": "1.6", "class": "agent-arc",
+          transform: "rotate(-90 " + pos[0] + " " + pos[1] + ")"
+        });
+        arc.setAttribute("stroke-dasharray", (2 * Math.PI * 13).toFixed(2));
+        var dot = el("circle", {
+          cx: pos[0], cy: pos[1], r: 5.5, fill: p.color, "class": "agent-dot"
+        });
+
+        // label placed radially outward
+        var dx = Math.cos(angle), dy = Math.sin(angle);
+        var lx = pos[0] + dx * 18, ly = pos[1] + dy * 18 + 4;
+        var anchor = "middle";
+        if (Math.abs(dx) > 0.55) {
+          anchor = dx > 0 ? "start" : "end";
+          lx = pos[0] + dx * 19;
+          ly = pos[1] + 4;
+        } else if (dy < 0) {
+          ly = pos[1] - 18;
+        } else {
+          ly = pos[1] + 24;
+        }
+        var label = el("text", {
+          x: lx, y: ly, "text-anchor": anchor, "class": "label agent-label"
+        });
+        label.textContent = shortName(a.name, 20);
+
+        var hit = el("circle", {
+          cx: pos[0], cy: pos[1], r: 24, fill: "transparent", "class": "hit",
+          tabindex: "0", role: "button", "aria-label": "agent " + a.name + " in " + hive.name
+        });
+        hit.addEventListener("mouseenter", function (evt) {
+          hovered = key; lastPointer = { x: evt.clientX, y: evt.clientY };
+          showTipFor(key, evt);
+        });
+        hit.addEventListener("mousemove", function (evt) {
+          lastPointer = { x: evt.clientX, y: evt.clientY };
+          if (hovered === key) positionTip();
+        });
+        hit.addEventListener("mouseleave", function () {
+          if (hovered === key) { hovered = null; hideTip(); }
+        });
+        hit.addEventListener("click", function (evt) {
+          evt.stopPropagation();
+          openDrawer("agent", hive.name, a.name);
+        });
+        hit.addEventListener("keydown", function (evt) {
+          if (evt.key === "Enter" || evt.key === " ") {
+            evt.preventDefault();
+            openDrawer("agent", hive.name, a.name);
+          }
+        });
+        hit.addEventListener("focus", function () {
+          var r = hit.getBoundingClientRect();
+          lastPointer = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          hovered = key; showTipFor(key, null);
+        });
+        hit.addEventListener("blur", function () {
+          if (hovered === key) { hovered = null; hideTip(); }
+        });
+
+        g.appendChild(ring);
+        g.appendChild(arc);
+        g.appendChild(dot);
+        g.appendChild(label);
+        g.appendChild(hit);
+        topology.appendChild(g);
+
+        agentRefs[key] = { g: g, dot: dot, arc: arc, ring: ring, label: label, edge: edge };
+      });
+
+      // hive node
+      var hg = el("g", {});
+      hg.appendChild(el("circle", {
+        cx: hc[0], cy: hc[1], r: 44, fill: "url(#coreGlow)",
+        "class": "core-breathe" + (hiveActive ? "" : " quiet")
+      }));
+      hg.appendChild(el("circle", {
+        cx: hc[0], cy: hc[1], r: 21, fill: "none", stroke: "#7FA8FF",
+        "stroke-opacity": ".75", "stroke-width": "1.3"
+      }));
+      hg.appendChild(el("circle", { cx: hc[0], cy: hc[1], r: 6, fill: "#DFE8FF" }));
+
+      var nameText = el("text", {
+        x: hc[0], y: hc[1] + 48, "text-anchor": "middle", "class": "label name"
+      });
+      nameText.textContent = shortName(hive.name, 30);
+      hg.appendChild(nameText);
+
+      var subText = el("text", {
+        x: hc[0], y: hc[1] + 64, "text-anchor": "middle", "class": "label sub"
+      });
+      subText.textContent = (hive.engine || "?") + (hive.version ? " " + hive.version : "") +
+        " · " + agents.length + " agent";
+      hg.appendChild(subText);
+
+      var hkey = "hive:" + hive.name;
+      var hhit = el("circle", {
+        cx: hc[0], cy: hc[1], r: 32, fill: "transparent", "class": "hit",
+        tabindex: "0", role: "button", "aria-label": "hive " + hive.name
+      });
+      hhit.addEventListener("mouseenter", function (evt) {
+        hovered = hkey; lastPointer = { x: evt.clientX, y: evt.clientY };
+        showTipFor(hkey, evt);
+      });
+      hhit.addEventListener("mousemove", function (evt) {
+        lastPointer = { x: evt.clientX, y: evt.clientY };
+        if (hovered === hkey) positionTip();
+      });
+      hhit.addEventListener("mouseleave", function () {
+        if (hovered === hkey) { hovered = null; hideTip(); }
+      });
+      hhit.addEventListener("click", function (evt) {
+        evt.stopPropagation();
+        openDrawer("hive", hive.name, null);
+      });
+      hhit.addEventListener("keydown", function (evt) {
+        if (evt.key === "Enter" || evt.key === " ") {
+          evt.preventDefault();
+          openDrawer("hive", hive.name, null);
+        }
+      });
+      hhit.addEventListener("focus", function () {
+        var r = hhit.getBoundingClientRect();
+        lastPointer = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        hovered = hkey; showTipFor(hkey, null);
+      });
+      hhit.addEventListener("blur", function () {
+        if (hovered === hkey) { hovered = null; hideTip(); }
+      });
+      hg.appendChild(hhit);
+      topology.appendChild(hg);
     });
-    // One pulse at a time, in order (a queue keeps them from stacking into noise).
-    if (queueing) { fresh.forEach(function (e) { queue.push(e); }); return; }
-    fresh.forEach(function (e) { queue.push(e); });
-    drainQueue();
+
+    updateArcs();
+    updateResting();
+    updateAgoLabels();
   }
 
-  var queue = [];
-  var queueing = false;
+  // ── header / feed ─────────────────────────────────────────────────────
+  function updateHeader() {
+    var hives = (state && state.hives) || [];
+    var total = 0, active = 0;
+    hives.forEach(function (h) {
+      (h.agents || []).forEach(function (a) {
+        total++;
+        if (ACTIVE_OR_OUTPUT[a.phase]) active++;
+      });
+    });
+    var sub = document.getElementById("subtitle");
+    if (hives.length) {
+      sub.textContent = "实时看着 " + hives.length + " 个 hive 里的 " + total + " 个 agent" +
+        (active ? " · " + active + " 个正在活动" : "") + " · 悬停查看，点击 hive 展开";
+    } else {
+      sub.textContent = "等待第一个 hive";
+    }
+    var evs = allEvents();
+    var last = evs.length ? evs[evs.length - 1] : null;
+    var le = document.getElementById("last-event");
+    if (last) le.innerHTML = '最近事件 <span data-ago="' + last.at + '"></span>';
+    else le.textContent = "还没有事件";
+    updateAgoLabels();
+  }
 
+  function updateAgoLabels() {
+    var els = document.querySelectorAll("[data-ago]");
+    for (var i = 0; i < els.length; i++) {
+      var ts = parseFloat(els[i].getAttribute("data-ago"));
+      var compact = els[i].getAttribute("data-ago-compact") === "1";
+      els[i].textContent = ago(ts, compact);
+    }
+    var durs = document.querySelectorAll("[data-dur]");
+    for (var j = 0; j < durs.length; j++) {
+      var start = parseFloat(durs[j].getAttribute("data-dur"));
+      durs[j].textContent = "已 " + fmtDur(nowSec() - start);
+    }
+  }
+
+  function renderFeed() {
+    var list = document.getElementById("feed-list");
+    var evs = allEvents().slice(-5).reverse();
+    feedEl.style.display = evs.length ? "" : "none";
+    var html = "";
+    evs.forEach(function (e) {
+      var p = PHASES[e.phase] || PHASES.created;
+      html += '<li><span class="feed-dot" style="background:' + p.color + '"></span>' +
+        '<span class="feed-who">' + esc(e.agent || "?") + '</span>' +
+        '<span class="feed-text">' + esc(eventSummary(e)) + '</span>' +
+        '<span class="feed-time" data-ago="' + e.at + '" data-ago-compact="1"></span></li>';
+    });
+    list.innerHTML = html;
+    updateAgoLabels();
+  }
+
+  // ── arcs / resting (1s tick) ──────────────────────────────────────────
+  function updateArcs() {
+    var now = nowSec();
+    var C = 2 * Math.PI * 13;
+    for (var key in agentRefs) {
+      var r = agentRefs[key];
+      var rest = key.slice(6);
+      var idx = rest.lastIndexOf("/");
+      var a = findAgent(rest.slice(0, idx), rest.slice(idx + 1));
+      if (!a) continue;
+      if (!ACTIVE_OR_OUTPUT[a.phase]) {
+        r.arc.setAttribute("opacity", "0");
+        continue;
+      }
+      var st = phaseStart(rest.slice(0, idx), rest.slice(idx + 1), a.phase);
+      var elapsed = st ? Math.max(0, now - st) : 0;
+      var progress = Math.min(1, elapsed / 60);
+      r.arc.setAttribute("opacity", "0.9");
+      r.arc.setAttribute("stroke-dashoffset", (C * (1 - progress)).toFixed(2));
+    }
+  }
+
+  function updateResting() {
+    for (var key in agentRefs) {
+      var r = agentRefs[key];
+      var rest = key.slice(6);
+      var idx = rest.lastIndexOf("/");
+      var a = findAgent(rest.slice(0, idx), rest.slice(idx + 1));
+      if (!a) continue;
+      var resting = isResting(a);
+      if (resting) r.g.classList.add("resting"); else r.g.classList.remove("resting");
+      r.dot.setAttribute("r", resting ? "3.5" : "5.5");
+    }
+  }
+
+  // ── tooltip ───────────────────────────────────────────────────────────
+  function showTipFor(key, evt) {
+    if (evt) lastPointer = { x: evt.clientX, y: evt.clientY };
+    var html = "";
+    if (key.indexOf("hive:") === 0) {
+      var hiveName = key.slice(5);
+      var h = findHive(hiveName);
+      if (!h) { hideTip(); return; }
+      var agents = h.agents || [];
+      var act = 0;
+      agents.forEach(function (a) { if (ACTIVE_OR_OUTPUT[a.phase]) act++; });
+      html = '<div class="t-head"><span class="t-dot" style="background:#7FA8FF"></span>' +
+        esc(h.name) + '</div>' +
+        '<div class="t-sub">' + esc(h.engine || "?") + (h.version ? " " + esc(h.version) : "") +
+        ' · ' + agents.length + ' 个 agent' + (act ? "，" + act + " 个在活动" : "") + '</div>' +
+        '<div class="t-ev">最近事件 ' +
+        (h.last_event_at ? '<span data-ago="' + h.last_event_at + '"></span>' : "—") + '</div>' +
+        '<div class="t-hint">点击打开这个 hive 的抽屉</div>';
+    } else {
+      var rest = key.slice(6);
+      var i = rest.lastIndexOf("/");
+      var hn = rest.slice(0, i), an = rest.slice(i + 1);
+      var a = findAgent(hn, an);
+      if (!a) { hideTip(); return; }
+      var p = PHASES[a.phase] || PHASES.created;
+      var st = phaseStart(hn, an, a.phase);
+      var dur = st ? fmtDur(nowSec() - st) : "";
+      var evs = eventsFor(hn, an);
+      var lastEv = evs.length ? evs[evs.length - 1] : null;
+      html = '<div class="t-head"><span class="t-dot" style="background:' + p.color + '"></span>' +
+        esc(a.name) + '</div>' +
+        '<div class="t-sub">' + esc(p.label) + (dur ? " · 已 " + dur : "") + '</div>' +
+        (lastEv ? '<div class="t-ev">' + esc(eventSummary(lastEv)) + '</div>' : "") +
+        '<div class="t-hint">点击查看详情</div>';
+    }
+    tip.innerHTML = html;
+    tip.style.display = "block";
+    positionTip();
+    updateAgoLabels();
+  }
+  function positionTip() {
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    var x = lastPointer.x + 16, y = lastPointer.y + 16;
+    if (x + w > window.innerWidth - 12) x = lastPointer.x - w - 16;
+    if (y + h > window.innerHeight - 12) y = lastPointer.y - h - 16;
+    tip.style.left = Math.max(12, x) + "px";
+    tip.style.top = Math.max(12, y) + "px";
+  }
+  function hideTip() { tip.style.display = "none"; }
+
+  // ── drawer ────────────────────────────────────────────────────────────
+  function hashFor(d) {
+    if (!d) return "";
+    if (d.kind === "hive") return "#hive=" + encodeURIComponent(d.hive);
+    return "#agent=" + encodeURIComponent(d.hive) + "/" + encodeURIComponent(d.agent);
+  }
+  function syncHash() {
+    try {
+      var next = hashFor(drawer) || (location.pathname + location.search);
+      history.replaceState(null, "", next);
+    } catch (err) { /* file:// or sandboxed host — hash is decorative */ }
+  }
+  function applyHash() {
+    var h = location.hash || "";
+    if (h.indexOf("#hive=") === 0) {
+      openDrawer("hive", decodeURIComponent(h.slice(6)), null);
+    } else if (h.indexOf("#agent=") === 0) {
+      var rest = decodeURIComponent(h.slice(7));
+      var i = rest.indexOf("/");
+      if (i > 0) openDrawer("agent", rest.slice(0, i), rest.slice(i + 1));
+    } else if (drawer) {
+      closeDrawer();
+    }
+  }
+  function openDrawer(kind, hiveName, agentName) {
+    drawer = { kind: kind, hive: hiveName, agent: agentName };
+    drawerSeq++;
+    if (kind === "hive") delete hiveDetails[hiveName];
+    groundCache = {};
+    drawerEl.classList.add("open");
+    document.body.classList.add("drawer-open");
+    drawerEl.setAttribute("aria-hidden", "false");
+    if (hovered) { hovered = null; hideTip(); }
+    renderDrawer();
+    drawStage();
+    refreshDrawerDetails(drawerSeq);
+    syncHash();
+  }
+  function closeDrawer() {
+    if (!drawer) return;
+    drawer = null;
+    drawerSeq++;
+    drawerEl.classList.remove("open");
+    document.body.classList.remove("drawer-open");
+    drawerEl.setAttribute("aria-hidden", "true");
+    drawStage();
+    syncHash();
+  }
+
+  function hiveGroundPath(name) {
+    var det = hiveDetails[name];
+    if (det && det.state === "ok" && det.data) {
+      var ws = det.data.workspaces || [];
+      if (ws.length && ws[0].path) return ws[0].path;
+    }
+    var h = findHive(name);
+    if (h && h.agents && h.agents.length && h.agents[0].cwd) return h.agents[0].cwd;
+    return "";
+  }
+  function refreshDrawerDetails(seq) {
+    if (!drawer) return;
+    if (drawer.kind === "hive") {
+      var name = drawer.hive;
+      if (!hiveDetails[name]) {
+        hiveDetails[name] = { state: "loading" };
+        fetchJson("/api/hive?name=" + encodeURIComponent(name), function (j) {
+          if (j && j.found) hiveDetails[name] = { state: "ok", data: j };
+          else if (j === null) hiveDetails[name] = { state: "unavailable" };
+          else hiveDetails[name] = { state: "missing" };
+          if (drawer && drawer.kind === "hive" && drawer.hive === name && seq === drawerSeq) {
+            renderDrawer();
+            refreshGround(hiveGroundPath(name), seq);
+          }
+        });
+      }
+      refreshGround(hiveGroundPath(name), seq);
+    } else if (drawer.kind === "agent") {
+      var a = findAgent(drawer.hive, drawer.agent);
+      refreshGround(a ? (a.cwd || "") : "", seq);
+    }
+  }
+  function refreshGround(path, seq) {
+    var key = path || "";
+    if (groundCache[key]) return;
+    groundCache[key] = { state: "loading" };
+    fetchJson("/api/ground?path=" + encodeURIComponent(key), function (j) {
+      if (j === null) groundCache[key] = { state: "missing" };
+      else groundCache[key] = { state: "ok", data: j };
+      if (drawer && seq === drawerSeq) renderDrawer();
+    });
+  }
+  function fetchJson(url, cb) {
+    fetch(url).then(function (r) {
+      if (!r.ok) return null;
+      return r.json();
+    }).then(function (j) { cb(j); }).catch(function () { cb(null); });
+  }
+
+  function parseGround(raw) {
+    var out = { description: "", body: [], pins: [] };
+    var dm = raw.match(/<ground\b[^>]*description="([^"]*)"/);
+    if (dm) out.description = decodeEntities(dm[1]);
+    var bm = raw.match(/<body>([\s\S]*?)<\/body>/);
+    if (bm) {
+      var text = decodeEntities(bm[1].replace(/<[^>]+>/g, "")).trim();
+      out.body = text.split(/\n{2,}/).filter(function (p) { return p.trim(); });
+    }
+    var pinRe = /<pin\b[^>]*\blabel="([^"]*)"[^>]*\bdesc="([^"]*)"/g;
+    var pm;
+    while ((pm = pinRe.exec(raw))) {
+      out.pins.push({ label: decodeEntities(pm[1]), desc: decodeEntities(pm[2]) });
+    }
+    return out;
+  }
+
+  function groundSectionHtml(path) {
+    var g = groundCache[path || ""];
+    if (!g || g.state !== "ok") return "";
+    var d = g.data;
+    if (!d || !d.found) {
+      return '<div class="d-section"><div class="d-section-title">它的世界 · GROUND.md</div>' +
+        '<p class="d-note">这个位置没有 GROUND.md</p></div>';
+    }
+    var parsed = parseGround(d.text || "");
+    var html = '<div class="d-section"><div class="d-section-title">它的世界 · GROUND.md</div>';
+    if (d.root) html += '<div class="d-ground-path">' + esc(d.root) + '</div>';
+    html += '<div class="d-ground">';
+    if (parsed.description) {
+      html += '<p style="color:var(--ink)">' + esc(parsed.description) + '</p>';
+    }
+    parsed.body.forEach(function (p) { html += '<p>' + esc(p) + '</p>'; });
+    html += '</div>';
+    if (parsed.pins.length) {
+      html += '<div style="margin-top:8px">';
+      parsed.pins.slice(0, 8).forEach(function (pin) {
+        html += '<div class="d-pin"><span class="pin-label">' + esc(pin.label) + '</span>' +
+          (pin.desc ? ' · ' + esc(pin.desc) : '') + '</div>';
+      });
+      html += '</div>';
+    }
+    return html + '</div>';
+  }
+
+  function eventsListHtml(evs) {
+    if (!evs.length) return "";
+    var html = '<div class="d-section"><div class="d-section-title">最近事件</div><ul class="d-events">';
+    evs.forEach(function (e) {
+      html += '<li><span class="when" data-ago="' + e.at + '" data-ago-compact="1"></span>' +
+        '<span>' + esc(eventSummary(e)) + '</span></li>';
+    });
+    return html + '</ul></div>';
+  }
+
+  function hiveDrawerHtml(h) {
+    var agents = h.agents || [];
+    var active = 0, idle = 0;
+    agents.forEach(function (a) {
+      if (a.phase === "idle") idle++;
+      else if (ACTIVE_OR_OUTPUT[a.phase]) active++;
+    });
+    var html = "";
+    html += '<div class="d-meta">';
+    if (h.engine) html += '<span class="d-tag">' + esc(h.engine) +
+      (h.version ? " " + esc(h.version) : "") + '</span>';
+    html += '<span class="d-tag">' + agents.length + ' 个 agent</span>';
+    html += '</div>';
+    html += '<p class="d-lede">一个 hive 是一组跑在同一引擎上的 agent 会话。这里实时显示它有哪些成员、刚刚发生了什么。</p>';
+    html += '<div class="d-section"><div class="d-section-title">此刻</div><div class="d-kv">';
+    html += '<dt>在活动</dt><dd>' + active + ' 个</dd>';
+    html += '<dt>空闲</dt><dd>' + idle + ' 个</dd>';
+    html += '<dt>最近事件</dt><dd>' +
+      (h.last_event_at ? '<span data-ago="' + h.last_event_at + '"></span>' : "—") + '</dd>';
+    html += '<dt>地址</dt><dd class="d-mono">' + esc(h.address || "—") + '</dd>';
+    html += '</div></div>';
+
+    html += '<div class="d-section"><div class="d-section-title">成员</div>';
+    if (!agents.length) html += '<p class="d-note">现在没有活着的 agent。</p>';
+    agents.forEach(function (a) {
+      var p = PHASES[a.phase] || PHASES.created;
+      html += '<div class="d-row clickable" data-agent="' + esc(a.name) + '">' +
+        '<span class="t-dot" style="background:' + p.color + '"></span>' +
+        '<span class="d-row-name">' + esc(a.name) + '</span>' +
+        '<span class="d-row-meta">' + esc(p.label) + '</span></div>';
+    });
+    html += '</div>';
+
+    var det = hiveDetails[h.name];
+    if (det && det.state === "ok" && det.data) {
+      var d = det.data;
+      if (d.workspaces && d.workspaces.length) {
+        html += '<div class="d-section"><div class="d-section-title">工作区</div>';
+        d.workspaces.forEach(function (w) {
+          html += '<div class="d-row"><span class="d-row-name">' +
+            esc(w.name || w.title || w.id || "workspace") + '</span>' +
+            '<span class="d-row-meta d-mono">' + esc(w.path || "") + '</span></div>';
+        });
+        html += '</div>';
+      }
+      if (d.presets && d.presets.length) {
+        html += '<div class="d-section"><div class="d-section-title">Preset</div>';
+        d.presets.forEach(function (p) {
+          html += '<div class="d-pin"><span class="pin-label">' +
+            esc(p.name || p.id || "preset") + '</span>' +
+            (p.description ? ' · ' + esc(p.description) : '') + '</div>';
+        });
+        html += '</div>';
+      }
+    }
+
+    html += eventsListHtml(eventsFor(h.name, null).slice(-6).reverse());
+    html += groundSectionHtml(hiveGroundPath(h.name));
+    return html;
+  }
+
+  function agentDrawerHtml(hiveName, a) {
+    if (!a) return '<p class="d-note">这个 agent 已经不在 hive 里了。</p>';
+    var p = PHASES[a.phase] || PHASES.created;
+    var st = phaseStart(hiveName, a.name, a.phase);
+    var html = '<button class="d-back" type="button" data-back>← ' + esc(hiveName) + '</button>';
+    html += '<div class="d-meta"><span class="d-tag" style="border-color:' + p.color +
+      '55;color:' + p.color + '">' + esc(p.label) + '</span>' +
+      (a.preset ? '<span class="d-tag">preset ' + esc(a.preset) + '</span>' : '') + '</div>';
+    html += '<p class="d-lede">一个 agent 是 hive 里的一个会话，有自己的工作目录和 preset。</p>';
+    html += '<div class="d-section"><div class="d-section-title">此刻</div><div class="d-kv">';
+    html += '<dt>状态</dt><dd>' + esc(p.label) +
+      (st ? ' · <span data-dur="' + st + '"></span>' : '') + '</dd>';
+    html += '<dt>最近事件</dt><dd>' + esc(a.last_event ? (EVENT_TEXT[a.last_event] || a.last_event) : "—") + '</dd>';
+    html += '<dt>工作目录</dt><dd class="d-mono">' + esc(a.cwd || "—") + '</dd>';
+    html += '<dt>会话 id</dt><dd class="d-mono">' + esc(a.id || "—") + '</dd>';
+    html += '</div></div>';
+    html += eventsListHtml(eventsFor(hiveName, a.name).slice(-6).reverse());
+    html += groundSectionHtml(a.cwd || "");
+    return html;
+  }
+
+  function renderDrawer() {
+    if (!drawer) return;
+    var kicker = document.getElementById("drawer-kicker");
+    var title = document.getElementById("drawer-title");
+    var body = document.getElementById("drawer-body");
+    if (drawer.kind === "hive") {
+      kicker.textContent = "Hive";
+      title.textContent = drawer.hive;
+      var h = findHive(drawer.hive);
+      body.innerHTML = h ? hiveDrawerHtml(h) : '<p class="d-note">这个 hive 已经不在视野里了。</p>';
+    } else {
+      kicker.textContent = "Agent";
+      title.textContent = drawer.agent;
+      var a = findAgent(drawer.hive, drawer.agent);
+      body.innerHTML = agentDrawerHtml(drawer.hive, a);
+    }
+    var rows = body.querySelectorAll("[data-agent]");
+    for (var i = 0; i < rows.length; i++) {
+      (function (row) {
+        row.addEventListener("click", function () {
+          openDrawer("agent", drawer.hive, row.getAttribute("data-agent"));
+        });
+      })(rows[i]);
+    }
+    var back = body.querySelector("[data-back]");
+    if (back) back.addEventListener("click", function () { openDrawer("hive", drawer.hive, null); });
+    updateAgoLabels();
+  }
+
+  // ── event pulses ──────────────────────────────────────────────────────
+  function animateNewEvents() {
+    var evs = allEvents();
+    if (seenEvents === null) {
+      seenEvents = {};
+      evs.forEach(function (e) { seenEvents[e.hive + ":" + e.seq] = 1; });
+      return;
+    }
+    evs.forEach(function (e) {
+      var k = e.hive + ":" + e.seq;
+      if (!seenEvents[k]) {
+        seenEvents[k] = 1;
+        queue.push(e);
+        if (queue.length > 5) queue.shift();
+      }
+    });
+    if (queue.length) drainQueue();
+  }
   function drainQueue() {
-    if (queueing) return;
-    if (!queue.length) return;
-    queueing = true;
+    if (draining || !queue.length) return;
+    draining = true;
     var e = queue.shift();
-    pulse(e, function () {
-      queueing = false;
-      drainQueue();
-    });
+    pulse(e, function () { draining = false; drainQueue(); });
   }
-
   function pulse(e, done) {
-    var hivePos = positions[e.hive];
-    var agentPos = positions[e.hive + "/" + (e.agent || "")];
-    // Clicking/hovering an empty slot: nothing to draw, move on.
+    var hivePos = positions["hive:" + e.hive];
+    var agentPos = positions["agent:" + e.hive + "/" + (e.agent || "")];
     if (!hivePos || !agentPos) { done(); return; }
-    var outward = (e.phase === "output" || e.phase === "idle" || e.phase === "closed");
+    var color = (PHASES[e.phase] || PHASES.created).color;
+    var outward = e.phase === "output" || e.phase === "idle" || e.phase === "closed";
+    if (REDUCED) {
+      flashRing(agentPos, color);
+      done();
+      return;
+    }
     var from = outward ? agentPos : hivePos;
     var to = outward ? hivePos : agentPos;
-    var color = phaseColor[e.phase] || "#7AA2FF";
     var dot = el("circle", { cx: from[0], cy: from[1], r: 3.2, fill: color, opacity: ".95" });
     pulses.appendChild(dot);
-    var ring = el("circle", { cx: agentPos[0], cy: agentPos[1], r: 5, fill: "none", stroke: color, "stroke-width": "1" });
+    var ring = el("circle", {
+      cx: agentPos[0], cy: agentPos[1], r: 5, fill: "none", stroke: color,
+      "stroke-width": "1", "stroke-opacity": ".7"
+    });
     pulses.appendChild(ring);
-
     var t0 = performance.now();
     var DURATION = 620;
     function step(t) {
@@ -351,31 +1112,74 @@
       dot.setAttribute("opacity", String(0.95 * (1 - ease * 0.7)));
       ring.setAttribute("r", String(5 + ease * 10));
       ring.setAttribute("stroke-opacity", String(0.7 * (1 - ease)));
-      if (u < 1) {
-        requestAnimationFrame(step);
-      } else {
-        dot.remove();
-        ring.remove();
-        done();
-      }
+      if (u < 1) requestAnimationFrame(step);
+      else { dot.remove(); ring.remove(); done(); }
     }
     requestAnimationFrame(step);
   }
+  function flashRing(pos, color) {
+    var ring = el("circle", {
+      cx: pos[0], cy: pos[1], r: 11, fill: "none", stroke: color,
+      "stroke-width": "1.2", "stroke-opacity": ".7"
+    });
+    pulses.appendChild(ring);
+    setTimeout(function () { ring.remove(); }, 450);
+  }
 
-  // ── websocket ──────────────────────────────────────────────────────────
+  // ── connection ────────────────────────────────────────────────────────
+  function setConnected(on) {
+    document.getElementById("conn").classList.toggle("off", !on);
+    document.getElementById("conn-text").textContent = on ? "实时连接" : "重连中…";
+  }
   function connect() {
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
     var ws = new WebSocket(proto + location.host + "/ws");
+    ws.onopen = function () { setConnected(true); };
     ws.onmessage = function (msg) {
       try {
         var frame = JSON.parse(msg.data);
-        if (frame.type === "state") render(frame);
+        if (frame.type === "state") {
+          state = frame;
+          renderState();
+        }
       } catch (err) { /* ignore malformed frame */ }
     };
     ws.onclose = function () {
+      setConnected(false);
       setTimeout(connect, 1200);
     };
   }
+
+  function renderState() {
+    drawStage();
+    updateHeader();
+    if (feedPaused) pendingFeed = true; else renderFeed();
+    if (drawer) renderDrawer();
+    animateNewEvents();
+    if (!hashApplied) { hashApplied = true; applyHash(); }
+  }
+
+  // ── interactions ──────────────────────────────────────────────────────
+  svg.addEventListener("click", function (evt) { if (evt.target === svg) closeDrawer(); });
+  document.addEventListener("keydown", function (evt) { if (evt.key === "Escape") closeDrawer(); });
+  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+  feedEl.addEventListener("mouseenter", function () {
+    feedPaused = true; feedEl.classList.add("paused");
+  });
+  feedEl.addEventListener("mouseleave", function () {
+    feedPaused = false; feedEl.classList.remove("paused");
+    if (pendingFeed) { pendingFeed = false; renderFeed(); }
+  });
+  window.addEventListener("resize", function () {
+    drawStage();
+    if (hovered) showTipFor(hovered, null);
+  });
+  window.addEventListener("hashchange", applyHash);
+  setInterval(function () {
+    updateAgoLabels();
+    updateArcs();
+    updateResting();
+  }, 1000);
 
   connect();
 })();
