@@ -48,16 +48,19 @@ host 彼此不可见，但共享同一条 zenoh session。`MatrixNamespace.hosts
 
 ## Implementation Notes
 
-- Implemented in worktree `.playground/wt-hosts-bus` (branch `hosts-bus`, off dev@fdefab55),
-  by emanation `work/hosts-bus-impl`; not committed yet.
+- Implemented by emanation `work/hosts-bus-impl`; commit 2f76114c is on `dev` (the
+  worktree `.playground/wt-hosts-bus` is historical).
 - `HostTarget` (`project_id|host_name`), `HostsKeyspace` (keys `MOSS/hosts/{project_id}/{host_name}/alive`
   and `.../inbox`), `HostMessage` (jsonl fields `from/to/text/ts/protocol`; `text` protocol = raw line),
   `HostSubscription` (async iterator), `NetworkHosts`. `discover()` reuses `resolve_network` +
   `create_zenoh_session_from_metadata(is_host=False)`; never starts Matrix.
 - `subscribe(protocol="jsonl", all=False)` — own inbox by default; `all=True` = all inboxes.
-- `moss hosts list | send <project_id|host_name> <text> | subscribe [--all] [--protocol]`
-  (`cli/hosts_cli.py`).
+- `moss hosts list | send <project_id|host_name> [text] | subscribe [--all]`
+  (`cli/hosts_cli.py`). The CLI speaks plain text only (`protocol="text"`); text omitted or
+  `-` reads stdin (`... <<< hi` / `echo hi | ...`); `--protocol` removed from the CLI.
 - Tests: `tests/ghoshell_moss/core/blueprint/test_hosts_bus.py` 14 passed (fake-session verbs,
   wire round-trip, addressing).
-- Open: a running Host/matrix host does not auto-declare a bus liveness token yet (only processes
-  using NetworkHosts / the CLI appear online). `hosts list` includes self (marked `(self)`).
+- Host liveness: `MatrixImpl.__aenter__` declares it when `this.is_host` (right after presence),
+  deriving `HostTarget` from `this.address` (host/{name}/{project_id}); `ZenohAdapter.declare_host_liveness`
+  only owns the zenoh token mechanics and the matrix exit stack undeclares it. So a running host
+  appears in `hosts list` without using the CLI. `hosts list` includes self (marked `(self)`).

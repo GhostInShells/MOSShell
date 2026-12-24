@@ -706,6 +706,25 @@ class MatrixImpl(Matrix):
             )
             await self._async_exit_stack.enter_async_context(self._presence)
 
+            # 2.5 host 自己也是 hosts 总线上的一个 host: 在 scope-less 的 alive key
+            #     上挂 liveness token, 退出时撤掉. 身份来自 this.address —
+            #     host/{name}/{project_id}; 只有 host 挂, worker 不冒充.
+            if self.this.is_host:
+                declare = getattr(self._adapter, 'declare_host_liveness', None)
+                if declare is not None:
+                    from ghoshell_moss.core.blueprint.host import HostTarget
+                    codec = self.this.address_codec
+                    target = HostTarget(project_id=codec.uid, host_name=codec.name)
+                    token = declare(target)
+
+                    def _undeclare_host_liveness(_token=token):
+                        try:
+                            _token.undeclare()
+                        except RuntimeError:
+                            pass
+
+                    self._async_exit_stack.callback(_undeclare_host_liveness)
+
             # 3. force_fetch TopicService + Session 触发 provider chain,
             #    进 async ctx 让它们跑到关闭
             topic_service = self._container.force_fetch(TopicService)

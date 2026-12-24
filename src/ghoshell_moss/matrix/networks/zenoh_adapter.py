@@ -138,6 +138,20 @@ class ZenohAdapter(MatrixNetworkAdapter):
         )
         return self
 
+    def declare_host_liveness(self, target):
+        """Declare this host's liveness token on the scope-less host bus.
+
+        Returns a handle with ``undeclare()`` — the caller owns its lifetime (MatrixImpl
+        declares it at startup and undeclares it on exit). The zenoh key mechanics stay
+        here; who is a host and what its address is belong to MatrixImpl.
+        """
+        from ghoshell_moss.core.blueprint.host import HostsKeyspace
+        if self._session is None:
+            raise RuntimeError('ZenohAdapter not started — cannot declare host liveness')
+        return self._session.liveliness().declare_token(
+            HostsKeyspace().alive_key(target),
+        )
+
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         if self._closed:
             return

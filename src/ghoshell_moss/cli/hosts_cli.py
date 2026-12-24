@@ -1,10 +1,15 @@
 """Hosts CLI — the scope-less host bus inside one network.
 
-``moss hosts list`` lists hosts online in the current network (any scope); ``send``
-posts a message to a host's inbox; ``subscribe`` prints messages arriving in this
-host's inbox. All three only open a zenoh session using the workspace's network
-metadata — they never boot a matrix runtime. A host address is
-``<project_id>|<host_name>``.
+Like unix talk for ghosts on the same network:
+
+    moss hosts list                       # who is online
+    moss hosts send proj|moss "hello"     # one message
+    echo "hello" | moss hosts send proj|moss
+    moss hosts subscribe                  # wait for messages on this host's inbox
+
+A host address is ``<project_id>|<host_name>``. The CLI speaks plain text only
+(raw utf-8 payload). All verbs only open a zenoh session using the workspace's
+network metadata — they never boot a matrix runtime.
 """
 
 from __future__ import annotations
@@ -59,19 +64,21 @@ def list_hosts():
 @hosts_app.command("send")
 def send(
         target: str = typer.Argument(..., help="Destination host address: <project_id>|<host_name>."),
-        text: str = typer.Argument(None, help="Message text; `-` or omitted reads stdin."),
-        protocol: str = typer.Option("jsonl", "--protocol", help="Wire protocol: jsonl | text."),
+        text: str = typer.Argument(
+            None,
+            help="Message text. Omit (or `-`) to read from stdin, e.g. `echo hi | moss hosts send a|b` or `moss hosts send a|b <<< hi`.",
+        ),
 ):
-    """Send one message to a host's inbox."""
+    """Send one plain-text message to a host's inbox."""
     if text is None or text == "-":
         text = sys.stdin.read()
     if not text:
-        print_error("empty message — pass text or write it to stdin.")
+        print_error("empty message — pass text or pipe it to stdin.")
         raise typer.Exit(code=1)
 
     async def _run() -> None:
         async with _discover_hosts() as hosts:
-            message = await hosts.send(target, text, protocol=protocol)
+            message = await hosts.send(target, text, protocol="text")
             print_success(f"sent to {message.receiver} ({len(message.text)} chars)")
 
     try:
@@ -89,20 +96,21 @@ def subscribe(
         all: bool = typer.Option(
             False, "--all", help="Receive every host's inbox on the bus, not only this host's.",
         ),
-        protocol: str = typer.Option("jsonl", "--protocol", help="Wire protocol: jsonl | text."),
 ):
     """Listen on the host bus (own inbox by default) and print messages as they arrive."""
     async def _run() -> None:
         async with _discover_hosts() as hosts:
-            subscription = hosts.subscribe(protocol=protocol, all=all)
+            subscription = hosts.subscribe(protocol="text", all=all)
             print_success(
                 f"subscribed: {hosts.target} — {hosts.network.name} "
                 f"({'all inboxes' if all else 'own inbox'})"
             )
             try:
                 async for message in subscription:
-                    sender = message.sender or "?"
-                    echo(f"[{message.ts:.0f}] {sender} -> {message.receiver}: {message.text}")
+                    if all:
+                        echo(f"{message.receiver}: {message.text}")
+                    else:
+                        echo(message.text)
             finally:
                 await subscription.close()
 
