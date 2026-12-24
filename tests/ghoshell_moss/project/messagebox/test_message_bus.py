@@ -67,6 +67,27 @@ class TestPosting:
         assert view.cursor == 1
         assert view.unread == 0
 
+    def test_send_accepts_a_moss_message_and_encodes_it_as_jsonl(self, bus):
+        from ghoshell_moss.core.blueprint.message_bus import MOSS_MESSAGE_TYPE, decode_moss_messages
+        from ghoshell_moss.message import Message as MossMessage
+
+        owner = bus.account()
+        room = owner.room("general")
+        room.add(WORKER)
+        rich = MossMessage.new(tag="hive").with_content("hello rich")
+        sent = owner.send(room.address, rich)
+        assert sent.message_type == MOSS_MESSAGE_TYPE
+
+        worker = bus.account(WORKER)
+        messages = worker.read(room.address)
+        assert messages[0].message_type == MOSS_MESSAGE_TYPE
+        decoded = decode_moss_messages(messages[0].body)
+        assert len(decoded) == 1
+        assert "hello rich" in decoded[0].to_content_string()
+        # Room.send takes the same body shape.
+        room.send([rich, MossMessage.new().with_content("second")])
+        assert len(worker.read(room.address)) == 1
+
     def test_audience_limits_members_but_not_the_owner(self, bus):
         owner = bus.account()
         room = owner.room("general")

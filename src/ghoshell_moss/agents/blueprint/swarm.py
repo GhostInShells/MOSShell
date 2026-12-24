@@ -25,9 +25,12 @@ Two sides:
 
 - :class:`SwarmServer` — bind a ``Hive`` to the contract and register it on a Matrix:
   ``await matrix.register(SwarmServer.new(matrix, hive))``.
-- :class:`SwarmAgent` — the client handle for one agent in a remote hive: the gateway
-  analogue of ``DoloresAgent``. ``steer`` sends one turn and waits for its answer;
-  ``inject`` lays context without waking; ``cancel`` stops the turn in flight.
+- :class:`SwarmAgentCap` — the client CAP for one agent in a remote hive (directly
+  instantiable: hive / preset / session id / workspace). ``steer`` sends one turn and
+  waits for its answer; ``inject`` lays context without waking; ``cancel`` stops the turn
+  in flight; ``state`` returns the typed ``AgentState``. Observation sugar for a hive's
+  roster / info is ``swarm_info`` / ``swarm_roster``. Pair it with ``swarm_monitor``
+  (live landscape) and the gateway / hive node (discovery + serving).
 
 The event cursor is the only observation channel: ``events(after=...)`` returns a bounded
 window of :class:`~ghoshell_moss.agents.blueprint.agent.AgentSessionEvent`s. A turn's
@@ -45,6 +48,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ghoshell_moss.code_as_prompt import CAP
 from ghoshell_moss.gateway.rpc import RpcService
 from ghoshell_moss.message import Message
 
@@ -65,6 +69,8 @@ from .hive import Hive
 __all__ = [
     "SWARM_SERVICE_TYPE",
     "SWARM_EVENT_BUFFER",
+    "SWARM_EVENT_KEY",
+    "SwarmPublishedEvent",
     "SwarmInfo",
     "SwarmRoster",
     "SwarmEventEntry",
@@ -81,13 +87,22 @@ __all__ = [
     "SwarmCancelRequest",
     "SwarmConfigureRequest",
     "SwarmServer",
-    "SwarmAgent",
+    "SwarmAgentCap",
     "SwarmTimeoutError",
+    "swarm_info",
+    "swarm_roster",
 ]
 
 SWARM_SERVICE_TYPE = "agent_swarm"
 """Service type of every hive on the gateway; the service name is the hive's name."""
 
+SWARM_EVENT_KEY = "event"
+"""Business key of the swarm event pub stream — every hive publishes its events here.
+
+This is the mesh observation surface: a monitor subscribes through the service operator
+(`operator.sub(RPC_KIND, SWARM_EVENT_KEY, ...)`) and sees every hive's control / return
+flow without going through the gateway. Payloads are `SwarmPublishedEvent` JSON.
+"""
 SWARM_EVENT_BUFFER = 2000
 """How many events the server keeps for pull-based ``events(after=...)`` cursors."""
 
@@ -116,6 +131,14 @@ class SwarmRoster(BaseModel):
 class SwarmEventEntry(BaseModel):
     """One event in the hive's pull buffer, stamped with its cursor position."""
 
+    seq: int
+    event: AgentSessionEvent
+
+
+class SwarmPublishedEvent(BaseModel):
+    """What a hive publishes on ``SWARM_EVENT_KEY`` — the mesh observation frame."""
+
+    hive: str
     seq: int
     event: AgentSessionEvent
 
@@ -217,6 +240,7 @@ class SwarmServer:
         self._logger = logger or logging.getLogger("moss.swarm")
         self._events: deque[SwarmEventEntry] = deque(maxlen=SWARM_EVENT_BUFFER)
         self._seq = 0
+        self._publishing = False
         self._dispose_events = None
         self._rpc = RpcService.new(
             matrix,
@@ -253,10 +277,12 @@ class SwarmServer:
 
     async def __aenter__(self) -> "SwarmServer":
         await self._rpc.__aenter__()
+        self._publishing = True
         self._dispose_events = self._hive.agents().on_event(self._record_event)
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        self._publishing = False
         if self._dispose_events is not None:
             try:
                 self._dispose_events()
@@ -269,7 +295,16 @@ class SwarmServer:
 
     def _record_event(self, event: AgentSessionEvent) -> None:
         self._seq += 1
-        self._events.append(SwarmEventEntry(seq=self._seq, event=event))
+        entry = SwarmEventEntry(seq=self._seq, event=event)
+        self._events.append(entry)
+        if self._publishing:
+            try:
+                payload = SwarmPublishedEvent(
+                    hive=self._name, seq=entry.seq, event=event,
+                ).model_dump_json().encode("utf-8")
+                self._rpc.provider.pub(SWARM_EVENT_KEY, payload)
+            except Exception:  # noqa: BLE001 — observation must never break the hive
+                self._logger.warning("swarm: publish event failed", exc_info=True)
 
     # -- method table ------------------------------------------------------
 
@@ -377,17 +412,33 @@ def _message_json(message: str | Message) -> dict[str, Any]:
     return Message.new(tag="user").with_content(message).model_dump(mode="json")
 
 
-class SwarmAgent:
-    """One agent in a remote hive, driven through the gateway.
+class SwarmAgentCap(CAP):
+    """One agent in a swarm hive — hive / preset / session id in, typed results out.
 
-    The gateway analogue of ``DoloresAgent``: ``steer`` sends one turn and returns its
-    final answer, ``inject`` lays context without waking the carrier, ``cancel`` stops the
-    turn in flight. ``async with`` opens a session under ``name`` and retires it on exit;
-    passing ``session_id`` takes up an existing session with ``watch`` instead.
+    Instantiate directly (no subclass)::
 
-    ``hive`` is the hive's name (the ``name`` in ``agent_swarm/<hive>``); ``gateway`` is a
+        cap = SwarmAgentCap(hive="dsh_0_2_0_rc_2", workspace="playground", preset="standard")
+        async with cap:
+            answer = await cap.steer("say hello")   # str, the turn's final answer
+            state = await cap.state()               # AgentState
+
+    ``steer`` sends one turn and returns its final answer; ``inject`` lays context without
+    waking the carrier; ``cancel`` stops the turn in flight; ``configure`` patches the
+    session settings; ``state`` is the typed :class:`AgentState`; ``retire`` ends the
+    membership. ``async with`` opens a session under ``name`` (auto-named when empty) and
+    retires it on exit; passing ``session_id`` takes up an existing session with ``watch``
+    instead.
+
+    ``hive`` is the hive's name (the name in ``agent_swarm/<hive>``); ``gateway`` is a
     :class:`~ghoshell_moss.gateway.client.GatewayClient`, a base URL, or ``None`` (discover
-    the workspace gateway).
+    the workspace gateway). The driver (the gateway transport + event cursor) is hidden
+    behind this surface.
+
+    The class only returns results — whether to bridge them to a MessageBox room (moss
+    ``Message`` bodies may carry images and other blocks) is the script's own logic
+    (``MessageBoxScript`` is the cap for that). The landscape of every hive is observed by
+    the ``swarm_monitor`` node; discover-hive info/roster sugar: ``swarm_info`` /
+    ``swarm_roster``.
     """
 
     hive: str = ""
@@ -456,7 +507,7 @@ class SwarmAgent:
 
     # -- lifecycle ----------------------------------------------------------
 
-    async def __aenter__(self) -> "SwarmAgent":
+    async def __aenter__(self) -> "SwarmAgentCap":
         await self._ensure_session()
         return self
 
@@ -560,3 +611,34 @@ class SwarmAgent:
         if after is None and page.next > self._cursor:
             self._cursor = page.next
         return page
+
+
+# --------------------------------------------------------------------------- #
+# Observation sugar — gateway calls for a hive's info and roster
+# --------------------------------------------------------------------------- #
+
+
+async def _call_hive(
+        hive: str, method: str, params: dict[str, Any] | None = None, gateway: Any = None,
+) -> Any:
+    from ghoshell_moss.gateway.client import GatewayClient
+
+    if isinstance(gateway, str):
+        client = GatewayClient(gateway)
+    elif gateway is None:
+        client = GatewayClient.discover()
+    else:
+        client = gateway
+    return await asyncio.to_thread(client.call, f"{SWARM_SERVICE_TYPE}/{hive}", method, params or {})
+
+
+async def swarm_info(hive: str, *, gateway: Any = None) -> SwarmInfo:
+    """Read a hive's identity and policy lists (``info``) — one gateway call."""
+    raw = await _call_hive(hive, "info", gateway=gateway)
+    return SwarmInfo.model_validate(raw)
+
+
+async def swarm_roster(hive: str, *, gateway: Any = None) -> list[AgentState]:
+    """Read a hive's current roster (``list``) — one gateway call."""
+    raw = await _call_hive(hive, "list", gateway=gateway)
+    return SwarmRoster.model_validate(raw).agents

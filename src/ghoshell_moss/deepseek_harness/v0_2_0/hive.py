@@ -5,8 +5,8 @@ Two objects, one boundary:
 - ``DshHive`` is the **place**: it holds the connection, reads the engine's declared workspaces and
   presets, and hands out a collection. It never knows how many agents exist.
 - ``DshAgents`` is the **collection**: it holds the roster keyed by the runtime name, opens and
-  takes up sessions, and owns the channel. It never invents policy — a workspace must be named, a
-  preset must be declared, and both are asked of the hive that owns it.
+  takes up sessions, and owns the event fan-out. It never invents policy — a workspace must be
+  named, a preset must be declared, and both are asked of the hive that owns it.
 
 The line is ownership and lifetime. Anything that outlives an agent (the connection, the declared
 places) belongs to the hive; anything that dies with the process (the roster) belongs to the
@@ -49,17 +49,10 @@ from ghoshell_moss.agents.blueprint.agent import (
     WorkspaceName,
 )
 from ghoshell_moss.agents.blueprint.hive import Hive
-from ghoshell_moss.core.blueprint.mindflow import Priority
-from ghoshell_moss.core.concepts.channel import Channel
-from ghoshell_moss.core.mindflow.notify_nucleus import new_notify_signal
-from ghoshell_moss.message import Message
 
 from .agent import DshAgentSession
 
 __all__ = ["DshAgents", "DshHive"]
-
-SignalSender = Callable[[Any], None]
-"""How a signal reaches the ghost — injected, so this module never imports Matrix."""
 
 _SNAPSHOT_WAIT = 5.0
 """How long ``open`` waits for the follow snapshot before falling back to an RPC read."""
@@ -87,14 +80,12 @@ class DshHive(Hive):
         *,
         name: str = "dsh",
         root: str | Path = "",
-        send_signal: SignalSender | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         self._connection = connection
         self._surface = DshConnectionSurface(connection)
         self._name = name
         self._root = Path(root).expanduser().resolve() if root else Path.cwd().resolve()
-        self._send_signal = send_signal
         self._logger = logger or logging.getLogger("moss.dsh_hive")
         self._workspaces: list[Workspace] = []
         self._presets: list[AgentPreset] = []
@@ -139,10 +130,6 @@ class DshHive(Hive):
     def project_root(self) -> str:
         """Where ``@``-file references in a send resolve from; the same directory as ``root``."""
         return str(self._root)
-
-    @property
-    def send_signal(self) -> SignalSender | None:
-        return self._send_signal
 
     @property
     def logger(self) -> logging.Logger:
@@ -273,8 +260,6 @@ class DshAgents(Agents):
         self._agents: dict[SessionName, DshAgentSession] = {}
         self._hooks: list[EventHook] = []
         self._tasks: dict[SessionName, asyncio.Task] = {}
-        self._subs: dict[SessionName, Callable[[], None]] = {}
-        self._fresh: set[SessionName] = set()
         self._started = False
 
     async def __aenter__(self) -> "DshAgents":
@@ -338,7 +323,6 @@ class DshAgents(Agents):
             name=name,
             preset=value.agentPreset or preset,
             workspace_id=place.id,
-            bumped=True,
         )
         if readonly:
             # Creation-time permission. dsh cannot express it in `session/create`, so it lands
@@ -353,7 +337,7 @@ class DshAgents(Agents):
             raise ValueError(f"dsh agents: {name!r} is already held")
         if not await self._session_exists(session_id):
             raise KeyError(f"dsh agents: no session {session_id!r} exists to watch")
-        agent = await self._attach(session_id, name=name, bumped=True)
+        agent = await self._attach(session_id, name=name)
         preset_id = await agent.engine_session.agent_preset() or ""
         if preset_id:
             agent.prime(preset=preset_id)
@@ -387,13 +371,6 @@ class DshAgents(Agents):
         for name in list(self._agents):
             await self.retire(name)
 
-    # -- presentation ------------------------------------------------------------------ #
-
-    def as_channel(self) -> Channel | None:
-        from .channel import new_agents_channel
-
-        return new_agents_channel(self)
-
     # -- internals ----------------------------------------------------------------------- #
 
     async def _attach(
@@ -404,7 +381,6 @@ class DshAgents(Agents):
         preset: str = "",
         cwd: str = "",
         workspace_id: str = "",
-        bumped: bool = False,
     ) -> DshAgentSession:
         session = self._hive.connection.attach_session(session_id, self._hive.logger)
         # The session is a lifecycle object: `__aenter__` starts the consume loop that turns
@@ -431,11 +407,6 @@ class DshAgents(Agents):
                 cwd = ""
         agent.prime(preset=preset, cwd=cwd, workspace_id=workspace_id)
         self._agents[name] = agent
-        if bumped:
-            self._fresh.add(name)
-        # The subscription belongs to the runtime task's lifetime, not to the caller's: `_discord`
-        # drops it, and `_govern` calls `_discord` however the task ends.
-        self._subs[name] = agent.on_turn_end(self._turn_end_hook(name))
         # One task per session: the task *is* the agent's lifetime. When the carrier closes, the
         # task wakes and the roster follows — a dead task can never look like a live agent.
         self._tasks[name] = asyncio.create_task(self._govern(name, agent))
@@ -467,16 +438,9 @@ class DshAgents(Agents):
         queued behind it, and a hook that survives would deliver them to a caller who believes the
         agent is gone. Unsubscribing first is what makes "closed" mean "silent".
         """
-        disposer = self._subs.pop(name, None)
-        if disposer is not None:
-            try:
-                disposer()
-            except Exception:  # noqa: BLE001 — a broken disposer must not block the teardown
-                pass
         if self._agents.get(name) is agent:
             self._agents.pop(name, None)
         self._tasks.pop(name, None)
-        self._fresh.discard(name)
 
     def _preset_snapshot(self, preset_id: str) -> AgentPreset:
         """The declaration as it stands now — the snapshot a session keeps for its lifetime."""
@@ -505,47 +469,6 @@ class DshAgents(Agents):
             except Exception:  # noqa: BLE001 — one bad subscriber must not stop the others
                 continue
 
-
-    def _turn_end_hook(self, name: SessionName) -> Callable[[str, AgentSessionEvent], None]:
-        """The callback for one agent — bound to its name, so the signal can address it back."""
-
-        def _hook(text: str, event: AgentSessionEvent) -> None:
-            self._signal_answer(name, text)
-
-        return _hook
-
-    def _signal_answer(self, name: SessionName, text: str) -> None:
-        """Deliver one agent's turn end as a callback addressed by the hive's name.
-
-        The container carries only what is needed to walk back to the source: the hive (as the tag
-        — and the hive's name is the node's name), the agent's runtime name, and a timestamp.
-        Nothing else. Not the session id: that is the engine's internal handle, and a name can
-        outlive it, so carrying one only invites a stale one to be trusted.
-
-        ``next=True`` on every one of them — an answer that loses the arbitration is an answer the
-        ghost never learns about. The level starts at BACKGROUND; only an agent's first turn after
-        ``open``/``watch`` is raised, capped at NOTICE.
-        """
-        sender = self._hive.send_signal
-        if sender is None or not text.strip():
-            return
-        first = name in self._fresh
-        self._fresh.discard(name)
-        container = Message.new(
-            tag=self._hive.name,
-            attributes={"agent": name},
-            timestamp=True,
-        ).with_content(text)
-        signal = new_notify_signal(
-            container,
-            priority=Priority.NOTICE if first else Priority.BACKGROUND,
-            next=True,
-            description=f"{self._hive.name} · {name} ended a turn",
-        )
-        try:
-            sender(signal)
-        except Exception:  # noqa: BLE001 — a signal that cannot be sent must not kill the stream
-            self._hive.logger.debug("dsh agents: turn-end signal dropped", exc_info=True)
 
 
 # The patch surface below is dsh 0.2.0's own: engine knowledge, kept in the implementation.

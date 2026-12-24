@@ -43,6 +43,8 @@ __all__ = [
     "RoomInfo",
     "View",
     "decode_moss_messages",
+    "MailBody",
+    "normalize_mail_body",
     "encode_moss_messages",
     "inbox_address",
     "make_room_address",
@@ -92,6 +94,23 @@ def decode_moss_messages(body: str) -> list[MossMessage]:
         for line in body.splitlines()
         if line.strip()
     ]
+
+
+MailBody = str | MossMessage | Sequence[MossMessage]
+"""What a ``send`` call accepts: plain text, or moss ``Message`` body protocol objects."""
+
+
+def normalize_mail_body(body: MailBody, message_type: str = "") -> tuple[str, str]:
+    """Normalize a send body into ``(body_text, message_type)``.
+
+    A plain string stays text (with whatever ``message_type`` the caller gave); a moss
+    ``Message`` or a sequence of them is encoded as ``MOSS_MESSAGE_TYPE`` jsonl, so rich
+    content blocks (images included) travel intact.
+    """
+    if isinstance(body, str):
+        return body, message_type
+    messages = [body] if isinstance(body, MossMessage) else list(body)
+    return encode_moss_messages(messages), message_type or MOSS_MESSAGE_TYPE
 
 
 def _text(value: str, *, what: str) -> str:
@@ -635,7 +654,7 @@ class MessageBox(ABC):
     def send(
         self,
         room: str,
-        body: str,
+        body: MailBody,
         *,
         audience: Sequence[str] = (),
         mentions: Sequence[str] = (),
@@ -646,6 +665,9 @@ class MessageBox(ABC):
 
         A bare account address resolves to that account's inbox; any account may write to
         an inbox (a sender view is created for it). ``mentions`` are member aliases.
+
+        ``body`` is plain text, or a moss ``Message`` / sequence of them — those are encoded
+        as ``MOSS_MESSAGE_TYPE`` jsonl so a reader decodes them back into rich content blocks.
         """
         ...
 
@@ -726,7 +748,7 @@ class Room(ABC):
     @abstractmethod
     def send(
         self,
-        body: str,
+        body: MailBody,
         *,
         audience: Sequence[str] = (),
         mentions: Sequence[str] = (),

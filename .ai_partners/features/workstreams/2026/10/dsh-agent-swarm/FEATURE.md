@@ -251,6 +251,48 @@ blueprint + swarm RPC:
   RPC, `SwarmAgent.steer("Reply with exactly: pong...")` → `pong`, `SwarmAgentClass`
   (`Shouter.agent_shout("hello swarm")` → `HELLO SWARM`).
 
+D24 (15:1x): the swarm is observable through the matrix, not the gateway:
+
+- `SwarmServer` now publishes every `AgentSessionEvent` on the fixed pub key `event`
+  (`SWARM_EVENT_KEY`, payload `SwarmPublishedEvent{hive, seq, event}`).
+- `agents/blueprint/swarm_monitor.py`: `SwarmMonitor(operator_factory)` — discovery via
+  `operator.get_all_services` (rpc declarations with `type == agent_swarm`) + `info` /
+  `list` queries (slow reconcile loop), flow via one wildcard
+  `operator.sub("rpc", "event", handler)`; builds `SwarmSnapshot{hives → agents, events}`
+  and notifies listeners. Read-only: never opens / sends / cancels.
+- `nodes/system/swarm_monitor/`: a node hosting the monitor; `MonitorSurface` serves the
+  page + `/api/state` + `/ws` and the node announces a WebView (screen auto-adopts:
+  `swarm monitor`). `index.html` renders the 群星 view: swarm core → hives → agents, one
+  travelling pulse per event (phase colour), hover details, bottom facts ticker.
+- Live: started the node next to the dsh hive; `GET /api/state` showed the hive; steering
+  an agent through the RPC produced the full event flow in the monitor
+  (running → input → running → output → idle).
+
+D24 (15:3x–15:4x): hive channel embraces pure code; the swarm CAP is directly instantiable.
+
+- `SwarmAgentCap(CAP)` replaces `SwarmAgent`; `SwarmAgentClass` / `SwarmAgentClassDriver`
+  are deleted (per-preset subclassing was Dolores' idea; a swarm agent is generic). It is
+  directly instantiated with `hive` / `preset` / `workspace` / `session_id` / `name`, its
+  methods return typed results (`steer -> str`, `state -> AgentState`), and it is exported
+  via `ghoshell_moss.ghosts.dolores.caps` (visible in `moss codex cap`). Gateway
+  observation sugar: `swarm_info(hive)` / `swarm_roster(hive)`.
+- No message-box sugar in the cap: a script decides whether to bridge the result to a
+  MessageBox room. `MessageBox.send` / `Room.send` now accept a moss `Message` or a
+  sequence of them (`normalize_mail_body` → `moss/message-jsonl` + `MOSS_MESSAGE_TYPE`),
+  so rich content blocks (images included) travel intact.
+- Signal delivery removed from the hive: `DshAgents._signal_answer`, `_turn_end_hook`,
+  `send_signal` and the per-turn-end subscription are gone — only the channel's
+  fire-and-forget `send` ever used them, and that verb is gone too. Turn-end answers are
+  the agent protocol's own output (events cursor / steer).
+- Hive channel (node.py) trimmed to observation + control: `status` / `web_url` /
+  `workspaces` / `create_workspace`, cold reads `agents(phase="")` (summary + rows) and
+  `agent(name)`, control `watch` / `cancel` / `retire`, the gated `ui` child; no `agents`
+  child channel, no named notices per agent, and the notice line only carries the
+  aggregate (`agents: N (running M)`). `channel.py` deleted; helpers live in `node.py`.
+- Live smoke (restarted dsh_hive): `SwarmAgentCap(hive=..., name="cap1",
+  workspace="playground")` → `state` `created`, `steer(...)` → `'aurora'`, no signal
+  interruption; monitor saw running → output → idle → closed.
+
 ## 第二轮讨论（D29，2026-10-29）
 
 一整天的讨论落在 `discuss/`：`README.md` 是总纲（约定 / 收敛 / 他说 / 我理解 / 已卸载 / 卡片索引），

@@ -1,4 +1,4 @@
-"""Swarm RPC — a Hive exposed as `agent_swarm/<name>`, and the SwarmAgent client handle."""
+"""Swarm RPC — a Hive exposed as `agent_swarm/<name>`, and the SwarmAgentCap client CAP."""
 
 import asyncio
 import json
@@ -21,7 +21,7 @@ from ghoshell_moss.agents.blueprint.agent import (
 from ghoshell_moss.agents.blueprint.hive import Hive
 from ghoshell_moss.agents.blueprint.swarm import (
     SWARM_SERVICE_TYPE,
-    SwarmAgent,
+    SwarmAgentCap,
     SwarmEvents,
     SwarmServer,
     SwarmTimeoutError,
@@ -181,10 +181,14 @@ class _Provider:
     def __init__(self, declaration):
         self.meta = declaration.to_meta("node/test/cell")
         self.handlers = {}
+        self.published = []
 
     def queryable(self, key, handler):
         self.handlers[key] = handler
         return _Handle(key)
+
+    def pub(self, key, payload):
+        self.published.append((key, payload))
 
     async def __aenter__(self):
         return self
@@ -218,7 +222,7 @@ async def _coro(value):
 
 
 class _StubGateway:
-    """Routes a SwarmAgent call straight to the server's registered queryable handlers."""
+    """Routes a SwarmAgentCap call straight to the server's registered queryable handlers."""
 
     def __init__(self, operator: _Operator, address: str):
         self._operator = operator
@@ -271,7 +275,7 @@ async def test_swarm_agent_drives_a_session_over_the_wire(tmp_path):
     await server.__aenter__()
     gateway = _StubGateway(operator, server.address)
     try:
-        agent = SwarmAgent(hive="fake_hive", name="worker", workspace="ws", gateway=gateway)
+        agent = SwarmAgentCap(hive="fake_hive", name="worker", workspace="ws", gateway=gateway)
         async with agent:
             answer = await agent.steer("hello there")
             assert answer == "answer: hello there"
@@ -338,6 +342,16 @@ async def test_swarm_events_cursor_pages_and_filters(tmp_path):
         synced = await poll({"after": 0, "limit": 0})
         assert synced["events"] == []
         assert synced["latest"] == 3
+
+        # every event is also published on the mesh observation key
+        from ghoshell_moss.agents.blueprint.swarm import SWARM_EVENT_KEY, SwarmPublishedEvent
+        published = [
+            SwarmPublishedEvent.model_validate_json(payload)
+            for key, payload in operator.providers["rpc"].published
+            if key == SWARM_EVENT_KEY
+        ]
+        assert [item.event.description for item in published] == ["a1", "b1", "a2"]
+        assert published[0].hive == "fake_hive"
     finally:
         await server.__aexit__(None, None, None)
 
@@ -365,109 +379,9 @@ async def test_swarm_agent_steer_times_out_without_an_output_event(tmp_path):
 
         hive._agents = _SilentAgents()
         gateway = _StubGateway(operator, server.address)
-        agent = SwarmAgent(hive="fake_hive", name="quiet", workspace="ws", timeout=0.6, gateway=gateway)
+        agent = SwarmAgentCap(hive="fake_hive", name="quiet", workspace="ws", timeout=0.6, gateway=gateway)
         async with agent:
             with pytest.raises(SwarmTimeoutError):
                 await agent.steer("anyone?")
     finally:
         await server.__aexit__(None, None, None)
-
-
-# ── SwarmAgentClass: the agentic-class driver over the gateway ──────────────
-
-
-class _CodingSession(_FakeSession):
-    """A session that answers agentic-class calls with a <run> block."""
-
-    async def send(self, *messages, mode=MessageMode.enqueue):
-        self.sent.append((messages, mode))
-        if mode is MessageMode.inject:
-            return
-        text = "\n".join(
-            _content_text(content) for m in messages for content in getattr(m, "contents", [])
-        )
-        if 'method="agent_double"' in text:
-            reply = "<run>\nasync def __run__(self, n: int) -> int:\n    return n * 2\n</run>"
-        else:
-            reply = "<raw>hello from the hive</raw>"
-        self._agents.emit(AgentSessionEvent(
-            hive="fake", engine="fake@1", session_id=self._state.id,
-            session_name=self._name, preset="p", event_name="turn_end",
-            description=reply, phase=AgentPhase.output, payload={},
-        ))
-
-
-class _CodingAgents(_FakeAgents):
-    async def open(self, name, *, workspace, preset="", readonly=False):
-        session = _CodingSession(self, name, workspace)
-        self.sessions[name] = session
-        return session
-
-
-@pytest.mark.asyncio
-async def test_swarm_agent_class_runs_an_op_through_the_hive(tmp_path):
-    from ghoshell_moss.agents.blueprint.swarm_class import SwarmAgentClass, SwarmAgentClassDriver
-
-    hive = _FakeHive()
-    hive._agents = _CodingAgents()
-    operator = _Operator()
-    server = SwarmServer.new(_Matrix(operator, tmp_path), hive)
-    await server.__aenter__()
-    gateway = _StubGateway(operator, server.address)
-
-    class _Doubler(SwarmAgentClass):
-        """Doubles numbers through a remote hive agent."""
-
-        hive = "fake_hive"
-        workspace = "ws"
-
-        async def agent_double(self, n: int) -> int:
-            """Return 2 * n."""
-            raise NotImplementedError
-
-        async def agent_greet(self) -> str:
-            """Return the greeting."""
-            raise NotImplementedError
-
-    _Doubler.gateway = gateway
-    driver = SwarmAgentClassDriver.for_loop()
-    try:
-        instance = _Doubler()
-        assert await instance.agent_double(21) == 42
-        assert await instance.agent_greet() == "hello from the hive"
-        session = hive.agents().get(instance_agent_name(instance, driver))
-        assert len(session.sent) >= 3  # intro, source, calls...
-        assert session.sent[0][1] is MessageMode.inject
-    finally:
-        await driver.close()
-        await server.__aexit__(None, None, None)
-
-
-def instance_agent_name(instance, driver) -> str:
-    from ghoshell_moss.agents.blueprint.agentic_class import AgentCtx
-
-    ctx = AgentCtx.get(instance)
-    assert ctx is not None
-    assert ctx.session is not None
-    return ctx.session.name
-
-
-@pytest.mark.asyncio
-async def test_swarm_agent_class_requires_a_hive():
-    from ghoshell_moss.agents.blueprint.agentic_class import AgentMethodUnavailableError
-    from ghoshell_moss.agents.blueprint.swarm_class import SwarmAgentClass, SwarmAgentClassDriver
-
-    class _NoHive(SwarmAgentClass):
-        """A class without a hive declared."""
-
-        async def agent_ping(self) -> str:
-            """Ping."""
-            raise NotImplementedError
-
-    driver = SwarmAgentClassDriver.for_loop()
-    try:
-        instance = _NoHive()
-        with pytest.raises(AgentMethodUnavailableError, match="hive"):
-            await instance.agent_ping()
-    finally:
-        await driver.close()

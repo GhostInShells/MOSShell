@@ -20,12 +20,15 @@ holds **agents**: session carriers driven through the `Agents` / `AgentSession` 
 
 The whole `.hive/` is gitignored — sessions carry absolute paths, so none of it is portable.
 
-## The channel
+## The channel (observation + control; driving is pure code)
 
-- `agents` — a **gated** child: the carrier collection, opened with `mount_child`
-  (`open`, `watch`, `send`, `cancel`, `retire`, `state`).
+Driving agents goes through the swarm RPC (or `SwarmAgentCap` in a script). The channel
+keeps the node's own surface:
+
+- `status` / `web_url` / `workspaces` / `create_workspace` — the hive's facts and places.
+- `agents` (cold read; phase summary + rows; `phase=` filter) and `agent(name)` — roster.
+- `watch(name, session_id)` / `cancel(name, reason)` / `retire(name, reason)` — control.
 - `ui` — a **gated** child: the page itself, driven through dsh's own client API.
-- `status` / `web_url` / `workspaces` / `create_workspace` — the hive's own facts and places.
 
 ## The swarm RPC
 

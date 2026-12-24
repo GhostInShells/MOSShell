@@ -4,6 +4,7 @@ Definitions live beside their mechanisms (``mindset``, ``agent``); this module o
 them, so a ghost-home manifest stays one line and a CAP scan sees every open-box class.
 """
 
+from ghoshell_moss.agents.blueprint.swarm import SwarmAgentCap
 from ghoshell_moss.ghosts.dolores.agent import DoloresAgent, DoloresAgentClass
 from ghoshell_moss.ghosts.dolores.emanation.blueprint import EmanationMeta
 from ghoshell_moss.ghosts.dolores.emanation.kinds.explorer import ExplorerEmanation
@@ -12,6 +13,7 @@ from ghoshell_moss.ghosts.dolores.mindset.caps import Routine, WhenMindflowIdle
 __all__ = [
     "DoloresAgent",
     "DoloresAgentClass",
+    "SwarmAgentCap",
     "EmanationMeta",
     "ExplorerEmanation",
     "Routine",

@@ -26,6 +26,7 @@ from ghoshell_moss.core.blueprint.message_bus import (
     RoomInfo,
     View,
     inbox_address,
+    normalize_mail_body,
     resolve_room_address,
     validate_address,
 )
@@ -384,17 +385,18 @@ class SqliteMessageBox(MessageBox):
     def send(
         self,
         room: str,
-        body: str,
+        body: str | MossMessage | Sequence[MossMessage],
         *,
         audience: Sequence[str] = (),
         mentions: Sequence[str] = (),
         tags: Sequence[str] = (),
         message_type: str = "",
     ) -> Message:
+        text, message_type = normalize_mail_body(body, message_type)
         return self._bus._send(
             self._info.address,
             room,
-            body,
+            text,
             audience=audience,
             mentions=mentions,
             tags=tags,
@@ -500,17 +502,18 @@ class SqliteRoom(Room):
 
     def send(
         self,
-        body: str,
+        body: str | MossMessage | Sequence[MossMessage],
         *,
         audience: Sequence[str] = (),
         mentions: Sequence[str] = (),
         tags: Sequence[str] = (),
         message_type: str = "",
     ) -> Message:
+        text, message_type = normalize_mail_body(body, message_type)
         return self._bus._send(
             self._sender,
             self._info.address,
-            body,
+            text,
             audience=audience,
             mentions=mentions,
             tags=tags,

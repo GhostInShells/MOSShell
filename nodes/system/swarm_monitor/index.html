@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>swarm monitor</title>
+<style>
+  :root {
+    --ink: #E6ECFF;
+    --ink-dim: #8FA0C8;
+    --ink-faint: #4A5878;
+    --structure: #7AA2FF;
+    --accent: #FFB86B;
+    --ok: #5BE0A0;
+    --bad: #FF6B8A;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, #0A1224 0%, #060A14 72%);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  }
+  #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .hud { position: absolute; pointer-events: none; }
+  #hud-top { left: 28px; top: 22px; }
+  #hud-top .title {
+    font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-dim);
+  }
+  #hud-top .counts {
+    margin-top: 6px; font-size: 11px; color: var(--ink-faint); letter-spacing: .06em;
+    font-variant-numeric: tabular-nums;
+  }
+  #hud-top .counts b { color: var(--ink-dim); font-weight: 600; }
+  #ticker {
+    left: 28px; right: 28px; bottom: 18px; height: 22px; overflow: hidden;
+    font-size: 11px; color: var(--ink-dim); letter-spacing: .02em;
+    display: flex; align-items: center; gap: 28px; white-space: nowrap;
+  }
+  #ticker .item { opacity: .85; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
+  #ticker .item .who { color: var(--ink); }
+  #ticker .item .when { color: var(--ink-faint); font-size: 10px; }
+  #heartbeat {
+    right: 22px; bottom: 16px; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--structure); box-shadow: 0 0 10px rgba(122,162,255,.6);
+    animation: breathe 4s ease-in-out infinite;
+  }
+  #tip {
+    position: absolute; display: none; pointer-events: none; z-index: 10;
+    background: rgba(10,18,36,.92); border: 1px solid rgba(122,162,255,.25);
+    border-radius: 6px; padding: 8px 10px; max-width: 320px;
+    font-size: 11px; line-height: 1.5; color: var(--ink);
+    box-shadow: 0 6px 24px rgba(0,0,0,.45);
+  }
+  #tip .t-name { font-weight: 600; letter-spacing: .04em; }
+  #tip .t-sub { color: var(--ink-dim); }
+  #tip .t-ev { color: var(--ink-faint); margin-top: 3px; }
+  #empty {
+    position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
+    color: var(--ink-faint); font-size: 12px; letter-spacing: .08em; text-align: center;
+  }
+
+  /* ambient breathing — never encodes state, only "alive" */
+  @keyframes breathe {
+    0%, 100% { opacity: .55; }
+    50% { opacity: 1; }
+  }
+  @keyframes drift {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .core { animation: breathe 4.2s ease-in-out infinite; }
+  .orbit-ring { transform-origin: center; transform-box: fill-box; animation: drift 90s linear infinite; }
+  .label { font-size: 11px; letter-spacing: .08em; fill: var(--ink-dim); }
+  .label.strong { fill: var(--ink); font-size: 12px; }
+  .edge { stroke: var(--structure); stroke-opacity: .18; stroke-width: 1; }
+  .edge.hive { stroke-opacity: .28; }
+  .agent { cursor: pointer; }
+  .agent-ring { fill: none; stroke-width: 1; stroke-opacity: .5; }
+</style>
+</head>
+<body>
+<svg id="stage" viewBox="0 0 1200 760" preserveAspectRatio="xMidYMid meet">
+  <defs>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#B9CCFF" stop-opacity=".9"/>
+      <stop offset="35%" stop-color="#7AA2FF" stop-opacity=".35"/>
+      <stop offset="100%" stop-color="#7AA2FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="links"></g>
+  <g id="topology"></g>
+  <g id="pulses"></g>
+</svg>
+
+<div id="hud-top" class="hud">
+  <div class="title">swarm monitor</div>
+  <div class="counts" id="counts">—</div>
+</div>
+<div id="ticker" class="hud"></div>
+<div id="heartbeat" class="hud"></div>
+<div id="empty">no live swarm hive in this scope</div>
+<div id="tip"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("stage");
+  var links = document.getElementById("links");
+  var topology = document.getElementById("topology");
+  var pulses = document.getElementById("pulses");
+  var counts = document.getElementById("counts");
+  var ticker = document.getElementById("ticker");
+  var empty = document.getElementById("empty");
+  var tip = document.getElementById("tip");
+
+  var CX = 600, CY = 360;
+  var phaseColor = {
+    input: "#FFB86B",
+    running: "#7AA2FF",
+    reasoning: "#7AA2FF",
+    tool_use: "#FFB86B",
+    output: "#5BE0A0",
+    idle: "#4A5878",
+    created: "#8FA0C8",
+    closed: "#FF6B8A"
+  };
+
+  var state = null;
+  var positions = {};       // hive name -> [x, y]; "hive/agent" -> [x, y]
+  var seenEvents = null;    // Set of "hive:seq" already animated
+  var connected = false;
+
+  function el(name, attrs) {
+    var node = document.createElementNS(SVG_NS, name);
+    if (attrs) for (var k in attrs) node.setAttribute(k, attrs[k]);
+    return node;
+  }
+
+  function shortName(name) {
+    return name.length > 26 ? name.slice(0, 24) + "…" : name;
+  }
+
+  function layoutHive(hive, index, count) {
+    if (count <= 1) return [CX, CY - 96];
+    var angle = -Math.PI / 2 + index * (2 * Math.PI / count);
+    return [CX + Math.cos(angle) * 360, CY + Math.sin(angle) * 232];
+  }
+
+  function layoutAgents(hive, center, out) {
+    var agents = hive.agents || [];
+    var radius = agents.length > 1 ? 66 : 52;
+    for (var i = 0; i < agents.length; i++) {
+      var angle = -Math.PI / 2 + i * (2 * Math.PI / Math.max(1, agents.length));
+      out[hive.name + "/" + agents[i].name] = [
+        center[0] + Math.cos(angle) * radius,
+        center[1] + Math.sin(angle) * radius
+      ];
+    }
+  }
+
+  function line(a, b, cls) {
+    var ln = el("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1], "class": cls });
+    return ln;
+  }
+
+  function showTip(evt, html) {
+    tip.innerHTML = html;
+    tip.style.display = "block";
+    tip.style.left = Math.min(window.innerWidth - 340, evt.clientX + 14) + "px";
+    tip.style.top = (evt.clientY + 14) + "px";
+  }
+
+  function hideTip() { tip.style.display = "none"; }
+
+  function esc(text) {
+    return String(text == null ? "" : text)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function render(s) {
+    state = s;
+    positions = {};
+    while (links.firstChild) links.removeChild(links.firstChild);
+    while (topology.firstChild) topology.removeChild(topology.firstChild);
+
+    var hives = s.hives || [];
+    empty.style.display = hives.length ? "none" : "block";
+
+    // Ambient orbit ring around the swarm core.
+    topology.appendChild(el("circle", {
+      cx: CX, cy: CY, r: 24, fill: "url(#coreGlow)", "class": "core"
+    }));
+    var orbit = el("circle", {
+      cx: CX, cy: CY, r: 150, fill: "none",
+      stroke: "#7AA2FF", "stroke-opacity": ".10", "stroke-width": "1",
+      "stroke-dasharray": "2 9", "class": "orbit-ring"
+    });
+    topology.appendChild(orbit);
+    topology.appendChild(el("circle", {
+      cx: CX, cy: CY, r: 4, fill: "#E6ECFF", "class": "core"
+    }));
+    var coreLabel = el("text", { x: CX, y: CY + 44, "text-anchor": "middle", "class": "label" });
+    coreLabel.textContent = "swarm";
+    topology.appendChild(coreLabel);
+
+    var running = 0;
+
+    hives.forEach(function (hive, hi) {
+      var hc = layoutHive(hive, hi, hives.length);
+      positions[hive.name] = hc;
+      links.appendChild(line([CX, CY], hc, "edge hive"));
+
+      var agents = hive.agents || [];
+      agents.forEach(function (agent) {
+        var key = hive.name + "/" + agent.name;
+        if (agent.phase === "running" || agent.phase === "tool_use" || agent.phase === "reasoning") running++;
+      });
+      layoutAgents(hive, hc, positions);
+
+      // hive core
+      topology.appendChild(el("circle", {
+        cx: hc[0], cy: hc[1], r: 17, fill: "url(#coreGlow)", "class": "core"
+      }));
+      var hiveDot = el("circle", {
+        cx: hc[0], cy: hc[1], r: 13, fill: "none",
+        stroke: "#7AA2FF", "stroke-opacity": ".8", "stroke-width": "1.2",
+        cursor: "pointer"
+      });
+      hiveDot.addEventListener("mousemove", function (evt) {
+        showTip(evt,
+          '<div class="t-name">' + esc(hive.name) + '</div>' +
+          '<div class="t-sub">' + esc(hive.engine || "?") + " · " + esc(hive.version || "") + "</div>" +
+          '<div class="t-ev">' + agents.length + " agent(s)</div>");
+      });
+      hiveDot.addEventListener("mouseleave", hideTip);
+      topology.appendChild(hiveDot);
+
+      var nameLabel = el("text", {
+        x: hc[0], y: hc[1] + 34, "text-anchor": "middle", "class": "label strong"
+      });
+      nameLabel.textContent = shortName(hive.name);
+      topology.appendChild(nameLabel);
+
+      // agents
+      agents.forEach(function (agent) {
+        var pos = positions[hive.name + "/" + agent.name];
+        links.appendChild(line(hc, pos, "edge"));
+        var color = phaseColor[agent.phase] || "#8FA0C8";
+        var dot = el("circle", {
+          cx: pos[0], cy: pos[1], r: 4.5, fill: color,
+          "fill-opacity": agent.phase === "idle" || agent.phase === "created" ? ".65" : "1"
+        });
+        var ring = el("circle", {
+          cx: pos[0], cy: pos[1], r: 9, "class": "agent-ring", stroke: color,
+          "stroke-opacity": agent.phase === "idle" || agent.phase === "created" ? ".18" : ".55"
+        });
+        var hit = el("circle", { cx: pos[0], cy: pos[1], r: 14, fill: "transparent", "class": "agent" });
+        hit.addEventListener("mousemove", function (evt) {
+          showTip(evt,
+            '<div class="t-name">' + esc(agent.name) + '</div>' +
+            '<div class="t-sub">' + esc(hive.name) + " · " + esc(agent.phase) +
+            (agent.preset ? " · preset " + esc(agent.preset) : "") + "</div>" +
+            (agent.last_event ? '<div class="t-ev">' + esc(agent.last_event) + "</div>" : ""));
+        });
+        hit.addEventListener("mouseleave", hideTip);
+        topology.appendChild(ring);
+        topology.appendChild(dot);
+        topology.appendChild(hit);
+      });
+    });
+
+    counts.innerHTML =
+      "<b>" + hives.length + "</b> hive(s) · <b>" + totalAgents(hives) +
+      "</b> agent(s) · <b>" + running + "</b> running";
+
+    renderTicker(s.events || []);
+    animateNewEvents(s);
+  }
+
+  function totalAgents(hives) {
+    return hives.reduce(function (n, hive) { return n + (hive.agents || []).length; }, 0);
+  }
+
+  function renderTicker(events) {
+    while (ticker.firstChild) ticker.removeChild(ticker.firstChild);
+    var recent = events.slice(-3).reverse();
+    recent.forEach(function (item) {
+      var div = document.createElement("div");
+      div.className = "item";
+      div.innerHTML = '<span class="who">' + esc(item.agent || "?") + '</span> · ' +
+        esc(item.description || item.event_name || item.phase || "");
+      ticker.appendChild(div);
+    });
+  }
+
+  function animateNewEvents(s) {
+    var events = s.events || [];
+    if (seenEvents === null) {
+      seenEvents = new Set();
+      events.forEach(function (e) { seenEvents.add(e.hive + ":" + e.seq); });
+      return;
+    }
+    var fresh = [];
+    events.forEach(function (e) {
+      var key = e.hive + ":" + e.seq;
+      if (!seenEvents.has(key)) { seenEvents.add(key); fresh.push(e); }
+    });
+    // One pulse at a time, in order (a queue keeps them from stacking into noise).
+    if (queueing) { fresh.forEach(function (e) { queue.push(e); }); return; }
+    fresh.forEach(function (e) { queue.push(e); });
+    drainQueue();
+  }
+
+  var queue = [];
+  var queueing = false;
+
+  function drainQueue() {
+    if (queueing) return;
+    if (!queue.length) return;
+    queueing = true;
+    var e = queue.shift();
+    pulse(e, function () {
+      queueing = false;
+      drainQueue();
+    });
+  }
+
+  function pulse(e, done) {
+    var hivePos = positions[e.hive];
+    var agentPos = positions[e.hive + "/" + (e.agent || "")];
+    // Clicking/hovering an empty slot: nothing to draw, move on.
+    if (!hivePos || !agentPos) { done(); return; }
+    var outward = (e.phase === "output" || e.phase === "idle" || e.phase === "closed");
+    var from = outward ? agentPos : hivePos;
+    var to = outward ? hivePos : agentPos;
+    var color = phaseColor[e.phase] || "#7AA2FF";
+    var dot = el("circle", { cx: from[0], cy: from[1], r: 3.2, fill: color, opacity: ".95" });
+    pulses.appendChild(dot);
+    var ring = el("circle", { cx: agentPos[0], cy: agentPos[1], r: 5, fill: "none", stroke: color, "stroke-width": "1" });
+    pulses.appendChild(ring);
+
+    var t0 = performance.now();
+    var DURATION = 620;
+    function step(t) {
+      var u = Math.min(1, (t - t0) / DURATION);
+      var ease = 1 - Math.pow(1 - u, 3);
+      dot.setAttribute("cx", from[0] + (to[0] - from[0]) * ease);
+      dot.setAttribute("cy", from[1] + (to[1] - from[1]) * ease);
+      dot.setAttribute("opacity", String(0.95 * (1 - ease * 0.7)));
+      ring.setAttribute("r", String(5 + ease * 10));
+      ring.setAttribute("stroke-opacity", String(0.7 * (1 - ease)));
+      if (u < 1) {
+        requestAnimationFrame(step);
+      } else {
+        dot.remove();
+        ring.remove();
+        done();
+      }
+    }
+    requestAnimationFrame(step);
+  }
+
+  // ── websocket ──────────────────────────────────────────────────────────
+  function connect() {
+    var proto = location.protocol === "https:" ? "wss://" : "ws://";
+    var ws = new WebSocket(proto + location.host + "/ws");
+    ws.onmessage = function (msg) {
+      try {
+        var frame = JSON.parse(msg.data);
+        if (frame.type === "state") render(frame);
+      } catch (err) { /* ignore malformed frame */ }
+    };
+    ws.onclose = function () {
+      setTimeout(connect, 1200);
+    };
+  }
+
+  connect();
+})();
+</script>
+</body>
+</html>
