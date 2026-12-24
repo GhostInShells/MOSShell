@@ -26,7 +26,7 @@ orchestration layered over the runtime) — plus the SafeMode approval gate (``S
 - ``LoopHealth`` / ``LoopStatus``: GhostRuntime 三循环健康度的可观测快照.
 """
 
-from typing import Callable, Literal
+from typing import Callable, Literal, Optional
 from typing_extensions import Self, TypedDict
 from abc import ABC, abstractmethod
 from concurrent.futures import Future
@@ -35,7 +35,7 @@ from ghoshell_moss.core.concepts.shell import MOSShell
 from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.blueprint.session import Session, OutputItem
 from ghoshell_moss.core.blueprint.mindflow import Mindflow, Signal
-from ghoshell_moss.core.blueprint.project import Project, HostMode
+from ghoshell_moss.core.blueprint.project import Project, HostMode, NetworkMetadata
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.blueprint.environment import Environment
 from ghoshell_moss.core.blueprint.ghost import Ghost, GhostMeta
@@ -43,12 +43,18 @@ from ghoshell_moss.message import Message
 from ghoshell_moss.contracts import SystemPrompter
 from ghoshell_container import IoCContainer
 from .shell_trajectory import MShellTrajectory
+import asyncio
+import json
 import logging
+import time
 
 __all__ = [
     'MOSShellRuntime', 'IHost',
     'MossSystemPrompter', 'IGhostRuntime', 'LoopHealth', 'LoopStatus',
     'SafeMode', 'PendingApproval', 'Verdict',
+    'HostTarget', 'HostMessage', 'HostsKeyspace',
+    'NetworkHosts', 'HostSubscription',
+    'HOST_ADDRESS_SEPARATOR',
 ]
 
 
@@ -684,3 +690,402 @@ class IHost(ABC):
         :param run_shell: 传递给 MossRuntime.
         """
         ...
+
+
+# --- NetworkHosts — the scope-less host bus --- #
+
+HOST_ADDRESS_SEPARATOR = '|'
+"""Separator between project_id and host_name in a host address (`<project_id>|<host_name>`)."""
+
+_HOSTS_ROOT = 'MOSS/hosts'
+"""Key root of the host bus. Deliberately scope-less: every host on the same network
+joins it regardless of its network scope (scopes partition the matrix; the host bus does not)."""
+
+
+@dataclass(frozen=True)
+class HostTarget:
+    """A host's bus address — its project id and its host (moss) name.
+
+    The printed form is ``<project_id>|<host_name>``; parse it back with ``HostTarget.parse``.
+    """
+
+    project_id: str
+    host_name: str
+
+    def __str__(self) -> str:
+        return f'{self.project_id}{HOST_ADDRESS_SEPARATOR}{self.host_name}'
+
+    @classmethod
+    def parse(cls, address: str) -> 'HostTarget':
+        """Parse ``<project_id>|<host_name>``; raises ValueError on a malformed address."""
+        parts = address.split(HOST_ADDRESS_SEPARATOR)
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            raise ValueError(
+                f'invalid host address {address!r}: expected <project_id>{HOST_ADDRESS_SEPARATOR}<host_name>'
+            )
+        return cls(project_id=parts[0], host_name=parts[1])
+
+
+class HostsKeyspace:
+    """Key layout of the scope-less host bus.
+
+    ``MOSS/hosts/{project_id}/{host_name}/alive``  — liveness token (presence).
+    ``MOSS/hosts/{project_id}/{host_name}/inbox``  — that host's inbox (pub/sub).
+    """
+
+    ROOT = _HOSTS_ROOT
+
+    def host_key(self, target: HostTarget) -> str:
+        return f'{self.ROOT}/{target.project_id}/{target.host_name}'
+
+    def alive_key(self, target: HostTarget) -> str:
+        return f'{self.host_key(target)}/alive'
+
+    def inbox_key(self, target: HostTarget) -> str:
+        return f'{self.host_key(target)}/inbox'
+
+    def alive_wildcard(self) -> str:
+        return f'{self.ROOT}/*/*/alive'
+
+    def inbox_wildcard(self) -> str:
+        return f'{self.ROOT}/*/*/inbox'
+
+    def target_from_key(self, key: str) -> Optional[HostTarget]:
+        """Recover the host from an ``.../{project_id}/{host_name}/{alive|inbox}`` key."""
+        prefix = self.ROOT + '/'
+        if not key.startswith(prefix):
+            return None
+        parts = key[len(prefix):].split('/')
+        if len(parts) != 3 or not parts[0] or not parts[1]:
+            return None
+        return HostTarget(project_id=parts[0], host_name=parts[1])
+
+
+@dataclass
+class HostMessage:
+    """One message sent over the host bus.
+
+    ``protocol`` names the wire format of the payload:
+    - ``jsonl`` — one JSON object per message, keys ``from``/``to``/``text``/``ts``/``protocol``.
+    - ``text`` — the raw utf-8 text only (the sender is then unknown; ``sender`` is None).
+    """
+
+    text: str
+    sender: Optional[HostTarget] = None
+    receiver: Optional[HostTarget] = None
+    ts: float = 0.0
+    protocol: str = 'jsonl'
+
+    def to_payload(self) -> bytes:
+        if self.protocol == 'jsonl':
+            data = {
+                'from': str(self.sender) if self.sender is not None else '',
+                'to': str(self.receiver) if self.receiver is not None else '',
+                'text': self.text,
+                'ts': self.ts,
+                'protocol': self.protocol,
+            }
+            return (json.dumps(data, ensure_ascii=False) + '\n').encode('utf-8')
+        if self.protocol == 'text':
+            return self.text.encode('utf-8')
+        raise ValueError(f'unsupported host bus protocol: {self.protocol!r}')
+
+
+def _try_parse_target(value) -> Optional[HostTarget]:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return HostTarget.parse(value)
+    except ValueError:
+        return None
+
+
+def decode_host_message(
+        payload: bytes,
+        *,
+        protocol: str,
+        receiver: Optional[HostTarget] = None,
+) -> HostMessage:
+    """Decode one payload with the named protocol; raises ValueError when malformed."""
+    if protocol == 'jsonl':
+        try:
+            data = json.loads(payload.decode('utf-8'))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError(f'malformed jsonl host message: {error}') from error
+        if not isinstance(data, dict) or 'text' not in data:
+            raise ValueError('malformed jsonl host message: expected an object with `text`')
+        return HostMessage(
+            text=str(data.get('text', '')),
+            sender=_try_parse_target(data.get('from')),
+            receiver=_try_parse_target(data.get('to')) or receiver,
+            ts=float(data.get('ts', 0.0)),
+            protocol=str(data.get('protocol', protocol)),
+        )
+    if protocol == 'text':
+        try:
+            text = payload.decode('utf-8')
+        except UnicodeDecodeError as error:
+            raise ValueError(f'malformed text host message: {error}') from error
+        return HostMessage(text=text, receiver=receiver, protocol=protocol)
+    raise ValueError(f'unsupported host bus protocol: {protocol!r}')
+
+
+class HostSubscription:
+    """An async iterator of ``HostMessage`` — one subscription on the host bus.
+
+    Created by ``NetworkHosts.subscribe``. Iterate with ``async for``; ``close`` undeclares
+    the underlying zenoh subscriber. Malformed payloads are logged and skipped.
+    """
+
+    def __init__(
+            self,
+            *,
+            session,
+            keyspace: HostsKeyspace,
+            protocol: str,
+            own_target: HostTarget,
+            subscribe_all: bool,
+            logger: logging.Logger,
+    ):
+        self._protocol = protocol
+        self._own_target = own_target
+        self._keyspace = keyspace
+        self._logger = logger
+        self._loop = asyncio.get_running_loop()
+        self._queue: asyncio.Queue = asyncio.Queue()
+        self._closed = False
+        wildcard = keyspace.inbox_wildcard() if subscribe_all else keyspace.inbox_key(own_target)
+        self._subscriber = session.declare_subscriber(wildcard, self._on_sample)
+
+    def _on_sample(self, sample) -> None:
+        # zenoh callback thread → loop-side queue.
+        try:
+            key = str(sample.key_expr)
+            payload = sample.payload.to_bytes() if sample.payload else b''
+        except Exception:
+            self._logger.exception('hosts subscription failed to read a sample')
+            return
+        try:
+            self._loop.call_soon_threadsafe(self._queue.put_nowait, (key, payload))
+        except RuntimeError:
+            pass  # loop is gone during teardown
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> HostMessage:
+        while True:
+            key, payload = await self._queue.get()
+            receiver = self._keyspace.target_from_key(key) or self._own_target
+            try:
+                return decode_host_message(
+                    payload, protocol=self._protocol, receiver=receiver,
+                )
+            except ValueError as error:
+                self._logger.warning('skip malformed host message on %s: %s', key, error)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._subscriber.undeclare()
+        except RuntimeError:
+            pass
+
+
+class NetworkHosts:
+    """The scope-less host bus inside one network.
+
+    One host = one ``(project_id, host_name)``. Hosts of *different* network scopes (the
+    default scope is the project id) still share the same network transport, so this bus
+    lets them list, message and subscribe to each other without a matrix runtime:
+
+        async with NetworkHosts.discover() as hosts:
+            online = await hosts.list()            # [HostTarget(...), ...]
+            await hosts.send('<project_id>|<host_name>', 'hello')
+            async for message in hosts.subscribe():
+                print(message.sender, message.text)
+
+    ``discover()`` resolves the environment and its network metadata (the same resolution
+    the matrix uses) and opens a zenoh session in the worker (client) role. It never
+    starts a matrix. All bus keys live under ``MOSS/hosts`` (see ``HostsKeyspace``).
+
+    Lifecycle: ``await start()`` / ``await close()``, or ``async with``. ``start()`` opens
+    the session and declares this host's liveness token (so ``list()`` sees it).
+    """
+
+    def __init__(
+            self,
+            *,
+            env: Environment,
+            network: NetworkMetadata,
+            session=None,
+            logger: Optional[logging.Logger] = None,
+    ):
+        self._env = env
+        self._network = network
+        self._target = HostTarget(project_id=env.project_id, host_name=env.moss_meta.name)
+        self._session = session
+        self._logger = logger or logging.getLogger('moss.hosts')
+        self._keyspace = HostsKeyspace()
+        self._started = False
+        self._closed = False
+        self._liveness_token = None
+
+    # -- identity / discovery -------------------------------------------
+
+    @classmethod
+    def discover(
+            cls,
+            *,
+            env: Optional[Environment] = None,
+            project: Optional[Project] = None,
+            logger: Optional[logging.Logger] = None,
+    ) -> 'NetworkHosts':
+        """Build a bus handle for this workspace's network (no session opened yet)."""
+        from ghoshell_moss.factory import create_project, resolve_network
+
+        if env is None:
+            env = Environment.discover()
+        if project is None:
+            project = create_project(env)
+        network = resolve_network(env, project)
+        return cls(env=env, network=network, logger=logger)
+
+    @property
+    def target(self) -> HostTarget:
+        """This host's own bus address."""
+        return self._target
+
+    @property
+    def network(self) -> NetworkMetadata:
+        """The network metadata the bus joins (its ``scope`` is not applied to bus keys)."""
+        return self._network
+
+    @property
+    def keyspace(self) -> HostsKeyspace:
+        return self._keyspace
+
+    # -- lifecycle -------------------------------------------------------
+
+    def _require_started(self) -> None:
+        if not self._started or self._session is None:
+            raise RuntimeError('NetworkHosts is not started — await start() or use `async with`')
+
+    async def start(self) -> None:
+        """Open the network session and declare this host's liveness token."""
+        if self._started or self._closed:
+            return
+        from ghoshell_moss.matrix.networks.zenoh_network import (
+            create_zenoh_session_from_metadata,
+        )
+
+        session = await asyncio.to_thread(
+            create_zenoh_session_from_metadata, self._network, is_host=False,
+        )
+        if session is None:
+            raise RuntimeError(
+                f'network driver {self._network.driver!r} is not supported by the host bus'
+            )
+        self._session = session
+        self._liveness_token = session.liveliness().declare_token(
+            self._keyspace.alive_key(self._target),
+        )
+        self._started = True
+        self._logger.debug(
+            'hosts bus joined: target=%s network=%s',
+            self._target, self._network.name,
+        )
+
+    async def close(self) -> None:
+        """Undeclare the liveness token and close the network session (idempotent)."""
+        if self._closed:
+            return
+        self._closed = True
+        self._started = False
+        if self._liveness_token is not None:
+            try:
+                self._liveness_token.undeclare()
+            except RuntimeError:
+                pass
+            self._liveness_token = None
+        if self._session is not None:
+            try:
+                await asyncio.to_thread(self._session.close)
+            except Exception:
+                self._logger.exception('hosts bus session close error')
+            self._session = None
+
+    async def __aenter__(self) -> Self:
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.close()
+
+    # -- bus verbs -------------------------------------------------------
+
+    async def list(self) -> list[HostTarget]:
+        """List the hosts currently online on this network's bus (sorted)."""
+        self._require_started()
+
+        def _probe() -> list[HostTarget]:
+            found: list[HostTarget] = []
+            for sample in self._session.liveliness().get(self._keyspace.alive_wildcard()):
+                if not sample.ok:
+                    continue
+                target = self._keyspace.target_from_key(str(sample.result.key_expr))
+                if target is not None:
+                    found.append(target)
+            return found
+
+        targets = await asyncio.to_thread(_probe)
+        return sorted(set(targets), key=lambda t: (t.project_id, t.host_name))
+
+    async def send(
+            self,
+            target: str | HostTarget,
+            text: str,
+            *,
+            protocol: str = 'jsonl',
+    ) -> HostMessage:
+        """Send one message to ``target``'s inbox. Returns the message as sent."""
+        self._require_started()
+        from ghoshell_moss.matrix.zenoh_helper import zenoh_put
+
+        receiver = target if isinstance(target, HostTarget) else HostTarget.parse(target)
+        message = HostMessage(
+            text=text,
+            sender=self._target,
+            receiver=receiver,
+            ts=time.time(),
+            protocol=protocol,
+        )
+        payload = message.to_payload()
+        await asyncio.to_thread(
+            zenoh_put, self._session, self._keyspace.inbox_key(receiver), payload,
+        )
+        return message
+
+    def subscribe(self, *, protocol: str = 'jsonl', all: bool = False) -> HostSubscription:
+        """Subscribe to the host bus — own inbox by default, every inbox with ``all=True``.
+
+        Returns an async iterator of ``HostMessage``; call ``await subscription.close()``
+        when done (or iterate inside ``async with ``).
+        """
+        self._require_started()
+        return HostSubscription(
+            session=self._session,
+            keyspace=self._keyspace,
+            protocol=protocol,
+            own_target=self._target,
+            subscribe_all=all,
+            logger=self._logger,
+        )
