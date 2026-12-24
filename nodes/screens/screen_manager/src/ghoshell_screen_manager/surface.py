@@ -145,6 +145,8 @@ class ScreenSurface:
         """
         self._clients: set[ServerConnection] = set()
         self._last_debug: dict | None = None
+        self._input_state = "idle"
+        """The human's live input posture — ptt-holding / typing / idle."""
         """The newest client self-report (isCurrent page only) — read via probe_audio."""
         self._captures: dict[str, asyncio.Future] = {}
         self._speech_waiters: dict[str, list[asyncio.Event]] = {}
@@ -229,6 +231,10 @@ class ScreenSurface:
                 await self._mask(client, reason)
 
     # -- uplink -------------------------------------------------------------
+
+    def input_state(self) -> str:
+        """The human's input posture as a channel notice: ptt-holding / typing / idle."""
+        return self._input_state
 
     def rail_state(self) -> str:
         """How the human's sidebar stands — the channel reflects this as a notice.
@@ -732,6 +738,7 @@ class ScreenSurface:
             async for ev in stream:
                 phase = getattr(ev.phase, "value", ev.phase)
                 text = (ev.text or "").strip()
+                clause_text = ""
                 if phase == "clause" and ev.clause is not None and ev.clause.text:
                     clause_text = (ev.clause.text or "").strip()
                     if self._mic_mode == "free_auto":
@@ -746,7 +753,11 @@ class ScreenSurface:
                         self._publish_clause(clause_text)
                         self._mic_published = True
                     said = True
-                await self._send(self._current, {"type": "mic_partial", "text": text, "phase": phase})
+                await self._send(self._current, {
+                    "type": "mic_partial", "text": text, "phase": phase,
+                    # 刚 finalize 的这一分句: 页面按 clause 堆叠展示, 不等整段结束.
+                    "clause": clause_text,
+                })
                 if phase == "tail":
                     if self._mic_mode == "ptt":
                         # 松手发送: 优先用攒下的 clause 全文, 没有再拿 tail 兜底.
@@ -852,6 +863,14 @@ class ScreenSurface:
                 elif kind == "viewport":
                     # 当前屏的画幅同理：也只有页面知道。它一变就说明屏幕换了人。
                     await self._set_viewport(frame)
+                elif kind == "input_state":
+                    # 人那边的输入姿态: 按住说话 / 输入框在打字. 页面只在变化时报.
+                    if frame.get("ptt"):
+                        self._input_state = "ptt-holding"
+                    elif frame.get("typing"):
+                        self._input_state = "typing"
+                    else:
+                        self._input_state = "idle"
                 elif kind == "debug":
                     # 前端自报几何与画法状态。
                     # 动机：分屏下"贴底那层看不见"这类问题，根因在客户端，而服务端够不着

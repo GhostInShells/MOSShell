@@ -31,7 +31,6 @@ const VOICE_MODES = { free_auto: '自由聆听', ptt: '按住说话', silent: '�
 let micOn = false;
 let micMode = 'ptt';
 let voiceModesOpen = false;
-let voiceHeardText = '';
 let pttHolding = false;
 let pttSource = '';   // 'pointer' | 'key' — 谁按住的，就由谁松开
 let pttTailTimer = null;   // 松手后延迟停麦的计时器（收住最后一个字尾）
@@ -53,10 +52,53 @@ const ICON_MIC = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="t
 const ICON_STOP = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>';
 const ICON_KEYBOARD = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M6 13.5h1M9.5 13.5h1M13 13.5h1M6 16h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
+// 在听气泡: 状态提示 (在听… / 错误 / 没听清) 或 已识别的分句堆叠.
+// 分句 (clause) 一 finalize 就堆成一行保留下来, 半句 (partial) 显示为最下面的淡色行;
+// 松手/mic_final 之后气泡不清空 —— 用户要能在发弹幕前看到自己说了什么.
+// 下一次开口、切模式或停麦时才会重置.
+let heardLines = [];
+let heardPartial = '';
+let heardStatus = '';
+let heardClosed = false;
+
+function heardHasContent() { return heardLines.length > 0 || !!heardPartial; }
+function heardVisible() { return micMode !== 'silent' && (heardHasContent() || !!heardStatus); }
+
+function renderHeard() {
+  if (!heardHasContent()) {
+    micHeard.textContent = heardStatus;
+  } else {
+    micHeard.replaceChildren();
+    for (const line of heardLines) {
+      const d = document.createElement('div');
+      d.className = 'heard-line';
+      d.textContent = line;
+      micHeard.appendChild(d);
+    }
+    if (heardPartial) {
+      const d = document.createElement('div');
+      d.className = 'heard-line partial';
+      d.textContent = heardPartial;
+      micHeard.appendChild(d);
+    }
+  }
+  micHeard.classList.toggle('on', heardVisible());
+  if (heardHasContent()) micHeard.scrollTop = micHeard.scrollHeight;
+}
+
+// 人侧的输入姿态上报给节点 → channel 的 `input` notice: 我在按住说话 / 在输入框打字
+// 时 ghost 应该感知到 (决定要不要等、要不要插话). 只在变化时报, 不刷屏.
+function reportInput() {
+  const typing = !!voiceText && (document.activeElement === voiceText || !!String(voiceText.value || '').trim());
+  send({ type: 'input_state', ptt: pttHolding, typing });
+}
+
 function setHeard(text) {
-  voiceHeardText = (text || '').trim();
-  micHeard.textContent = voiceHeardText;
-  micHeard.classList.toggle('on', !!voiceHeardText && micMode !== 'silent');
+  heardLines = [];
+  heardPartial = '';
+  heardClosed = false;
+  heardStatus = (text || '').trim();
+  renderHeard();
 }
 
 function syncVoiceUI() {
@@ -87,7 +129,7 @@ function syncVoiceUI() {
     voiceBig.title = micOn ? '在听…松开结束' : '按住说话';
   }
   voiceInput?.classList.toggle('on', micMode === 'silent');
-  micHeard.classList.toggle('on', !!voiceHeardText && micMode !== 'silent');
+  micHeard.classList.toggle('on', heardVisible());
   if (voicePttKey) {
     voicePttKey.classList.toggle('on', micMode === 'ptt' && pttHolding && !speaking);
     voicePttKey.classList.toggle('hidden', micMode !== 'ptt' || speaking);
@@ -111,6 +153,7 @@ function beginPtt(source) {
   pttHolding = true;
   syncVoiceUI();
   if (!micOn) startMic();
+  reportInput();
 }
 
 function endPtt(source) {
@@ -119,6 +162,7 @@ function endPtt(source) {
   pttHolding = false;
   pttSource = '';
   syncVoiceUI();
+  reportInput();
   // PTT 的结束时刻是松手，但人松手总比自己以为的更早：立刻停麦会切掉
   // 最后一个字的尾巴（页面缓冲里那几十到几百毫秒还没推给 ASR）。所以松手后
   // 再采一小段 PTT_TAIL_MS 才发 mic_stop —— 这是收尾，不是 VAD，不判断静音。
@@ -135,6 +179,7 @@ function setMode(mode) {
   cancelPttTail();
   if (micOn) stopMic();
   micMode = VOICE_MODES[mode] ? mode : 'ptt';
+  reportInput();
   voiceModesOpen = false;
   setHeard('');
   syncVoiceUI();
@@ -220,7 +265,10 @@ function stopMic() {
   try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
   try { micCtx && micCtx.close(); } catch (e) {}
   micNode = null; micStream = null; micCtx = null;
-  setHeard('');
+  reportInput();
+  // 刚说出的分句留在气泡里 (mic_final 之后也要看得见); 只有没内容时才收掉提示.
+  if (heardHasContent()) renderHeard();
+  else setHeard('');
   syncVoiceUI();
 }
 
@@ -304,6 +352,9 @@ function sendVoiceText() {
 }
 
 voiceText?.addEventListener('input', autoGrowVoice);
+voiceText?.addEventListener('focus', reportInput);
+voiceText?.addEventListener('blur', reportInput);
+voiceText?.addEventListener('input', reportInput);
 voiceText?.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   if (e.shiftKey) return;                        // Shift+Enter 换行
@@ -555,18 +606,48 @@ function onMicPartial(f) {
   // 自由聆听 / 按住说话: 只要人声一进来, 就掐断网页里 ghost 的播音.
   if (t && speechPlaying) stopSpeech();
   if (!micOn) return;
-  if (t) setHeard(t);
+  const phase = f.phase || '';
+  const clause = (f.clause || '').trim();
+  if (heardClosed) {            // 新的一句开口: 上一句的分句让位
+    heardLines = [];
+    heardPartial = '';
+    heardClosed = false;
+  }
+  if (phase === 'clause' && clause) {
+    heardLines.push(clause);    // 已 finalize 的分句: 保留成一行
+    heardPartial = '';
+  } else if (t && phase !== 'tail') {
+    // ev.text 是整段的累积文本: 去掉已 finalize 的分句, 剩下的是当前半句.
+    const done = heardLines.join('');
+    heardPartial = (done && t.startsWith(done)) ? t.slice(done.length).trim() : t;
+  }
+  heardStatus = '';
+  renderHeard();
 }
 function onMicFinal(f) {
+  const text = (f.text || '').trim();
+  if (!heardLines.length && !heardPartial && text) heardPartial = text;
+  if (heardPartial) { heardLines.push(heardPartial); heardPartial = ''; }
+  const said = heardLines.length > 0;
   if (micMode === 'ptt') {
-    setHeard('');
-    if (f.text) stopMic();
-    else {
+    if (said) {
+      heardClosed = true;
+      heardStatus = '';
+      renderHeard();
+      stopMic();                // 气泡保留到下一次按住 / 切模式
+    } else {
       setHeard('没听清，再说一次');
-      setTimeout(() => { if (!micOn) setHeard(''); }, 1500);
+      stopMic();
+      setTimeout(() => { if (!micOn && !heardHasContent()) setHeard(''); }, 1500);
     }
   } else if (micMode === 'free_auto') {
-    setHeard(micOn ? '聆听中…' : '');
+    if (said) {
+      heardClosed = true;
+      heardStatus = '';
+      renderHeard();
+    } else {
+      setHeard(micOn ? '聆听中…' : '');
+    }
   }
 }
 

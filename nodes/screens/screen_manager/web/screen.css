@@ -344,6 +344,9 @@
     word-break: break-word;
   }
   #mic-heard.on { display: block; }
+  /* 分句堆叠: 一条一行, 当前还没 finalize 的半句是淡色尾行. */
+  #mic-heard .heard-line { padding: 1px 0; }
+  #mic-heard .heard-line.partial { opacity: .55; }
 
   /* ===== shot-flash: 截图时右上角短暂亮一下的小缩略图 ===== */
   #shot-flash {

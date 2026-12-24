@@ -86,6 +86,10 @@ class _Surface(Protocol):
     async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None: ...
     async def request_camera(self) -> None: ...
 
+    def input_state(self) -> str:
+        """The human's input posture — ``ptt-holding`` / ``typing`` / ``idle``."""
+        ...
+
     def viewport_state(self) -> str:
         """The current screen window's size — ``1815x1352@1``, empty until said.
 
@@ -115,6 +119,9 @@ class _NoSurface:
         return None
 
     def rail_state(self) -> str:
+        return ""
+
+    def input_state(self) -> str:
         return ""
 
     def viewport_state(self) -> str:
@@ -1316,6 +1323,11 @@ def build_screen_channel(
         viewport = surface.viewport_state() if surface is not None else ""
         if viewport:
             out["viewport"] = viewport
+        # 人正在怎么跟我说话: 按住说话 / 在输入框打字 / 空闲. 页面变化时才上报 ——
+        # 我按住说话或打字时, 我不该毫无知觉地插话或以为人没出声.
+        human_input = getattr(surface, "input_state", lambda: "")() if surface is not None else ""
+        if human_input:
+            out["input"] = human_input
         groups = " ".join(
             f"#{g}({len(model.group_items(g))})" for g in model.groups()
         )

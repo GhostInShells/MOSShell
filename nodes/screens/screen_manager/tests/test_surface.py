@@ -226,3 +226,26 @@ def test_say_with_nothing_is_not_sent():
     )
     surface._say("   ", [])
     assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_mic_partial_carries_clause_text_for_stacked_display():
+    surface, said = _mic_surface()
+    surface._mic_mode = "ptt"
+    sent = []
+
+    async def _fake_send(conn, frame):
+        sent.append(frame)
+
+    surface._send = _fake_send
+    await surface._mic_loop(_astream([
+        _event("partial", "你", ""),
+        _event("clause", "你好", "你好"),
+        _event("tail", "你好"),
+    ]))
+    partials = [f for f in sent if f["type"] == "mic_partial"]
+    assert [(f["phase"], f["text"], f["clause"]) for f in partials] == [
+        ("partial", "你", ""),
+        ("clause", "你好", "你好"),
+        ("tail", "你好", ""),
+    ]
