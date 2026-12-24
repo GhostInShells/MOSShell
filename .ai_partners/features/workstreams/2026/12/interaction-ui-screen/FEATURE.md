@@ -3,7 +3,7 @@ title: Interaction Ui Screen
 status: in-progress
 priority: P2
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 depends: []
 milestone:
 description: >-
@@ -116,6 +116,33 @@ stream player 套进这套逻辑。
 - **`#mic-heard`**（自由聆听/PTT 文字气泡）max-width 440px、max-height 180px 可滚。
 - 真机：`screen.speech.say` 确认通了（`[screen] spoke 45 chars`）；重启节点 j80w3q，
   faces 已挂。
+
+### 12-24 下午：交互 UI 第二轮（thirdgerb 定，待做）
+
+thirdgerb 提出的几点，都归这个 workstream：
+
+1. **输入框附件（ctrl+v）**：`#voice-input` 里粘贴剪贴板图片 → 图片附件 chip；粘贴
+   Finder 复制的文件 / 文本路径 → 文件路径附件 chip。发送时怎么带给 ghost 待定：
+   优先走输入信号的富内容（若 `Message` / InputSignal 支持 image content），否则落临时
+   文件并在文本里注入路径。
+2. **home 快速按钮**：为全屏交互准备，在打断按钮上面放一枚 home 图标，点一下
+   `switch_view:''` 回 home（已在 home 时淡化）。
+3. **整组拖拽 + 双击复位**：右下语音/打断/输入组件加一个 grip 手柄，可拖到视口内任意
+   位置，双击复位回右下默认位；位置 persist 到 localStorage。组件会挡目标页面右下角的
+   交互，所以这层是必需的。
+4. **顶部 widget 开关**：navbar 加一个图标开关，默认开；隐藏整组右下组件，靠这个图标
+   重新唤回；状态存 localStorage。
+5. **speech 不再做子通道**：把 speech module 直接挂到 webview_screen channel 上（根
+   channel 直接有 `say`），不需要 `speech` 子通道，也不需要 gated。默认可用。
+   网页麦克风聆听本来就是用户直控（按住/自由/静音），没走 listener 的交互礼仪——现状
+   成立，不需要额外礼仪。
+6. **page 拆文件**：`index.html` 已 4137 行，不能再堆。拆成静态资源：
+   - `surface.py` 加静态路由（只读 `web/` 下白名单扩展，禁止遍历，`no-store`），
+     `_page_ver()` 对所有静态文件取指纹；
+   - `index.html` 只留骨架；CSS 进 `web/screen.css`，JS 按职责切模块
+     （core/ws+state、stage/pool、rail/drawer、voice/mic/附件、speech、vision/camera、
+     theme/presence）。先拆还是后拆都行，但必须拆；共享状态从 IIFE 里摆成显式的。
+7. 这些都只属于 screen 页面与 screen 节点，不碰内核机制。
 
 ## Exploration paths
 
