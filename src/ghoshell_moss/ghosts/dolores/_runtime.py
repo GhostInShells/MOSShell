@@ -578,8 +578,9 @@ class Dolores(Ghost):
             async def shutdown(reboot: bool = False) -> str:
                 """Shut this ghost down gracefully — `reboot=True` asks the supervisor to bring it back.
 
-                Before calling it, wrap up anything you still have in flight (pending anchors,
-                unfinished work, leftover state) — this is your last turn.
+                It takes effect after this turn ends: the rest of the turn — commands, speech,
+                the final reply — still runs. So calling it first is fine; use what is left of
+                this last turn to wrap up (anchor the span, finish in-flight work, leave state).
                 """
                 return await self._request_shutdown(reboot=reboot)
 
