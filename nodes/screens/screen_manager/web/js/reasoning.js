@@ -25,8 +25,16 @@ function _placeBubbles() {
   if (!el || !wrap) return;
   const r = wrap.getBoundingClientRect();
   if (!r.width || !r.height) return;
-  const grip = document.getElementById('voice-grip');
-  const top = grip ? grip.getBoundingClientRect().top : r.top;
+  // 顶边对齐最上面的可见图标: 不在 home 时 voice-grip 是 display:none(getBoundingClientRect top=0,
+  // 曾把 thinking/answer 气泡顶到页面最顶端), 这时要改用 Ghost 图标.
+  let top = r.top;
+  for (const id of ['voice-grip', 'voice-ghost-icon']) {
+    const el2 = document.getElementById(id);
+    if (el2 && getComputedStyle(el2).display !== 'none') {
+      top = el2.getBoundingClientRect().top;
+      break;
+    }
+  }
   el.style.top = top + 'px';
   el.style.bottom = 'auto';
   el.style.right = (window.innerWidth - r.left + 16) + 'px';

@@ -164,7 +164,7 @@
     width: 58px; height: 58px; margin-bottom: 18px; padding: 0; cursor: pointer;
     border-radius: 50%; background: rgba(20, 18, 38, .94); color: #ff8893;
     border: 1px solid rgba(255, 92, 107, .38); box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
-    opacity: .82; transition: opacity .15s, background .15s, color .15s, box-shadow .15s, transform .12s;
+    opacity: .95; transition: opacity .15s, background .15s, color .15s, box-shadow .15s, transform .12s;
   }
   #voice-interrupt:hover {
     opacity: 1; color: #ffb3ba; background: rgba(255, 92, 107, .2);
@@ -189,8 +189,19 @@
     transition: transform .15s, box-shadow .15s;
   }
   #voice-ghost-icon:hover { transform: scale(1.06); box-shadow: 0 0 0 1px rgba(150, 140, 255, .35), 0 0 26px rgba(150, 140, 255, .65); }
+  /* 等待时的呼吸感（像 home 的 brand）: idle 慢、thinking 稍快; 说话/聆听时停 */
+  @keyframes ghost-breathe {
+    0%, 100% { transform: scale(1); opacity: .88; }
+    50% { transform: scale(1.055); opacity: 1; }
+  }
+  #voice-ghost-icon[data-state="idle"] { animation: ghost-breathe 3.2s ease-in-out infinite; }
+  #voice-ghost-icon[data-state="thinking"] { animation: ghost-breathe 1.8s ease-in-out infinite; }
   #voice-ghost-icon.dragging { cursor: grabbing; }
-  body.not-home #voice-ghost-icon { display: flex; }
+  body.not-home #voice-ghost-icon {
+    display: flex; background: rgba(62, 54, 130, .95); color: #f1f0ff;
+    border-color: rgba(175, 165, 255, .75);
+    box-shadow: 0 0 0 1px rgba(175, 165, 255, .25), 0 0 24px rgba(150, 140, 255, .55);
+  }
   body.not-home #voice-grip { display: none; }
   /* collapsed: only the ghost icon remains; expanded: the whole column (icon acts as collapse). */
   body.voice-collapsed #voice-bar > :not(#voice-wrap) { display: none !important; }
@@ -203,7 +214,7 @@
     border: 1px solid rgba(150, 140, 255, .32);
     /* 拖拽手柄要有可见的光晕: 不然它看上去跟别的圆钮一样, 没人知道这块面板能被拖. */
     box-shadow: 0 0 0 1px rgba(150, 140, 255, .14), 0 0 12px rgba(150, 140, 255, .26);
-    opacity: .86; transition: opacity .15s, color .15s, border-color .15s, box-shadow .15s;
+    opacity: .96; transition: opacity .15s, color .15s, border-color .15s, box-shadow .15s;
   }
   #voice-grip:hover {
     opacity: 1; color: #f0f2ff; border-color: rgba(150, 140, 255, .65);
@@ -215,7 +226,7 @@
     width: 30px; height: 30px; padding: 0; cursor: pointer;
     border-radius: 50%; background: rgba(20, 18, 38, .94); color: #9fb4c8;
     border: 1px solid rgba(150, 140, 255, .34); box-shadow: 0 6px 16px rgba(0, 0, 0, .5);
-    opacity: .82; transition: opacity .15s, color .15s, background .15s, transform .12s;
+    opacity: .94; transition: opacity .15s, color .15s, background .15s, transform .12s;
   }
   #voice-home:hover { opacity: 1; color: #e9f1f8; transform: scale(1.05); }
   #voice-home.at-home { opacity: .38; cursor: default; transform: none; }
@@ -275,7 +286,8 @@
   /* ===== voice-bar: 右下角统一交互 —— 大按钮 + 模式选择 ===== */
   #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 46; display: flex; align-items: flex-end; gap: 10px; }
   #voice-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-  #voice-grip, #voice-checkpoint, #voice-home { position: relative; top: -10px; }
+  #voice-grip, #voice-checkpoint, #voice-home, #voice-ghost-icon { position: relative; top: -10px; }
+  #voice-ghost-icon { position: relative; top: -14px; }
   #voice-big {
     width: 58px; height: 58px; border-radius: 50%; cursor: pointer; padding: 0;
     background: rgba(20, 18, 38, .94); color: #93a4b5;
@@ -309,7 +321,7 @@
     border: 1px solid rgba(150, 140, 255, .24); border-bottom-color: rgba(150, 140, 255, .4);
     box-shadow: inset 0 -1px 0 rgba(150, 140, 255, .18);
     font-size: 9px; letter-spacing: .1em; text-transform: uppercase; line-height: 1;
-    opacity: .72; transition: color .12s, border-color .12s, background .12s, opacity .12s;
+    opacity: .92; transition: color .12s, border-color .12s, background .12s, opacity .12s;
   }
   .ptt-keycap.hidden { display: none; }
   .ptt-keycap.on {
@@ -1052,7 +1064,7 @@
     background: rgba(16, 14, 30, .9); color: #93a4b5;
     border: 1px solid rgba(150, 140, 255, .32);
     display: flex; align-items: center; justify-content: center;
-    opacity: .85; transition: color .12s, border-color .12s, opacity .12s;
+    opacity: .96; transition: color .12s, border-color .12s, opacity .12s;
   }
   #voice-checkpoint:hover { opacity: 1; color: #e9f1f8; border-color: rgba(150, 140, 255, .5); }
   #voice-checkpoint .has-unread { display: none; }
