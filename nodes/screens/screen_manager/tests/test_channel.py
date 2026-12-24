@@ -745,6 +745,34 @@ async def test_a_tool_call_is_the_heartbeat_of_a_turn_under_dsh():
 
 
 @pytest.mark.asyncio
+async def test_stream_deltas_reach_the_page_and_close_on_other_events():
+    """reasoning / answer delta 以 stream_delta 帧到页面；换流或遇到别的事件就 stream_end."""
+    from types import SimpleNamespace
+
+    from ghoshell_moss.types.topics.ghost import GHOST_CONTENT_DELTA, GHOST_REASONING_DELTA
+
+    model = ScreenModel()
+    rec = Recorder()
+    feed = _Feed()
+    chan = build_screen_channel(
+        model, surface=rec, audio=MockAudioSource(), clauses=_Feed(), events=feed,
+    )
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await runtime.execute_command("stage", args=("both",))
+        await feed.cb(SimpleNamespace(event=GHOST_REASONING_DELTA, content="hmm "))
+        await feed.cb(SimpleNamespace(event=GHOST_REASONING_DELTA, content="ok"))
+        await feed.cb(SimpleNamespace(event=GHOST_CONTENT_DELTA, content="hello"))
+        await feed.cb(SimpleNamespace(event="ghost/lifecycle/idle", content="idle"))
+        assert [(f["stream"], f["text"]) for f in rec.of("stream_delta")] == [
+            ("reasoning", "hmm "),
+            ("reasoning", "ok"),
+            ("content", "hello"),
+        ]
+        assert [f["stream"] for f in rec.of("stream_end")] == ["reasoning", "content"]
+
+
+@pytest.mark.asyncio
 async def test_a_wait_expectation_is_mirrored_to_the_top_bar():
     """ghost/wait 带一行 expectation —— 顶栏左边展示的"我在等什么"，空串即清掉."""
     from types import SimpleNamespace

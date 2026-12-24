@@ -35,10 +35,13 @@ function renderDrawer() {
   document.getElementById('nav-talk')?.classList.toggle('on', drawerKind === 'talk');
   document.getElementById('nav-danmaku')?.classList.toggle('on', drawerKind === 'danmaku');
   document.getElementById('nav-vision')?.classList.toggle('on', drawerKind === 'vision' || !!visionStream);
+  if (typeof syncReasoningIcon === 'function') syncReasoningIcon();
   dr.setAttribute('aria-hidden', drawerKind ? 'false' : 'true');
   if (!drawerKind) return;
   body.textContent = '';
-  if (drawerKind === 'talk') {
+  if (drawerKind === 'reasoning') {
+    if (typeof renderReasoningDrawer === 'function') renderReasoningDrawer(body, title);
+  } else if (drawerKind === 'talk') {
     title.textContent = '对话';
     talkLog.forEach((ln) => body.appendChild(drawerLine(ln.role === 'ghost' ? 'ghost' : 'me', ln.text)));
     body.scrollTop = body.scrollHeight;

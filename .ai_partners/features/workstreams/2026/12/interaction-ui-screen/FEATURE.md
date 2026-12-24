@@ -144,6 +144,26 @@ thirdgerb 提出的几点，都归这个 workstream：
      theme/presence）。先拆还是后拆都行，但必须拆；共享状态从 IIFE 里摆成显式的。
 7. 这些都只属于 screen 页面与 screen 节点，不碰内核机制。
 
+### 12-24 傍晚：native delta protocol（reasoning / content）+ 屏上气泡与抽屉
+
+thirdgerb 定，moss 排版：
+
+- **原生 ghost event**（`types/topics/ghost.py`，进 `_PUBLISHED_EVENT_NAMES`）：
+  `GHOST_REASONING_DELTA = "ghost/reasoning/delta"`、`GHOST_CONTENT_DELTA =
+  "ghost/content/delta"`。`content` 就是这段 delta 文本；**不加 turn/step/id**：
+  生产者的计数器是 session 局部的，fork/resume 可能重排，分组按事件序列（同一
+  delta 连续的段 = 一条流；遇到别的事件/另一种 delta 即结束）。生产者可合并多个
+  token 成一段 delta；消费者把 delta 当任意非空文本块。
+- **Dolores emit**：`ghosts/dolores/_run.py` 的 `logos()` 把 dsh `assistant/chunk` 的
+  `reasoning-delta` / `text-delta` 转成上述事件，按 48 字符合并（无计时器，避免
+  cancel `anext(events)` 关生成器）；遇到其它事件/工具调用/收线前先 flush。
+- **屏侧**：channel `_on_event` 把它们转成 `stream_delta{stream,text}` /
+  `stream_end{stream}` / `stream_reset` 帧；`web/js/reasoning.js` 收集块、画右下
+  thinking 气泡（安静、流式、结束 1.6s 收）与 answer 气泡（流式、结束停 9s、点击开
+  抽屉）；顶栏灯泡 `#nav-reasoning`（reasoning 活跃/抽屉开时亮，hover 出提示、点击开
+  抽屉）；抽屉里按块列出可折叠的 thinking / answer（最新块展开）。
+- tool 不在本协议里：`dsh/tool/call` 已在总线上，抽屉要时间线直接画它。
+
 ## Exploration paths
 
 - 12-23 白天：vision/ camera / speech / mic 都是「先用最直的路做出来」：

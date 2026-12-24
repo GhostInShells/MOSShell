@@ -26,6 +26,7 @@
 <nav id="navbar">
   <span id="nav-expect" aria-live="polite"></span>
   <div class="sp"></div>
+  <button id="nav-reasoning" class="nav-widget" data-hint="thinking &amp; answer — 点击查看流式内容" aria-label="reasoning"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V17h5.2v-1.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.6 20h4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
   <button id="nav-danmaku" class="nav-widget" data-hint="弹幕列表" aria-label="danmaku"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.9" fill="currentColor"/><path d="M9.5 12H20" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
   <button id="nav-talk" class="nav-widget" data-hint="对话 · 弹幕列表" aria-label="talk"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 10.2h8M8 13.2h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   <button id="nav-vision" class="nav-widget" data-hint="vision — 共享当前标签页，供 ghost 截图" aria-label="vision"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
@@ -44,6 +45,10 @@
   <button id="camera-allow" type="button">打开摄像头</button>
 </div>
 <div id="shot-view" aria-hidden="true"><img id="shot-view-img" alt=""></div>
+<div id="ghost-bubbles" aria-live="polite">
+  <div id="bubble-thinking" class="ghost-bubble thinking"><span class="bubble-tag">thinking</span><div class="bubble-text"></div></div>
+  <div id="bubble-answer" class="ghost-bubble answer"><div class="bubble-text"></div></div>
+</div>
 <div id="voice-bar">
   <div id="mic-heard"></div>
   <form id="voice-input" autocomplete="off">
@@ -106,6 +111,7 @@
 <script src="/static/js/speech.js"></script>
 <script src="/static/js/voice.js"></script>
 <script src="/static/js/drawer.js"></script>
+<script src="/static/js/reasoning.js"></script>
 <script src="/static/js/state.js"></script>
 <script src="/static/js/rail.js"></script>
 <script src="/static/js/route.js"></script>

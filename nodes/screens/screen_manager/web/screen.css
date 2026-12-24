@@ -971,3 +971,47 @@
             drop-shadow(0 0 8px rgba(255, 255, 255, .42));
     transform: translate(var(--moss-dx, 0px), var(--moss-dy, 0px));
   }
+
+  /* ===== ghost stream bubbles（右下）：thinking / answer 流式气泡 ===== */
+  #ghost-bubbles {
+    position: fixed; right: 22px; bottom: 300px; z-index: 34;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    max-width: min(420px, 42vw); pointer-events: none;
+  }
+  .ghost-bubble {
+    display: none; max-width: 100%; padding: 8px 12px; border-radius: 12px;
+    background: rgba(14, 13, 28, .86); border: 1px solid rgba(150, 140, 255, .26);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .45); pointer-events: auto;
+    font-size: 12px; line-height: 1.55; color: #c3d1e2;
+    backdrop-filter: blur(8px);
+  }
+  .ghost-bubble.on { display: block; animation: bubble-in .18s ease-out both; }
+  @keyframes bubble-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .ghost-bubble .bubble-tag {
+    display: block; font-size: 10px; letter-spacing: .14em; text-transform: uppercase;
+    color: #7f8fb5; margin-bottom: 3px;
+  }
+  .ghost-bubble .bubble-text {
+    white-space: pre-wrap; word-break: break-word;
+    overflow-y: auto; scrollbar-width: none;
+  }
+  .ghost-bubble .bubble-text::-webkit-scrollbar { display: none; }
+  .ghost-bubble.thinking { color: #a9b8cc; border-color: rgba(150, 140, 255, .22); }
+  .ghost-bubble.thinking .bubble-text { max-height: 54px; }
+  .ghost-bubble.answer {
+    color: #e9f1f8; border-color: rgba(120, 200, 255, .42); cursor: pointer;
+    background: rgba(20, 18, 38, .94);
+  }
+  .ghost-bubble.answer .bubble-text { max-height: 150px; }
+  .nav-widget.streaming { animation: breathe 1.6s ease-in-out infinite; }
+
+  /* reasoning drawer blocks（抽屉里可展开的 thinking / answer） */
+  .reason-block {
+    margin-bottom: 8px; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--rail-border); background: rgba(255, 255, 255, .02);
+    font-size: 12px; line-height: 1.55;
+  }
+  .reason-block summary { cursor: pointer; color: #9fb4c8; font-size: 11px; letter-spacing: .03em; }
+  .reason-block[open] summary { margin-bottom: 6px; color: #c3d1e2; }
+  .reason-block .rb-text { white-space: pre-wrap; word-break: break-word; color: #c3d1e2; }
+  .reason-block.kind-reasoning .rb-text { color: #9fb4c8; }

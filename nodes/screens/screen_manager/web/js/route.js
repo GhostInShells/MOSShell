@@ -34,6 +34,9 @@ function route(f) {
       setExpect(f.expect || '');
       break;
     }
+    case 'stream_delta': onStreamDelta(f); break;
+    case 'stream_end': onStreamEnd(f); break;
+    case 'stream_reset': onStreamReset(); break;
     case 'mouth': {
       // 说侧开口了: 转给每一个"人形"的 iframe (overlay / pip 里那一件).
       // 屏不替它们决定怎么动 —— 只递一个事实: 现在我这边有声音出来, 长度多少.

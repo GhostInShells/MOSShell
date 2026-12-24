@@ -1,0 +1,172 @@
+// web/js/reasoning.js — reasoning — the model's stream deltas: bubbles + drawer
+
+// The protocol (types/topics/ghost.py): ghost/reasoning/delta and ghost/content/delta
+// carry chunks of text in arrival order; one contiguous run of the same kind is one
+// block, closed by any other ghost event (the server sends stream_end). Blocks are
+// kept here so the drawer can show them after the bubbles have faded.
+
+const reasonBlocks = [];
+const REASON_KEEP_BLOCKS = 80;
+let reasonActive = null;          // the block currently streaming, if any
+let reasonSource = '';            // 'reasoning' | 'content' | ''
+const bubbleHideTimers = { thinking: null, answer: null };
+
+function _reasonBlockText(kind) {
+  for (let i = reasonBlocks.length - 1; i >= 0; i--) {
+    if (reasonBlocks[i].kind === kind) return reasonBlocks[i].text;
+  }
+  return '';
+}
+
+function _showBubble(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.add('on');
+}
+function _hideBubble(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.remove('on');
+}
+function _clearHideTimer(kind) {
+  if (bubbleHideTimers[kind]) { clearTimeout(bubbleHideTimers[kind]); bubbleHideTimers[kind] = null; }
+}
+function _scheduleHide(kind, ms) {
+  _clearHideTimer(kind);
+  bubbleHideTimers[kind] = setTimeout(() => {
+    bubbleHideTimers[kind] = null;
+    _hideBubble(kind === 'reasoning' ? 'bubble-thinking' : 'bubble-answer');
+  }, ms);
+}
+
+function _paintBubbles() {
+  const thinkEl = document.getElementById('bubble-thinking');
+  const answerEl = document.getElementById('bubble-answer');
+  if (thinkEl) {
+    const text = _reasonBlockText('reasoning');
+    const t = thinkEl.querySelector('.bubble-text');
+    if (t && t.textContent !== text) { t.textContent = text; t.scrollTop = t.scrollHeight; }
+  }
+  if (answerEl) {
+    const text = _reasonBlockText('content');
+    const t = answerEl.querySelector('.bubble-text');
+    if (t && t.textContent !== text) { t.textContent = text; t.scrollTop = t.scrollHeight; }
+  }
+}
+
+function syncReasoningIcon() {
+  const b = document.getElementById('nav-reasoning');
+  if (!b) return;
+  const active = reasonSource === 'reasoning';
+  b.classList.toggle('on', active || drawerKind === 'reasoning');
+  b.classList.toggle('streaming', active);
+  b.dataset.hint = active
+    ? 'thinking… — 点击查看流式内容'
+    : 'thinking & answer — 点击查看流式内容';
+}
+
+function onStreamDelta(f) {
+  const stream = f.stream === 'content' ? 'content' : 'reasoning';
+  const kind = stream === 'content' ? 'content' : 'reasoning';
+  const text = f.text || '';
+  if (!text) return;
+  if (!reasonActive || reasonActive.kind !== kind) {
+    if (reasonActive) reasonActive.done = true;
+    reasonActive = { kind, text: '', at: Date.now(), done: false };
+    reasonBlocks.push(reasonActive);
+    if (reasonBlocks.length > REASON_KEEP_BLOCKS) {
+      reasonBlocks.splice(0, reasonBlocks.length - REASON_KEEP_BLOCKS);
+    }
+  }
+  reasonActive.text += text;
+  reasonSource = stream;
+  _clearHideTimer(stream);
+  if (stream === 'reasoning') _showBubble('bubble-thinking');
+  else _showBubble('bubble-answer');
+  _paintBubbles();
+  syncReasoningIcon();
+  if (drawerKind === 'reasoning') liveUpdateReasoningDrawer();
+}
+
+function onStreamEnd(f) {
+  const stream = f.stream === 'content' ? 'content' : 'reasoning';
+  if (reasonActive && reasonActive.kind === stream) {
+    reasonActive.done = true;
+    reasonActive = null;
+    reasonSource = '';
+  }
+  // answer lingers longer than thinking: it is what someone looked up to read.
+  _scheduleHide(stream, stream === 'content' ? 9000 : 1600);
+  if (drawerKind === 'reasoning') renderDrawer();
+  syncReasoningIcon();
+}
+
+function onStreamReset() {
+  reasonBlocks.length = 0;
+  reasonActive = null;
+  reasonSource = '';
+  _clearHideTimer('reasoning');
+  _clearHideTimer('content');
+  _hideBubble('bubble-thinking');
+  _hideBubble('bubble-answer');
+  if (drawerKind === 'reasoning') renderDrawer();
+  syncReasoningIcon();
+}
+
+function _reasonTime(at) {
+  try { return new Date(at).toLocaleTimeString(); } catch (e) { return ''; }
+}
+
+function _reasonLabel(block) {
+  return (block.kind === 'content' ? 'answer' : 'thinking')
+    + ' · ' + _reasonTime(block.at) + ' · ' + block.text.length + ' chars';
+}
+
+function renderReasoningDrawer(body, title) {
+  title.textContent = 'thinking & answer';
+  if (!reasonBlocks.length) {
+    body.appendChild(drawerLine('', '还没有 reasoning / answer 流'));
+    return;
+  }
+  reasonBlocks.forEach((block, i) => {
+    const d = document.createElement('details');
+    d.className = 'reason-block kind-' + block.kind;
+    d.dataset.idx = String(i);
+    if (i === reasonBlocks.length - 1) d.open = true;
+    const s = document.createElement('summary');
+    s.textContent = _reasonLabel(block);
+    const t = document.createElement('div');
+    t.className = 'rb-text';
+    t.textContent = block.text;
+    d.appendChild(s); d.appendChild(t);
+    body.appendChild(d);
+  });
+  body.scrollTop = body.scrollHeight;
+}
+
+function liveUpdateReasoningDrawer() {
+  const body = document.getElementById('drawer-body');
+  if (!body) return;
+  const last = body.querySelector('.reason-block:last-of-type');
+  if (!last || Number(last.dataset.idx) !== reasonBlocks.length - 1) {
+    renderDrawer();
+    return;
+  }
+  const block = reasonBlocks[reasonBlocks.length - 1];
+  const t = last.querySelector('.rb-text');
+  if (t) t.textContent = block.text;
+  const s = last.querySelector('summary');
+  if (s) s.textContent = _reasonLabel(block);
+  body.scrollTop = body.scrollHeight;
+}
+
+const reasoningBtn = document.getElementById('nav-reasoning');
+reasoningBtn?.addEventListener('click', () => toggleDrawer('reasoning'));
+reasoningBtn?.addEventListener('mouseenter', () => openDrawerHover('reasoning'));
+reasoningBtn?.addEventListener('mouseleave', () => scheduleDrawerClose());
+
+// click on the answer bubble opens the same drawer (it is the trail of what was said)
+document.getElementById('bubble-answer')?.addEventListener('click', () => {
+  drawerKind = 'reasoning';
+  renderDrawer();
+});
+
+syncReasoningIcon();

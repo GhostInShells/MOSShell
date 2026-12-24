@@ -34,6 +34,7 @@ from typing import Any, Protocol
 from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, new_channel
 from ghoshell_moss.core.blueprint.states_channel import new_prime_channel
 from ghoshell_moss.core.concepts.channel import Channel
+from ghoshell_moss.types.topics.ghost import GHOST_CONTENT_DELTA, GHOST_REASONING_DELTA
 
 from . import projection as P
 from .audio import AudioSource
@@ -765,6 +766,9 @@ def build_screen_channel(
     # the mirror as a whole (one screen, one viewing distance), not of a command.
     stage_flags: dict[str, Any] = {"talk": DEFAULT_TALK, "size": DEFAULT_TALK_SIZE}
     _live_bullets: set[asyncio.Task] = set()
+    # The delta stream currently open on the page ("" | "reasoning" | "content"), so
+    # the next event of another kind can close it explicitly.
+    _delta_stream: str = ""
 
     async def _on_clause(clause: Any) -> None:
         """A finished sentence, mirrored onto the stage — legibly.
@@ -817,11 +821,29 @@ def build_screen_channel(
         working on something" without a single glyph. A tool call is an *event* —
         it happened, once — so it rides the same band my sentences do, and reads
         as one more thing I did.
+
+        The model's reasoning / answer delta streams arrive as their own events:
+        they go to the page as ``stream_delta`` frames (the bubble), and the open
+        stream is closed with ``stream_end`` when any other event arrives.
         """
+        nonlocal _delta_stream
         mode = stage_flags["talk"]
         if mode == "off":
             return
         kind = str(getattr(event, "event", "") or "")
+        content = str(getattr(event, "content", "") or "")
+        if kind in (GHOST_REASONING_DELTA, GHOST_CONTENT_DELTA):
+            stream = "reasoning" if kind == GHOST_REASONING_DELTA else "content"
+            if _delta_stream != stream:
+                if _delta_stream:
+                    await _emit({"type": "stream_end", "stream": _delta_stream})
+                _delta_stream = stream
+            if content:
+                await _emit({"type": "stream_delta", "stream": stream, "text": content})
+            return
+        if _delta_stream:
+            await _emit({"type": "stream_end", "stream": _delta_stream})
+            _delta_stream = ""
         if kind == "ghost/wait":
             # 思考结束、轮次交回后的期待: 顶栏左边展示的一行字 (空串 = 清掉).
             await _emit({"type": "wait", "expect": str(getattr(event, "content", "") or "")})
@@ -858,6 +880,7 @@ def build_screen_channel(
         Startup goes through the same code on purpose: a default that takes a
         different road than the command is a default nobody has ever exercised.
         """
+        nonlocal _delta_stream
         if clauses is not None:
             if mode != "off" and not clauses.running:
                 await clauses.start(_on_clause)
@@ -872,6 +895,10 @@ def build_screen_channel(
             # Turning the mirror off takes the lines with it: a transcript
             # left frozen on the stage is a picture of a conversation that is
             # no longer happening.
+            if _delta_stream:
+                await _emit({"type": "stream_end", "stream": _delta_stream})
+                _delta_stream = ""
+            await _emit({"type": "stream_reset"})
             await _emit({"type": "talk", "clear": True})
             await _emit({"type": "state", "thinking": False})
         stage_flags["talk"] = mode
