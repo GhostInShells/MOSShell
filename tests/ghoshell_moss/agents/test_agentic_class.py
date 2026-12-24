@@ -120,7 +120,7 @@ def test_unbound_method_is_refused() -> None:
 
 
 def test_raw_block_is_taken_verbatim() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer("<raw>\n这是一段话, 不是代码。\n</raw>")
 
@@ -131,7 +131,7 @@ def test_raw_block_is_taken_verbatim() -> None:
 
 
 def test_raw_block_keeps_the_payload_text() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer("<raw>\n  keep spaces\nand lines\n</raw>")
 
@@ -139,7 +139,7 @@ def test_raw_block_keeps_the_payload_text() -> None:
 
 
 def test_a_run_block_still_answers() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer("<run>\nasync def __run__(self):\n    return 1\n</run>")
 
@@ -149,7 +149,7 @@ def test_a_run_block_still_answers() -> None:
 
 
 def test_the_old_prefix_is_not_a_dialect() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer("raw:\n这是一段话。")
 
@@ -160,7 +160,7 @@ def test_the_old_prefix_is_not_a_dialect() -> None:
 
 
 def test_two_blocks_are_a_protocol_error() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer(
         "<debug>\nasync def debug(self) -> str:\n    return 'x'\n</debug>\n"
@@ -172,7 +172,7 @@ def test_two_blocks_are_a_protocol_error() -> None:
 
 
 def test_prose_before_a_block_is_not_an_answer() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer("Here is the answer:\n<run>\nasync def __run__(self):\n    return 1\n</run>")
 
@@ -181,7 +181,7 @@ def test_prose_before_a_block_is_not_an_answer() -> None:
 
 
 def test_quoted_blocks_inside_a_payload_are_content() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer(
         "<run>\nasync def __run__(self):\n"
@@ -198,7 +198,7 @@ def test_a_debug_block_compiles_and_runs_against_the_live_instance() -> None:
     so the block defines ``debug`` and that is the name the driver looks up."""
     from types import ModuleType
 
-    from ghoshell_moss.ghosts.dolores.agent.driver import _compile_generated
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import compile_generated as _compile_generated
 
     namespace = ModuleType("debug_facsimile")
     code = "async def debug(self, name: str = 'x') -> str:\n    return f'{self.secret}:{name}'"
@@ -211,7 +211,7 @@ def test_a_debug_block_compiles_and_runs_against_the_live_instance() -> None:
 
 
 def test_dsml_style_is_not_a_second_syntax() -> None:
-    from ghoshell_moss.ghosts.dolores.agent.driver import _parse_answer
+    from ghoshell_moss.agents.blueprint.agentic_class_protocol import parse_answer as _parse_answer
 
     parsed = _parse_answer("<|run|>\nasync def __run__(self):\n    return 1\n<|/run|>")
 
