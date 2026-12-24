@@ -125,16 +125,74 @@ function _entryCard(cls, tag, text) {
   return d;
 }
 
-// thinking / answer 在抽屉里折叠成一行, 点击展开.
-function _collapsibleCard(cls, tag, text) {
+// ---- 轻量 markdown -> 安全 HTML（抽屉里的 answer/thinking 正文用） ----
+function _escHtml(t) {
+  return String(t == null ? '' : t)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function _mdInline(t) {
+  let s = _escHtml(t);
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+                '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return s;
+}
+function mdToHtml(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inCode = false, code = [], list = null; // 'ul' | 'ol'
+  const closeList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    if (/^```/.test(line)) {
+      if (inCode) { out.push('<pre><code>' + _escHtml(code.join('\n')) + '</code></pre>'); code = []; inCode = false; }
+      else { closeList(); inCode = true; }
+      continue;
+    }
+    if (inCode) { code.push(raw); continue; }
+    if (!line.trim()) { closeList(); continue; }
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (h) { closeList(); const n = h[1].length; out.push('<h' + n + '>' + _mdInline(h[2]) + '</h' + n + '>'); continue; }
+    const ul = /^\s*[-*+]\s+(.*)$/.exec(line);
+    if (ul) {
+      if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
+      out.push('<li>' + _mdInline(ul[1]) + '</li>'); continue;
+    }
+    const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    if (ol) {
+      if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; }
+      out.push('<li>' + _mdInline(ol[1]) + '</li>'); continue;
+    }
+    const bq = /^\s*>\s?(.*)$/.exec(line);
+    if (bq) { closeList(); out.push('<blockquote>' + _mdInline(bq[1]) + '</blockquote>'); continue; }
+    closeList();
+    out.push('<p>' + _mdInline(line) + '</p>');
+  }
+  if (inCode) out.push('<pre><code>' + _escHtml(code.join('\n')) + '</code></pre>');
+  closeList();
+  return out.join('');
+}
+function _mdPreview(text) {
+  const t = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/[#>*`_\[\]()]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return t.length > 48 ? t.slice(0, 48) + '…' : t;
+}
+
+// thinking / answer 在抽屉里折叠: thinking 默认收起（summary 带一行预览）, answer 默认展开.
+// 正文走轻量 markdown 渲染.
+function _collapsibleCard(cls, tag, text, open) {
   const d = document.createElement('details');
   d.className = 'drawer-entry fold ' + cls;
+  if (open) d.open = true;
   const s = document.createElement('summary');
   s.className = 'de-tag';
-  s.textContent = tag;
+  s.textContent = tag + (cls === 'thinking' ? ' · ' + _mdPreview(text) : '');
   const b = document.createElement('div');
-  b.className = 'de-body';
-  b.textContent = text || '';
+  b.className = 'de-body md';
+  b.innerHTML = mdToHtml(text || '');
   d.append(s, b);
   return d;
 }
@@ -191,8 +249,10 @@ function renderDrawer() {
     entries.sort((a, b) => (a.at || 0) - (b.at || 0));
     if (!entries.length) body.appendChild(drawerLine('', '还没有记录'));
     entries.forEach((e) => {
-      if (e.kind === 'reason') body.appendChild(_collapsibleCard(e.cls, e.tag, e.text));
-      else body.appendChild(_entryCard(e.cls, e.tag, e.text));
+      if (e.kind === 'reason') {
+        const open = e.cls === 'answer' && typeof drawerKind !== 'undefined';
+        body.appendChild(_collapsibleCard(e.cls, e.tag, e.text, open));
+      } else body.appendChild(_entryCard(e.cls, e.tag, e.text));
     });
     body.scrollTop = body.scrollHeight;
   } else if (drawerKind === 'reasoning') {
