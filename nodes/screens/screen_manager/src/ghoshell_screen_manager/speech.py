@@ -115,6 +115,27 @@ class PageAudioPlayer(StreamAudioPlayer):
         for callback in list(self._on_play):
             with contextlib.suppress(Exception):
                 callback(samples)
+        # Per-chunk playback sample at add time: this is what feeds the shared
+        # AudioSampleTopic (waveform / live2d mouth) while the line is streaming.
+        # It is approximate (synthesis time, not the page's device clock) — good
+        # enough for visuals, and the page's ack still decides when the line ends.
+        if samples.size and self.sample_rate:
+            f = samples.astype(np.float32) / 32768.0
+            rms_db = float(20.0 * np.log10(max(float(np.sqrt(np.mean(f * f))), 1e-10)))
+            sample = PlaybackSample(
+                pcm=samples.tobytes(),
+                segment_id=stream_id,
+                fragment_id=fragment_id,
+                text=text,
+                timestamp=time.time(),
+                duration=samples.size / self.sample_rate,
+                sample_rate=self.sample_rate,
+                rms_db=rms_db,
+                peak=float(np.max(np.abs(f))),
+            )
+            for callback in list(self._observers):
+                with contextlib.suppress(Exception):
+                    callback(sample)
         if self._out is not None and samples.size:
             self._out.put_nowait({
                 "type": "speech_chunk",
@@ -158,16 +179,11 @@ class PageAudioPlayer(StreamAudioPlayer):
     async def wait_play_done(self, timeout: float | None = None) -> None:
         if not self._chunks:
             return
-        parts: list[np.ndarray] = []
-        texts: list[str] = []
         stream_id = ""
         duration = 0.0
         for sid, entry in self._chunks.items():
-            parts.extend(entry["parts"])
-            texts.append("".join(entry["text"]))
             stream_id = sid
             duration += entry["duration"]
-        audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.int16)
         speech_id = stream_id or "page-speech"
         waiter = self._surface.add_speech_waiter(speech_id)
         try:
@@ -189,30 +205,10 @@ class PageAudioPlayer(StreamAudioPlayer):
         finally:
             self._surface.discard_speech_waiter(speech_id, waiter)
             self._playing = False
-        # The page has actually finished playing: report one sample for the utterance so
-        # played seconds and clause alignment mean something on the host too.
-        if audio.size and self.sample_rate:
-            f = audio.astype(np.float32) / 32768.0
-            rms_db = float(20.0 * np.log10(max(float(np.sqrt(np.mean(f * f))), 1e-10)))
-            sample = PlaybackSample(
-                pcm=audio.tobytes(),
-                segment_id=stream_id,
-                fragment_id="",
-                text="".join(texts),
-                timestamp=time.time(),
-                duration=duration,
-                sample_rate=self.sample_rate,
-                rms_db=rms_db,
-                peak=float(np.max(np.abs(f))),
-            )
-            for callback in list(self._observers):
-                with contextlib.suppress(Exception):
-                    callback(sample)
         for callback in list(self._on_play_done):
             with contextlib.suppress(Exception):
                 callback()
         self._chunks.clear()
-
 
 def build_page_speech(*, surface: Any, tts: Any, logger: Any = None) -> TTSSpeech:
     """Wrap the host TTS into a ``TTSSpeech`` that speaks through the screen page."""

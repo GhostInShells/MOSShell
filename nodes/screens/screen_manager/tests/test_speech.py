@@ -52,14 +52,15 @@ async def test_page_audio_player_streams_chunks_then_waits_for_the_page_ack():
     assert surface.frames[0]["speech_id"] == "s1"
     assert surface.frames[0]["rate"] == 16000
     assert surface.frames[-1]["speech_id"] == "s1"
-    # nothing is reported as played until the page says it finished
-    assert samples == []
+    # each chunk reports a playback sample as it is added (feeds AudioSampleTopic)
+    assert len(samples) == 2
+    assert sum(s.duration for s in samples) == pytest.approx(1600 / 16000)
+    assert "".join(s.text for s in samples) == "hi there"
 
+    # the line is only over once the page acknowledges
+    assert not task.done()
     surface._speech_done("s1")
     await asyncio.wait_for(task, 1.0)
-    assert len(samples) == 1
-    assert samples[0].duration == pytest.approx(1600 / 16000)
-    assert samples[0].text == "hi there"
     await player.close()
 
 

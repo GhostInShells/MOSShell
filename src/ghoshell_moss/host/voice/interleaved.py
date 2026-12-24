@@ -23,32 +23,26 @@ import contextlib
 import logging
 from typing import Optional
 
-import janus
-import numpy as np
 from typing_extensions import Self
 
 from ghoshell_moss.contracts.configs import ConfigStore
 from ghoshell_moss.contracts.listener import ASRListener
 from ghoshell_moss.contracts.logger import LoggerItf
 from ghoshell_moss.contracts.speech import (
-    PlaybackSample,
     Speech,
-    SpeechClause,
     TTSSpeech,
 )
 from ghoshell_moss.contracts.voice import Voice, VoiceLifecycle
-from ghoshell_moss.contracts.audio import (
-    AUDIO_SAMPLE_INTERVAL,
-    LatestAudioWindow,
-    compute_spectrum,
-)
 from ghoshell_moss.core.blueprint.matrix import Matrix
 from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.host.listener.controller import (
     ListenerController,
     build_stop_caller_factory,
 )
-from ghoshell_moss.types.topics import AudioSampleTopic, ClauseTopic
+from ghoshell_moss.host.voice.speech_topics import (
+    audio_sample_topic_bridge,
+    clause_topic_bridge,
+)
 
 __all__ = ["InterleavedVoice", "InterleavedVoiceLifecycle"]
 
@@ -193,98 +187,26 @@ class InterleavedVoiceLifecycle(VoiceLifecycle):
 
     @contextlib.asynccontextmanager
     async def _clause_topic_bridge(self, speech: TTSSpeech):
-        """说侧 clause → ClauseTopic(role=ghost) + feed_ghost_clause 联动.
-
-        on_clause 在 audio worker 线程触发, 走 janus sync_q 线程安全入队, drain task
-        在事件循环出队 pub. 顺路把文本喂进听侧 ASR corpus 的 lines 投影
-        (controller.feed_ghost_clause). 无 controller 时跳过喂料.
-        """
+        """说侧 clause → ClauseTopic(role=ghost) + feed_ghost_clause 联动."""
         env = self._matrix.env
-        speaker_id = env.project_id
-        speaker_name = env.ghost_name
-        publisher = self._matrix.session.topics.model_publisher(
-            creator=f"ghost/{speaker_name}",
-            model=ClauseTopic,
-        )
-        queue: janus.Queue = janus.Queue()
-
-        def _on_clause(clause: SpeechClause) -> None:
-            queue.sync_q.put_nowait(ClauseTopic(
-                text=clause.text,
-                speaker_id=speaker_id,
-                speaker_name=speaker_name,
-                role='ghost',
-            ))
-
         controller = self._controller
-
-        async def _drain() -> None:
-            while True:
-                topic = await queue.async_q.get()
-                publisher.pub(topic)
-                if controller is not None:
-                    controller.feed_ghost_clause(topic.text)
-
-        await publisher.__aenter__()
-        disposer = speech.on_clause(_on_clause)
-        drain_task = asyncio.create_task(_drain())
-        try:
+        async with clause_topic_bridge(
+                speech,
+                topics=self._matrix.session.topics,
+                speaker_id=env.project_id,
+                speaker_name=env.ghost_name,
+                creator=f"ghost/{env.ghost_name}",
+                on_clause=(controller.feed_ghost_clause if controller is not None else None),
+        ):
             yield
-        finally:
-            disposer()
-            drain_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await drain_task
-            await publisher.__aexit__(None, None, None)
 
     @contextlib.asynccontextmanager
     async def _audio_sample_topic_bridge(self, speech: TTSSpeech):
-        """说侧 player observe → AudioSampleTopic(role=ghost).
-
-        与 clause 桥对称, 但 latest-value-wins (无队列, 用 LatestAudioWindow).
-        player.observe 在 audio worker 线程回调, 周期 task 在事件循环取走算频谱发布.
-        """
-        speaker_name = self._matrix.env.ghost_name
-        player = speech.player()
-        sample_rate = player.sample_rate
-        publisher = self._matrix.session.topics.model_publisher(
-            creator=f"ghost/{speaker_name}",
-            model=AudioSampleTopic,
-        )
-        window = LatestAudioWindow()
-
-        def _on_sample(sample: PlaybackSample) -> None:
-            if not sample.pcm:
-                return
-            window.append(np.frombuffer(sample.pcm, dtype=np.int16))
-
-        async def _emit() -> None:
-            while True:
-                await asyncio.sleep(AUDIO_SAMPLE_INTERVAL)
-                pcm = window.take()
-                if pcm is None:
-                    continue
-                spectrum = compute_spectrum(pcm)
-                publisher.pub(AudioSampleTopic(
-                    role="ghost",
-                    sample_rate=sample_rate,
-                    duration=len(pcm) / sample_rate if sample_rate else 0.0,
-                    rms_db=spectrum.rms_db,
-                    peak=spectrum.peak,
-                    spectrum_bins=spectrum.spectrum_bins,
-                    n_spectrum_bins=len(spectrum.spectrum_bins),
-                    waveform=spectrum.waveform,
-                    n_waveform=len(spectrum.waveform),
-                ))
-
-        await publisher.__aenter__()
-        disposer = player.observe(_on_sample)
-        emit_task = asyncio.create_task(_emit())
-        try:
+        """说侧 player observe → AudioSampleTopic(role=ghost)."""
+        env = self._matrix.env
+        async with audio_sample_topic_bridge(
+                speech,
+                topics=self._matrix.session.topics,
+                creator=f"ghost/{env.ghost_name}",
+        ):
             yield
-        finally:
-            disposer()
-            emit_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await emit_task
-            await publisher.__aexit__(None, None, None)

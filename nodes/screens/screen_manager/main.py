@@ -28,6 +28,7 @@ appears on screen with no manual ``open``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import asyncio
 import os
 import secrets
@@ -239,10 +240,31 @@ async def main(matrix: Matrix) -> None:
         tts = None
     print(f"[webview_screen] tts: {type(tts).__name__ if tts else None}", flush=True)
     speech = None
+    speech_topics = contextlib.AsyncExitStack()
+    await speech_topics.__aenter__()
     if tts is not None:
         from ghoshell_screen_manager.speech import build_page_speech
+        from ghoshell_moss.host.voice.speech_topics import (
+            audio_sample_topic_bridge,
+            clause_topic_bridge,
+        )
         speech = build_page_speech(surface=surface, tts=tts, logger=matrix.logger)
         await speech.start()
+        # The screen's voice rides the shared audio topics too — other nodes
+        # (stage mirror, live2d mouth, ...) follow it exactly like the host voice.
+        env = matrix.env
+        await speech_topics.enter_async_context(clause_topic_bridge(
+            speech,
+            topics=matrix.session.topics,
+            speaker_id=env.project_id,
+            speaker_name=env.ghost_name,
+            creator=f"ghost/{env.ghost_name}",
+        ))
+        await speech_topics.enter_async_context(audio_sample_topic_bridge(
+            speech,
+            topics=matrix.session.topics,
+            creator=f"ghost/{env.ghost_name}",
+        ))
 
     channel = build_screen_channel(
         model,
@@ -256,6 +278,7 @@ async def main(matrix: Matrix) -> None:
     try:
         await matrix.provide_channel(channel)
     finally:
+        await speech_topics.aclose()
         if speech is not None:
             await speech.close()
 

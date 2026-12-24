@@ -40,10 +40,15 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.http11 import Response
 
+from ghoshell_moss.contracts.audio import (
+    AUDIO_SAMPLE_INTERVAL,
+    LatestAudioWindow,
+    compute_spectrum,
+)
 from ghoshell_moss.core.mindflow.interrupt_nucleus import new_interrupt_signal
 from ghoshell_moss.message import Message
 from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta
-from ghoshell_moss.types.topics.audio import ClauseTopic
+from ghoshell_moss.types.topics.audio import AudioSampleTopic, ClauseTopic
 
 from . import projection as P
 from .audio import AudioSource
@@ -147,6 +152,9 @@ class ScreenSurface:
         """The conversation bus, so free-listening sentences can enter ClauseTopic
         and be seen by conversation pages (the stage's danmaku, voice_state, ...)."""
         self._clause_pub: Any = None
+        self._mic_audio_window = LatestAudioWindow()
+        self._mic_audio_pub: Any = None
+        self._mic_audio_task: asyncio.Task | None = None
         self._mic_queue: asyncio.Queue | None = None
         self._mic_task: asyncio.Task | None = None
         self._mic_mode = "ptt"
@@ -674,6 +682,7 @@ class ScreenSurface:
                 samples=samples,
                 meta=AudioFrameMeta(rms_db=rms_db, is_silent=rms_db < -50.0),
             )
+            self._mic_audio_window.append(samples)
             self._mic_queue.put_nowait(chunk)
         except Exception:
             pass
@@ -888,6 +897,42 @@ class ScreenSurface:
                 await self._clause_pub.__aenter__()
             except Exception:                      # noqa: BLE001 — no bus still leaves a working screen
                 self._clause_pub = None
+            try:
+                self._mic_audio_pub = self._topics.model_publisher(
+                    creator="webview_screen", model=AudioSampleTopic
+                )
+                await self._mic_audio_pub.__aenter__()
+                self._mic_audio_task = asyncio.create_task(self._mic_audio_loop())
+            except Exception:                      # noqa: BLE001
+                self._mic_audio_pub = None
+
+    async def _mic_audio_loop(self) -> None:
+        """Publish the page mic's audio as ``AudioSampleTopic(role=user)`` at ~5Hz.
+
+        The page's microphone is a second ear beside the host listener: its PCM only
+        goes to ASR unless it is fed onto the audio topic too. Without this the
+        bottom waveform stays silent while someone is holding the talk button.
+        """
+        while True:
+            await asyncio.sleep(AUDIO_SAMPLE_INTERVAL)
+            pcm = self._mic_audio_window.take()
+            if pcm is None or self._mic_audio_pub is None:
+                continue
+            spectrum = compute_spectrum(pcm)
+            try:
+                self._mic_audio_pub.pub(AudioSampleTopic(
+                    role="user",
+                    sample_rate=16000,
+                    duration=len(pcm) / 16000,
+                    rms_db=spectrum.rms_db,
+                    peak=spectrum.peak,
+                    spectrum_bins=spectrum.spectrum_bins,
+                    n_spectrum_bins=len(spectrum.spectrum_bins),
+                    waveform=spectrum.waveform,
+                    n_waveform=len(spectrum.waveform),
+                ))
+            except Exception:                  # noqa: BLE001 — a dead bus must not kill the mic
+                pass
 
     async def _watch_rev(self) -> None:
         """Tell the open window to reload when this file changes on disk.
@@ -919,6 +964,15 @@ class ScreenSurface:
             except Exception:                      # noqa: BLE001
                 pass
             self._clause_pub = None
+        if self._mic_audio_task is not None:
+            self._mic_audio_task.cancel()
+            self._mic_audio_task = None
+        if self._mic_audio_pub is not None:
+            try:
+                await self._mic_audio_pub.__aexit__(None, None, None)
+            except Exception:                      # noqa: BLE001
+                pass
+            self._mic_audio_pub = None
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
