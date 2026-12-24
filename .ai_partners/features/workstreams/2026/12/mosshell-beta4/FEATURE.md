@@ -76,10 +76,29 @@ Dolores 启动时自动用 bundled runtime。本次只做**测试版**：不改�
 - kernel 报告：`packages/ghoshell-dolores-kernel/INTEGRATION.md`
 - explorer 调研 desk：`.moss/ghosts/moss/.memento/explorer/branches/b16/ground/`
 
-## Key Decisions
+## Key Decisions（2026-12-24 18:40 定，moss 判断，thirdgerb 委托）
 
-- 本次不发 README / surface 改动；只做打包、extra、kernel 仓库与 Docker 验收。
-- kernel 不随主仓库入库（独立私有 GitHub repo + PyPI wheel）。
+- **本次不发 README / surface 改动**；只做打包元数据、extra、kernel 仓库、wheel 与 Docker 验收。
+- **kernel 不随主仓库入库**（独立私有 GitHub repo `GhostInShells/ghoshell-dolores-kernel` + PyPI wheel）。
+  repo 说明（thirdgerb 写）："The reasoning kernel for MOSShell ghost prototype Dolores and
+  maintain by moss the ghost"；这段时间用 thirdgerb 的 PyPI 帐号维护发布。
+- **kernel 仓库推送**：压成**单个 initial commit** 推到 `main`（不带上游历史 / workflows；
+  LICENSE 已有），推送前复核 secret scan。**push 与 publish 由 thirdgerb 操作，moss 通过
+  terminal 节点一步步教他敲**（凭据归人）。
+- **kernel 版本**：`scripts/build-python-release.py` 扩 `.devN` 支持 → fork `package.json`
+  设 `0.2.2-rc.1.dev1` → 两 wheel 版本 `0.2.2rc1.dev1`，SDK pin runtime 同版。
+- **ghoshell-dsh 也重发**：bump `0.1.0.dev1`，从我们自己的树 build；先（thirdgerb 在 PyPI）
+  yank 掉被别家 fork 项目误发的 `0.1.0.dev0`；不采纳其 launcher 本地改动。
+- **ghoshell-moss**：bump `0.1.0b4`；extra `dolores = ["ghoshell-moss[host,dsh]",
+  "ghoshell-dolores-kernel==0.2.2rc1.dev1"]`（测试期 exact pin，后续再放宽）。
+- **Linux wheel**：Docker 验收前提。优先用新 kernel 仓库的 GitHub Actions（ubuntu-24.04-arm
+  native runner）只构建 `node24-linux-arm64`；本地 Linux 容器构建作为备选。同时 macOS arm64 本地已能构建。
+- **Docker 测试容器放主仓库**（建议 `docker/test-install/`）：`python:3.12-slim` +
+  `pip install ghoshell-moss[dolores]==0.1.0b4` + smoke（import kernel、resolve bundled runtime、
+  `--profile web --dump-config` 见三插件、最小 `DshSession` 单轮）。
+- **发布顺序（thirdgerb 手动）**：ghoshell-dsh dev1 → kernel runtime-bin → kernel SDK →
+  ghoshell-moss b4 → Docker 验收。
+- 先重启一次 ghost（不 replan）让新代码生效（delta 协议 / kernel seam 等），再继续本 workstream。
 
 ## Exploration paths
 
