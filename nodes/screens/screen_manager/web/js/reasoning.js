@@ -19,15 +19,17 @@ function _reasonBlockText(kind) {
 }
 
 function _placeBubbles() {
-  // 贴在语音列（#voice-wrap）左侧：气泡顶边与按钮列顶边齐平，宽度与静音输入框一致。
+  // 贴在语音列（#voice-wrap）左侧：气泡顶边与右侧最高图标（拖拽手柄）齐平，宽度与静音输入框一致。
   const el = document.getElementById('ghost-bubbles');
   const wrap = document.getElementById('voice-wrap');
   if (!el || !wrap) return;
   const r = wrap.getBoundingClientRect();
   if (!r.width || !r.height) return;
-  el.style.top = r.top + 'px';
+  const grip = document.getElementById('voice-grip');
+  const top = grip ? grip.getBoundingClientRect().top : r.top;
+  el.style.top = top + 'px';
   el.style.bottom = 'auto';
-  el.style.right = (window.innerWidth - r.left + 10) + 'px';
+  el.style.right = (window.innerWidth - r.left + 16) + 'px';
 }
 
 function _showBubble(id) {
@@ -114,7 +116,7 @@ function onStreamEnd(f) {
   }
   // answer lingers longer than thinking: it is what someone looked up to read.
   _scheduleHide(stream, stream === 'content' ? 9000 : 1600);
-  if (drawerKind === 'reasoning') renderDrawer();
+  if (drawerKind === 'reasoning' || drawerKind === 'notes') renderDrawer();
   syncReasoningIcon();
 }
 

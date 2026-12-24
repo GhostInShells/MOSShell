@@ -295,6 +295,91 @@ class ScreenModel:
         self._next_index: int = 0
         """Monotonic item handle. Never recycled — an id must stay stable so a
         handle the model holds does not drift onto a later item after a destroy."""
+        # -- journal & checkpoints (server-side memory, not browser storage) --
+        # The page can drop its own memory at any reload; anything a discussion
+        # passed through must survive in Python so a reloaded page can pull it back.
+        self._journal: list[dict] = []
+        self._journal_limit = 200
+        self._ask_seq: int = 0
+
+    # -- journal / checkpoints ------------------------------------------------
+
+    def add_journal(self, kind: str, text: str, role: str = "", append: bool = False) -> None:
+        """Append one item of the screen's conversation memory.
+
+        ``append=True`` continues the newest entry of the same kind (streaming
+        thinking/answer deltas coalesce into one block until ``close_journal``).
+        """
+        if not text:
+            return
+        now = time.time()
+        if (append and self._journal and self._journal[-1]["kind"] == kind
+                and self._journal[-1].get("role", "") == role
+                and not self._journal[-1].get("closed")):
+            self._journal[-1]["text"] += text
+            return
+        self._journal.append({
+            "kind": kind, "text": text, "role": role, "at": now, "closed": False,
+        })
+        if len(self._journal) > self._journal_limit:
+            del self._journal[: len(self._journal) - self._journal_limit]
+
+    def close_journal(self, kind: str | None = None) -> None:
+        if not self._journal:
+            return
+        last = self._journal[-1]
+        if kind is None or last["kind"] == kind:
+            last["closed"] = True
+
+    def journal(self) -> list[dict]:
+        return list(self._journal)
+
+    # -- ask (a question with options; its history is the checkpoint list) -----
+
+    def add_ask(self, question: str, options: list[str], n: int = 1) -> dict:
+        """Register one ask — a question for the human with selectable options."""
+        self._ask_seq += 1
+        entry = {
+            "seq": self._ask_seq, "question": str(question),
+            "options": [str(o) for o in (options or [])], "n": max(1, int(n or 1)),
+            "selected": [], "status": "pending", "at": time.time(),
+        }
+        self._journal.append({"kind": "ask", **entry})
+        if len(self._journal) > self._journal_limit:
+            del self._journal[: len(self._journal) - self._journal_limit]
+        return entry
+
+    def _ask_entry(self, seq: int) -> dict | None:
+        for e in reversed(self._journal):
+            if e.get("kind") == "ask" and e.get("seq") == seq:
+                return e
+        return None
+
+    def latest_ask(self) -> dict | None:
+        for e in reversed(self._journal):
+            if e.get("kind") == "ask":
+                return e
+        return None
+
+    def pending_ask(self) -> dict | None:
+        for e in reversed(self._journal):
+            if e.get("kind") == "ask" and e.get("status") == "pending":
+                return e
+        return None
+
+    def set_ask_selected(self, seq: int, selected: list[int]) -> dict | None:
+        e = self._ask_entry(seq)
+        if e is None:
+            return None
+        e["selected"] = [int(i) for i in selected][: max(1, int(e.get("n", 1)))]
+        return e
+
+    def resolve_ask(self, seq: int, status: str) -> dict | None:
+        e = self._ask_entry(seq)
+        if e is None:
+            return None
+        e["status"] = status
+        return e
 
     # -- queries -----------------------------------------------------------
 

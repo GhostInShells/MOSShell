@@ -154,6 +154,8 @@ function connect() {
     // 先自报身份：节点据此指派当前屏，其余的挂遮罩。认领意图随第一次 hello 带上 ——
     // 节点重启后，它自己开的那扇窗要自己拿回屏幕，不该等人再点一次。
     send({ type: 'hello', uid: screenUid, claim: WANTS_CLAIM, session: SESSION });
+    // 服务端 journal / checkpoints 回填: 页面不做真相源, 重载后从这里拉回最近记录.
+    send({ type: 'pull' });
     // 重连（或首次连接）后补报一次人侧状态：服务端不持久化它，断线期间的面板
     // 变动不能丢。
     send({ type: 'rail', collapsed: railCollapsed() });

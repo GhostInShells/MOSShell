@@ -40,8 +40,9 @@ let micCtx = null, micStream = null, micNode = null;
 
 const voiceWrap = document.getElementById('voice-wrap');
 const voiceModesEl = document.getElementById('voice-modes');
-const voiceModeBtn = document.getElementById('voice-mode-btn');
-const voiceModeLabel = document.getElementById('voice-mode-label');
+const voiceAlt1 = document.getElementById('voice-alt-1');
+const voiceAlt2 = document.getElementById('voice-alt-2');
+const ICON_EAR = '<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M7.5 12a4.5 4.5 0 0 1 9 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>';
 const voiceBig = document.getElementById('voice-big');
 const voiceInput = document.getElementById('voice-input');
 const voiceText = document.getElementById('voice-text');
@@ -51,6 +52,7 @@ const voicePttKey = document.getElementById('voice-ptt-key');
 const ICON_MIC = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
 const ICON_STOP = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>';
 const ICON_KEYBOARD = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M6 13.5h1M9.5 13.5h1M13 13.5h1M6 16h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const MODE_ICONS = { free_auto: ICON_EAR, ptt: ICON_MIC, silent: ICON_KEYBOARD };
 
 // 在听气泡: 状态提示 (在听… / 错误 / 没听清) 或 已识别的文本.
 // 只保留**最后一个分句** (clause) 一 finalize 就显示, 半句 (partial) 是淡色尾行 ——
@@ -123,12 +125,20 @@ function setHeard(text) {
 
 function syncVoiceUI() {
   if (!voiceBig) return;
-  if (voiceModeLabel) voiceModeLabel.textContent = VOICE_MODES[micMode] || micMode;
+  // 另外两种模式放在两个小圆里: 点谁就和当前大按钮的互换.
+  const others = ['ptt', 'free_auto', 'silent'].filter((m) => m !== micMode);
+  [voiceAlt1, voiceAlt2].forEach((el, i) => {
+    if (!el) return;
+    const m = others[i];
+    if (!m) return;
+    el.innerHTML = MODE_ICONS[m] || '';
+    el.title = VOICE_MODES[m] || m;
+    el.onclick = (e) => { e.stopPropagation(); setMode(m); };
+  });
   document.querySelectorAll('#voice-modes .mode-chip').forEach((b) => {
     b.classList.toggle('on', b.dataset.mode === micMode);
   });
   voiceModesEl?.classList.toggle('open', voiceModesOpen);
-  voiceModeBtn?.classList.toggle('open', voiceModesOpen);
 
   const speaking = speechPlaying;
   voiceBig.classList.toggle('speaking', speaking);
@@ -218,11 +228,6 @@ interruptBtn?.addEventListener('click', (e) => {
   setTimeout(() => interruptBtn.classList.remove('hit'), 500);
 });
 
-voiceModeBtn?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  voiceModesOpen = !voiceModesOpen;
-  syncVoiceUI();
-});
 document.addEventListener('click', (e) => {
   if (!voiceModesOpen) return;
   if (voiceWrap && voiceWrap.contains(e.target)) return;
@@ -353,6 +358,15 @@ function autoGrowVoice() {
   voiceText.style.height = h + 'px';
   voiceText.style.overflowY = voiceText.scrollHeight > max ? 'auto' : 'hidden';
 }
+function pulseSent() {
+  const el = (micMode === 'silent' && voiceInput) ? voiceInput : voiceBig;
+  if (!el) return;
+  el.classList.remove('sent');
+  void el.offsetWidth;
+  el.classList.add('sent');
+  setTimeout(() => el.classList.remove('sent'), 480);
+}
+
 function sendVoiceText() {
   if (voiceComposing) return;   // 中文输入法选词的确认 Enter 不算发送
   const text = (voiceText?.value || '').trim();
@@ -365,6 +379,7 @@ function sendVoiceText() {
         : { kind: 'path', path: a.path });
   }
   send(frame);
+  pulseSent();
   voiceText.value = '';
   voiceAttachments = [];
   renderVoiceAttachments();
@@ -656,6 +671,7 @@ function onMicFinal(f) {
       heardClosed = true;
       heardStatus = '';
       renderHeard();
+      pulseSent();
       stopMic();                // 气泡保留到下一次按住 / 切模式
     } else {
       setHeard('没听清，再说一次');

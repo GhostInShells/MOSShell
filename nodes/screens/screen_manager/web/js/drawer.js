@@ -14,9 +14,130 @@ document.getElementById('nav-watch')?.addEventListener('click', () => {
   send({ type: 'watch', on: !watchOn });
 });
 // ===== drawer：右上角图标 -> 右侧抽屉 =====
-let talkLog = [];       // 屏上收到过的对话（页面这一侧留下的记录，供抽屉查看）
+let talkLog = [];       // 屏上收到过的对话（服务端 journal 回填 + 实时追加）
 let danmakuLog = [];    // 飞过的弹幕（最近的在最后），点一条可重发
-let drawerKind = null;  // null | 'talk' | 'danmaku' | 'groups'
+let drawerKind = null;  // null | 'notes' | 'talk' | 'danmaku' | 'vision' | 'groups'
+let askItems = [];     // ask history (from server journal + live frames) — the checkpoints
+let qaPending = null;  // the pending ask shown in the prompt above the input
+let qaSelected = new Set();  // 1-based option indices selected locally
+
+function applyQa(entry) {
+  qaPending = entry || null;
+  qaSelected = new Set();
+  renderQaPrompt();
+}
+function clearQa() {
+  if (!qaPending) return;
+  qaPending = null;
+  qaSelected = new Set();
+  renderQaPrompt();
+}
+function _placeQa() {
+  // 问题条放在输入框正上方; 没有输入框的语音模式下放在语音列上方.
+  const box = document.getElementById('qa-prompt');
+  if (!box) return;
+  const input = document.getElementById('voice-input');
+  const wrap = document.getElementById('voice-wrap');
+  let anchor = wrap;
+  if (input && getComputedStyle(input).display !== 'none') anchor = input;
+  if (!anchor) return;
+  const r = anchor.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  box.style.right = (window.innerWidth - r.right) + 'px';
+  box.style.left = 'auto';
+  box.style.bottom = (window.innerHeight - r.top + 8) + 'px';
+}
+
+function renderQaPrompt() {
+  const box = document.getElementById('qa-prompt');
+  if (!box) return;
+  if (!qaPending || !qaPending.options || !qaPending.options.length) {
+    box.classList.remove('on');
+    return;
+  }
+  _placeQa();
+  const q = document.getElementById('qa-question');
+  if (q) q.textContent = '#' + qaPending.seq + ' ' + (qaPending.question || '');
+  const opts = document.getElementById('qa-options');
+  if (opts) {
+    opts.replaceChildren();
+    qaPending.options.forEach((text, idx) => {
+      const k = idx + 1;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qa-option' + (qaSelected.has(k) ? ' on' : '');
+      b.textContent = k + ' ' + text;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (qaSelected.has(k)) qaSelected.delete(k);
+        else {
+          const n = Math.max(1, qaPending.n || 1);
+          if (qaSelected.size >= n) { if (n === 1) qaSelected.clear(); else return; }
+          qaSelected.add(k);
+        }
+        renderQaPrompt();
+        send({ type: 'ask_select', seq: qaPending.seq,
+               selected: Array.from(qaSelected).sort((a, b) => a - b) });
+      });
+      opts.appendChild(b);
+    });
+  }
+  box.classList.add('on');
+}
+// 人一有输入动作 (打字 / 按住说话 / 开口): pending 的 ask 就 ignore 掉.
+function dismissQa() {
+  if (!qaPending) return;
+  const seq = qaPending.seq;
+  clearQa();
+  send({ type: 'ask_dismiss', seq });
+}
+
+// 服务端 journal 回填（页面启动/重连拉回来的记忆）.
+function applyJournal(f) {
+  const j = Array.isArray(f.journal) ? f.journal : [];
+  talkLog = [];
+  reasonBlocks.length = 0;
+  askItems = [];
+  for (const e of j) {
+    if (e.kind === 'talk') {
+      talkLog.push({ role: e.role || 'user', text: e.text || '', at: e.at || 0 });
+    } else if (e.kind === 'reasoning' || e.kind === 'content') {
+      reasonBlocks.push({ kind: e.kind, text: e.text || '', at: (e.at || 0) * 1000, done: true });
+    } else if (e.kind === 'ask') {
+      askItems.push(e);
+    }
+  }
+  if (f.ask) applyQa(f.ask); else clearQa();
+  if (typeof syncReasoningIcon === 'function') syncReasoningIcon();
+  if (drawerKind === 'notes' || drawerKind === 'talk' || drawerKind === 'reasoning') renderDrawer();
+}
+
+function _entryCard(cls, tag, text) {
+  const d = document.createElement('div');
+  d.className = 'drawer-entry ' + cls;
+  const tg = document.createElement('span');
+  tg.className = 'de-tag';
+  tg.textContent = tag;
+  const b = document.createElement('span');
+  b.className = 'de-body';
+  b.textContent = text || '';
+  d.append(tg, b);
+  return d;
+}
+
+// thinking / answer 在抽屉里折叠成一行, 点击展开.
+function _collapsibleCard(cls, tag, text) {
+  const d = document.createElement('details');
+  d.className = 'drawer-entry fold ' + cls;
+  const s = document.createElement('summary');
+  s.className = 'de-tag';
+  s.textContent = tag;
+  const b = document.createElement('div');
+  b.className = 'de-body';
+  b.textContent = text || '';
+  d.append(s, b);
+  return d;
+}
 
 function drawerLine(cls, text) {
   const d = document.createElement('div');
@@ -40,7 +161,41 @@ function renderDrawer() {
   dr.setAttribute('aria-hidden', drawerKind ? 'false' : 'true');
   if (!drawerKind) return;
   body.textContent = '';
-  if (drawerKind === 'reasoning') {
+  document.getElementById('nav-notes')?.classList.toggle('on', drawerKind === 'notes');
+  if (drawerKind === 'notes') {
+    title.textContent = '记录';
+    const entries = [];
+    talkLog.forEach((ln) => entries.push({
+      at: ((ln.at || 0) < 1e12 ? (ln.at || 0) * 1000 : (ln.at || 0)),
+      kind: 'talk', cls: 'talk ' + (ln.role === 'ghost' ? 'ghost' : 'user'),
+      tag: (ln.role === 'ghost' ? 'ghost' : 'me') + ' · ' + new Date((ln.at || 0) < 1e12 ? (ln.at || 0) * 1000 : (ln.at || 0)).toLocaleTimeString(),
+      text: ln.text,
+    }));
+    reasonBlocks.forEach((b) => entries.push({
+      at: b.at || 0, kind: 'reason',
+      cls: b.kind === 'content' ? 'answer' : 'thinking',
+      tag: (b.kind === 'content' ? 'answer' : 'thinking') + ' · ' + new Date(b.at || 0).toLocaleTimeString(),
+      text: b.text,
+    }));
+    askItems.forEach((a) => {
+      const selected = (a.selected || []).join(',');
+      const status = a.status || 'pending';
+      const details = (a.options || []).map((o, i) => `${i + 1}. ${o}`).join('  ');
+      entries.push({
+        at: ((a.at || 0) < 1e12 ? (a.at || 0) * 1000 : (a.at || 0)),
+        kind: 'ask', cls: 'ask',
+        tag: 'ask #' + a.seq + ' ' + status + (selected ? ' → ' + selected : ''),
+        text: (a.question || '') + (details ? '  [' + details + ']' : ''),
+      });
+    });
+    entries.sort((a, b) => (a.at || 0) - (b.at || 0));
+    if (!entries.length) body.appendChild(drawerLine('', '还没有记录'));
+    entries.forEach((e) => {
+      if (e.kind === 'reason') body.appendChild(_collapsibleCard(e.cls, e.tag, e.text));
+      else body.appendChild(_entryCard(e.cls, e.tag, e.text));
+    });
+    body.scrollTop = body.scrollHeight;
+  } else if (drawerKind === 'reasoning') {
     if (typeof renderReasoningDrawer === 'function') renderReasoningDrawer(body, title);
   } else if (drawerKind === 'talk') {
     title.textContent = '对话';
@@ -113,10 +268,20 @@ function toggleDrawer(kind) {
 // 抽屉自己、顶栏图标不算别处（点图标走 toggle，点抽屉里照常选弹幕）。
 document.addEventListener('click', (e) => {
   if (!drawerKind) return;
-  if (e.target.closest('#drawer') || e.target.closest('#navbar')) return;
+  if (e.target.closest('#drawer') || e.target.closest('#navbar')
+      || e.target.closest('#voice-checkpoint')) return;
   drawerKind = null;
   renderDrawer();
 });
+window.addEventListener('resize', () => { if (qaPending) _placeQa(); });
+{
+  for (const id of ['voice-bar', 'voice-input', 'voice-text']) {
+    const el = document.getElementById(id);
+    if (el && typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => { if (qaPending) _placeQa(); }).observe(el);
+    }
+  }
+}
 window.addEventListener('blur', () => {
   if (!drawerKind) return;
   // 延迟一拍：焦点可能是被抽屉里的输入框之外的控件抢走，也可能是 iframe。
@@ -125,6 +290,11 @@ window.addEventListener('blur', () => {
   }, 0);
 });
 
+document.getElementById('nav-notes')?.addEventListener('click', () => toggleDrawer('notes'));
+document.getElementById('voice-checkpoint')?.addEventListener('click', (e) => {
+  e.stopPropagation();   // 否则 document 的"点别处收起抽屉"会立刻把刚打开的抽屉关掉
+  toggleDrawer('notes');
+});
 document.getElementById('nav-talk')?.addEventListener('click', () => toggleDrawer('talk'));
 document.getElementById('nav-danmaku')?.addEventListener('click', () => toggleDrawer('danmaku'));
 document.getElementById('nav-groups')?.addEventListener('click', () => toggleDrawer('groups'));
@@ -136,7 +306,11 @@ let hoverCloseTimer = null;
 function openDrawerHover(kind) {
   if (kind === 'vision' && !visionStream) return;
   clearTimeout(hoverCloseTimer);
-  if (drawerKind !== kind) { drawerKind = kind; renderDrawer(); }
+  if (drawerKind !== kind) {
+    drawerKind = kind;
+    // hover 打开不算确认；点按(=toggleDrawer)才把 checkpoints 标已读。
+    renderDrawer();
+  }
 }
 function scheduleDrawerClose() {
   clearTimeout(hoverCloseTimer);
@@ -144,7 +318,7 @@ function scheduleDrawerClose() {
     if (drawerKind) { drawerKind = null; renderDrawer(); }
   }, 300);
 }
-[['nav-talk', 'talk'], ['nav-danmaku', 'danmaku'], ['nav-vision', 'vision']].forEach(([id, kind]) => {
+[['nav-notes', 'notes'], ['nav-talk', 'talk'], ['nav-danmaku', 'danmaku'], ['nav-vision', 'vision']].forEach(([id, kind]) => {
   const b = document.getElementById(id);
   if (!b) return;
   b.addEventListener('mouseenter', () => openDrawerHover(kind));

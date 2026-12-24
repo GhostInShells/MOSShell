@@ -331,6 +331,28 @@ class ScreenSurface:
         from ghoshell_moss.message import Base64Image
 
         text = (text or "").strip()
+        # 若有一个 pending 的 ask: 有选择就把它随这条输入带上（选中的是 1-based 展示序号），
+        # 没选择就是「人直接打字/说话 = ignore」. 不发提前唤醒, 答案只随这次发送走.
+        pending_ask = self._model.pending_ask()
+        if pending_ask is not None:
+            selected = list(pending_ask.get("selected") or [])
+            if selected:
+                opts = pending_ask.get("options") or []
+                labels = []
+                for i in selected:
+                    label = opts[i - 1] if 1 <= i <= len(opts) else str(i)
+                    labels.append(f"{i}. {label}")
+                # 写给模型读的：带序号和选项原文（只靠序号还得回查），自解释.
+                tag = f"[qa #{pending_ask['seq']} answer: {'，'.join(labels)}]"
+                text = (text + "\n" + tag).strip() if text else tag
+                self._model.resolve_ask(pending_ask["seq"], "answered")
+            else:
+                self._model.resolve_ask(pending_ask["seq"], "ignored")
+            try:
+                import asyncio as _asyncio
+                _asyncio.ensure_future(self.broadcast({"type": "qa_clear"}))
+            except Exception:
+                pass
         images: list = []
         paths: list[str] = []
         for item in attachments or []:
@@ -863,6 +885,29 @@ class ScreenSurface:
                 elif kind == "viewport":
                     # 当前屏的画幅同理：也只有页面知道。它一变就说明屏幕换了人。
                     await self._set_viewport(frame)
+                elif kind == "pull":
+                    # 页面启动/重连时拉服务端记忆: journal (对话/thinking/answer/ask).
+                    # 浏览器不做真相源 —— 重载后从这里回填.
+                    pending_ask = self._model.pending_ask()
+                    await self._send(connection, {
+                        "type": "journal", "journal": self._model.journal(),
+                        "ask": pending_ask,
+                    })
+                elif kind == "ask_select":
+                    # 点选只同步到服务端 (高亮在页面本地), 不唤醒 ghost; 等人类下一次发送
+                    # (打字或语音) 时, 选中的序号随这条输入一起带上.
+                    try:
+                        seq = int(frame.get("seq", 0))
+                        sel = [int(i) for i in (frame.get("selected") or [])]
+                    except (TypeError, ValueError):
+                        continue
+                    self._model.set_ask_selected(seq, sel)
+                elif kind == "ask_dismiss":
+                    # 人一有输入动作 (打字/按住) 就 ignore 掉当前 pending 的 ask.
+                    pending_ask = self._model.pending_ask()
+                    if pending_ask is not None:
+                        self._model.resolve_ask(pending_ask["seq"], "ignored")
+                        await self.broadcast({"type": "qa_clear"})
                 elif kind == "input_state":
                     # 人那边的输入姿态: 按住说话 / 输入框在打字. 页面只在变化时报.
                     if frame.get("ptt"):

@@ -251,7 +251,8 @@
 
   /* ===== voice-bar: 右下角统一交互 —— 大按钮 + 模式选择 ===== */
   #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 46; display: flex; align-items: flex-end; gap: 10px; }
-  #voice-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #voice-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  #voice-grip, #voice-checkpoint, #voice-home { position: relative; top: -10px; }
   #voice-big {
     width: 58px; height: 58px; border-radius: 50%; cursor: pointer; padding: 0;
     background: rgba(20, 18, 38, .94); color: #93a4b5;
@@ -300,13 +301,18 @@
     color: #ff8893; border-color: rgba(255, 92, 107, .7); background: rgba(255, 92, 107, .26);
     box-shadow: 0 0 22px rgba(255, 92, 107, .55), 0 8px 24px rgba(0, 0, 0, .5);
   }
-  #voice-mode-btn {
-    display: flex; align-items: center; gap: 4px; cursor: pointer; padding: 4px 10px;
-    border-radius: 999px; background: rgba(14, 13, 28, .9); color: #93a4b5;
-    border: 1px solid rgba(150, 140, 255, .28); font-size: 11px; line-height: 1.2;
+  /* 输入模式用图标表达: 大按钮 = 当前模式, 上面两个小圆 = 另外两种模式, 点一下互换.
+     不再有文字 chip / 弹出菜单. */
+  #voice-mode-btn, #voice-alt-1, #voice-alt-2 {
+    display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+    border-radius: 50%; background: rgba(14, 13, 28, .9); color: #93a4b5;
+    border: 1px solid rgba(150, 140, 255, .28); line-height: 1.2;
   }
-  #voice-mode-btn:hover { color: #dfe9f2; border-color: rgba(150, 140, 255, .5); }
-  #voice-mode-btn.open { color: #8fd0ff; border-color: rgba(120, 200, 255, .45); }
+  #voice-mode-btn, #voice-alt-1 { width: 26px; height: 26px; }
+  #voice-alt-2 { width: 22px; height: 22px; }
+  #voice-mode-btn:hover, #voice-alt-1:hover, #voice-alt-2:hover {
+    color: #dfe9f2; border-color: rgba(150, 140, 255, .5);
+  }
   #voice-modes {
     display: none; flex-direction: row; gap: 4px; padding: 5px;
     border-radius: 12px; background: rgba(14, 13, 28, .95);
@@ -1018,6 +1024,59 @@
     display: flex; flex-direction: column; align-items: stretch; gap: 8px;
     width: 360px; max-width: min(360px, 42vw); pointer-events: none;
   }
+  #voice-checkpoint {
+    position: relative; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; padding: 0;
+    background: rgba(16, 14, 30, .9); color: #93a4b5;
+    border: 1px solid rgba(150, 140, 255, .32);
+    display: flex; align-items: center; justify-content: center;
+    opacity: .85; transition: color .12s, border-color .12s, opacity .12s;
+  }
+  #voice-checkpoint:hover { opacity: 1; color: #e9f1f8; border-color: rgba(150, 140, 255, .5); }
+  #voice-checkpoint .has-unread { display: none; }
+  @keyframes send-ring {
+    0% { box-shadow: 0 0 0 0 rgba(120, 200, 255, .55); }
+    100% { box-shadow: 0 0 0 14px rgba(120, 200, 255, 0); }
+  }
+  #voice-input.sent { animation: send-ring .45s ease-out; }
+  #voice-big.sent { animation: send-ring .45s ease-out; }
+  #qa-prompt {
+    /* 放在输入框的正上方（JS 按 input/voice-wrap 的实际位置摆, 见 _placeQa）—— 不压在
+       气泡列上, 也不占 input 槽位. 默认值只是兜底. */
+    position: fixed; right: 88px; bottom: 120px; width: 360px; max-width: min(360px, 42vw);
+    box-sizing: border-box; z-index: 47;
+    display: none; padding: 8px 10px; border-radius: 10px;
+    background: rgba(12, 12, 22, .92); border: 1px solid rgba(120, 200, 255, .35);
+    color: #dfe9f2; font-size: 12px; line-height: 1.45;
+  }
+  #qa-prompt.on { display: block; }
+  #qa-question { margin-bottom: 6px; word-break: break-word; }
+  #qa-options { display: flex; flex-wrap: wrap; gap: 5px; }
+  .qa-option {
+    cursor: pointer; padding: 2px 8px; border-radius: 999px; font: inherit; font-size: 11px;
+    background: rgba(120, 200, 255, .10); color: #9cc8ff;
+    border: 1px solid rgba(120, 200, 255, .32);
+  }
+  .qa-option.on { background: rgba(120, 200, 255, .38); color: #fff; border-color: rgba(120, 200, 255, .8); }
+  #nav-expect {
+    padding: 3px 8px; border-radius: 8px; background: rgba(12, 12, 22, .85);
+    border: 1px solid rgba(150, 140, 255, .2);
+  }
+  /* 统一「记录」抽屉里的条目 */
+  .drawer-entry { padding: 5px 2px; border-bottom: 1px solid rgba(150, 140, 255, .1); font-size: 12px; line-height: 1.45; word-break: break-word; }
+  .drawer-entry .de-tag { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 5px; font-size: 10px; color: #9aa4c0; background: rgba(150, 140, 255, .12); }
+  .drawer-entry.checkpoint { background: rgba(255, 196, 88, .08); }
+  .drawer-entry.checkpoint.unread { background: rgba(255, 196, 88, .16); border-left: 3px solid #ffc458; padding-left: 6px; }
+  .drawer-entry.talk.ghost .de-body { color: #dfe9f2; }
+  .drawer-entry.talk.user .de-body { color: #8fd0ff; }
+  .drawer-entry.thinking .de-body { color: #9aa4c0; }
+  .drawer-actions { padding: 10px 2px 4px; text-align: center; }
+  .drawer-read-all {
+    padding: 6px 14px; border-radius: 9px; cursor: pointer; font: inherit; font-size: 12px;
+    background: rgba(61, 220, 143, .12); color: #3ddc8f; border: 1px solid rgba(61, 220, 143, .4);
+  }
+  .drawer-read-all:hover:not(:disabled) { background: rgba(61, 220, 143, .22); }
+  .drawer-read-all:disabled { opacity: .4; cursor: default; }
+  .drawer-entry.answer .de-body { color: #e9f1f8; }
   .ghost-bubble {
     display: none; max-width: 100%; padding: 8px 12px; border-radius: 12px;
     background: rgba(14, 13, 28, .86); border: 1px solid rgba(150, 140, 255, .26);
@@ -1039,12 +1098,19 @@
   .ghost-bubble.thinking { color: #a9b8cc; border-color: rgba(150, 140, 255, .22); cursor: pointer; }
   /* 抽屉占着右侧时，右下角的语音组件让位——两者不会同时用。 */
   body.drawer-open #voice-bar, body.drawer-open #ghost-bubbles { display: none; }
-  .ghost-bubble.thinking .bubble-text { max-height: 74px; }
+  /* thinking 气泡折叠成一行预览（点击开「记录」抽屉看全文）—— 这是原来体验好的那条。 */
+  .ghost-bubble.thinking .bubble-text {
+    display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical;
+    overflow: hidden; white-space: pre-wrap;
+  }
   .ghost-bubble.answer {
     color: #e9f1f8; border-color: rgba(120, 200, 255, .42); cursor: pointer;
     background: rgba(20, 18, 38, .94);
   }
-  .ghost-bubble.answer .bubble-text { max-height: 150px; }
+  .ghost-bubble.answer .bubble-text {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    overflow: hidden; white-space: pre-wrap; max-height: none;
+  }
   .nav-widget.streaming { animation: breathe 1.6s ease-in-out infinite; }
 
   /* reasoning drawer blocks（抽屉里可展开的 thinking / answer） */

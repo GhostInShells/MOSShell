@@ -302,7 +302,12 @@ def build_screen_channel(
             "you opened yourself. A group's shape is derived from how many ids it "
             "holds — sizes are never yours to give. Commands are grouped into gated "
             "faces (windows / stage / draw / debug / vision) — mount a face with "
-            "mount_child(name) before using its commands."
+            "mount_child(name) before using its commands. "
+            "The human often speaks by voice (PTT / free-listening) or types; the "
+            "`input` notice tells you which (ptt-holding / typing / idle), so while "
+            "he is talking you can simply wait_next. He hears your `say`; the `answer` "
+            "stream in the notes drawer is longer — keep say short and put detail in "
+            "content / checkpoints."
         )
 
     # -- materialization ---------------------------------------------------
@@ -829,6 +834,8 @@ def build_screen_channel(
         if not text or mode == "off":
             return
         role = str(getattr(clause, "role", "") or "")
+        # 服务端记忆: 对话(双方 clause)进 journal, 页面重载后可拉回.
+        model.add_journal("talk", text, role=role)
         # "ghost" mirrors only my own speech — the mode for a stage that goes out
         # to an audience, where the other side's words are not mine to broadcast.
         if mode == "ghost" and role != "ghost":
@@ -879,9 +886,11 @@ def build_screen_channel(
                     await _emit({"type": "stream_end", "stream": _delta_stream})
                 _delta_stream = stream
             if content:
+                model.add_journal(stream, content, append=True)
                 await _emit({"type": "stream_delta", "stream": stream, "text": content})
             return
         if _delta_stream:
+            model.close_journal(_delta_stream)
             await _emit({"type": "stream_end", "stream": _delta_stream})
             _delta_stream = ""
         if kind == "ghost/wait":
@@ -936,6 +945,7 @@ def build_screen_channel(
             # left frozen on the stage is a picture of a conversation that is
             # no longer happening.
             if _delta_stream:
+                model.close_journal(_delta_stream)
                 await _emit({"type": "stream_end", "stream": _delta_stream})
                 _delta_stream = ""
             nonlocal _ghost_talk_task
@@ -1328,6 +1338,18 @@ def build_screen_channel(
         human_input = getattr(surface, "input_state", lambda: "")() if surface is not None else ""
         if human_input:
             out["input"] = human_input
+        # checkpoint 未读数: 屏幕上的小圆点数字 + notice 是同一份事实.
+        latest_ask = model.latest_ask()
+        if latest_ask:
+            status = latest_ask.get("status")
+            if status == "pending":
+                opts = " | ".join(latest_ask.get("options", []))
+                out["qa"] = f"#{latest_ask['seq']} pending: {latest_ask['question']} [{opts}]"
+            elif status == "answered":
+                sel = ",".join(str(i) for i in latest_ask.get("selected", []))
+                out["qa"] = f"#{latest_ask['seq']}. selected: {sel}"
+            else:
+                out["qa"] = f"#{latest_ask['seq']}. {status}"
         groups = " ".join(
             f"#{g}({len(model.group_items(g))})" for g in model.groups()
         )
@@ -1418,6 +1440,42 @@ def build_screen_channel(
         except Exception as exc:
             CommandUtil.raise_observe(f"screen screenshot could not be decoded: {exc}")
         return CommandUtil.observe_image("screen capture", image, format="JPEG")
+
+    @chan.build.command(name="ask")
+    async def ask(question: str, options: list[str], n: int = 1) -> str:
+        """Ask the human a question with selectable options — the answer comes back with
+        his next input (typed or spoken); the ask history in the notes drawer is the
+        checkpoint list. Cheap and non-blocking.
+
+        Options appear as tags on the page; the human clicks to select up to ``n``.
+        If he types/speaks instead, the question is ignored. Selection is delivered
+        with his next send (never wakes you early) and the named notice ``qa`` shows
+        the latest ask's state.
+        :param question: what to ask, one short line.
+        :param options: option texts, in display order.
+        :param n: how many options may be selected at most (default 1).
+        """
+        entry = model.add_ask(str(question), list(options or []), n)
+        await _emit({"type": "qa", **entry})
+        return (f"[screen] ask #{entry['seq']} — {entry['question'][:28]} "
+                f"[{' | '.join(entry['options'][:6])}]")
+
+    @chan.build.command(name="journal", blocking=False)
+    async def journal(limit: int = 30) -> str:
+        """Cold-read recent journal entries, including ask history (the checkpoints)."""
+        entries = model.journal()[-max(1, int(limit)):]
+        if not entries:
+            return "[screen] journal is empty"
+        rows = []
+        for e in entries:
+            kind = e.get("kind", "")
+            if kind == "ask":
+                rows.append(f"ask #{e.get('seq')} [{e.get('status')}]: "
+                            f"{e.get('question')} ({', '.join(e.get('options', []))})"
+                            + (f" selected={e.get('selected')}" if e.get("selected") else ""))
+            else:
+                rows.append(f"{kind}: {str(e.get('text', ''))[:80]}")
+        return "\n".join(rows)
 
     chan.build.virtual_children(
         lambda: {

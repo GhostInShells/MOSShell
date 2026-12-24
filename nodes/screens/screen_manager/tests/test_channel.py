@@ -1002,3 +1002,45 @@ async def test_ghost_talk_bullets_are_queued_and_paced(monkeypatch):
     assert ch._talk_pieces("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十")
     assert all(len(p) <= ch._GHOST_TALK_MAX_CHARS for p in
                ch._talk_pieces("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十"))
+
+
+@pytest.mark.asyncio
+async def test_ask_lives_on_the_root_and_shows_in_the_qa_notice():
+    """ask is a screen main-track command: question+options in the journal, qa frame
+    emitted, and the named notice carries the latest ask's state."""
+    from ghoshell_screen_manager.model import ScreenModel
+
+    model = ScreenModel()
+    rec = Recorder()
+    chan, _ = _channel(model, rec=rec)
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        assert runtime.get_command("ask") is not None
+        out = await runtime.execute_command("ask", args=("选哪个", ["甲", "乙"], ))
+        assert "#1" in out
+        frame = rec.of("qa")[-1]
+        assert frame["question"] == "选哪个" and frame["options"] == ["甲", "乙"]
+        await runtime.refresh_metas()
+        assert "#1 pending" in runtime.self_meta().named_notices["qa"]
+        model.set_ask_selected(1, [2])
+        model.resolve_ask(1, "answered")
+        await runtime.refresh_metas()
+        assert runtime.self_meta().named_notices["qa"] == "#1. selected: 2"
+
+
+@pytest.mark.asyncio
+async def test_conversation_and_streams_land_in_the_server_journal():
+    """The page can reload and still pull back recent talk / thinking / answer."""
+    from ghoshell_screen_manager.model import ScreenModel
+
+    model = ScreenModel()
+    rec = Recorder()
+    feed = _FakeClauses()
+    events = _FakeEvents() if "_FakeEvents" in globals() else None
+    chan = build_screen_channel(model, surface=rec, audio=MockAudioSource(), clauses=feed)
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        await feed.handler(_Clause("你好", "user"))
+        await feed.handler(_Clause("我在", "ghost"))
+    talk = [e for e in model.journal() if e["kind"] == "talk"]
+    assert [(e["text"], e["role"]) for e in talk] == [("你好", "user"), ("我在", "ghost")]

@@ -34,6 +34,14 @@ function route(f) {
       setExpect(f.expect || '');
       break;
     }
+    case 'journal': applyJournal(f); break;
+    case 'qa': {
+      if (!askItems.some((a) => a.seq === f.seq)) askItems.push(f);
+      applyQa(f);
+      if (drawerKind === 'notes') renderDrawer();
+      break;
+    }
+    case 'qa_clear': clearQa(); break;
     case 'stream_delta': onStreamDelta(f); break;
     case 'stream_end': onStreamEnd(f); break;
     case 'stream_reset': onStreamReset(); break;
@@ -69,9 +77,9 @@ function route(f) {
       if (f.clear) { box.replaceChildren(); break; }
       // 只带 size 的帧到此为止: 它是"现在的字号", 不是一句话.
       if (!f.text) break;
-      talkLog.push({ role: f.role || 'user', text: f.text || '' });
+      talkLog.push({ role: f.role || 'user', text: f.text || '', at: Date.now() / 1000 });
       if (talkLog.length > 300) talkLog.splice(0, talkLog.length - 300);
-      if (drawerKind === 'talk') renderDrawer();
+      if (drawerKind === 'talk' || drawerKind === 'notes') renderDrawer();
       if (f.log_only) break;      // 只进对话列表（比如 ghost 的话已经飞成弹幕了）
       const line = document.createElement('div');
       line.className = 'line';
