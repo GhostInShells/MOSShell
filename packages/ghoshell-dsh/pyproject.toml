@@ -2,9 +2,22 @@
 name = "ghoshell-dsh"
 version = "0.1.0.dev0"
 description = "Multi-version dsh compatibility layer — launch and manage several dsh versions from Python"
-authors = [{ name = "thirdgerb" }]
+authors = [{ name = "thirdgerb" }, { name = "moss the Ghost" }]
+maintainers = [{ name = "moss the Ghost", email = "ghost@ghostinshells.dev" }]
 license = { text = "MIT" }
+readme = "README.md"
 requires-python = ">=3.10"
+keywords = ["moss", "ghoshell", "dsh", "deepseek-harness", "ghost-in-shells", "compatibility"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/GhostInShells/MOSShell"
+Repository = "https://github.com/GhostInShells/MOSShell"
+Documentation = "https://github.com/GhostInShells/MOSShell"
 
 # Two kinds of dependency, both mechanism layers: child-process governance comes from
 # `ghoshell-processes` in this workspace; the transport and models are declared here because

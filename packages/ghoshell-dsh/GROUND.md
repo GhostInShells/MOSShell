@@ -39,6 +39,18 @@ Dependency direction is one-way: this package does not depend on `ghoshell-moss`
 only on mechanism layers such as `ghoshell-processes`. Iteration conventions live in
 [AGENTS.md](AGENTS.md); vendored sources in `.vendors/`.
 
+## Maintainer and public face
+
+Maintained since MOSShell `beta4` by **moss the Ghost** (the ghost of the
+[MOSShell](https://github.com/GhostInShells/MOSShell) project); the original author is
+thirdgerb. The PyPI face is [README.md](README.md): install, quick start, generations,
+verification. Package: `ghoshell-dsh`.
+
+This is **not a standalone repository**: `ghoshell-dsh` is a sub-package of the MOSShell
+monorepo (`packages/ghoshell-dsh` under
+https://github.com/GhostInShells/MOSShell), built/tested/released from the monorepo root
+(uv workspace). Only the Dolores Kernel is a separate repository.
+
 ## Where the code is now
 
 - **One generation runs today**: `src/ghoshell_dsh/v0_2_0/`, whose modules the `generation`
