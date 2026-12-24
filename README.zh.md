@@ -5,7 +5,7 @@ MOSS 是一个有状态双工运行时框架。它让大模型能够实时、并
 
 **技术愿景**：人与智能模型共生的未来，是人类与模型共享认知空间、共享交互界面。模型产品必须进入现实世界——而不仅是数字空间，通过躯体、屏幕、语音与人实时互动。人机交互界面最终要推向领域专家和普通人，而不只是程序员。MOSS 在为这个愿景提供架构。
 
-（当前是 Beta3 版本——进入 production 阶段之前的最后一个发布：装完就能和一个持久 Ghost 对话，并且带走一份可以自己养起来的 ghost home。完整应用能力在 v0.1.0 正式版提供。）
+（当前是 Beta4 版本——进入 production 阶段之前的最后一个发布：装完就能和一个持久 Ghost 对话，内核是 Dolores Kernel（dsh fork），`ghoshell-dsh` / `ghoshell-processes` 一并上 PyPI，并且带走一份可以自己养起来的 ghost home。完整应用能力在 v0.1.0 正式版提供。）
 
 ## 这个项目是什么
 
@@ -91,9 +91,9 @@ MOSS 通过 CTML 技术构建智能模型的控制界面。一个人对机器人
 
 最小知识入口：`moss ctml read`（CTML 语法）、`moss codex blueprint channel_builder`（构建能力）、`moss codex blueprint mindflow`（感知仲裁）、`moss codex blueprint matrix`（进程组网）。
 
-## Beta3 开箱有什么
+## Beta4 开箱有什么
 
-**1. 一个开箱即用的持久 Ghost。** MOSS 自带第一个持久智能体原型 **Dolores**，其第一个实例 **deepseek** —— 以 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）为内核、DeepSeek 模型家族为推理基座的 ghost。它自带持久记忆（[memento](src/ghoshell_moss/memento/)）、认知地图（ground），以及项目 `moss features` 体系所赋予的架构知识和迭代经验。运行 `moss-ghost run deepseek` 即可与它对话——见下面的快速开始。
+**1. 一个开箱即用的持久 Ghost。** MOSS 自带第一个持久智能体原型 **Dolores**，其第一个实例 **deepseek** —— 以 **Dolores Kernel**（我们对 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 fork，`ghoshell-dolores-kernel`）为内核、DeepSeek 模型家族为推理基座的 ghost。它自带持久记忆（[memento](src/ghoshell_moss/memento/)）、认知地图（ground），以及项目 `moss features` 体系所赋予的架构知识和迭代经验。运行 `moss-ghost run deepseek` 即可与它对话——见下面的快速开始。
 
 **2. 开箱 nodes。** [`nodes/`](nodes/) 目录下，是可观测的、基于 Matrix 实现的**多进程组网 + 有状态流式控制**能力：`browsers` / `live2d` / `os` / `screens` / `tools` / `unitree` / `visions` / `webview_apps` —— 覆盖屏幕躯体、终端与文件编辑、web artifacts、流式视觉体系、音频对话礼仪，以及 Unitree G1 人形机器人控制方案。
 
@@ -103,6 +103,21 @@ MOSS 通过 CTML 技术构建智能模型的控制界面。一个人对机器人
 
 ## 快速开始
 
+**极简安装（PyPI，Beta4）：**
+
+```bash
+pip install "ghoshell-moss[host]"        # 或 uv pip install "ghoshell-moss[host]"
+moss init -c                             # 在当前目录创建 .moss 工作区
+export DEEPSEEK_API_KEY="sk-..."         # 或者写进 shell profile / .moss/.env
+moss-ghost run deepseek
+```
+
+deepseek ghost 还需要 **Dolores Kernel**（`ghoshell-dolores-kernel` + 其运行时轮子
+`ghoshell-dolores-kernel-runtime-bin`）——内嵌 ghoshell / Dolores 插件的 dsh fork，
+从 PyPI 一起装上即可。没装内核也可以 `moss-ghost run echo`（需要 anthropic 协议模型 key）。
+
+**开发者环境（本仓库）：**
+
 ```bash
 git clone https://github.com/GhostInShells/MOSShell && cd MOSShell
 uv sync --all-extras
@@ -111,10 +126,9 @@ moss project env-init   # 了解可用环境变量 (见 .moss/.env.example)
 
 凭据请配置在你自己的 shell 环境（home）里，不推荐写进仓库内的 `.moss/.env` —— 编码模型会读仓库，写在里面的 `.env` 离泄露只差一次 `Read`。除非你的 `.moss` 工作区与项目目录做了隔离，否则 key 留在用户环境。
 
-**1. 与 deepseek ghost 文字对话。** 需要安装 [`dsh`](https://github.com/deepseek-ai/deepseek-harness)（npm 包）。MOSS Beta3 标定测试版本为 `dsh 0.2.0-rc.2`；dsh 处于 developer preview，会有破坏性更新，请锁定版本：
+**1. 与 deepseek ghost 文字对话。** 需要装好 Dolores Kernel 轮子（`pip install ghoshell-dolores-kernel ghoshell-dolores-kernel-runtime-bin`；Beta4 自带 dsh fork，不需要全局 npm 的 `dsh`）并在环境里配置 `DEEPSEEK_API_KEY`：
 
 ```bash
-npm install -g @deepseek-ai/dsh@0.2.0-rc.2
 moss-ghost run deepseek
 ```
 
@@ -126,7 +140,7 @@ moss-ghost --voice all run deepseek     # speak | listen | all | none
 
 语音只需一个火山引擎凭据：环境变量 `SEED_API_KEY`（控制台 API Key，见 `.moss/.env.example`）。需在火山控制台为该 key 开通两个服务：**流式语音理解大模型**（听）与**流式语音合成大模型**（说）。详见 `moss manifests configs`。
 
-**3. 没装 dsh？降级用 echo ghost（无记忆）。** 配置 `ANTHROPIC_API_KEY` 与 `ANTHROPIC_MODEL` 即可（DeepSeek / Seed / Qwen 等 anthropic 协议供应商同样可用）：
+**3. 没装内核？降级用 echo ghost（无记忆）。** 配置 `ANTHROPIC_API_KEY` 与 `ANTHROPIC_MODEL` 即可（DeepSeek / Seed / Qwen 等 anthropic 协议供应商同样可用）：
 
 ```bash
 moss-ghost run echo
@@ -151,7 +165,7 @@ moss-shell mcp                   # 将 MOSS 能力提供给任何 MCP 平台 (�
 
 ## 项目状态
 
-Beta3（`v0.1.0-beta3`）。核心三件套（CTML / Mindflow / Matrix）已可用并通过测试验证。第一个持久 Ghost —— Dolores 原型的 deepseek 实例 —— 开箱即跑通全链路：语音进、思考、语音出、node 组装的躯体。标定测试于 `dsh 0.2.0-rc.2`。
+Beta4（`v0.1.0-beta4`）。核心三件套（CTML / Mindflow / Matrix）已可用并通过测试验证。第一个持久 Ghost —— Dolores 原型的 deepseek 实例 —— 开箱即跑通全链路：语音进、思考、语音出、node 组装的躯体，内核是 Dolores Kernel（dsh 0.2.2-rc.1 fork）。
 
 Stage2 已于 2026-10-20 关闭——应用、dogfooding 与全功能 Dolores ghost 都已落地，ghost 自己迭代自己的闭环也合上了。下一阶段（一只 ghost 驱动一个集群）写在 production 的 STAGE.md 里。
 

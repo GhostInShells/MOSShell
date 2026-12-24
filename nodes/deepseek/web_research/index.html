@@ -1294,5 +1294,14 @@ function connect() {
 connect();
 window.addEventListener('resize', () => { if (sim) renderGraph(); });
 </script>
+<script>
+// 外链一律新标签页打开（含后续动态插入的 markdown 链接），不替换当前页。
+document.addEventListener('click', (e) => {
+  const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+  if (!a) return;
+  const href = a.getAttribute('href') || '';
+  if (/^https?:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener'; }
+}, true);
+</script>
 </body>
 </html>

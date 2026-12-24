@@ -8,7 +8,7 @@ It is the [Ghost](src/ghoshell_moss/core/blueprint/ghost.py) In [Shells](src/gho
 
 **Technical vision**: a future of human–model symbiosis, where humans and models share a cognitive space and a shared interface. Model products must enter the physical world — not just digital space — interacting with people through bodies, screens, and voice in real time. Human–computer interfaces must ultimately serve domain experts and ordinary people, not just programmers. MOSS provides the architecture for this vision.
 
-(Currently Beta3 — the last release before the production stage: a persistent Ghost you can talk to out of the box, and a ghost home that ships with the repository. Full application capabilities arrive with v0.1.0.)
+(Currently Beta4 — the last release before the production stage: a persistent Ghost you can talk to out of the box, the Dolores Kernel as its dsh fork, `ghoshell-dsh` / `ghoshell-processes` published on PyPI, and a ghost home that ships with the repository. Full application capabilities arrive with v0.1.0.)
 
 ## What This Project Is
 
@@ -94,9 +94,9 @@ What the model sees:                  What the model outputs:
 
 Minimum knowledge entry points: `moss ctml read` (CTML syntax), `moss codex blueprint channel_builder` (building capabilities), `moss codex blueprint mindflow` (perception arbitration), `moss codex blueprint matrix` (process networking).
 
-## What You Get in Beta3
+## What You Get in Beta4
 
-**1. A persistent Ghost, out of the box.** MOSS ships its first persistent-agent prototype: **Dolores**, with **deepseek** as its first instance — a ghost with the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) as its kernel and the DeepSeek model family as its inference base. It comes with persistent memory ([memento](src/ghoshell_moss/memento/)), a cognitive map (ground), and the architectural knowledge and iteration experience accumulated through the project's `moss features` system. Run `moss-ghost run deepseek` and talk to it — see Quick Start below.
+**1. A persistent Ghost, out of the box.** MOSS ships its first persistent-agent prototype: **Dolores**, with **deepseek** as its first instance — a ghost with the **Dolores Kernel** (our fork of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), `ghoshell-dolores-kernel`) as its kernel and the DeepSeek model family as its inference base. It comes with persistent memory ([memento](src/ghoshell_moss/memento/)), a cognitive map (ground), and the architectural knowledge and iteration experience accumulated through the project's `moss features` system. Run `moss-ghost run deepseek` and talk to it — see Quick Start below.
 
 **2. Turnkey nodes.** Under [`nodes/`](nodes/), observable, Matrix-based **multi-process networking + stateful streaming control** capabilities: `browsers` / `live2d` / `os` / `screens` / `tools` / `unitree` / `visions` / `webview_apps` — covering screen bodies, terminal & file editing, web artifacts, streaming vision, audio conversation etiquette, and the Unitree G1 humanoid control scheme.
 
@@ -106,6 +106,22 @@ Minimum knowledge entry points: `moss ctml read` (CTML syntax), `moss codex blue
 
 ## Quick Start
 
+**Minimal install (PyPI, Beta4):**
+
+```bash
+pip install "ghoshell-moss[host]"        # or: uv pip install "ghoshell-moss[host]"
+moss init -c                             # create the .moss workspace in the current directory
+export DEEPSEEK_API_KEY="sk-..."         # or put it in your shell profile / .moss/.env
+moss-ghost run deepseek
+```
+
+The deepseek ghost needs the **Dolores Kernel** (`ghoshell-dolores-kernel` + its
+`ghoshell-dolores-kernel-runtime-bin` runtime wheel) — the dsh fork that carries the
+ghoshell / Dolores plugins built in; install both from PyPI alongside MOSS. Without it,
+`moss-ghost run echo` still works with an anthropic-protocol model key.
+
+**Developer setup (this repository):**
+
 ```bash
 git clone https://github.com/GhostInShells/MOSShell && cd MOSShell
 uv sync --all-extras
@@ -114,10 +130,9 @@ moss project env-init   # review available env vars (see .moss/.env.example)
 
 Configure credentials as environment variables in your own shell profile (home), not in the repo's `.moss/.env` — coding models read the repository, and a populated `.env` inside it is one `Read` away from a leak. Keep keys in your user environment unless your `.moss` workspace is isolated from the project.
 
-**1. Talk to the deepseek ghost (text).** Requires [`dsh`](https://github.com/deepseek-ai/deepseek-harness) — an npm package. MOSS Beta3 is tested against `dsh 0.2.0-rc.2`; dsh is in developer preview with breaking changes, so pin the version:
+**1. Talk to the deepseek ghost (text).** Needs the Dolores Kernel wheels installed (`pip install ghoshell-dolores-kernel ghoshell-dolores-kernel-runtime-bin`; Beta4 ships its own dsh fork, no global npm `dsh` required) and `DEEPSEEK_API_KEY` in the environment:
 
 ```bash
-npm install -g @deepseek-ai/dsh@0.2.0-rc.2
 moss-ghost run deepseek
 ```
 
@@ -129,7 +144,7 @@ moss-ghost --voice all run deepseek     # speak | listen | all | none
 
 Voice needs one Volcengine credential in your environment: `SEED_API_KEY` (console API Key, see `.moss/.env.example`). In the Volcengine console, enable the **streaming speech understanding bigmodel** (流式语音理解大模型) for listening and the **streaming speech synthesis bigmodel** (流式语音合成大模型) for speaking on that key. Details: `moss manifests configs`.
 
-**3. No dsh? Fall back to the echo ghost (memoryless).** With `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` configured (DeepSeek / Seed / Qwen and other anthropic-protocol providers work too):
+**3. No kernel? Fall back to the echo ghost (memoryless).** With `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` configured (DeepSeek / Seed / Qwen and other anthropic-protocol providers work too):
 
 ```bash
 moss-ghost run echo
@@ -154,7 +169,7 @@ All paths share one cognitive entry point: `moss start`.
 
 ## Project Status
 
-Beta3 (`v0.1.0-beta3`). The core three (CTML / Mindflow / Matrix) are functional and test-verified. The first persistent Ghost — Dolores prototype, deepseek instance — runs the full chain out of the box: voice in, thought, voice out, node-composed body. Tested against `dsh 0.2.0-rc.2`.
+Beta4 (`v0.1.0-beta4`). The core three (CTML / Mindflow / Matrix) are functional and test-verified. The first persistent Ghost — Dolores prototype, deepseek instance — runs the full chain out of the box: voice in, thought, voice out, node-composed body, on the Dolores Kernel (dsh 0.2.2-rc.1 fork).
 
 Stage 2 closed on 2026-10-20 — applications, dogfooding and the full-featured Dolores ghost landed, and the loop where the ghost iterates on itself is closed. The next stage, one ghost steering a cluster, is planned in the production stage file.
 
