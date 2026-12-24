@@ -15,6 +15,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+import re
 import time
 from collections import deque
 from typing import Any, Callable
@@ -329,4 +330,76 @@ async def clause_fallback_bridge(
         yield
     finally:
         disposer()
+        await publisher.__aexit__(None, None, None)
+
+
+_SENTENCE_BOUNDARY = re.compile(r"[^。！？!?；;\n]*[。！？!?；;\n]+")
+
+
+@contextlib.asynccontextmanager
+async def clause_text_bridge(
+        speech: Any,
+        *,
+        topics: Any,
+        speaker_id: str = "",
+        speaker_name: str = "",
+        creator: str = "",
+):
+    """Publish the ghost's words as ``ClauseTopic(role='ghost')`` the moment the text arrives.
+
+    The older ``clause_topic_bridge`` fires on ``on_clause``, which is aligned to playback;
+    providers without word-timed clauses never fire it at all, and its segment fallback
+    only reaches ClauseTopic after the whole line has finished playing. Text is enough to
+    show the words — it does not have to wait for the sound. This bridge listens to
+    ``speech.on_text`` (fired as text is fed, before synthesis/playback), cuts on sentence
+    punctuation, and publishes each finished sentence at once; whatever is left is
+    flushed when the segment ends (unless the line was interrupted before it was said).
+    """
+    from ghoshell_moss.types.topics.audio import ClauseTopic
+
+    publisher = topics.model_publisher(
+        creator=creator or f"ghost/{speaker_name}",
+        model=ClauseTopic,
+    )
+    await publisher.__aenter__()
+
+    pending: list[str] = []
+
+    def _publish(text: str) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        publisher.pub(ClauseTopic(
+            text=text,
+            speaker_id=speaker_id,
+            speaker_name=speaker_name,
+            role="ghost",
+        ))
+
+    def _on_text(chunk: str) -> None:
+        if not chunk:
+            return
+        pending.append(chunk)
+        buf = "".join(pending)
+        # 完整分句先发；最后一个残段留到下一块或 segment 结束。
+        matches = list(_SENTENCE_BOUNDARY.finditer(buf))
+        if matches:
+            for m in matches:
+                _publish(m.group(0))
+            pending[:] = [buf[matches[-1].end():]]
+
+    def _on_segment(segment: Any) -> None:
+        if getattr(segment, "interrupted", False):
+            pending.clear()
+            return
+        _publish("".join(pending))
+        pending.clear()
+
+    dispose_text = speech.on_text(_on_text)
+    dispose_segment = speech.on_segment(_on_segment)
+    try:
+        yield
+    finally:
+        dispose_text()
+        dispose_segment()
         await publisher.__aexit__(None, None, None)

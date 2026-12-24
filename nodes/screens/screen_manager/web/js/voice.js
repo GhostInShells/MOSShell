@@ -34,6 +34,8 @@ let voiceModesOpen = false;
 let voiceHeardText = '';
 let pttHolding = false;
 let pttSource = '';   // 'pointer' | 'key' — 谁按住的，就由谁松开
+let pttTailTimer = null;   // 松手后延迟停麦的计时器（收住最后一个字尾）
+const PTT_TAIL_MS = 300;   // 松手后继续采多久再停麦 — 不是 VAD，只是让在路上的音频说完
 let suppressClick = false;
 let micCtx = null, micStream = null, micNode = null;
 
@@ -98,8 +100,13 @@ function isEditableTarget(t) {
   return tag === 'input' || tag === 'textarea' || t.isContentEditable;
 }
 
+function cancelPttTail() {
+  if (pttTailTimer) { clearTimeout(pttTailTimer); pttTailTimer = null; }
+}
+
 function beginPtt(source) {
   if (micMode !== 'ptt' || pttHolding) return;
+  cancelPttTail();                 // 尾窗内又按住：不打断这口气
   pttSource = source;
   pttHolding = true;
   syncVoiceUI();
@@ -112,10 +119,20 @@ function endPtt(source) {
   pttHolding = false;
   pttSource = '';
   syncVoiceUI();
-  if (micMode === 'ptt' && micOn) stopMic();
+  // PTT 的结束时刻是松手，但人松手总比自己以为的更早：立刻停麦会切掉
+  // 最后一个字的尾巴（页面缓冲里那几十到几百毫秒还没推给 ASR）。所以松手后
+  // 再采一小段 PTT_TAIL_MS 才发 mic_stop —— 这是收尾，不是 VAD，不判断静音。
+  if (micMode === 'ptt' && micOn) {
+    cancelPttTail();
+    pttTailTimer = setTimeout(() => {
+      pttTailTimer = null;
+      if (micMode === 'ptt' && !pttHolding) stopMic();
+    }, PTT_TAIL_MS);
+  }
 }
 
 function setMode(mode) {
+  cancelPttTail();
   if (micOn) stopMic();
   micMode = VOICE_MODES[mode] ? mode : 'ptt';
   voiceModesOpen = false;
@@ -195,6 +212,7 @@ async function startMic() {
 }
 
 function stopMic() {
+  cancelPttTail();
   if (!micOn) return;
   micOn = false;
   send({ type: 'mic_stop' });
@@ -224,16 +242,18 @@ voiceBig?.addEventListener('pointerdown', (e) => {
   voiceBig?.addEventListener(evt, () => endPtt('pointer'));
 });
 
-// PTT 键盘等价：按住空格说话（输入框/编辑态里空格照常输入）。视觉上是一枚键帽。
+// PTT 键盘等价：按住右 Option（⌥）说话。不用空格 —— 空格在页面里是按钮激活/滚动键，
+// 输入框外按它会误触别的东西；右 Option 几乎没人按，且不产生输入字符。视觉上是一枚键帽。
+const PTT_KEY = 'AltRight';
 document.addEventListener('keydown', (e) => {
-  if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code !== PTT_KEY || e.repeat || e.metaKey || e.ctrlKey) return;
   if (isEditableTarget(e.target)) return;
   if (micMode !== 'ptt' || speechPlaying) return;
   e.preventDefault();
   beginPtt('key');
 });
 document.addEventListener('keyup', (e) => {
-  if (e.code !== 'Space') return;
+  if (e.code !== PTT_KEY) return;
   if (pttSource !== 'key') return;
   e.preventDefault();
   endPtt('key');

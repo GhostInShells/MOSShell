@@ -130,3 +130,70 @@ async def test_clause_fallback_bridge_publishes_segment_when_tts_has_no_clauses(
     assert topic.text == "你好"
     assert topic.role == "ghost"
     assert topic.speaker_name == "moss"
+
+
+@pytest.mark.asyncio
+async def test_clause_text_bridge_publishes_sentences_as_text_arrives():
+    """ClauseTopic goes out before playback: as soon as a sentence's text is fed."""
+    from ghoshell_screen_manager.speech import clause_text_bridge
+
+    class _Publisher:
+        def __init__(self):
+            self.published = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        def pub(self, topic):
+            self.published.append(topic)
+
+    class _Topics:
+        def __init__(self):
+            self.publisher = _Publisher()
+
+        def model_publisher(self, *, creator, model):
+            return self.publisher
+
+    class _Speech:
+        def __init__(self):
+            self.text_cbs = []
+            self.seg_cbs = []
+
+        def on_text(self, cb):
+            self.text_cbs.append(cb)
+
+            def _d():
+                if cb in self.text_cbs:
+                    self.text_cbs.remove(cb)
+            return _d
+
+        def on_segment(self, cb):
+            self.seg_cbs.append(cb)
+
+            def _d():
+                if cb in self.seg_cbs:
+                    self.seg_cbs.remove(cb)
+            return _d
+
+    from types import SimpleNamespace
+
+    speech = _Speech()
+    topics = _Topics()
+    async with clause_text_bridge(
+        speech, topics=topics, speaker_id="p", speaker_name="moss", creator="ghost/moss",
+    ):
+        speech.text_cbs[0]("第一句先到。第二句还没")   # sentence one out immediately, no playback
+        assert [t.text for t in topics.publisher.published] == ["第一句先到。"]
+        speech.text_cbs[0]("说完")
+        assert [t.text for t in topics.publisher.published] == ["第一句先到。"]
+        speech.seg_cbs[0](SimpleNamespace(text="第二句还没说完", clauses=[], interrupted=False))
+        assert [t.text for t in topics.publisher.published] == ["第一句先到。", "第二句还没说完"]
+        assert topics.publisher.published[0].role == "ghost"
+        assert topics.publisher.published[0].speaker_name == "moss"
+        # an interrupted segment flushes nothing left over
+        speech.text_cbs[0]("这句没说完")
+        speech.seg_cbs[0](SimpleNamespace(text="这句没说完", clauses=[], interrupted=True))
+        assert len(topics.publisher.published) == 2

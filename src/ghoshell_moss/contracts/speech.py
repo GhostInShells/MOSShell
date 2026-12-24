@@ -101,10 +101,24 @@ class SpeechStream(ABC):
     ):
         self.id = id
         self.committed = committed
+        self._text_callbacks: list[Callable[[str], None]] = []
 
     @property
     def stream_id(self) -> str:
         return self.id
+
+    def on_text(self, callback: Callable[[str], None]) -> Callable[[], None]:
+        """注册文本回调: 每当有文本片段进入本 stream (feed 时) 回调一次.
+
+        与 ``on_clause`` 的区别是时间点: 这里不等合成、更不等播放 —— 纯文本
+        一进入流就能看见 (字幕/弹幕不需要等声音播到那一句).
+        """
+        self._text_callbacks.append(callback)
+
+        def _dispose() -> None:
+            if callback in self._text_callbacks:
+                self._text_callbacks.remove(callback)
+        return _dispose
 
     def feed(self, text: str, *, complete: bool = False) -> None:
         """
@@ -121,6 +135,8 @@ class SpeechStream(ABC):
         if text:
             # 文本不为空.
             self._buffer(text)
+            for callback in list(self._text_callbacks):
+                callback(text)
         if complete:
             # 提交.
             self.commit()
@@ -338,6 +354,14 @@ class Speech(ABC):
 
         对齐听侧 ``RecognitionEvent.clause`` (文本). 默认 no-op (返回空 disposer).
         产生 clause 结果的实现 (TTSSpeech) 覆写, 由真实播放样本对齐触发 (非 TTS 返回即触发).
+        """
+        return lambda: None
+
+    def on_text(self, callback: Callable[[str], None]) -> Callable[[], None]:
+        """注册文本回调: 每段进入说话流的文本片段在合成/播放之前就回调一次.
+
+        给"纯文本先到"的消费者 (如字幕/弹幕): clause 对齐可能等播放, on_text 不等.
+        默认 no-op; TTSSpeech 覆写并转发到每个 stream 的 on_text.
         """
         return lambda: None
 

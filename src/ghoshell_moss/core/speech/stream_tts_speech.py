@@ -352,6 +352,7 @@ class BaseTTSSpeech(TTSSpeech):
         self._closed_event = ThreadSafeEvent()
         self._clause_callbacks: list[Callable[[SpeechClause], None]] = []
         self._segment_callbacks: list[Callable[[SpeechSegment], None]] = []
+        self._text_callbacks: list[Callable[[str], None]] = []
         self._last_stream: Optional[SpeechStream] = None
         # 最近一次被 clear 掐断的说话留下的记录 (状态, 下一句开口时清掉).
         self._last_interruption: Optional[SpeechInterruption] = None
@@ -387,6 +388,16 @@ class BaseTTSSpeech(TTSSpeech):
 
         return _dispose
 
+    def on_text(self, callback: Callable[[str], None]) -> Callable[[], None]:
+        """注册文本回调: 每段进入说话流的文本片段在合成/播放之前就回调一次."""
+        self._text_callbacks.append(callback)
+
+        def _dispose() -> None:
+            if callback in self._text_callbacks:
+                self._text_callbacks.remove(callback)
+
+        return _dispose
+
     def new_tts_stream(self, batch: TTSBatch) -> SpeechStream:
         # 新的一句开口: 被掐断的是「上一句」, 它不再是 speech 的最新事实.
         self._last_interruption = None
@@ -406,6 +417,8 @@ class BaseTTSSpeech(TTSSpeech):
             on_close=lambda: self._streams.pop(stream.id, None),
             last_stream=self._last_stream,
         )
+        for callback in list(self._text_callbacks):
+            stream.on_text(callback)
         self._streams[stream.id] = stream
         self._last_stream = stream
         return stream
