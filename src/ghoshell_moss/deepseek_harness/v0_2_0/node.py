@@ -7,24 +7,18 @@ itself), and keeps the cell alive with a small channel.
 Two responsibilities, deliberately separated:
 
 - **install** — :func:`prepare_home` initializes a node home once: the hive directory
-  (``.hive/``) holding the dsh home (``.hive/.dsh``) and the case store (``.hive/cases``),
-  plus the node's ``.gitignore``. It is idempotent and never reprovisions an existing
-  ``.dsh``: only the plugin bundle is replaced, and settings / storages / workspace.json
-  are left alone. Invoked by the install step in ``INSTALL.md`` (``--install``), not by
-  the runtime.
+  (``.hive/``) holding the dsh home (``.hive/.dsh``), plus the node's ``.gitignore``. It is
+  idempotent and never reprovisions an existing ``.dsh``: only the plugin bundle is replaced,
+  and settings / storages / workspace.json are left alone. Invoked by the install step in
+  ``INSTALL.md`` (``--install``), not by the runtime.
 - **serve** — :class:`DshNodeRuntime` starts the launcher and :func:`main` provides the
   channel. The runtime assumes the home was installed; a missing environment is the
   probe's job (``check.py``) before spawn, not a second informal check here.
 
-Two kinds of child, two different reasons:
-
-- ``agents`` and ``ui`` are **gated** children: declared, closed, opened by one action
-  (``mount_child``) when the ghost actually needs them.
-- ``cases`` is a **sustain** child: cases are what the hive exists for, so its channel is
-  imported at construction and always mounted.
-
-``DshHive`` is the carrier collection's hive. This node runs :class:`DshCaseAgentHive`, whose
-store lives in ``<home>/.hive/cases``; both hives share one engine connection.
+Two kinds of child: ``agents`` and ``ui`` are **gated** children — declared, closed, opened
+by one action (``mount_child``) when the ghost actually needs them. The hive itself is
+``DshHive``: its agent collection is both a child channel and the fixed ``agent_swarm``
+RPC service registered on the gateway when the node starts.
 """
 
 from __future__ import annotations
@@ -39,10 +33,10 @@ from ghoshell_dsh.v0_2_0 import DSH_VERSION
 from ghoshell_dsh.v0_2_0.install import install_plugin, installed_patch, refresh_plugin
 from ghoshell_dsh.v0_2_0.launcher import DshLauncher, DshLauncherConfig, resolve_dsh_binary
 
+from ghoshell_moss.agents.blueprint.swarm import SwarmServer
 from ghoshell_moss.contracts.subprocesses import Subprocesses
 from ghoshell_moss.deepseek_harness.v0_2_0.channel import workspace_row
 from ghoshell_moss.deepseek_harness.v0_2_0.page import new_page_channel
-from ghoshell_moss.deepseek_harness.v0_2_0.case_agent_hive import DshCaseAgentHive
 from ghoshell_moss.deepseek_harness.v0_2_0.hive import DshHive
 from ghoshell_moss.core.blueprint.channel_builder import MutableChannel, new_channel
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel, new_prime_channel
@@ -70,15 +64,13 @@ DEFAULT_PROFILE = "web"
 DEFAULT_TITLE = f"dsh {DSH_VERSION}"
 
 HIVE_DIR = ".hive"
-"""One directory = one hive: the engine home and the case store live under it."""
+"""One directory = one hive: the engine home lives under it."""
 
 DSH_HOME_DIR = ".dsh"
-CASES_DIR = "cases"
-"""The memento store's directory inside the hive; it *is* the case collection."""
 
 GITIGNORE = """\
 # Runtime state of the dsh node — never committed.
-# A case embeds absolute paths (workspace, scratch, session refs), so none of it is portable.
+# Sessions embed absolute paths (workspace, scratch, session refs), so none of it is portable.
 .hive/
 .installed
 .env
@@ -98,7 +90,6 @@ class DshNodeHome:
     root: Path
     hive: Path
     dsh_home: Path
-    cases: Path
     gitignore: Path
     plugin_patch: Path
     binary: str
@@ -117,8 +108,6 @@ def prepare_home(root: str | Path, *, profile: str = DEFAULT_PROFILE) -> DshNode
     hive_dir = root / HIVE_DIR
     hive_dir.mkdir(exist_ok=True)
     dsh_home = hive_dir / DSH_HOME_DIR
-    cases = hive_dir / CASES_DIR
-    cases.mkdir(exist_ok=True)
     gitignore = root / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text(GITIGNORE, encoding="utf-8")
@@ -133,7 +122,6 @@ def prepare_home(root: str | Path, *, profile: str = DEFAULT_PROFILE) -> DshNode
         root=root,
         hive=hive_dir,
         dsh_home=dsh_home,
-        cases=cases,
         gitignore=gitignore,
         plugin_patch=patch,
         binary=binary,
@@ -168,16 +156,12 @@ class DshNodeRuntime:
 
     @property
     def hive_dir(self) -> Path:
-        """The hive the cell owns — the engine home and the case store under one directory."""
+        """The hive the cell owns — the engine home under one directory."""
         return self._root / HIVE_DIR
 
     @property
     def dsh_home(self) -> Path:
         return self.hive_dir / DSH_HOME_DIR
-
-    @property
-    def cases_root(self) -> Path:
-        return self.hive_dir / CASES_DIR
 
     @property
     def launcher(self) -> "DshLauncher | None":
@@ -237,7 +221,6 @@ class DshNodeRuntime:
             f"home: {self._root}",
             f"hive: {self.hive_dir}",
             f"dsh home: {self.dsh_home}",
-            f"cases: {self.cases_root}",
             f"profile: {self._profile}",
             f"port: {self.port}",
             f"running: {running}",
@@ -261,7 +244,6 @@ class DshNodeRuntime:
 def new_dsh_node_channel(
     runtime: DshNodeRuntime,
     hive: "DshHive | None" = None,
-    cases: MutableChannel | None = None,
     *,
     name: str = CHANNEL_NAME,
 ) -> PrimeChannel:
@@ -283,9 +265,6 @@ def new_dsh_node_channel(
         if hive is not None:
             # One number, and only one: whether opening the child is worth an action.
             line += f" · agents: {len(hive.agents().list_sessions())}"
-            cases = getattr(hive, "cases", None)
-            if cases is not None:
-                line += f" · cases: {len(cases.list_cases())}"
         return line
 
     @chan.build.named_notices
@@ -321,18 +300,13 @@ def new_dsh_node_channel(
             "- `web_url` — the page URL, token included.\n"
             "- `workspaces` — the declared places an agent may be created in, each with the "
             "directory it bounds. `create_workspace(path, name)` declares a new one.\n"
-            "- `cases` — this hive's cases, always on: `draft` → `bind` → `autopilot` drives one "
-            "and every finished step lands as a commit.\n"
-            "- `agents` — the plain carrier collection, as a child channel. It stays closed until "
-            "`mount_child` opens it; open it when you need one without a case.\n"
+            "- `agents` — the carrier collection, as a child channel. It stays closed until "
+            "`mount_child` opens it. The same collection is the `agent_swarm/<hive>` RPC "
+            "service on the gateway, so a script can drive it without this channel.\n"
             "- `ui` — the page itself, also a child channel: dsh's own client API (`layout`, "
             "`sidebarRight`, `slots`, …), driven by code run inside the page."
         )
 
-    if cases is not None:
-        # A sustain child: imported at construction, mounted from the first frame. Cases are the
-        # hive's purpose, so nothing is gained by hiding them behind a gate.
-        chan.import_channels(cases)
     agents_channel = hive.agents().as_channel() if hive is not None else None
     # The page bridge needs the connection, not the hive: it is a transport to the browser, and it
     # exists whether or not anything is being driven.
@@ -438,20 +412,20 @@ async def main(matrix: Matrix) -> None:
     # alias a launcher happened to pick: one name for the declaration, the channel and every
     # callback, so a result can always be walked back to the thing that produced it.
     hive_name = getattr(matrix.this, "name", "") or CHANNEL_NAME
-    hive = DshCaseAgentHive(
+    hive = DshHive(
         runtime.launcher,
         name=hive_name,
         root=matrix.project_home,
         # The signal channel belongs to the Matrix session; the hive only holds it.
         send_signal=matrix.session.add_signal,
         logger=matrix.logger,
-        # The case store is the hive's own: `<home>/.hive/cases`.
-        cases_root=runtime.cases_root,
     )
-    channel = new_dsh_node_channel(runtime, hive, hive.cases.as_channel(), name=hive_name)
+    channel = new_dsh_node_channel(runtime, hive, name=hive_name)
     try:
         async with hive:
             await hive.refresh_if_stale()
+            # The fixed swarm RPC contract — `agent_swarm/<hive name>` on the gateway surface.
+            await matrix.register(SwarmServer.new(matrix, hive))
             await WebViewServer.serve(
                 matrix,
                 WebViewDeclaration(
@@ -476,7 +450,6 @@ def run_node() -> None:
         print(f"[dsh-node] home initialized: {home.root}")
         print(f"  hive:      {home.hive}")
         print(f"  dsh home:  {home.dsh_home}")
-        print(f"  cases:     {home.cases}")
         print(f"  gitignore: {home.gitignore}")
         print(f"  plugin:    {home.plugin_patch}")
         print(f"  binary:    {home.binary}")

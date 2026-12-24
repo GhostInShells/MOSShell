@@ -228,7 +228,28 @@ FEATURE 只放提纲与索引；产物在下面两处：
 
 ## Implementation Notes
 
-<!-- 待 stage3. 当前不写实现, 不排队优先级. -->
+D24 (2026-12-24): the case-based "op agent" machinery is removed in favour of the hive
+blueprint + swarm RPC:
+
+- Deleted: `deepseek_harness/v0_2_0/case_agent_hive.py`, `case_channel.py`,
+  `agents/blueprint/case.py`, and the case test. Memento belongs to the ghost, not to an
+  agent; forcing a case branch onto each agent made control bash-based with no safe
+  information-injection surface.
+- The dsh hive node now runs plain `DshHive`; its `agents` child channel stays, and at
+  startup the node registers `SwarmServer.new(matrix, hive)` — the fixed
+  `agent_swarm/<hive name>` RPC service on the gateway.
+- `agents/blueprint/swarm.py`: the contract (info / create_workspace / list / get / events /
+  open / watch / retire / clear / send / cancel / configure), `SwarmServer`, and
+  `SwarmAgent` (gateway client handle: steer / inject / cancel / state / retire; events
+  cursor; a turn's answer is the session's `output` phase event).
+- `agents/blueprint/swarm_class.py`: `SwarmAgentClass` + `SwarmAgentClassDriver` — the
+  gateway-path driver for the agentic-class blueprint. `DoloresAgentClassDriver` keeps the
+  in-process dsh path; the protocol itself (prompt text, `<call>` envelope, `<run>`/`<debug>`/
+  `<raw>` parser, compiler) was lifted to `agents/blueprint/agentic_class_protocol.py` so
+  both drivers speak the same bytes.
+- Live smoke (D24 15:0x): dsh hive node running, workspace `playground` created through the
+  RPC, `SwarmAgent.steer("Reply with exactly: pong...")` → `pong`, `SwarmAgentClass`
+  (`Shouter.agent_shout("hello swarm")` → `HELLO SWARM`).
 
 ## 第二轮讨论（D29，2026-10-29）
 

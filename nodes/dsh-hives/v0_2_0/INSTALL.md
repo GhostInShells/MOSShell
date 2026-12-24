@@ -1,6 +1,6 @@
 # Install
 
-This node owns a dsh process and a case store. The environment below is the requirement;
+This node owns a dsh process and its agent sessions. The environment below is the requirement;
 `check.py` is the probe that refuses to launch when it is not met.
 
 ## 1. The engine in the moss environment
@@ -35,12 +35,10 @@ Run from this directory (or pass `--home`):
 It creates one directory, the hive:
 
     .hive/.dsh/    DSH_HOME — dsh profiles, sessions, storages
-    .hive/cases/   the memento store; every case is one branch under it
     .gitignore     runtime ignores (written only when absent)
 
-The whole `.hive/` is gitignored on purpose: a case embeds absolute paths (its workspace,
-its scratch directory, the session that produced each step), so a case is machine-local by
-construction and must never be committed.
+The whole `.hive/` is gitignored on purpose: sessions embed absolute paths (workspace,
+scratch directory, session refs), so none of it is portable and it must never be committed.
 
 A missing `.dsh` is provisioned by dsh itself (`--dump-config`, no boot). An existing one
 is left alone except for the plugin bundle: settings / storages / workspace.json are never
