@@ -1,0 +1,971 @@
+  /* ===== 主题 =====
+     这块屏的颜色不写死在这儿：它是**一组变量**，由 themes/*.json 提供，页面只认
+     var()。别人想做一个主题，就是往 themes/ 里放一个 json —— 不用改这一行 CSS。
+     下面这份默认值等于 kawaii-shell 主题，所以即使主题文件没取到，屏也不会变成透明。 */
+  :root {
+    --rail-w: 200px;
+    --slotbar-h: 30px;
+    --gap: 6px;
+
+    --accent: #9b8cff;
+    /* 这两颗是"我在不在"的点：它不跟选中色走，它说的是另一件事。
+       归主题管，但名字要描述用途、不描述颜色 —— 名字里带"冰蓝"，
+       换一套绿主题就说不通了（这行字以前就干过这种事）。 */
+    --live-dot: #7ad7ff;
+    --live-glow: rgba(122, 215, 255, .85);
+
+    /* 窗（.slot）那一层：标题栏比内容亮一档是 OS 的惯例，但**颜色**归主题。
+       它曾经全是写死的深蓝灰 —— 紫的屏和绿的屏长着同一副窗框，像贴上去的。 */
+    --win-bg: #0a0a0a;
+    --win-bar-a: #161d26;
+    --win-bar-b: #0b0f14;
+    --win-bar-ink: #8a97a4;
+    --win-name: #dfe9f2;
+    --page-bg: #0a0c10;
+    --peek-bg: #0a0817;
+    /* 一层到处都在用的"细高光/细边"：它以前是字面量 rgb(200,190,255)，
+       也就是紫色的白 —— 一套绿主题下，这点高光还在替紫说话。 */
+    --sheen: rgba(200, 190, 255, .06);
+    --sheen-strong: rgba(200, 190, 255, .55);
+    --peek-border: rgba(150, 145, 190, .55);
+    --peek-pointed: rgba(120, 255, 190, .95);
+
+    --ink: #dfe9f2;
+    --dim: #9fb0c0;
+    --border: #2a3340;
+
+    --tile-bg-a: #2a2745;
+    --tile-bg-b: #12101e;
+    --tile-text: #ddd6ff;
+    --tile-name: #b0a6e0;
+    --tile-line: #e6e1ff;
+    --tile-lit: #f1eeff;
+    --tile-border-1: rgba(155, 140, 255, .55);
+    --tile-border-2: rgba(122, 215, 255, .18);
+    --tile-border-3: rgba(255, 154, 213, .36);
+    --tile-glow: rgba(139, 134, 255, .16);
+    --tile-glow-2: rgba(122, 215, 255, .07);
+    --tile-halo: rgba(160, 145, 255, .24);
+
+    /* 形状也是主题的一部分：圆角、光圈、投影都不是颜色，但同样回答"这个主题长什么样"。
+       moss 是最早那一版 —— 6px 圆角、没有光圈、一层压影；kawaii-shell 是后来的
+       30px + 呼吸虚线 + 三层光晕。页面里写的是后者（默认），主题 json 里写它自己要的那版
+       —— 否则"换主题"这件事只能换漆，不能换形。 */
+    --tile-radius: 30px;
+    --tile-art-radius: 28px;
+    --tile-halo-ring: 1px dashed var(--tile-halo);
+    --tile-halo-motion: halo-breathe 5.6s ease-in-out infinite;
+    --tile-shadow:
+      0 14px 36px rgba(0, 0, 0, .55),
+      0 0 26px var(--tile-glow),
+      0 0 72px var(--tile-glow-2),
+      inset 0 1px 0 var(--sheen);
+    --tile-sel-shadow:
+      0 0 0 1px var(--accent),
+      0 18px 44px rgba(0, 0, 0, .6),
+      0 0 34px var(--tile-glow);
+
+    --rail-bg-a: rgba(20, 16, 38, .94);
+    --rail-bg-b: rgba(9, 7, 18, .97);
+    --rail-border: rgba(150, 140, 255, .18);
+    --rail-hover: rgba(155, 140, 255, .10);
+    --rail-hover-rim: rgba(160, 145, 255, .16);
+    --rail-active-a: rgba(155, 140, 255, .22);
+    --rail-active-b: rgba(155, 140, 255, .05);
+    --rail-active-rim: rgba(160, 145, 255, .28);
+
+    --rain-tail: #7c6fc8;
+    --rain-head: #e7e2ff;
+    --rain-dim-resident: 0.62;
+    --rain-dim-empty: 0.9;
+
+    --danmaku: #b7a9ff;
+    --talk-text: #efecff;
+    --talk-bg: rgba(10, 7, 22, .62);
+    --talk-glow: rgba(160, 145, 255, .55);
+    --talk-rim: rgba(160, 145, 255, .16);
+
+    --moss-idle-1: #322a63;
+    --moss-idle-2: #8b7fe0;
+    --moss-idle-3: #3f6f8f;
+    --moss-live-1: #8b86ff;
+    --moss-live-2: #b6aaff;
+    --moss-live-3: #e9e6ff;
+    --moss-live-4: #9fd8ff;
+
+    --think-a: #8b86ff;
+    --think-b: #dff1ff;
+
+    --disc-fill: rgba(22, 29, 38, .92);
+    --disc-stroke: rgba(155, 140, 255, .5);
+    --disc-text: #9b8cff;
+
+    --mask-bg: rgba(10, 8, 22, .94);
+    --mask-text: #ded9f2;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  /* 池子在场时水印压暗：它是背景，不该和瓷砖抢中间那块地方 */
+  body.pool-on { --moss-dim: .14; }
+  body {
+    font: 13px/1.4 ui-monospace, "PingFang SC", "Noto Sans CJK SC", monospace;
+    background: var(--page-bg);
+    color: #ddd;
+    overflow: hidden;
+  }
+
+  /* ===== 层栈：bg → desktop → stage → veil =====
+     z 序只描述层，不描述物料。desktop 与 stage 都是中景：desktop 装
+     未入组的代理圆盘，stage 装已入组的 iframe 分格。中景透明，透出 bg。 */
+  #bg       { position: fixed; inset: 0; z-index: 0; }
+  #moss     { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
+  #desktop  { position: fixed; inset: 0; z-index: 2; }
+  :root { --nav-h: 34px; }
+  #stage    { position: fixed; left: var(--rail-w); right: 0; top: var(--nav-h); bottom: 0; z-index: 4; }
+  /* ===== navbar：顶部的窄条导航栏，widget 的家 ===== */
+  #navbar {
+    position: fixed; left: var(--rail-w); right: 0; top: 0; height: var(--nav-h);
+    z-index: 8; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+    box-sizing: border-box;
+    background: linear-gradient(180deg, rgba(16, 14, 30, .88), rgba(16, 14, 30, .66));
+    border-bottom: 1px solid var(--rail-border);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    font-size: 11.5px; color: #9fb0c0; user-select: none;
+  }
+  #navbar .sp { flex: 1; }
+  /* 顶栏左边的 expectation: 模型 wait_next 留下的一行「我在等什么」. */
+  #nav-expect {
+    font-size: 11.5px; color: #93a4b5; margin-left: 2px;
+    max-width: 55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    letter-spacing: .01em;
+  }
+  #nav-expect:empty { display: none; }
+  #nav-expect::before { content: '⌛ '; opacity: .75; }
+  .nav-widget {
+    display: inline-flex; align-items: center; justify-content: center; height: 26px;
+    padding: 0 7px; border-radius: 999px; border: 1px solid transparent; cursor: pointer;
+    background: transparent; color: #6b7885; font: inherit; line-height: 0;
+    transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+  }
+  .nav-widget:hover { background: rgba(255,255,255,.07); color: #dfe9f2; }
+  .nav-widget svg { display: block; }
+  /* 状态全交给颜色：开着是 accent 的绿光，关着是灰的。 */
+  .nav-widget.on {
+    color: var(--accent);
+    background: rgba(74, 222, 128, .12);
+    border-color: rgba(74, 222, 128, .45);
+    box-shadow: 0 0 16px rgba(74, 222, 128, .32);
+  }
+  /* 常驻打断: 不管在说还是在干活, 点一下就是 FATAL 的 interrupt signal.
+     和大按钮同款圆形、同大 (58px)，放在语音区最上面并多留一点距离 —— 少误触;
+     平时略暗，悬停才亮. */
+  #voice-interrupt {
+    display: flex; align-items: center; justify-content: center;
+    width: 58px; height: 58px; margin-bottom: 18px; padding: 0; cursor: pointer;
+    border-radius: 50%; background: rgba(20, 18, 38, .94); color: #ff8893;
+    border: 1px solid rgba(255, 92, 107, .38); box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    opacity: .82; transition: opacity .15s, background .15s, color .15s, box-shadow .15s, transform .12s;
+  }
+  #voice-interrupt:hover {
+    opacity: 1; color: #ffb3ba; background: rgba(255, 92, 107, .2);
+    border-color: rgba(255, 92, 107, .62); transform: scale(1.05);
+  }
+  #voice-interrupt.hit {
+    opacity: 1; background: rgba(255, 92, 107, .34); color: #fff;
+    border-color: rgba(255, 92, 107, .75); box-shadow: 0 0 22px rgba(255, 92, 107, .6), 0 8px 24px rgba(0, 0, 0, .5);
+  }
+  /* ===== voice-bar 的扩展件：显隐开关 / 拖拽手柄 / home 捷径 / 输入框附件 ===== */
+  #voice-bar.hidden { display: none; }
+  #voice-grip {
+    display: flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; padding: 0; cursor: grab; touch-action: none; user-select: none;
+    border-radius: 8px; background: rgba(14, 13, 28, .72); color: #7e8ea0;
+    border: 1px solid rgba(150, 140, 255, .22);
+    opacity: .72; transition: opacity .15s, color .15s, border-color .15s;
+  }
+  #voice-grip:hover { opacity: 1; color: #dfe9f2; border-color: rgba(150, 140, 255, .45); }
+  #voice-grip.dragging { cursor: grabbing; }
+  #voice-home {
+    display: flex; align-items: center; justify-content: center;
+    width: 44px; height: 44px; padding: 0; cursor: pointer;
+    border-radius: 50%; background: rgba(20, 18, 38, .94); color: #9fb4c8;
+    border: 1px solid rgba(150, 140, 255, .34); box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    opacity: .82; transition: opacity .15s, color .15s, background .15s, transform .12s;
+  }
+  #voice-home:hover { opacity: 1; color: #e9f1f8; transform: scale(1.05); }
+  #voice-home.at-home { opacity: .38; cursor: default; transform: none; }
+  #voice-input { flex-wrap: wrap; }
+  #voice-attachments {
+    display: none; flex-basis: 100%; align-items: center; flex-wrap: wrap; gap: 6px;
+    padding: 6px 6px 0;
+  }
+  #voice-attachments.on { display: flex; }
+  .att-chip {
+    display: inline-flex; align-items: center; gap: 6px; max-width: 260px;
+    padding: 3px 6px 3px 4px; border-radius: 8px;
+    background: rgba(120, 200, 255, .1); border: 1px solid rgba(120, 200, 255, .34);
+    color: #cfe3f5; font-size: 11px; line-height: 1.2;
+  }
+  .att-chip img { width: 30px; height: 30px; object-fit: cover; border-radius: 5px; display: block; }
+  .att-chip .att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .att-chip .att-x {
+    width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+    background: rgba(255, 255, 255, .1); color: #9fb4c8; font-size: 11px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .att-chip .att-x:hover { background: rgba(255, 92, 107, .3); color: #fff; }
+  /* 悬停说明做成顶部居中的一行弹幕，不用浏览器原生的小 tooltip。 */
+  #shot-view {
+    position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
+    background: rgba(5, 6, 10, .84); cursor: zoom-out;
+  }
+  #shot-view.on { display: flex; }
+  #shot-view img { max-width: 94vw; max-height: 92vh; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.7); }
+  .drawer-shot { border: 1px solid var(--rail-border); border-radius: 8px; overflow: hidden; cursor: pointer; background: #04060a; }
+  .drawer-shot img { display: block; width: 100%; }
+  .drawer-shot:hover { border-color: rgba(150,140,255,.5); }
+  .drawer-shot .cap { padding: 3px 6px; font-size: 10px; color: #7e8ea0; }
+
+  /* ===== vision-prompt: ghost 想截屏时请人点一下的提示 ===== */
+  #vision-prompt, #camera-prompt {
+    position: fixed; top: calc(var(--nav-h) + 10px); right: 16px; z-index: 41;
+    display: none; align-items: center; gap: 10px; padding: 9px 12px;
+    background: rgba(16, 14, 30, .96); border: 1px solid rgba(150, 140, 255, .45);
+    border-radius: 11px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+    color: #dfe9f2; font-size: 12px;
+  }
+  #camera-prompt { top: calc(var(--nav-h) + 62px); }
+  #vision-prompt.on, #camera-prompt.on { display: flex; }
+  #vision-prompt button, #camera-prompt button {
+    background: rgba(61, 220, 143, .16); color: #3ddc8f;
+    border: 1px solid rgba(61, 220, 143, .45); border-radius: 8px;
+    padding: 4px 10px; font: inherit; cursor: pointer;
+  }
+  #vision-prompt button:hover, #camera-prompt button:hover { background: rgba(61, 220, 143, .26); }
+
+  /* ===== voice-bar: 右下角统一交互 —— 大按钮 + 模式选择 ===== */
+  #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 35; display: flex; align-items: flex-end; gap: 10px; }
+  #voice-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  #voice-big {
+    width: 58px; height: 58px; border-radius: 50%; cursor: pointer; padding: 0;
+    background: rgba(20, 18, 38, .94); color: #93a4b5;
+    border: 1px solid rgba(150, 140, 255, .38);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    display: flex; align-items: center; justify-content: center;
+    transition: background .16s, color .16s, box-shadow .16s, transform .12s;
+  }
+  #voice-big:hover { color: #e9f1f8; transform: scale(1.05); }
+  #voice-big:active { transform: scale(.97); }
+  #voice-big.listening {
+    color: #8fd0ff; border-color: rgba(120, 200, 255, .6); background: rgba(60, 130, 190, .22);
+    box-shadow: 0 0 20px rgba(120, 200, 255, .38), 0 8px 24px rgba(0, 0, 0, .5);
+  }
+  #voice-big.holding {
+    color: #ff8893; border-color: rgba(255, 92, 107, .6); background: rgba(255, 92, 107, .22);
+    box-shadow: 0 0 18px rgba(255, 92, 107, .45), 0 8px 24px rgba(0, 0, 0, .5);
+  }
+  #voice-big.speaking {
+    color: #ff8893; border-color: rgba(255, 92, 107, .7); background: rgba(255, 92, 107, .26);
+    box-shadow: 0 0 22px rgba(255, 92, 107, .55), 0 8px 24px rgba(0, 0, 0, .5);
+  }
+  #voice-mode-btn {
+    display: flex; align-items: center; gap: 4px; cursor: pointer; padding: 4px 10px;
+    border-radius: 999px; background: rgba(14, 13, 28, .9); color: #93a4b5;
+    border: 1px solid rgba(150, 140, 255, .28); font-size: 11px; line-height: 1.2;
+  }
+  #voice-mode-btn:hover { color: #dfe9f2; border-color: rgba(150, 140, 255, .5); }
+  #voice-mode-btn.open { color: #8fd0ff; border-color: rgba(120, 200, 255, .45); }
+  #voice-modes {
+    display: none; flex-direction: row; gap: 4px; padding: 5px;
+    border-radius: 12px; background: rgba(14, 13, 28, .95);
+    border: 1px solid rgba(150, 140, 255, .3); box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+  }
+  #voice-modes.open { display: flex; }
+  .mode-chip {
+    cursor: pointer; background: transparent; border: 1px solid transparent; border-radius: 8px;
+    color: #93a4b5; font-size: 11px; padding: 5px 10px; white-space: nowrap;
+  }
+  .mode-chip:hover { background: rgba(255, 255, 255, .06); color: #dfe9f2; }
+  .mode-chip.on { color: #8fd0ff; border-color: rgba(120, 200, 255, .45); background: rgba(120, 200, 255, .1); }
+  #voice-input {
+    display: none; align-items: flex-end; gap: 6px; padding: 5px 6px 5px 14px; min-height: 42px;
+    border-radius: 21px; background: rgba(12, 12, 22, .94); border: 1px solid var(--rail-border);
+    cursor: text; transition: border-color .15s, box-shadow .15s;
+  }
+  #voice-input.on { display: flex; }
+  #voice-input:focus-within {
+    border-color: rgba(120, 200, 255, .6); box-shadow: 0 0 0 3px rgba(120, 200, 255, .16);
+  }
+  #voice-input textarea {
+    flex: 1; min-width: 300px; padding: 6px 4px; margin: 0; border: none; outline: none; resize: none;
+    background: transparent; color: #e9f1f8; font-family: inherit; font-size: 14px; line-height: 1.45;
+    max-height: 160px; overflow-y: hidden;
+  }
+  #voice-input textarea::placeholder { color: #6f7f90; }
+  #voice-input button {
+    width: 32px; height: 32px; border-radius: 50%; cursor: pointer; flex: none;
+    background: rgba(120, 200, 255, .16); color: #8fd0ff;
+    border: 1px solid rgba(120, 200, 255, .4);
+    display: flex; align-items: center; justify-content: center; font-size: 15px;
+  }
+  #voice-input button:hover { background: rgba(120, 200, 255, .28); }
+  #mic-heard {
+    max-width: 440px; max-height: 180px; overflow-y: auto; padding: 6px 10px; border-radius: 10px;
+    background: rgba(12, 12, 22, .88); border: 1px solid var(--rail-border);
+    color: #c3d1e2; font-size: 12px; line-height: 1.4; display: none;
+    word-break: break-word;
+  }
+  #mic-heard.on { display: block; }
+
+  /* ===== shot-flash: 截图时右上角短暂亮一下的小缩略图 ===== */
+  #shot-flash {
+    position: fixed; top: calc(var(--nav-h) + 10px); right: 16px; z-index: 40;
+    width: 190px; max-height: 140px; object-fit: cover; border-radius: 8px;
+    border: 1px solid rgba(150, 140, 255, .45); background: #000;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+    opacity: 0; pointer-events: none; transform: translateY(-6px) scale(.96);
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  #shot-flash.on { opacity: 1; transform: translateY(0) scale(1); }
+
+  /* ===== cam-float: 页面里 getUserMedia 开的小窗, 可拖 ===== */
+  #cam-float {
+    position: fixed; z-index: 30; width: 240px; display: none; overflow: hidden;
+    background: #05070c; border: 1px solid var(--rail-border); border-radius: 12px;
+    box-shadow: 0 14px 40px rgba(0,0,0,.55); font-size: 11px; color: #9fb0c0;
+  }
+  #cam-float.show { display: block; }
+  #cam-float .cam-head {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+    background: rgba(16,14,30,.92); cursor: grab; user-select: none;
+  }
+  #cam-float .cam-head:active { cursor: grabbing; }
+  #cam-float .cam-title { flex: 1; }
+  #cam-float .cam-head button {
+    background: transparent; border: none; color: #8a97a6; cursor: pointer;
+    font: inherit; line-height: 1; padding: 0 4px;
+  }
+  #cam-float .cam-head button:hover { color: #fff; }
+  #cam-float video { display: block; width: 100%; aspect-ratio: 4/3; object-fit: cover; background: #000; }
+  #cam-float.min video { display: none; }
+  #cam-float .cam-msg { padding: 10px; display: none; line-height: 1.5; }
+  #cam-float.err video { display: none; }
+  #cam-float.err .cam-msg { display: block; }
+
+  #nav-hint {
+    position: fixed; top: calc(var(--nav-h) + 12px); right: 18px;
+    z-index: 11; pointer-events: none; display: none; white-space: nowrap;
+    font: 700 22px/1.3 -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+    color: #f1eeff; letter-spacing: .04em;
+    text-shadow: 0 0 18px rgba(155, 140, 255, .75), 0 2px 8px rgba(0, 0, 0, .85);
+  }
+  #nav-hint.on { display: block; animation: nav-hint-fly .42s cubic-bezier(.2, .8, .25, 1) both; }
+  @keyframes nav-hint-fly { from { opacity: 0; transform: translateX(140px); } to { opacity: 1; transform: translateX(0); } }
+  /* ===== drawer：右上角图标点开的右侧抽屉 =====
+     顶部条是图标的家；点开图标，右边滑出属于它的抽屉。 */
+  #drawer {
+    position: fixed; top: var(--nav-h); right: 0; bottom: 0; width: min(420px, 86vw);
+    z-index: 9; display: flex; flex-direction: column;
+    background: rgba(16, 14, 30, .97); border-left: 1px solid var(--rail-border);
+    box-shadow: -18px 0 44px rgba(0, 0, 0, .55);
+    transform: translateX(102%); transition: transform .18s ease-out;
+    color: #d6cffb; font: 14px/1.5 -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  }
+  #drawer.open { transform: translateX(0); }
+  #drawer-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; border-bottom: 1px solid var(--rail-border); font-weight: 600;
+  }
+  #drawer-close { background: transparent; border: 0; color: #8a97a4; font-size: 20px; cursor: pointer; line-height: 1; }
+  #drawer-body { flex: 1 1 auto; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .drawer-line {
+    max-width: 82%; padding: 6px 12px; border-radius: 14px;
+    background: rgba(255,255,255,.06); align-self: flex-start;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .drawer-line.me {
+    background: rgba(155,140,255,.22); align-self: flex-end;
+    border-bottom-right-radius: 4px;
+  }
+  .drawer-line.ghost {
+    background: rgba(74,222,128,.12); align-self: flex-start;
+    border-bottom-left-radius: 4px;
+  }
+  .drawer-danmaku {
+    padding: 6px 10px; border-radius: 10px; background: rgba(255,255,255,.04);
+    cursor: pointer; white-space: pre-wrap; word-break: break-word;
+  }
+  .drawer-danmaku:hover { background: rgba(155,140,255,.16); }
+  .drawer-group { padding: 6px 10px; border-radius: 8px; cursor: pointer; background: rgba(255,255,255,.04); border: 1px dashed transparent; }
+  .drawer-group:hover { background: rgba(155,140,255,.14); border-color: var(--rail-border); }
+  .drawer-group small { display: block; color: #8f88ab; }
+  #scrim    { position: fixed; inset: 0; z-index: 3; display: none; background: rgba(0,0,0,.55); }
+  #scrim-exit { position: fixed; top: 12px; right: 12px; z-index: 6; }  /* 按钮必须在页面之上 */
+  /* The state light: 2px on the top edge, moving only while I am thinking.
+     It answers "is it working on something" without a single glyph, and it is
+     the one thing that changes when the ghost goes quiet — so the screen never
+     looks frozen when it is only silent. */
+  /* A 2px hairline at the very top edge is the first thing a window frame eats,
+     and on a bright stage it is invisible anyway. So: thicker, detached from the
+     edge by a hair, and carrying its own dark bed — the light has to be readable
+     against whatever happens to be underneath, and it has to survive being
+     cropped by the top of the window. */
+  #think {
+    position: fixed; left: 0; right: 0; top: 0; height: 5px; z-index: 9;
+    pointer-events: none; opacity: 0; transition: opacity .35s ease;
+    background-color: rgba(0,0,0,.55);
+    box-shadow: 0 1px 6px rgba(0,0,0,.55);
+    background-image: linear-gradient(90deg, transparent, var(--think-a) 30%, var(--think-b) 50%, var(--think-a) 70%, transparent);
+    background-size: 40% 100%; background-repeat: no-repeat;
+    background-position: -40% 0;
+  }
+  #think.on { opacity: 1; animation: think-sweep 1.4s linear infinite; }
+  @keyframes think-sweep {
+    from { background-position: -40% 0; }
+    to   { background-position: 140% 0; }
+  }
+  body.think-dim #think { opacity: .5; }
+  /* The conversation, legibly: one line per clause, newest at the bottom, pushed
+     up by the next. Reading order is the whole point — a line that flies across
+     shows its tail first, which is fine for a comment feed and wrong for a
+     dialogue. Above the veil (z 7) so nothing drawn can bury it. */
+  #talk {
+    /* Clear of the rail (--rail-w follows its collapsed state) and centred: this
+       is subtitles, not a left-aligned log. */
+    position: fixed; left: calc(var(--rail-w) + 24px); bottom: 26px; right: 24px;
+    z-index: 8; pointer-events: none; display: flex; flex-direction: column;
+    gap: 3px; align-items: center; font-size: var(--talk-size, 32px); line-height: 1.32;
+    /* The page never declares a font, so subtitles inherited the browser default
+       and read like a scarecrow. A clean sans, sized for reading off a stream. */
+    font-family: -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+    font-weight: 700;
+  }
+  /* Yellow on black outliner: the broadcast convention, and the one style that
+     survives whatever is underneath. Fixed on purpose — a knob here would only be
+     something else to get wrong; a second case earns a second style. */
+  #talk .line.gone { opacity: 0; transition: opacity 1.4s ease-out; }
+  /* 说话这一层也换成同一套颜色：淡紫白的字、深紫的底、一圈很轻的同色光。
+     原来那版是黄字 + 纯黑描边（广播字幕的老规矩），在这块紫屏上像另一台机器
+     贴过来的一行字。可读性靠"深底 + 光晕"，不靠描边。 */
+  #talk .line {
+    max-width: 80%; padding: 3px 14px; border-radius: 12px; text-align: center;
+    background: var(--talk-bg); color: var(--talk-text); white-space: pre-wrap;
+    box-shadow: 0 0 0 1px var(--talk-rim), 0 8px 26px rgba(0, 0, 0, .55);
+    text-shadow: 0 0 14px var(--talk-glow), 0 2px 6px rgba(0, 0, 0, .9);
+    animation: talk-in .16s ease-out;
+    transition: opacity .9s ease-out;
+  }
+  @keyframes talk-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; } }
+  #veil     { position: fixed; inset: 0; z-index: 7; pointer-events: none; }
+  /* 遮罩：不是当前屏的页面留在这一层 —— 它仍连着线，但只有一句话和一个按钮。
+     为什么需要它：同一个 url 可以开在很多标签里，而每个标签的窗口尺寸不同；
+     "谁在画、画在哪一块"必须只有一个答案，否则模型画的手势会落在人没看的那块。 */
+  #mask     { position: fixed; inset: 0; z-index: 20; display: none;
+              background: var(--mask-bg); color: var(--mask-text); place-items: center; }
+  body.masked #mask { display: grid; }
+  #mask-box { max-width: 34em; padding: 24px; text-align: center;
+              font: 15px/1.7 ui-monospace, Menlo, monospace; }
+  #mask-box p { margin: 0 0 16px; opacity: .8; }
+  #mask-claim { font: inherit; padding: 8px 18px; color: var(--accent); cursor: pointer;
+                background: transparent; border: 1px solid var(--accent); border-radius: 4px; }
+  #mask-claim:hover { background: var(--rail-hover); }
+  #log      { position: fixed; top: 8px; right: 8px; z-index: 8; }
+  #log-badge { background: #161d26; color: #8af; border: 1px solid var(--border); border-radius: 10px;
+               padding: 3px 9px; cursor: pointer; font-size: 11px; }
+  #log-list  { display: none; position: absolute; top: 30px; right: 0; width: 260px; max-height: 320px;
+               overflow-y: auto; background: #0e1218; border: 1px solid var(--border); border-radius: 6px;
+               padding: 6px 10px; font-size: 11px; }
+  #log-list.open { display: block; }
+  #log-list div { padding: 3px 0; border-bottom: 1px solid #1a2230; }
+  #st       { position: fixed; top: 10px; left: 12px; z-index: 8; color: #8af; font-size: 11px; }
+  /* 连接状态：断线必须可见 —— 页面不许假装自己还活着 */
+  /* ===== 人在看的那一面：默认只有产品本身 =====
+     仪表（状态行 / 帧率 / 几何 / 活动日志）默认全藏，只有 --debug 时才挂在侧栏
+     底部 —— 它们不该浮在舞台上，更不该跟栏重叠。 */
+  #st, #link, #log, #rail-state-text { display: none; }
+  body.debug #st, body.debug #link { display: block; }
+  body.debug #log { display: block; }
+  body.debug #rail-state-text { display: inline; }
+  #rail-diagnostics { display: none; }
+  body.debug #rail-diagnostics {
+    display: block; padding: 6px 9px; border-top: 1px solid var(--border);
+    color: #8af; font-size: 11px; max-height: 40%; overflow-y: auto;
+  }
+  #rail-diagnostics #log-list { display: block; position: static; width: auto; border: 0;
+    background: transparent; padding: 0; max-height: none; }
+  #rail-diagnostics #log-badge { display: none; }
+  #rail-diagnostics #log-list div { border-bottom: 1px solid #1a2230; }
+  #log { position: static; }
+  /* 仪表一律进栏、不进浮层：#st 原本是 fixed 在左上角，那正好压在栏上 ——
+     默认藏起来只是让它不出现，--debug 时还得把它挪进栏里。 */
+  #st { position: static; top: auto; left: auto; }
+  #link { position: static; margin-top: 2px; color: #8f7cf0; }
+
+  /* 心跳：在线时水位标极慢呼吸，说话时亮起（.alive），断线时灰掉且静止。
+     水位标是 background 层 —— 舞台上有 item 时它被盖住，所以它表达的只是
+     "空屏时我在不在"；断线在任何情况下都看得见的那一份，挂在侧栏顶上那颗点。 */
+  /* 呼吸帧自己带乘数：animation 的 opacity 盖掉普通声明，只改 #moss span 不会生效。 */
+  @keyframes breathe {
+    0%, 100% { opacity: calc(.30 * var(--moss-dim, 1)) }
+    50%      { opacity: calc(.54 * var(--moss-dim, 1)) }
+  }
+  #moss span { animation: breathe 4.5s ease-in-out infinite; }
+  body.link-down #moss span {
+    animation: none; background: none; opacity: calc(.45 * var(--moss-dim, 1));
+    -webkit-text-fill-color: #4a5560; color: #4a5560;
+  }
+  /* 心跳点长在 home 上：home 是"回到我们说话的地方"，我在不在就是那里的状态。
+     它替掉了原先单独一行 —— 一行只放一颗点，本来就多余。 */
+  .rail-home .dot {
+    /* 这颗点说的是"我在不在"，和"你选了什么"是两件事 —— 所以它不跟着选中的紫走，
+       它是冰蓝的：活着的时候屏幕上唯一一处冷色。 */
+    width: 7px; height: 7px; border-radius: 50%; background: var(--live-dot);
+    box-shadow: 0 0 10px var(--live-glow);
+    display: inline-block; margin-right: 8px; vertical-align: middle;
+    animation: beat 2.6s ease-in-out infinite;
+  }
+  @keyframes beat { 0%, 100% { opacity: .45 } 50% { opacity: 1 } }
+  .rail-home .dot.down { background: #f66; animation: none; }
+  body.link-down #rail { border-right-color: #f66; }
+  body.link-down.rail-collapsed #rail { background: #2a1010; }
+  /* 脚本错误时状态行必须现身，不管是不是 --debug */
+  body.page-error #rail-state-text { display: inline; color: #f66; }
+
+  /* ===== rail：人切组的侧栏（第一层只放"地方"） =====
+     主权：人管"看哪" —— 这个面就是那句话的实体。常驻、可手动收起；
+     不做自动隐藏：自动隐藏会让控件先消失、再等人想起它存在，而我们正在治的
+     恰恰是"人看不见我在干什么"这个病。闲置只淡不隐（留一条边条）。
+     指针预算：**接收指针的层都要让开这一列**（stage / desktop），不接收指针的层
+     可以铺满（bg / veil）。否则栏底下的可交互区域会点不到，而且这种错在结构上
+     不可见。 */
+  :root { --rail-open-w: 188px; --rail-strip: 14px; --rail-w: var(--rail-open-w); }
+  body.rail-collapsed { --rail-w: var(--rail-strip); }
+  #rail {
+    position: fixed; top: 0; bottom: 0; left: 0; width: var(--rail-w);
+    z-index: 9; display: flex; flex-direction: column;
+    /* 栏是这块屏的"边",不是一块板:深色渐层 + 一道很细的紫边,让它从黑底里
+       浮出来一点点。模糊只糊它背后的东西,不吃自己的颜色。 */
+    background: linear-gradient(180deg, var(--rail-bg-a), var(--rail-bg-b));
+    border-right: 1px solid var(--rail-border);
+    box-shadow: inset -1px 0 0 var(--sheen), 14px 0 44px rgba(0, 0, 0, .45);
+    backdrop-filter: blur(9px);
+    -webkit-backdrop-filter: blur(9px);
+    transition: width .18s ease, opacity .35s ease;
+  }
+  /* 收起后**不靠悬停展开**。悬停展开在这套布局里是错的：点下"收起"的那一刻鼠标
+     还在栏上，浏览器把 :hover 留在栏上，栏当场自己弹回来 —— 表现就是"这个按钮
+     没用"。所以收起态的边条本身就是一个按钮：点它展开，行为确定、不猜指针。 */
+  body.rail-collapsed #rail { cursor: pointer; }
+  body.rail-collapsed #rail-groups,
+  body.rail-collapsed #rail-foot { display: none; }
+  /* 收起后必须**看得出哪儿能点** —— 只留一条光边，人不知道点哪里。
+     整条边条都是热区，这个符号只是把"热区在这儿"说出来。 */
+  /* 收起成边条时，那颗"我在不在"的点改挂在边条上：进焦点会强制收起，
+     而"我在不在"不能因为进了焦点就消失。 */
+  #rail-dot { display: none; }
+  body.rail-collapsed #rail-dot {
+    display: block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--live-dot);
+    box-shadow: 0 0 10px var(--live-glow);
+    margin: 8px auto 0; animation: beat 2.6s ease-in-out infinite;
+  }
+  #rail-hint { display: none; }
+  body.rail-collapsed #rail-hint {
+    display: flex; flex: 1; align-items: center; justify-content: center;
+    color: #9b8cff; font-size: 14px; user-select: none;
+    text-shadow: 0 0 10px rgba(155, 140, 255, .55);
+    animation: rail-hint-pulse 2.4s ease-in-out infinite;
+  }
+  body.rail-collapsed #rail:hover #rail-hint { color: #fff; }
+  @keyframes rail-hint-pulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+
+  /* 悬停那一秒：亮的不只是箭头，整条边都亮起来 —— 告诉人"松手就到" */
+  body.rail-collapsed #rail:hover {
+    background: linear-gradient(180deg, rgba(155, 140, 255, .30), rgba(155, 140, 255, .14));
+    border-right-color: #9b8cff;
+    box-shadow: inset -1px 0 0 var(--sheen), 0 0 22px rgba(155, 140, 255, .45);
+  }
+  #rail.idle { opacity: .42; }
+  #rail.idle:hover { opacity: 1; }
+  #rail-idle { display: none; }
+  #rail-groups { flex: 1; overflow-y: auto; padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; }
+  #rail-sep {
+    height: 1px; margin: 7px 8px;
+    background: linear-gradient(90deg, transparent, var(--rail-border), transparent);
+  }
+  .rail-item {
+    position: relative;
+    display: block; width: 100%; text-align: left; font: inherit;
+    background: transparent; color: #9fb0c0; border: 0; border-radius: 10px;
+    padding: 8px 11px; cursor: pointer; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+  }
+  /* 悬停是"手停在这儿",选中是"你正在这儿":前者只提亮,后者才配一道光边和
+     左边的紫线 —— 一列里同时亮两行,人就分不清自己在哪儿了。 */
+  .rail-item:hover {
+    background: var(--rail-hover); color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--rail-hover-rim);
+  }
+  .rail-item.active {
+    background: linear-gradient(90deg, var(--rail-active-a), var(--rail-active-b));
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--rail-active-rim), 0 0 18px var(--tile-glow);
+  }
+  .rail-item.active::before {
+    content: ''; position: absolute; left: 0; top: 22%; bottom: 22%; width: 2px;
+    border-radius: 2px; background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+  }
+  /* 焦点在某一个窗口上时，那个窗口所在的组要被人看出来：一圈亮边 + 窗口名。 */
+  .rail-item.has-focus {
+    box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 16px var(--tile-glow);
+    color: var(--tile-lit);
+  }
+  .rail-focus {
+    display: block; margin-top: 2px; font-size: 11px; line-height: 1.3;
+    color: var(--accent); opacity: .9;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .rail-empty { color: #55636f; font-size: 11px; padding: 6px 9px; }
+  #rail-foot { padding: 6px; border-top: 1px solid var(--border); }
+  #rail-toggle {
+    width: 100%; background: transparent; color: #6b7c8c; border: 0; cursor: pointer;
+    font: inherit; padding: 4px; border-radius: 6px;
+  }
+  #rail-toggle:hover { background: rgba(255,255,255,.06); color: #dfe9f2; }
+
+  /* ===== desktop：代理圆盘（canvas 物理） ===== */
+  #desktop { cursor: pointer; }
+
+  /* ===== stage：iframe 分格。iframe 一旦创建永不换父节点 —— 视觉变化只改样式。 ===== */
+  /* #stage 是整屏的网格容器，空的时候它必须让指针穿过去，否则会盖住 #desktop，
+     桌面代理永远点不到。只有 .slot 自己接收指针。 */
+  #stage { display: grid; gap: var(--gap); padding: var(--gap); pointer-events: none; }
+  .slot {
+    position: relative; overflow: hidden; border: 1px solid var(--border);
+    background: var(--win-bg); min-width: 0; min-height: 0; pointer-events: auto;
+    transition: grid-row .3s, grid-column .3s;
+    display: flex; flex-direction: column;
+  }
+  .slot iframe { flex: 1 1 auto; width: 100%; height: 100%; border: 0; display: block; min-height: 0; }
+
+  /* ===== 窗口标题栏：每个窗口一条，但由屏幕画 =====
+     node 只交 label（它声明里的名字），不交 chrome —— 否则三个 node 会长出三种高度、
+     三种按钮位置，而标题栏正是最容易被各写一遍的地方。
+     它同时是 notify 的可见形态：一块砖先得有名字、有它自己的那个动作，
+     人和我才说得上"那块东西"。 */
+  .slot-bar {
+    flex: 0 0 var(--slotbar-h); display: flex; align-items: center; gap: 8px;
+    padding: 0 8px;
+    /* 窗口感来自"标题栏比内容亮一档"这条 OS 惯例 —— 不是靠加边框。
+       顶边那条 1px 高光把栏和内容分开，又不制造第二道框。 */
+    background: var(--win-bar-a); border-bottom: 1px solid var(--win-bar-b);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
+    color: var(--win-bar-ink); font-size: 14px; user-select: none; white-space: nowrap;
+  }
+  .slot-bar .name { color: var(--win-name); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+  .slot-bar .sp { flex: 1; }
+  /* 按钮平时不吵、指到就有：默认无边框、低对比；hover 才亮边框。
+     accent 只留给"这个窗口正在被放大"这一个状态 —— 颜色要有分工，
+     到处都亮等于到处都不亮。 */
+  .slot-bar button {
+    background: transparent; border: 0; border-radius: 3px; padding: 3px 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #6b7885; cursor: pointer; line-height: 0;
+    transition: color .15s, background .15s;
+  }
+  .slot-bar button:hover { color: #dfe9f2; background: rgba(255,255,255,.07); }
+  /* accent 只留给"这个窗口正在被放大"这一个状态：颜色表达状态，不做装饰。 */
+  .slot.focused .slot-bar button { color: var(--accent); }
+  .slot.hidden { display: none; }
+  /* 新上舞台的窗口淡入一点：切上来是"来了"，不是硬闪。 */
+  .slot.enter { animation: slot-enter .32s ease both; }
+  @keyframes slot-enter { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: scale(1); } }
+
+  /* 醒（awake）：把**已经物化**的那些 slot 原地点亮 —— 不新建 iframe、不搬父节点（WD1）。
+     指针一进场，**整片一起**从画像变屏幕；它是"场活了"，不是"多开了十个窗口"。
+     它是一次"看"，不是一次"用"，所以不接收指针：否则光标进砖 → 活页盖上来 →
+     吃掉指针 → pointerleave → 撤掉 → pointerenter …… 抽搐。
+     外形照着瓷砖画，让人读到的是"同一块东西活了"。 */
+  .slot.peek {
+    position: fixed; z-index: 3; pointer-events: none; box-sizing: border-box;
+    /* 粗边框：黑底上，活页自己的内容会把边界吃掉 —— 没有框就读成"一片糊在背景里的东西"，
+       而不是"一块东西"。框是这块屏的"这是活的"最便宜的说法。
+       尺寸全部乘 --pb：光学缩小时整块 slot 被 scale 下去，框和字若不预先放大，
+       屏幕上就只剩半像素的线和四像素的字（第一版就是这样，自己截图才发现）。 */
+    border-style: solid; border-color: var(--peek-border);
+    border-width: calc(2px * var(--pb, 1));
+    border-radius: 6px;
+    background: var(--peek-bg) padding-box;
+    box-shadow: 0 18px 48px rgba(0,0,0,.6);
+  }
+  /* 指针停着的那一块：框加粗提亮 —— 十块都活着的时候，它是"你正停在这"的唯一标记。 */
+  .slot.peek.pointed { border-width: calc(3px * var(--pb, 1)); border-color: var(--peek-pointed); }
+  /* 名字跟着活页走：活页一盖上来，砖上那行字就被压住了，而它是唯一能回答
+     "这是什么"的线索（光学缩小的画面像一张海报）。名字由 raiseSlot 写进 data-label。
+     尺寸同样乘 --pb —— 它长在被 scale 的元素里面。 */
+  .slot.peek::after {
+    content: attr(data-label);
+    position: absolute; left: 0; right: 0; bottom: 0;
+    padding: calc(18px * var(--pb, 1)) calc(10px * var(--pb, 1)) calc(6px * var(--pb, 1));
+    font-size: calc(16px * var(--pb, 1)); line-height: 1.1;
+    color: #e7e2ff; text-align: center; letter-spacing: .02em;
+    text-shadow: 0 1px 4px rgba(0,0,0,.9);
+    background: linear-gradient(to top, rgba(10,8,22,.8), rgba(10,8,22,0));
+    pointer-events: none; border-radius: 0 0 6px 6px;
+  }
+  /* 出现是"活过来"，不是"弹出来"：硬切会在划过时读成一次闪，
+     淡入即使误触也只是一次柔和的呼吸。 */
+  .slot.peek.fade { transition: opacity .18s ease-out; }
+
+  /* 全屏 = 插 scrim + fixed 摆位（不 reparent iframe） */
+  /* 焦点：同一个 slot 换一套样式，不是搬容器、不是复制 iframe。
+     左边让开栏宽 —— 它是接收指针的层，按判据必须让，"被侧栏挡住"是违反判据的 bug。 */
+  /* pip 的角落卡不是"一扇窗"，是"一个人站在那里"：没有框、没有底色、没有标题栏,
+     页面自己的透明背景透出下面的主画面。留边框就成了又一个窗口，那是另一种意思。 */
+  /* bare：一件东西整块舞台，但**没有窗** —— 框、标题栏、底色都不画，
+     页面自己的透明背景直接落在屏上。 */
+  .slot.bare {
+    background: transparent; border: 0; box-shadow: none; border-radius: 0; overflow: visible;
+  }
+  .slot.bare .slot-bar { display: none; }
+  .slot.bare iframe { background: transparent; }
+
+  .slot.pip {
+    background: transparent; border: 0; box-shadow: none; border-radius: 0; overflow: visible;
+  }
+  .slot.pip .slot-bar { display: none; }
+  .slot.pip iframe { background: transparent; }
+  /* rail：待左侧栏的底部，不进舞台 —— 展示区一点都不让出去。
+     栏收起时它跟着收，位置永远可预测: 栏在哪，"我"就在那底下。 */
+  /* #stage 自己就是一个层叠上下文(z-index 4)，栏里那块再怎么设 z-index 也翻不出去 ——
+     "发灰"就是这么来的：它被栏(9)那层 92% 的底盖着。有栏内 pip 时把舞台这一层抬到
+     栏之上，veil / talk 再各抬一档，保住原来的先后。没栏内 pip 时一律不动。 */
+  body.rail-pip #stage { z-index: 10; }
+  body.rail-pip #veil  { z-index: 11; }
+  body.rail-pip #talk  { z-index: 12; }
+
+  .slot.pip-rail {
+    position: fixed; left: 0; bottom: 0;
+    width: var(--rail-w); height: var(--rail-w);
+    grid-row: auto; grid-column: auto;
+    pointer-events: none;   /* 它是站在栏上的一个人，不是栏上一块挡板 */
+  }
+  /* overlay：一件东西"站在"屏上 —— 没有框、没有标题栏、没有底色，也不改写舞台：
+     底下的分组照常渲染。页面自己是透明的，它就只是落在屏上的一个人。 */
+  .slot.overlay {
+    position: fixed; left: var(--rail-w); right: 0; top: 0; bottom: 0; z-index: 6;
+    background: transparent; border: 0; box-shadow: none; border-radius: 0;
+    pointer-events: none; overflow: visible;
+  }
+  .slot.overlay .slot-bar { display: none; }
+  .slot.overlay iframe { background: transparent; }
+  .slot.focused { position: fixed; left: var(--rail-w); right: 0; top: var(--nav-h); bottom: 0; z-index: 5; border: 0; }
+  #scrim-exit {
+    background: #222; color: #ddd; border: 1px solid #555;
+    border-radius: 4px; padding: 6px 12px; cursor: pointer;
+    /* 弱：你读内容时它不该抢注意力；但也不能弱到看不见 —— 它是"怎么出去"的唯一提示。
+       0.3 在黑底上几乎不可见，0.45 加一点底色刚好"在但不吵"。 */
+    opacity: .45; transition: opacity .18s; background: rgba(34, 34, 34, .8);
+  }
+  #scrim-exit:hover { opacity: 1; }
+
+  /* ===== pool：home 的池子 —— 所有 item 的陈列（前景 / 中景 / 远景） ===== */
+  /* home 不再是一片虚空：所有开着的 item 都在这层里，按 recency 排成三档深度。
+     深度里只放"画像"（标签 + 状态点），**不放 iframe** —— 活体在深处会把帧率吃掉，
+     而且它接收指针，会和"谁在焦点"这件事打架。 */
+  #pool {
+    position: fixed; top: var(--nav-h); right: 0; bottom: 0; left: var(--rail-w);
+    z-index: 2; display: none; pointer-events: none;
+  }
+  #pool.on { display: block; }
+
+  .tile {
+    position: absolute; left: 0; top: 0;
+    width: calc(264px * var(--ts, 1)); height: calc(164px * var(--ts, 1));
+    /* 没有画像的时候，标签就是瓷砖的"脸" —— 所以它居中，不是页脚。 */
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: calc(7px * var(--ts, 1)); padding: calc(10px * var(--ts, 1));
+    box-sizing: border-box; text-align: center;
+    /* 圆一点：瓷砖是手感，不是表格。方角读起来像控件，圆角才像"一块东西。
+       圆多少归主题管：moss 那一版就是 6px。 */
+    border: 1px solid transparent; border-radius: var(--tile-radius);
+    /* 双背景：内层是瓷砖本体，外层只画边框（padding-box / border-box 各取一层） */
+    background:
+      linear-gradient(165deg, var(--tile-bg-a), var(--tile-bg-b)) padding-box,
+      linear-gradient(135deg, var(--tile-border-1), var(--tile-border-2) 45%, var(--tile-border-3)) border-box;
+
+    color: var(--tile-text); font-size: calc(12.5px * var(--ts, 1)); letter-spacing: .02em;
+    pointer-events: auto; cursor: pointer; transform-origin: 50% 50%;
+    box-shadow: var(--tile-shadow);
+  }
+  /* 光圈：瓷砖在黑底上要自己发一点光才站得住。近处那圈晕由 box-shadow 给，
+     外面再围一道虚线的光点 —— 它是"有人在这儿用过的东西"，不是一块贴纸。
+     慢慢地胀缩，幅度小到不注意就看不见：屏是背景，不该一直动。
+     整圈是主题可撤的：`--tile-halo-ring: 0` + `--tile-halo-motion: none` 就是没有它。 */
+  .tile::before {
+    content: ''; position: absolute; inset: -9px;
+    border-radius: calc(var(--tile-radius) + 8px);
+    border: var(--tile-halo-ring);
+    pointer-events: none;
+    animation: var(--tile-halo-motion);
+  }
+  @keyframes halo-breathe {
+    0%, 100% { opacity: .5; transform: scale(1); }
+    50%      { opacity: 1; transform: scale(1.03); }
+  }
+  .tile .tile-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    flex: 0 0 auto; opacity: .85;
+  }
+  .tile .tile-name {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+
+    max-width: 100%; font-size: calc(16px * var(--ts, 1)); font-weight: 500;
+    color: var(--tile-name); transition: color .18s;
+  }
+  .tile.lit .tile-name { color: var(--tile-lit); }
+  /* 脸：一行字是主面，名字退成底下的小字。有图的时候图铺满，字压在图上。 */
+  .tile .tile-line {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+
+    max-width: 100%; font-size: calc(14px * var(--ts, 1)); font-weight: 500;
+    color: var(--tile-line); letter-spacing: .01em;
+  }
+
+  .tile.faced .tile-name { font-size: calc(11px * var(--ts, 1)); opacity: .62; }
+  .tile .tile-art {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; border-radius: var(--tile-art-radius); opacity: .92;
+  }
+  .tile.arted { justify-content: flex-end; }
+  .tile.arted .tile-caption {
+    position: relative; width: 100%; padding: 5px 6px;
+    background: linear-gradient(transparent, rgba(12, 9, 24, .9) 42%);
+    border-radius: 0 0 var(--tile-art-radius) var(--tile-art-radius);
+  }
+  .tile.sel {
+    border-color: var(--accent);
+    box-shadow: var(--tile-sel-shadow);
+  }
+  .tile.sel::before { border-color: var(--sheen-strong); animation: none; opacity: 1; }
+
+
+  /* ===== 状态：action = 在跑（绿圈），awaiting = 等人点头（黄边） =====
+     颜色是状态，不做装饰。字符串（在跑什么 / 等什么）只在悬停时露出来：
+     它是说明，不该抢砖的名字。 */
+  @property --acting-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+  .tile.acting::after, .slot.acting::after {
+    content: ''; position: absolute; border-radius: inherit; pointer-events: none;
+    padding: 2px;
+    background: conic-gradient(from var(--acting-angle), transparent 0 55%, var(--acting, #4ade80) 92%, transparent 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: acting-spin 1.2s linear infinite;
+    z-index: 1;
+  }
+  .tile.acting::after { inset: -3px; }
+  .slot.acting::after { inset: 0; }
+  @keyframes acting-spin { to { --acting-angle: 360deg; } }
+  .tile.awaiting, .slot.awaiting { border-color: var(--awaiting, #f5c542); }
+
+  .tile.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35), var(--tile-shadow); }
+  /* 在跑 / 等人点头的砖自己亮起来：状态不是一圈藏在边缘的细线，
+     而是这一屏里"现在是谁在动"的注意力。等审批的黄高于在跑的绿。 */
+  .tile.acting {
+    box-shadow: 0 0 0 1px rgba(74, 222, 128, .55), 0 0 30px rgba(74, 222, 128, .28), var(--tile-shadow);
+  }
+  .tile.awaiting {
+    box-shadow: 0 0 0 2px rgba(245, 197, 66, .55), 0 0 34px rgba(245, 197, 66, .32), var(--tile-shadow);
+  }
+  .tile.acting .tile-name, .tile.awaiting .tile-name { color: var(--tile-lit); }
+  .slot.awaiting { box-shadow: 0 0 0 2px rgba(245, 197, 66, .35); }
+  .tile .tile-status, .slot-bar .slot-status { display: none; }
+
+  /* 悬停说明：跟着指针走的提示条。固定在屏幕下方时眼睛要从鼠标移开一遍，
+     所以它贴着指针出现（偏移一点），眼睛不用离开正在看的东西。 */
+  #hint {
+    position: fixed; left: 0; top: 0;
+    z-index: 9; display: none; text-align: left; pointer-events: none;
+    font: 600 18px/1.4 -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+    color: var(--tile-text);
+    max-width: 70vw; white-space: normal;
+  }
+  #hint.on { display: block; }
+  #hint span {
+    padding: 6px 14px; border-radius: 10px; background: rgba(10, 7, 22, .82);
+    box-shadow: 0 0 0 1px var(--talk-rim), 0 8px 26px rgba(0, 0, 0, .55);
+    color: var(--tile-text);
+  }
+  #hint.awaiting span { color: var(--awaiting, #f5c542); }
+  #hint.acting span { color: #9fe0b0; }
+
+  /* ===== background：MOSS 文字（遮罩，等宽反解） ===== */
+  #moss span {
+    font-weight: 900; letter-spacing: .02em;
+    background: linear-gradient(90deg, var(--moss-idle-1), var(--moss-idle-2), var(--moss-idle-3));
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent; background-size: 200% 100%;
+    transition: opacity .4s;
+    /* font-size 由 JS 反解：measureText 后按屏宽等比设定，保证四字等宽。 */
+  }
+  #moss span.alive { opacity: calc(1 * var(--moss-dim, 1)); animation: flow 1.6s linear infinite; }
+  @keyframes flow { to { background-position: 200% 0; } }
+
+  /* ===== presence：住在这块屏上的那一个 =====
+     不是 item，也不是窗口：没有把手、不入组、任何 arrange 都动不到它。它和
+     MOSS 四个字同属"桌面本身"，所以第一帧里它就已经在了 —— 屏打开时有人站着，
+     而不是一块空场等人发命令。z 2 = 在 MOSS 文字（1）之上、舞台（4）之下：
+     推内容时它退到窗口后面，home 露出来时又看得见。 */
+  /* z 3 = 在 pool 的瓷砖之上、舞台（4）之下：home 上没人能挡住它，铺了内容它就让到侧栏。 */
+  #presence { position: fixed; inset: 0; z-index: 3; pointer-events: none; display: none; }
+  #presence.on { display: block; }
+  /* 缩进侧栏那一档必须抬到栏的上面：栏是 z 9、底色 92% 不透明，压在 3 上就等于
+     给我蒙了一层灰——"比较暗"不是配色问题，是被盖住了。它是 pointer-events:none，
+     踩着栏也不会挡栏里的点击。 */
+  body.compact #presence { z-index: 10; }
+  /* 侧栏收起之后，住户就跟着收起来：它站的位置本来就是栏的底部，
+     栏不在了还留在角落，就成了一个没有去处的人。 */
+  body.compact.rail-collapsed #presence { display: none; }
+  #presence iframe {
+    width: 100%; height: 100%; border: 0; display: block;
+    background: transparent;            /* 透明底才读成"站在那儿"，不是"又一扇窗" */
+    pointer-events: none;               /* 它是存在，不是控件：不吃鼠标 */
+    /* 人 + 字这一对居中时，人要挪多少由页面算（它知道字有多宽），页面只负责站好。 */
+    transform: translateX(var(--presence-shift, 0px));
+  }
+
+  /* 有人站在桌面上时，四个字让到右边、变亮、变斜体 —— 它从"招牌"变成"这个人的招牌"。
+     色取住户身上那套紫（体表 #9f93e0→#33315f、边缘 #8f7cf0），但比人亮一档：
+     字是背景，暗下去就成了污渍，亮起来才是招牌。粗体和字号一概不动。
+     位移两个分量都由 layoutPresence 算：x 让开人，y 把字底对齐到人的地线。 */
+  /* 有人的桌面上，名字不该按"空屏心跳"那样呼吸 —— 那套是 30%~54% 的不透明度，
+     原本表达的是"空着的时候我在不在"。既然有人站在这儿，字就是他一直挂着的名字：
+     满亮，加一道缓慢的流光；断线时仍然交给 body.link-down 去灰掉。 */
+  /* 舞台上有内容时，住户缩进左侧栏底部（"它知道该缩到哪里"），名字收起来：
+     这时候屏幕是给内容用的，名字只是留在桌面上的东西，不该压在画面上。 */
+  body.compact #moss span { opacity: 0 !important; animation: none !important; }
+  body.presence-on #moss span { transition: opacity .35s ease; }
+
+  body.presence-on:not(.link-down) #moss span {
+    font-style: italic;
+    /* 斜体的字身会向右溢出元素盒，而填充是靠 background-clip:text —— 背景只画在
+       盒子里，溢出去的那一截就没有漆，读起来就是"S 被截了一半"。给它一点右侧内边距
+       当余量，再用负外边距把这截宽度还回去，位置一点不动。 */
+    padding-right: .18em;
+    margin-right: -.18em;
+    padding-left: .06em;
+    margin-left: -.06em;
+    opacity: 1;
+    animation: flow 2.8s linear infinite;
+    /* 亮，但还是它身上那套蓝紫 —— 白成一片就不是同一个人了。 */
+    background-image: linear-gradient(90deg, var(--moss-live-1), var(--moss-live-2), var(--moss-live-3), var(--moss-live-4), var(--moss-live-1));
+    filter: drop-shadow(0 0 26px rgba(180, 160, 255, .85))
+            drop-shadow(0 0 8px rgba(255, 255, 255, .42));
+    transform: translate(var(--moss-dx, 0px), var(--moss-dy, 0px));
+  }

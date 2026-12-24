@@ -1,4 +1,4 @@
-"""Regression tests for the veil paint script (index.html ``veilPaint``).
+"""Regression tests for the veil paint script (web/js/veil.js ``veilPaint``).
 
 The paint block is pure JavaScript in the page; its contract is what the
 channel docstring promises: the script receives ``(ctx, box, t, dpr)`` with
@@ -8,7 +8,7 @@ The bug this guards: veilPaint computed the box from an undefined ``reg``, so
 every paint draw threw a ReferenceError before the user script ran — the page
 showed "script error: reg is not defined" and nothing was drawn.
 
-The tests pull the real ``veilPaint`` function out of index.html and run it
+The tests pull the real ``veilPaint`` function out of web/js/veil.js and run it
 under node with a tiny stub of the page around it — no browser needed.
 """
 
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-_INDEX = Path(__file__).resolve().parents[1] / "index.html"
+_VEIL_JS = Path(__file__).resolve().parents[1] / "web" / "js" / "veil.js"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("node") is None, reason="the JS paint tests need node"
@@ -71,7 +71,7 @@ console.log(JSON.stringify({ box: globalThis.__box || null, painted }));
 
 
 def _paint(script: str, item: str = "") -> dict:
-    fn = _extract_function(_INDEX.read_text(encoding="utf-8"), "veilPaint")
+    fn = _extract_function(_VEIL_JS.read_text(encoding="utf-8"), "veilPaint")
     proc = subprocess.run(
         ["node", "-e", _NODE],
         input=json.dumps({"src": fn, "script": script, "item": item}),

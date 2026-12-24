@@ -78,6 +78,21 @@ _ASSET_TYPES = {
     "svg": "image/svg+xml",
 }
 
+# The page's own code — CSS and JS split out of index.html, under the node's
+# `web/` folder and served on the same origin as `/static/<path>`. Same rule as
+# `_serve_asset`: a name only, an extension whitelist, no traversal — "serve the
+# page's files" must never turn into "serve any file".
+_STATIC_DIR = "web"
+_STATIC_TYPES = {
+    "css": "text/css; charset=utf-8",
+    "js": "text/javascript; charset=utf-8",
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "json": "application/json; charset=utf-8",
+    "woff2": "font/woff2",
+}
+_STATIC_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+
 
 class ScreenSurface:
     def __init__(
@@ -277,19 +292,56 @@ class ScreenSurface:
         """
         self._aside(f"human tapped #{item_id} on the desktop")
 
-    def _say(self, text: str) -> None:
+    def _say(self, text: str, attachments: list | None = None) -> None:
         """A human typed a line on the screen — the same thing as speaking it.
 
         Goes in as an ordinary input signal (NOTICE): the ghost turns toward it
         like any message from outside, and it is not an interruption of an
         ongoing thought — input queues while the ghost is busy.
+
+        ``attachments`` come from the input box's paste handler: a pasted image
+        becomes an image content block (the model actually sees it), a pasted
+        file path becomes a plain line in the message text. Both are additive —
+        an attachment without text is still a message.
         """
-        text = text.strip()
-        if not text or self._send_signal is None:
+        from ghoshell_moss.message import Base64Image
+
+        text = (text or "").strip()
+        images: list = []
+        paths: list[str] = []
+        for item in attachments or []:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            if kind == "image":
+                data = str(item.get("data") or "")
+                mime = str(item.get("mime") or "image/png")
+                if data.startswith("data:"):
+                    head, _, data = data.partition(",")
+                    mime = head[5:].split(";", 1)[0] or mime
+                if data:
+                    images.append(Base64Image.from_base64(mime, data))
+            elif kind == "path":
+                path = str(item.get("path") or "").strip()
+                if path:
+                    paths.append(path)
+        if not text and not images and not paths:
             return
+        if self._send_signal is None:
+            return
+        lines = []
+        if text:
+            lines.append(text)
+        lines.extend(f"[file] {p}" for p in paths)
+        message = Message.new(tag="webview_screen", name=self._identity)
+        if lines:
+            message.with_content("\n".join(lines))
+        for image in images:
+            message.with_content(image)
+        preview = text or (paths[0] if paths else "attachment")
         signal = InputSignalMeta().to_signal(
-            Message.new(tag="webview_screen", name=self._identity).with_content(text),
-            description=f"[screen] {text[:120]}",
+            message,
+            description=f"[screen] {preview[:120]}",
         )
         self._send_signal(signal)
 
@@ -363,6 +415,8 @@ class ScreenSurface:
             return self._serve_local(connection, path[len("/local/"):])
         if path.startswith("/asset/"):
             return self._serve_asset(connection, path[len("/asset/"):])
+        if path.startswith("/static/"):
+            return self._serve_static(connection, path[len("/static/"):])
         return connection.respond(404, "not found")
 
     def themes(self) -> list[str]:
@@ -472,6 +526,33 @@ class ScreenSurface:
         headers["Cache-Control"] = "no-store, max-age=0"
         return Response(200, "OK", headers, body)
 
+    def _serve_static(self, connection: ServerConnection, rel: str):
+        """One file of the page's own code (``web/css|js``) by relative path.
+
+        The page is split into small files so it can be edited one concern at a
+        time; the browser loads them from the same origin. Only files under the
+        node's ``web/`` folder, by whitelisted extension, and never a path that
+        escapes that folder.
+        """
+        rel = (rel or "").split("?", 1)[0]
+        if not _STATIC_NAME.match(rel) or ".." in rel.split("/") or rel.startswith("/"):
+            return connection.respond(404, "not found")
+        suffix = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+        if suffix not in _STATIC_TYPES:
+            return connection.respond(404, "not found")
+        root = (self._html_path.parent / _STATIC_DIR).resolve()
+        try:
+            target = (root / rel).resolve()
+            target.relative_to(root)
+            body = target.read_bytes()
+        except (OSError, ValueError):
+            return connection.respond(404, "not found")
+        headers = Headers()
+        headers["Content-Type"] = _STATIC_TYPES[suffix]
+        headers["Content-Length"] = str(len(body))
+        headers["Cache-Control"] = "no-store, max-age=0"
+        return Response(200, "OK", headers, body)
+
     def _page_ver(self) -> str:
         """The page's fingerprint — so an open window can tell it runs old code.
 
@@ -479,11 +560,28 @@ class ScreenSurface:
         round reading stale ``[client]`` lines that came from an old tab. Pull-based
         and cheap: the client asks, the server hashes the file, nobody has to
         remember to hit refresh.
+
+        The page is split into ``index.html`` + ``web/**``; the fingerprint covers
+        all of it, so editing one JS module bumps the version just like editing the
+        HTML did.
         """
+        digest = hashlib.sha1()
         try:
-            return hashlib.sha1(self._html_path.read_bytes()).hexdigest()[:10]
+            digest.update(self._html_path.read_bytes())
         except OSError:
             return ""
+        root = self._html_path.parent / _STATIC_DIR
+        try:
+            files = sorted(p for p in root.rglob("*") if p.is_file())
+        except OSError:
+            files = []
+        for f in files:
+            try:
+                digest.update(str(f.relative_to(root)).encode("utf-8"))
+                digest.update(f.read_bytes())
+            except OSError:
+                continue
+        return digest.hexdigest()[:10]
 
     async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None:
         """Push one synthesized speech clip to the screen page for playback."""
@@ -680,7 +778,7 @@ class ScreenSurface:
                 elif kind == "tap":
                     await self._tap(str(frame.get("id", "")))
                 elif kind == "say":
-                    self._say(str(frame.get("text", "")))
+                    self._say(str(frame.get("text", "")), frame.get("attachments"))
                 elif kind == "interrupt":
                     self._interrupt()
                 elif kind == "rail":

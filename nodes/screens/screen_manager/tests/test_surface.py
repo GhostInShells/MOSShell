@@ -138,3 +138,90 @@ def test_interrupt_button_sends_an_interrupt_signal():
     surface._interrupt()
     assert len(sent) == 1
     assert sent[0].name == "interrupt"
+
+
+# -- split page: static assets + version fingerprint --
+
+
+def _site(tmp_path: Path) -> Path:
+    (tmp_path / "web" / "js").mkdir(parents=True)
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    (tmp_path / "web" / "js" / "core.js").write_text("console.log(1)", encoding="utf-8")
+    return tmp_path / "index.html"
+
+
+def test_static_route_serves_web_files_and_refuses_escape(tmp_path: Path):
+    html = _site(tmp_path)
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=lambda _m: None,
+        self_identity="test", html_path=html,
+    )
+
+    class Conn:
+        def respond(self, code, text):
+            return ("respond", code, text)
+
+    ok = surface._serve_static(Conn(), "js/core.js")
+    assert ok.status_code == 200
+    assert ok.body == b"console.log(1)"
+    for bad in (
+        "../index.html", "/etc/passwd", "js/../index.html", "js/nope.js", "js/core.txt",
+    ):
+        out = surface._serve_static(Conn(), bad)
+        assert out[1] == 404, bad
+
+
+def test_page_fingerprint_covers_web_assets(tmp_path: Path):
+    html = _site(tmp_path)
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=lambda _m: None,
+        self_identity="test", html_path=html,
+    )
+    v1 = surface._page_ver()
+    assert v1
+    (tmp_path / "web" / "js" / "core.js").write_text("console.log(2)", encoding="utf-8")
+    assert surface._page_ver() != v1
+
+
+# -- input-box attachments: images become image contents, paths become text lines --
+
+
+def test_say_with_image_attachment_carries_image_content():
+    sent = []
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=sent.append,
+        self_identity="test", html_path=Path("."),
+    )
+    surface._say("看这张", [
+        {"kind": "image", "mime": "image/png", "data": "iVBORw0KGgo="},
+        {"kind": "path", "path": "/tmp/a.log"},
+    ])
+    assert len(sent) == 1
+    msg = sent[0].messages[0]
+    kinds = [c["type"] for c in msg.contents]
+    assert kinds == ["text", "image"]
+    assert "看这张" in msg.contents[0]["text"]
+    assert "/tmp/a.log" in msg.contents[0]["text"]
+    assert msg.contents[1]["source"]["media_type"] == "image/png"
+    assert msg.contents[1]["source"]["data"] == "iVBORw0KGgo="
+
+
+def test_say_with_only_attachment_is_still_a_message():
+    sent = []
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=sent.append,
+        self_identity="test", html_path=Path("."),
+    )
+    surface._say("", [{"kind": "path", "path": "/tmp/x.txt"}])
+    assert len(sent) == 1
+    assert "/tmp/x.txt" in sent[0].messages[0].contents[0]["text"]
+
+
+def test_say_with_nothing_is_not_sent():
+    sent = []
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=sent.append,
+        self_identity="test", html_path=Path("."),
+    )
+    surface._say("   ", [])
+    assert sent == []

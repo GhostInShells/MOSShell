@@ -262,10 +262,6 @@ def build_screen_channel(
         name="vision",
         description="screen vision — ask the screen page for a screenshot (human shares the tab first)",
     )
-    speech = new_channel(
-        name="speech",
-        description="screen speech — speak a line through the screen's own voice (TTS from the IoC container)",
-    )
 
     @chan.build.instruction
     def instruction() -> str:
@@ -1340,10 +1336,12 @@ def build_screen_channel(
             CommandUtil.raise_observe(f"screen screenshot could not be decoded: {exc}")
         return CommandUtil.observe_image("screen capture", image, format="JPEG")
 
-    @speech.build.command(name="say")
+    @chan.build.command(name="say")
     async def speech_say(text: str) -> str:
         """Speak a line through the screen's own voice: the host IoC's TTS renders it,
         the page plays the audio. Does not touch the main speech channel."""
+        # On the root channel, not a gated child: speaking to the screen can never
+        # be the dangerous verb, and burying it behind mount_child only cost a step.
         if tts is None:
             CommandUtil.raise_observe("screen speech: no TTS bound in this container")
         try:
@@ -1390,7 +1388,6 @@ def build_screen_channel(
             "draw": draw,
             "debug": debug,
             "vision": vision,
-            "speech": speech,
         }
     )
 

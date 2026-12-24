@@ -33,6 +33,23 @@ the notice catalog as `gated_children`; `mount_child(name)` opens a face, and
 its commands are usable from the next CTML frame on (mount and use go in
 separate `moss_interpret` calls).
 
+`say` — speak a line through the screen's own voice (host TTS → WAV → the page
+plays it) — is a **root** command, not a gated face: speaking to the screen is
+never the dangerous verb.
+
+The page is split: `index.html` is the skeleton, `web/screen.css` the styles, and
+`web/js/*.js` one file per concern (core / store / stage / desktop / veil /
+danmaku / theme / background / rain / pool / drawer / vision / speech / voice /
+state / rail / route / boot). They are served from the same origin at
+`/static/<path>` (extension whitelist, no traversal, `no-store`), and the page
+fingerprint covers all of them so a live window reloads on any edit.
+
+The input box (`silent` mode) accepts pasted attachments: an image from the
+clipboard becomes an image content block in the input message (the model sees
+it), a copied file path / `file://` URI becomes a `[file] <path>` line. The
+bottom-right interaction panel has a drag grip (double-click resets), a home
+shortcut above the interrupt button, and a navbar widget to show/hide it.
+
 Id lists are written with `|`. A comma list is a Python literal: CTML runs
 `ast.literal_eval` on an attribute with no type suffix, so `ids="0,1"` arrives as the
 *tuple* `(0, 1)` instead of the string you typed, and the call dies. `"0|1"` is not a

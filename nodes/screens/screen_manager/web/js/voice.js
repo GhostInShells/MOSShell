@@ -1,0 +1,502 @@
+// web/js/voice.js — voice — bottom-right interaction panel: mic, mode, input attachments, drag, home
+
+// ===== mic: browser mic -> PCM16 16k mono -> WS -> node ASR =====
+function b64FromU8(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) {
+    s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+}
+
+function downsampleTo16k(f32, srcRate) {
+  if (srcRate === 16000) return f32;
+  const ratio = srcRate / 16000;
+  const outLen = Math.floor(f32.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(f32.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += f32[j];
+    out[i] = sum / Math.max(1, end - start);
+  }
+  return out;
+}
+
+// ===== voice: 右下角统一交互 UI — 大按钮 + 模式选择 =====
+// 三种模式: free_auto(自由聆听, 分句即发) / ptt(按住说话) / silent(静音输入, 打字)
+// 大按钮随状态变: ghost 在说话 → 打断方框; 聆听 → 话筒; 静音输入 → 键盘.
+const VOICE_MODES = { free_auto: '自由聆听', ptt: '按住说话', silent: '静音输入' };
+let micOn = false;
+let micMode = 'ptt';
+let voiceModesOpen = false;
+let voiceHeardText = '';
+let pttHolding = false;
+let suppressClick = false;
+let micCtx = null, micStream = null, micNode = null;
+
+const voiceWrap = document.getElementById('voice-wrap');
+const voiceModesEl = document.getElementById('voice-modes');
+const voiceModeBtn = document.getElementById('voice-mode-btn');
+const voiceModeLabel = document.getElementById('voice-mode-label');
+const voiceBig = document.getElementById('voice-big');
+const voiceInput = document.getElementById('voice-input');
+const voiceText = document.getElementById('voice-text');
+const micHeard = document.getElementById('mic-heard');
+
+const ICON_MIC = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+const ICON_STOP = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>';
+const ICON_KEYBOARD = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M6 13.5h1M9.5 13.5h1M13 13.5h1M6 16h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+function setHeard(text) {
+  voiceHeardText = (text || '').trim();
+  micHeard.textContent = voiceHeardText;
+  micHeard.classList.toggle('on', !!voiceHeardText && micMode !== 'silent');
+}
+
+function syncVoiceUI() {
+  if (!voiceBig) return;
+  if (voiceModeLabel) voiceModeLabel.textContent = VOICE_MODES[micMode] || micMode;
+  document.querySelectorAll('#voice-modes .mode-chip').forEach((b) => {
+    b.classList.toggle('on', b.dataset.mode === micMode);
+  });
+  voiceModesEl?.classList.toggle('open', voiceModesOpen);
+  voiceModeBtn?.classList.toggle('open', voiceModesOpen);
+
+  const speaking = speechPlaying;
+  voiceBig.classList.toggle('speaking', speaking);
+  voiceBig.classList.toggle('listening', !speaking && micMode === 'free_auto' && micOn);
+  voiceBig.classList.toggle('holding', !speaking && micMode === 'ptt' && micOn);
+
+  if (speaking) {
+    voiceBig.innerHTML = ICON_STOP;
+    voiceBig.title = '打断 ghost 的播音';
+  } else if (micMode === 'free_auto') {
+    voiceBig.innerHTML = ICON_MIC;
+    voiceBig.title = micOn ? '聆听中（点击停止）' : '自由聆听（点击开始）';
+  } else if (micMode === 'silent') {
+    voiceBig.innerHTML = ICON_KEYBOARD;
+    voiceBig.title = '打字输入';
+  } else {
+    voiceBig.innerHTML = ICON_MIC;
+    voiceBig.title = micOn ? '在听…松开结束' : '按住说话';
+  }
+  voiceInput?.classList.toggle('on', micMode === 'silent');
+  micHeard.classList.toggle('on', !!voiceHeardText && micMode !== 'silent');
+}
+
+function setMode(mode) {
+  if (micOn) stopMic();
+  micMode = VOICE_MODES[mode] ? mode : 'ptt';
+  voiceModesOpen = false;
+  setHeard('');
+  syncVoiceUI();
+  if (micMode === 'free_auto') startMic();
+  else if (micMode === 'silent') setTimeout(() => voiceText?.focus(), 0);
+}
+
+// 常驻打断: 不管 ghost 在说话还是在干活, 一键发 interrupt signal 给它.
+const interruptBtn = document.getElementById('voice-interrupt');
+interruptBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  stopSpeech();
+  send({ type: 'interrupt' });
+  interruptBtn.classList.add('hit');
+  setTimeout(() => interruptBtn.classList.remove('hit'), 500);
+});
+
+voiceModeBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  voiceModesOpen = !voiceModesOpen;
+  syncVoiceUI();
+});
+document.addEventListener('click', (e) => {
+  if (!voiceModesOpen) return;
+  if (voiceWrap && voiceWrap.contains(e.target)) return;
+  voiceModesOpen = false;
+  syncVoiceUI();
+});
+document.querySelectorAll('#voice-modes .mode-chip').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMode(b.dataset.mode || 'ptt');
+  });
+});
+
+async function startMic() {
+  if (micOn) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setHeard('这个页面拿不到麦克风');
+    return;
+  }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (micMode === 'ptt' && !pttHolding) {
+      // 按住说话在授权那一下就已经松手了 —— 不要把话筒一直开着.
+      try { micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+      micStream = null;
+      return;
+    }
+    micCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = micCtx.createMediaStreamSource(micStream);
+    micNode = micCtx.createScriptProcessor(4096, 1, 1);
+    micNode.onaudioprocess = (e) => {
+      if (!micOn) return;
+      const f32 = e.inputBuffer.getChannelData(0);
+      const ds = downsampleTo16k(f32, micCtx.sampleRate);
+      const i16 = new Int16Array(ds.length);
+      for (let i = 0; i < ds.length; i++) {
+        const v = Math.max(-1, Math.min(1, ds[i]));
+        i16[i] = v < 0 ? v * 32768 : v * 32767;
+      }
+      send({ type: 'mic_audio', data: b64FromU8(new Uint8Array(i16.buffer)) });
+    };
+    src.connect(micNode);
+    micNode.connect(micCtx.destination);
+    send({ type: 'mic_start', mode: micMode });
+    micOn = true;
+    setHeard(micMode === 'ptt' ? '在听…' : '聆听中…');
+    syncVoiceUI();
+  } catch (err) {
+    micOn = false;
+    setHeard('麦克风打不开：' + (err && err.message ? err.message : err));
+    syncVoiceUI();
+  }
+}
+
+function stopMic() {
+  if (!micOn) return;
+  micOn = false;
+  send({ type: 'mic_stop' });
+  try { micNode && micNode.disconnect(); } catch (e) {}
+  try { micStream && micStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  try { micCtx && micCtx.close(); } catch (e) {}
+  micNode = null; micStream = null; micCtx = null;
+  setHeard('');
+  syncVoiceUI();
+}
+
+// 大按钮: 说话中 → 打断; ptt → 按住说话; free → 点一下开关; silent → 聚焦输入框.
+voiceBig?.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  if (speechPlaying) {
+    e.preventDefault();
+    suppressClick = true;
+    stopSpeech();
+    return;
+  }
+  if (micMode !== 'ptt') return;
+  e.preventDefault();
+  pttHolding = true;
+  try { voiceBig.setPointerCapture(e.pointerId); } catch (err) {}
+  if (!micOn) startMic();
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) => {
+  voiceBig?.addEventListener(evt, () => {
+    const wasHolding = pttHolding;
+    pttHolding = false;
+    if (wasHolding && micMode === 'ptt' && micOn) stopMic();
+  });
+});
+voiceBig?.addEventListener('click', () => {
+  if (suppressClick) { suppressClick = false; return; }
+  if (speechPlaying) { stopSpeech(); return; }
+  if (micMode === 'ptt') return;
+  if (micMode === 'free_auto') {
+    if (micOn) stopMic(); else startMic();
+  } else if (micMode === 'silent') {
+    voiceText?.focus();
+  }
+});
+voiceBig?.addEventListener('contextmenu', (e) => e.preventDefault());
+
+let voiceComposing = false;
+voiceText?.addEventListener('compositionstart', () => { voiceComposing = true; });
+voiceText?.addEventListener('compositionend', () => { voiceComposing = false; });
+
+function autoGrowVoice() {
+  if (!voiceText) return;
+  voiceText.style.height = 'auto';
+  const max = 160;
+  const h = Math.min(voiceText.scrollHeight, max);
+  voiceText.style.height = h + 'px';
+  voiceText.style.overflowY = voiceText.scrollHeight > max ? 'auto' : 'hidden';
+}
+function sendVoiceText() {
+  if (voiceComposing) return;   // 中文输入法选词的确认 Enter 不算发送
+  const text = (voiceText?.value || '').trim();
+  if (!text && !voiceAttachments.length) return;
+  const frame = { type: 'say', text };
+  if (voiceAttachments.length) {
+    frame.attachments = voiceAttachments.map((a) =>
+      a.kind === 'image'
+        ? { kind: 'image', name: a.name, mime: a.mime, data: a.data }
+        : { kind: 'path', path: a.path });
+  }
+  send(frame);
+  voiceText.value = '';
+  voiceAttachments = [];
+  renderVoiceAttachments();
+  autoGrowVoice();
+  voiceText.focus();
+}
+
+voiceText?.addEventListener('input', autoGrowVoice);
+voiceText?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.shiftKey) return;                        // Shift+Enter 换行
+  if (e.isComposing || voiceComposing) return;  // 输入法选词的 Enter 不发送
+  e.preventDefault();
+  sendVoiceText();
+});
+// 点输入框整条胶囊都算点进输入框 —— 只有那一小条文本框能聚焦时，点击手感很差。
+voiceInput?.addEventListener('click', (e) => {
+  if (e.target?.tagName !== 'BUTTON') voiceText?.focus();
+});
+voiceInput?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  sendVoiceText();
+});
+
+// ===== input box attachments (paste) =====
+// ctrl+v / cmd+v on the textarea: an image in the clipboard becomes an image
+// attachment (sent as an image content block — the model really sees it); a
+// copied file path (Finder's file:// URI or a single-line absolute path) becomes
+// a path chip (sent as a `[file] <path>` line). Ordinary text pastes normally.
+let voiceAttachments = [];
+const voiceAttachmentsEl = document.getElementById('voice-attachments');
+const PATH_LIKE = /^(?:\/|~\/|[A-Za-z]:[\\/])[^\n]*$/;
+
+function attachmentFromDataUrl(dataUrl, name) {
+  const m = /^data:([^;,]+);base64,(.*)$/.exec(dataUrl || '');
+  if (!m) return null;
+  return { kind: 'image', name: name || 'pasted-image', mime: m[1], data: m[2] };
+}
+
+function renderVoiceAttachments() {
+  if (!voiceAttachmentsEl) return;
+  voiceAttachmentsEl.replaceChildren();
+  voiceAttachmentsEl.classList.toggle('on', voiceAttachments.length > 0);
+  voiceAttachments.forEach((att, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'att-chip';
+    if (att.kind === 'image') {
+      const img = document.createElement('img');
+      img.src = `data:${att.mime};base64,${att.data}`;
+      img.alt = att.name;
+      chip.appendChild(img);
+    }
+    const name = document.createElement('span');
+    name.className = 'att-name';
+    name.textContent = att.kind === 'image' ? att.name : att.path;
+    name.title = name.textContent;
+    chip.appendChild(name);
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'att-x'; x.textContent = '×';
+    x.title = '移除附件';
+    x.addEventListener('click', (e) => {
+      e.stopPropagation();
+      voiceAttachments.splice(i, 1);
+      renderVoiceAttachments();
+    });
+    chip.appendChild(x);
+    voiceAttachmentsEl.appendChild(chip);
+  });
+}
+
+function addAttachment(att) {
+  if (!att) return;
+  if (att.kind === 'path' && voiceAttachments.some((a) => a.kind === 'path' && a.path === att.path)) return;
+  voiceAttachments.push(att);
+  renderVoiceAttachments();
+}
+
+function readClipboardImage(item) {
+  return new Promise((resolve) => {
+    const file = item.getAsFile();
+    if (!file) return resolve(null);
+    const reader = new FileReader();
+    reader.onload = () => resolve(attachmentFromDataUrl(String(reader.result || ''), file.name));
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+function pathsFromClipboard(ev) {
+  const out = [];
+  const uriList = (ev.clipboardData?.getData('text/uri-list') || '')
+    .split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
+  for (const uri of uriList) {
+    let p = uri;
+    if (p.startsWith('file://')) {
+      try { p = decodeURIComponent(new URL(p).pathname); } catch (e) { /* keep raw */ }
+    }
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+voiceText?.addEventListener('paste', (ev) => {
+  const data = ev.clipboardData;
+  if (!data) return;
+  const imageItems = [];
+  for (const it of data.items || []) {
+    if (it.kind === 'file' && it.type && it.type.startsWith('image/')) imageItems.push(it);
+  }
+  if (imageItems.length) {
+    ev.preventDefault();
+    Promise.all(imageItems.map(readClipboardImage)).then((items) => {
+      items.forEach(addAttachment);
+    });
+    return;
+  }
+  let paths = pathsFromClipboard(ev);
+  if (!paths.length) {
+    const text = (data.getData('text/plain') || '').trim();
+    if (text && !text.includes('\n') && PATH_LIKE.test(text)) paths = [text];
+  }
+  if (paths.length) {
+    ev.preventDefault();
+    paths.forEach((p) => addAttachment({ kind: 'path', path: p }));
+  }
+});
+
+// ===== home 快捷 / 整组拖拽复位 / 顶栏显隐开关 =====
+const voiceHome = document.getElementById('voice-home');
+const voiceGrip = document.getElementById('voice-grip');
+const voiceBarEl = document.getElementById('voice-bar');
+const navVoiceBtn = document.getElementById('nav-voice');
+const VOICE_BAR_POS_KEY = 'moss-voice-bar-pos';
+const VOICE_BAR_OFF_KEY = 'moss-voice-bar-hidden';
+
+function syncHomeButton() {
+  if (voiceHome) voiceHome.classList.toggle('at-home', arena === '');
+}
+voiceHome?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (arena === '') return;
+  send({ type: 'switch_view', group: '' });
+});
+
+function clampVoiceBar(left, top) {
+  const r = voiceBarEl.getBoundingClientRect();
+  const w = r.width || 120, h = r.height || 120;
+  const margin = 6;
+  return [
+    Math.max(margin, Math.min(window.innerWidth - w - margin, left)),
+    Math.max(margin, Math.min(window.innerHeight - h - margin, top)),
+  ];
+}
+
+function applyVoiceBarPos(pos) {
+  if (!voiceBarEl) return;
+  if (!pos) {
+    voiceBarEl.style.left = ''; voiceBarEl.style.top = '';
+    voiceBarEl.style.right = ''; voiceBarEl.style.bottom = '';
+    return;
+  }
+  const [left, top] = clampVoiceBar(pos.left, pos.top);
+  voiceBarEl.style.left = left + 'px';
+  voiceBarEl.style.top = top + 'px';
+  voiceBarEl.style.right = 'auto';
+  voiceBarEl.style.bottom = 'auto';
+}
+
+function saveVoiceBarPos() {
+  const r = voiceBarEl.getBoundingClientRect();
+  try {
+    localStorage.setItem(VOICE_BAR_POS_KEY, JSON.stringify({ left: r.left, top: r.top }));
+  } catch (e) { /* private mode: the drag still works for this page */ }
+}
+
+function restoreVoiceBarPos() {
+  try {
+    const raw = localStorage.getItem(VOICE_BAR_POS_KEY);
+    if (raw) applyVoiceBarPos(JSON.parse(raw));
+  } catch (e) { /* ignore a bad stored value */ }
+}
+
+if (voiceGrip && voiceBarEl) {
+  let drag = null;
+  voiceGrip.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    // 不 preventDefault：那会吞掉同一次手势的 dblclick（复位靠它）。
+    e.stopPropagation();
+    const r = voiceBarEl.getBoundingClientRect();
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false };
+    voiceGrip.classList.add('dragging');
+    try { voiceGrip.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  voiceGrip.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    drag.moved = true;
+    const [left, top] = clampVoiceBar(e.clientX - drag.dx, e.clientY - drag.dy);
+    voiceBarEl.style.left = left + 'px';
+    voiceBarEl.style.top = top + 'px';
+    voiceBarEl.style.right = 'auto';
+    voiceBarEl.style.bottom = 'auto';
+  });
+  const endDrag = (e) => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    voiceGrip.classList.remove('dragging');
+    try { voiceGrip.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (moved) saveVoiceBarPos();
+  };
+  voiceGrip.addEventListener('pointerup', endDrag);
+  voiceGrip.addEventListener('pointercancel', endDrag);
+  voiceGrip.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    applyVoiceBarPos(null);
+    try { localStorage.removeItem(VOICE_BAR_POS_KEY); } catch (_) {}
+  });
+}
+restoreVoiceBarPos();
+window.addEventListener('resize', restoreVoiceBarPos);
+
+function setVoiceBarVisible(v) {
+  const on = v !== false;
+  voiceBarEl?.classList.toggle('hidden', !on);
+  if (navVoiceBtn) {
+    navVoiceBtn.classList.toggle('on', on);
+    navVoiceBtn.dataset.hint = on ? '交互组件 — 点击隐藏右下控件' : '交互组件 — 点击显示右下控件';
+  }
+  try { localStorage.setItem(VOICE_BAR_OFF_KEY, on ? '0' : '1'); } catch (_) { /* ignore */ }
+}
+{
+  let hidden = false;
+  try { hidden = localStorage.getItem(VOICE_BAR_OFF_KEY) === '1'; } catch (_) { /* ignore */ }
+  setVoiceBarVisible(!hidden);
+}
+navVoiceBtn?.addEventListener('click', () => {
+  const on = !voiceBarEl?.classList.contains('hidden');
+  setVoiceBarVisible(!on);
+});
+
+renderVoiceAttachments();
+syncHomeButton();
+syncVoiceUI();
+
+function onMicPartial(f) {
+  const t = (f.text || '').trim();
+  // 自由聆听 / 按住说话: 只要人声一进来, 就掐断网页里 ghost 的播音.
+  if (t && speechPlaying) stopSpeech();
+  if (!micOn) return;
+  if (t) setHeard(t);
+}
+function onMicFinal(f) {
+  if (micMode === 'ptt') {
+    setHeard('');
+    if (f.text) stopMic();
+    else {
+      setHeard('没听清，再说一次');
+      setTimeout(() => { if (!micOn) setHeard(''); }, 1500);
+    }
+  } else if (micMode === 'free_auto') {
+    setHeard(micOn ? '聆听中…' : '');
+  }
+}
+
