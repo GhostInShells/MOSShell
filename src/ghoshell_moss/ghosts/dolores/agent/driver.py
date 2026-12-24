@@ -54,6 +54,7 @@ from ghoshell_moss.agents.blueprint.agentic_class_protocol import (
     context_message as _context_message,
     execution_retry as _execution_retry,
     module_for as _module_for,
+    module_digest as _module_digest,
     parse_answer as _parse_answer,
     prepare_sandbox,
     protocol_retry as _protocol_retry,
