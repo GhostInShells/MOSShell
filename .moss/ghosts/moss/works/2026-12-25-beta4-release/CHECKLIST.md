@@ -21,6 +21,7 @@
   - mac runtime `...-macosx_14_0_arm64.whl` sha256 5cd08a4c…（00:25 按 HEAD 重建）
   - linux runtime `...-manylinux_2_28_aarch64.whl` sha256 5e1bf4cf…（**20:05 的旧产物**：clean-HEAD 重建在容器内因缺 cc / 慢网两度失败，只差侧栏 brand CSS；发布前可接受旧产物并标注风险，或以后再补）
   - `dist-exe/` macos arm64（00:25 重建，be43db77…）与 linux arm64（20:05，340711ef…，同上风险）
+- 注：commune/dolores-kernel 的 goal 在 00:40 被 ego 时间盒停止（goal failed）；三笔提交、README/AGENTS/GROUND、INTEGRATION.md §7 发布清单与重建的 mac 产物都已在本地落下，Linux arm64 重建未完成（风险见上）。
 - Docker 真机验证（通过 shell 节点的 `docker` 会话，`moss-test:latest` 容器：Ubuntu 22.04 aarch64 + py3.10）：
   - 安装 kernel Linux arm64 wheels → `available: True`、`builtins: True`、skills 路径正确
   - `dsh --version` → `0.2.2-rc.1`；`DSH_HOME` 下 `dsh --profile web --dump-config` 正常输出
