@@ -228,16 +228,20 @@
   .drawer-shot:hover { border-color: rgba(150,140,255,.5); }
   .drawer-shot .cap { padding: 3px 6px; font-size: 10px; color: #7e8ea0; }
 
-  /* ===== vision-prompt: ghost 想截屏时请人点一下的提示 ===== */
+  /* ===== vision-prompt: ghost 想截屏时请人点一下的提示 =====
+     盖在整屏正中的弹层（之前是右上角小条，容易错过 / 被窗口盖住，thirdgerb 没看见）。 */
   #vision-prompt, #camera-prompt {
-    position: fixed; top: calc(var(--nav-h) + 10px); right: 16px; z-index: 41;
-    display: none; align-items: center; gap: 10px; padding: 9px 12px;
-    background: rgba(16, 14, 30, .96); border: 1px solid rgba(150, 140, 255, .45);
-    border-radius: 11px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
-    color: #dfe9f2; font-size: 12px;
+    position: fixed; inset: 0; z-index: 55;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(6, 6, 14, .45);
   }
-  #camera-prompt { top: calc(var(--nav-h) + 62px); }
   #vision-prompt.on, #camera-prompt.on { display: flex; }
+  #vision-prompt .prompt-card, #camera-prompt .prompt-card {
+    display: flex; align-items: center; gap: 12px; padding: 14px 18px;
+    background: rgba(16, 14, 30, .97); border: 1px solid rgba(150, 140, 255, .5);
+    border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, .6);
+    color: #dfe9f2; font-size: 14px;
+  }
   #vision-prompt button, #camera-prompt button {
     background: rgba(61, 220, 143, .16); color: #3ddc8f;
     border: 1px solid rgba(61, 220, 143, .45); border-radius: 8px;
@@ -246,7 +250,7 @@
   #vision-prompt button:hover, #camera-prompt button:hover { background: rgba(61, 220, 143, .26); }
 
   /* ===== voice-bar: 右下角统一交互 —— 大按钮 + 模式选择 ===== */
-  #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 35; display: flex; align-items: flex-end; gap: 10px; }
+  #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 46; display: flex; align-items: flex-end; gap: 10px; }
   #voice-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
   #voice-big {
     width: 58px; height: 58px; border-radius: 50%; cursor: pointer; padding: 0;
@@ -338,7 +342,12 @@
   }
   #voice-input button:hover { background: rgba(120, 200, 255, .28); }
   #mic-heard {
-    max-width: 440px; max-height: 180px; overflow-y: auto; padding: 6px 10px; border-radius: 10px;
+    /* 就放在原来 input 的那个位置（语音条里、语音按钮左侧、底对齐），和静态输入框同宽——
+       这两个是同一个槽位（静音输入时才显示 input）。它和 ghost 气泡的重叠靠"人一开口就
+       收起旧气泡"解决，不靠把它挪到别处。 */
+    width: 360px; max-width: min(360px, 42vw);
+    /* 限高: 只留最后一个分句, 长句也只占几行 (约 3 行), 再多就内部滚动. */
+    max-height: 64px; overflow-y: auto; padding: 6px 10px; border-radius: 10px;
     background: rgba(12, 12, 22, .88); border: 1px solid var(--rail-border);
     color: #c3d1e2; font-size: 12px; line-height: 1.4; display: none;
     word-break: break-word;

@@ -287,7 +287,7 @@ def build_screen_channel(
     )
     vision = new_channel(
         name="vision",
-        description="screen vision — ask the screen page for a screenshot (human shares the tab first)",
+        description="screen vision — 主动看屏: screenshot 取回当前屏（含 iframe）的截图; 还没开共享时先 ask 让页面弹出授权让人类点一下",
     )
 
     @chan.build.instruction

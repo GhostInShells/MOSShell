@@ -96,6 +96,7 @@ function onStreamDelta(f) {
   }
   reasonActive.text += text;
   reasonSource = stream;
+  if (typeof dismissHeard === 'function') dismissHeard();
   _clearHideTimer(stream);
   if (stream === 'reasoning') _showBubble('bubble-thinking');
   else _showBubble('bubble-answer');

@@ -52,10 +52,10 @@ const ICON_MIC = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="t
 const ICON_STOP = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>';
 const ICON_KEYBOARD = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M6 13.5h1M9.5 13.5h1M13 13.5h1M6 16h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
-// 在听气泡: 状态提示 (在听… / 错误 / 没听清) 或 已识别的分句堆叠.
-// 分句 (clause) 一 finalize 就堆成一行保留下来, 半句 (partial) 显示为最下面的淡色行;
-// 松手/mic_final 之后气泡不清空 —— 用户要能在发弹幕前看到自己说了什么.
-// 下一次开口、切模式或停麦时才会重置.
+// 在听气泡: 状态提示 (在听… / 错误 / 没听清) 或 已识别的文本.
+// 只保留**最后一个分句** (clause) 一 finalize 就显示, 半句 (partial) 是淡色尾行 ——
+// 不堆叠历史分句。松手/mic_final 之后气泡不清空, 用户能在发弹幕前看到自己说了什么;
+// 下一次开口、切模式、ghost 开口说话/回答时才会收起。
 let heardLines = [];
 let heardPartial = '';
 let heardStatus = '';
@@ -88,8 +88,28 @@ function renderHeard() {
 
 // 人侧的输入姿态上报给节点 → channel 的 `input` notice: 我在按住说话 / 在输入框打字
 // 时 ghost 应该感知到 (决定要不要等、要不要插话). 只在变化时报, 不刷屏.
+function dismissHeard() {
+  if (!heardHasContent() && !heardStatus) return;
+  heardLines = [];
+  heardPartial = '';
+  heardClosed = false;
+  heardStatus = '';
+  renderHeard();
+  reportInput();
+}
+
+function clearGhostBubbles() {
+  if (typeof _hideBubble !== 'function') return;
+  _hideBubble('bubble-thinking');
+  _hideBubble('bubble-answer');
+}
+
 function reportInput() {
   const typing = !!voiceText && (document.activeElement === voiceText || !!String(voiceText.value || '').trim());
+  if (typing) {
+    clearGhostBubbles();             // 人在打字: 旧的 ghost 气泡让位给输入框
+    if (speechPlaying) stopSpeech(); // 人的输入动作一来, 正在播的 ghost 语音先断
+  }
   send({ type: 'input_state', ptt: pttHolding, typing });
 }
 
@@ -152,6 +172,7 @@ function beginPtt(source) {
   pttSource = source;
   pttHolding = true;
   syncVoiceUI();
+  if (speechPlaying) stopSpeech();   // 按住说话 = 人的输入动作, 先掐掉 ghost 正在播的话
   if (!micOn) startMic();
   reportInput();
 }
@@ -604,6 +625,7 @@ syncVoiceUI();
 function onMicPartial(f) {
   const t = (f.text || '').trim();
   // 自由聆听 / 按住说话: 只要人声一进来, 就掐断网页里 ghost 的播音.
+  if (t) clearGhostBubbles();
   if (t && speechPlaying) stopSpeech();
   if (!micOn) return;
   const phase = f.phase || '';
@@ -614,7 +636,7 @@ function onMicPartial(f) {
     heardClosed = false;
   }
   if (phase === 'clause' && clause) {
-    heardLines.push(clause);    // 已 finalize 的分句: 保留成一行
+    heardLines = [clause];      // 只保留最后一个分句
     heardPartial = '';
   } else if (t && phase !== 'tail') {
     // ev.text 是整段的累积文本: 去掉已 finalize 的分句, 剩下的是当前半句.
@@ -627,7 +649,7 @@ function onMicPartial(f) {
 function onMicFinal(f) {
   const text = (f.text || '').trim();
   if (!heardLines.length && !heardPartial && text) heardPartial = text;
-  if (heardPartial) { heardLines.push(heardPartial); heardPartial = ''; }
+  if (heardPartial) { heardLines = [heardPartial]; heardPartial = ''; }
   const said = heardLines.length > 0;
   if (micMode === 'ptt') {
     if (said) {

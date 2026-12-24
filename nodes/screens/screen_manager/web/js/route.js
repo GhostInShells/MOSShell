@@ -38,6 +38,7 @@ function route(f) {
     case 'stream_end': onStreamEnd(f); break;
     case 'stream_reset': onStreamReset(); break;
     case 'mouth': {
+      if (typeof dismissHeard === 'function') dismissHeard();
       // 说侧开口了: 转给每一个"人形"的 iframe (overlay / pip 里那一件).
       // 屏不替它们决定怎么动 —— 只递一个事实: 现在我这边有声音出来, 长度多少.
       items.forEach((it) => {
@@ -97,7 +98,7 @@ function route(f) {
       if (el) {
         el.classList.add('on');
         clearTimeout(cameraPromptTimer);
-        cameraPromptTimer = setTimeout(() => el.classList.remove('on'), 15000);
+        cameraPromptTimer = setTimeout(() => el.classList.remove('on'), 30000);
       }
       break;
     }
@@ -106,7 +107,7 @@ function route(f) {
       if (el) {
         el.classList.add('on');
         clearTimeout(visionPromptTimer);
-        visionPromptTimer = setTimeout(() => el.classList.remove('on'), 15000);
+        visionPromptTimer = setTimeout(() => el.classList.remove('on'), 30000);
       }
       break;
     }
@@ -117,6 +118,7 @@ function route(f) {
       break;
     }
     case 'speech_chunk': {
+      if (typeof dismissHeard === 'function') dismissHeard();
       if (f.data) enqueueSpeechChunk(f.data, f.rate || 24000, f.channels || 1, f.speech_id || '');
       break;
     }
