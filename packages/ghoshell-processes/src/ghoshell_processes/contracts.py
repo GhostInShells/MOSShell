@@ -191,7 +191,11 @@ class ManagedProcess(ABC):
 
     @abstractmethod
     async def stop(self, timeout: float = 5.0) -> None:
-        """优雅停止: 先温和信号 (SIGINT), 超时后升级 SIGKILL (覆盖进程组).
+        """优雅停止: grace → force, 信号按平台选 (见 utils.grace_signal).
+
+        POSIX: SIGINT → 宽限 → SIGKILL (进程组, 覆盖未分离子孙).
+        Windows: 没有 SIGINT/SIGKILL 可投递, 也没有进程组 —— 直接按树 terminate,
+        仍活则按树 kill. **没有宽限窗口**: 平台不提供, 别假装有.
 
         进程已退出则立即返回. 幂等.
         """
@@ -271,6 +275,7 @@ class Subprocesses(SubprocessFacade, ABC):
 
     铁律: **子进程不比 owner 活得久**. 通过三件套保证:
     1. start_new_session (setsid) + 关停时 killpg — 覆盖未主动脱离的子孙进程
+       (Windows 没有进程组: 改用 psutil 按父子链收整棵树, 见 `utils.kill_tree`)
     2. pipe fencing — capture 模式下管道随 owner 关闭, 子进程写管道即收 SIGPIPE
     3. 回收 polling — 每个 spawn 的进程都有 reclaim 协程 await 其退出
 
@@ -324,7 +329,9 @@ class Subprocesses(SubprocessFacade, ABC):
 
         平台:
         - Linux/macOS: os.killpg
-        - Windows: 平台不支持进程组, 降级为 kill 单个 pid.
+        - Windows: 没有进程组 (os.killpg 不存在), 降级为 os.kill 单个 pid —— 而
+          os.kill 在那里是 TerminateProcess, 且收不到孙子进程. 要收整棵树请走
+          `utils.kill_tree` (psutil 枚举 + 先叶后根).
           不抛异常, 返回 Error 字符串描述降级行为.
         """
         ...

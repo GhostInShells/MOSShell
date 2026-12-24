@@ -7,7 +7,8 @@
 # - "子进程不比 owner 活得久" 三件套: start_new_session + aexit killpg /
 #   capture 管道随 owner 关闭 (pipe fencing) / 每进程一个 reclaim 协程.
 # - stop 信号策略只有一份: ManagedProcess.stop 经注入的 stop_fn 回到
-#   本类的 _stop_managed, 与 __aexit__ 关停路径同源 (SIGINT → grace → SIGKILL pg).
+#   本类的 _stop_managed, 与 __aexit__ 关停路径同源 (grace → force, 信号按平台选:
+#   POSIX SIGINT→SIGKILL, Windows 只有 SIGTERM 可投递, 见 utils.grace_signal).
 # - spawn 在未启动/已停止时严格抛错 (旧版仅 log): 停机后 spawn 出的进程
 #   没有 owner 清场路径, 是孤儿源头, 必须堵死.
 
@@ -16,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import signal
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -30,7 +30,18 @@ from .contracts import (
     ProcessOutput,
     Subprocesses,
 )
-from .utils import killpg as _kill_process_group_util
+from .utils import (
+    IS_WINDOWS,
+    creation_flags,
+    force_signal,
+    grace_signal,
+)
+from .utils import (
+    kill_tree as _kill_tree_util,
+)
+from .utils import (
+    killpg as _kill_process_group_util,
+)
 
 __all__ = ["Subprocesses", "SubprocessesImpl"]
 
@@ -256,7 +267,7 @@ class SubprocessesImpl(Subprocesses):
 
     def kill(self, pid: int) -> ErrorInfo | None:
         try:
-            os.kill(pid, signal.SIGKILL)
+            os.kill(pid, force_signal())
             return None
         except ProcessLookupError:
             return None
@@ -284,10 +295,10 @@ class SubprocessesImpl(Subprocesses):
         self._stopped = True
         self.logger.info("Subprocesses stopping — %d executing", len(self._executing))
 
-        # SIGINT 全体 → grace → SIGKILL 全体 (进程组覆盖未分离子孙)
+        # grace 全体 → grace → force 全体 (进程组覆盖未分离子孙; 信号按平台选)
         for managed in list(self._executing.values()):
             if managed.process.returncode is None:
-                self._signal_managed(managed, signal.SIGINT)
+                self._signal_managed(managed)
         try:
             await asyncio.wait_for(
                 asyncio.gather(
@@ -300,12 +311,12 @@ class SubprocessesImpl(Subprocesses):
             )
         except asyncio.TimeoutError:
             self.logger.warning(
-                "shutdown: %d alive after SIGINT, SIGKILL",
+                "shutdown: %d alive after grace signal, escalating",
                 sum(1 for m in self._executing.values() if m.process.returncode is None),
             )
         for managed in list(self._executing.values()):
             if managed.process.returncode is None:
-                self._signal_managed(managed, signal.SIGKILL)
+                self._escalate(managed)
         for managed in list(self._executing.values()):
             try:
                 await managed.process.wait()
@@ -352,8 +363,20 @@ class SubprocessesImpl(Subprocesses):
             env.update(extra_env)
         return env
 
-    def _signal_managed(self, managed: _ManagedProcess, sig: int) -> None:
-        """优先信号进程组 (覆盖未分离子孙), 无进程组则信号单进程."""
+    def _signal_managed(self, managed: _ManagedProcess) -> None:
+        """温和收 (grace): POSIX 打进程组, Windows 按树收.
+
+        为什么不收 sig 参数: Windows 上 grace 与 force 都是 SIGTERM (没有第二个号),
+        用号来区分阶段是自欺 —— 调用方要表达的是"温和 / 强收"这个意图, 不是信号号.
+
+        Windows 必须按树收的理由: proc.pid 可能是 `.cmd` 外壳 (DSH_BINARY 就是),
+        真进程是它的孙子. 只对外壳发 SIGTERM, 外壳立刻退出、`wait()` 立刻返回,
+        孙子被留下继续占着端口 —— 而且升级段永远走不到 (进程都已经"退出"了).
+        """
+        if IS_WINDOWS:
+            _kill_tree_util(managed.process.pid, force=False)
+            return
+        sig = grace_signal()
         if managed.meta.pgid is not None:
             err = self.killpg(managed.meta.pgid, sig)
             if err is None:
@@ -362,20 +385,41 @@ class SubprocessesImpl(Subprocesses):
             managed.process.send_signal(sig)
         except ProcessLookupError:
             pass
+        except ValueError:
+            # 该平台不接受这个 sig. 收尾路径不能因此炸穿 —— 退到 terminate 语义.
+            try:
+                managed.process.kill()
+            except ProcessLookupError:
+                pass
+
+    def _escalate(self, managed: _ManagedProcess) -> None:
+        """强收 (force): POSIX 打进程组, Windows 按树强杀.
+
+        Windows 上进程组不存在 (pgid 恒为 None), 而真进程可能是 .cmd 外壳的孙子;
+        只发信号会把孙子留下, 孙子继续占着端口, 下一轮启动就连不上.
+        """
+        if IS_WINDOWS:
+            _kill_tree_util(managed.process.pid, force=True)
+            return
+        if managed.meta.pgid is not None:
+            err = self.killpg(managed.meta.pgid, force_signal())
+            if err is None:
+                return
+        _kill_tree_util(managed.process.pid, force=True)
 
     async def _stop_managed(self, managed: _ManagedProcess, timeout: float) -> None:
-        """ManagedProcess.stop 的唯一实现: SIGINT → grace → SIGKILL (进程组)."""
+        """ManagedProcess.stop 的唯一实现: grace → force (信号按平台选, 进程组优先)."""
         proc = managed.process
         if proc.returncode is not None:
             return
-        self._signal_managed(managed, signal.SIGINT)
+        self._signal_managed(managed)
         try:
             await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=timeout)
             return
         except asyncio.TimeoutError:
             pass
         if proc.returncode is None:
-            self._signal_managed(managed, signal.SIGKILL)
+            self._escalate(managed)
             try:
                 await proc.wait()
             except (ProcessLookupError, OSError):
@@ -415,6 +459,7 @@ class SubprocessesImpl(Subprocesses):
             proc = await asyncio.create_subprocess_shell(
                 shell_cmd, cwd=work_dir, env=env,
                 start_new_session=start_new_session,
+                creationflags=creation_flags(),
                 stdin=stdin, stdout=stdout, stderr=stderr,
             )
         else:
@@ -423,6 +468,7 @@ class SubprocessesImpl(Subprocesses):
             proc = await asyncio.create_subprocess_exec(
                 *exec_args, cwd=work_dir, env=env,
                 start_new_session=start_new_session,
+                creationflags=creation_flags(),
                 stdin=stdin, stdout=stdout, stderr=stderr,
             )
         self.logger.info("spawned [%s] pid=%d", name, proc.pid)
@@ -517,7 +563,9 @@ class SubprocessesImpl(Subprocesses):
         try:
             if out_file is not None:
                 out_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(out_file, "a") as f:
+                # 显式 UTF-8: Windows 上子进程写出来的字节不一定是 UTF-8 (中文环境常是
+                # cp936), 落盘时再按 locale 编一次会让整条 drain 死在编码上.
+                with open(out_file, "a", encoding="utf-8", errors="replace") as f:
                     await self._drain_stream(stream, f, buffer, buffer_lines, maintain_buffer)
             else:
                 await self._drain_stream(stream, None, buffer, buffer_lines, maintain_buffer)
@@ -538,7 +586,10 @@ class SubprocessesImpl(Subprocesses):
             line = await stream.readline()
             if not line:
                 break
-            decoded = line.decode() if isinstance(line, bytes) else line
+            # 解码不许抛: Windows 上子进程按 locale 写管道 (中文环境是 cp936), 严格
+            # UTF-8 会在第一行非 ASCII 就 UnicodeDecodeError, 把整条 drain 打死 ——
+            # buffer 截断、落盘丢尾, 而且子进程写满管道后会被阻塞.
+            decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
             if f is not None:
                 f.write(decoded)
             if maintain_buffer:
@@ -555,7 +606,7 @@ class SubprocessesImpl(Subprocesses):
                 # owner 关停路径: aexit 已统一发信号, 这里只兜底等待
                 if managed.process.returncode is None:
                     try:
-                        managed.process.send_signal(signal.SIGINT)
+                        self._signal_managed(managed)
                         try:
                             await asyncio.wait_for(managed.process.wait(), timeout=2.0)
                             return

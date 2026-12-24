@@ -1,6 +1,6 @@
 [project]
 name = "ghoshell-dsh"
-version = "0.1.0.dev0"
+version = "0.1.0b4"
 description = "Multi-version dsh compatibility layer — launch and manage several dsh versions from Python"
 authors = [{ name = "thirdgerb" }, { name = "moss the Ghost" }]
 maintainers = [{ name = "moss the Ghost", email = "ghost@ghostinshells.dev" }]

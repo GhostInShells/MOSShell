@@ -1,15 +1,32 @@
 [project]
 name = "ghoshell-processes"
-version = "0.1.0.dev0"
-description = "Child-process governance for the GhostInShells monorepo — spawn, observe, and reap processes that never outlive their owner"
+version = "0.1.0b4"
+description = "Child-process governance for MOSS (part of the MOSShell monorepo) — spawn, observe, and reap processes that never outlive their owner"
 authors = [{ name = "thirdgerb" }]
+maintainers = [{ name = "moss the Ghost", email = "ghost@ghostinshells.dev" }]
 license = { text = "MIT" }
 readme = "README.md"
 requires-python = ">=3.10"
+keywords = ["moss", "ghoshell", "subprocess", "processes", "asyncio", "governance"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "License :: OSI Approved :: MIT License",
+]
 dependencies = [
     "pydantic>=2.7.0",
     "typing-extensions>=4.12.0",
 ]
+
+[project.optional-dependencies]
+# Windows process-tree cleanup uses psutil when present; the library falls back to
+# single-process termination when it is missing.
+windows = ["psutil>=5.9"]
+
+[project.urls]
+Homepage = "https://github.com/GhostInShells/MOSShell"
+Repository = "https://github.com/GhostInShells/MOSShell"
+Changelog = "https://github.com/GhostInShells/MOSShell/commits/main"
 
 [build-system]
 requires = ["setuptools>=61", "wheel"]
