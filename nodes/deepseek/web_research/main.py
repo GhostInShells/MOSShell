@@ -20,7 +20,7 @@ sys.path.insert(0, str(_NODE_DIR / "src"))
 
 from ghoshell_moss.core.blueprint.matrix import Matrix  # noqa: E402
 
-from ghoshell_web_research.channel import build_web_research_channel  # noqa: E402
+from ghoshell_web_research.channel import build_web_research_channel, translate_node  # noqa: E402
 from ghoshell_web_research.deepseek import DeepSeekWebClient  # noqa: E402
 from ghoshell_web_research.store import RETENTION_DAYS, ResearchStore  # noqa: E402
 from ghoshell_web_research.surface import ResearchSurface  # noqa: E402
@@ -68,24 +68,36 @@ async def main(matrix: Matrix) -> None:
         box.send(room, text)  # type: ignore[attr-defined]
         return {"room": room}
 
-    async def translate(addr: str) -> str:
-        topic, node = store.resolve_ref(addr)
-        if node is None:
-            raise ValueError(f"{addr!r} is a topic — select a result/detail node to translate")
-        detail = store.node_detail(node.addr)
-        content = str(detail.get("content") or detail.get("summary") or detail.get("snippet") or "")
-        if not content.strip():
-            content = str(detail.get("summary") or detail.get("snippet") or "")
-        if not content.strip():
-            raise ValueError(f"node {addr} has no text to translate (read the page first)")
-        return await client.translate(content, target="中文")
+    async def translate(addr: str, lang: str = "zh") -> dict:
+        """Translate a node into `lang`, caching the result in SQLite (per node+lang)."""
+        try:
+            text, cached = await translate_node(store, client, addr, lang=lang)
+        except Exception:
+            raise
+        return {"text": text, "lang": (lang or "zh").strip().lower() or "zh", "cached": cached}
 
     def toggle_poi(addr: str, poi_id: int) -> str:
         return store.toggle_node_poi(addr, poi_id, by="human")
 
+    def create_poi(label: str, color: str = "", desc: str = "", addr: str = "") -> dict:
+        """Create a POI from the page (human) and attach it to the selected node if given."""
+        poi = store.create_poi(label, color=color, desc=desc, created_by="human")
+        attached = ""
+        if (addr or "").strip():
+            attached = store.attach_node_poi(addr.strip(), poi["id"], by="human")
+        return {"poi": poi, "attached": attached}
+
+    def toggle_todo(todo_id: int, done: bool) -> dict:
+        return store.set_todo_status(todo_id, done, by="human")
+
+    def note_activity(kind: str, addr: str = "", text: str = "") -> dict:
+        """Record one human page interaction into the activity stream."""
+        return store.log_activity(kind, addr, text)
+
     surface = ResearchSurface(
         host=HOST, port=args.port, html_path=_INDEX_HTML, get_state=get_state,
         room=room, on_send=send_to_room, on_translate=translate, on_poi=toggle_poi,
+        on_todo=toggle_todo, on_poi_create=create_poi, on_activity=note_activity,
     )
     channel = build_web_research_channel(store, surface, client=client, matrix=matrix)
     print(

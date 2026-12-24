@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 from ghoshell_moss.core.blueprint.channel_builder import new_channel
@@ -11,6 +12,44 @@ from .deepseek import DeepSeekWebClient, DeepSeekWebError
 from .store import RETENTION_DAYS, NodeRow, ResearchStore, StoreError, TopicRow
 
 _TOOL_PREFIX = "web_research"
+
+LANG_NAMES = {
+    "zh": "中文", "zh-cn": "中文", "zh-hans": "中文",
+    "en": "English", "ja": "日本語", "ko": "한국어",
+    "fr": "Français", "de": "Deutsch", "es": "Español", "ru": "Русский",
+}
+
+
+def lang_name(code: str) -> str:
+    """Human/LLM-facing target-language name for a code like 'zh' / 'en'."""
+    raw = (code or "zh").strip()
+    return LANG_NAMES.get(raw.lower(), raw or "中文")
+
+
+async def translate_node(store: ResearchStore, client: Any, addr: str,
+                         lang: str = "zh") -> tuple[str, bool]:
+    """Translate a detail/result node into `lang`; cache in SQLite per (node, lang).
+
+    Returns (text, cached). A cached translation is returned without calling the LLM.
+    """
+    topic, node = store.resolve_ref(addr)
+    if node is None:
+        raise ValueError(f"{addr!r} is a topic — select a result/detail node to translate")
+    code = (lang or "zh").strip().lower() or "zh"
+    cached = store.get_translation(node.id, code)
+    if cached is not None:
+        return str(cached["text"]), True
+    detail = store.node_detail(node.addr)
+    content = str(detail.get("content") or detail.get("summary") or detail.get("snippet") or "")
+    if not content.strip():
+        content = str(detail.get("summary") or detail.get("snippet") or "")
+    if not content.strip():
+        raise ValueError(f"node {addr} has no text to translate (read the page first)")
+    if not client.available():
+        raise ValueError("DeepSeek chat API unavailable: DEEPSEEK_API_KEY is not set")
+    text = await client.translate(content, target=lang_name(code))
+    saved = store.save_translation(node.id, code, text)
+    return str(saved["text"]), False
 
 
 def _format_search(topic: TopicRow, search: NodeRow, results: list[NodeRow],
@@ -26,6 +65,36 @@ def _format_search(topic: TopicRow, search: NodeRow, results: list[NodeRow],
         lines.append(f"  {r.addr}  {title}{site}  {r.url}")
     if results:
         lines.append(f"read(ref=\"<addr>\") fetches one of these pages into a detail node.")
+    return "\n".join(lines)
+
+
+def _fmt_ts(ts: Any) -> str:
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime("%m-%d %H:%M")
+    except (TypeError, ValueError, OSError):
+        return ""
+
+
+def _format_topic(store: ResearchStore, topic: TopicRow) -> str:
+    """Self-explanatory topic overview: desc + last 8 commits + open todos."""
+    lines = [f"[{_TOOL_PREFIX}] topic {topic.addr}: {topic.title}"]
+    if topic.desc:
+        lines.append(f"  desc: {topic.desc}")
+    commits = store.topic_commits(topic.id, limit=8)
+    lines.append(f"  轮次记录 (最近 {len(commits)} 条):" if commits else "  轮次记录: (空)")
+    for c in commits:
+        text = " ".join(str(c.get("text", "")).split())
+        lines.append(f"    {c['addr']}  {_fmt_ts(c.get('created_at'))}  {text}")
+    todos = store.todos(topic.id)
+    open_todos = [t for t in todos if t.get("status") != "done"]
+    done_todos = [t for t in todos if t.get("status") == "done"]
+    if todos:
+        lines.append(f"  后续任务 (open {len(open_todos)} / done {len(done_todos)}):")
+        for td in open_todos + done_todos[-8:]:
+            flag = "[x]" if td.get("status") == "done" else "[ ]"
+            lines.append(f"    {td['addr']} {flag} {td['text']}")
+    else:
+        lines.append("  后续任务: (空)")
     return "\n".join(lines)
 
 
@@ -66,12 +135,25 @@ def build_web_research_channel(
             "`INSERT INTO edges ... kind='recall'` (dashed to the topic) or recall(attach=True).\n"
             "POI tags (human-in-the-loop): `INSERT INTO pois(label, color, desc, topic_id, created_by) "
             "VALUES (...)`, `INSERT INTO node_pois(node_id, poi_id, by) SELECT ...`; v_node_pois lists "
-            "them. The page shows a colour chip per poi — the human clicks a node then a chip to "
-            "attach/detach (by='human').\n"
+            "them. The page shows a colour chip per poi — the human can also create a new POI from the "
+            "detail panel (label/color/desc, auto-attached to the selected node, created_by='human') and "
+            "attach/detach chips there; chips at the top of the canvas filter the graph.\n"
+            "Topic rounds & follow-ups: open_topic(title, desc='') takes an intro; topic_commit(text) "
+            "appends one round/commit entry to the current topic (#N@k), todo(text) adds a follow-up "
+            "todo (#N~id). The page's topic panel shows desc + the last 8 commits + todos (humans tick "
+            "them); v_topic_commits / v_todos are readable and writable via sql.\n"
+            "Page activity: every human interaction on the page (select, topic, selection, days, poi "
+            "attach/create, todo tick, send, translate, refresh) is appended to the `activity` log "
+            "(SQLite table activity / view v_activity). The named notice `activity` shows the unread "
+            "count + latest 1-2 summaries; `activity(limit=20, after=0, mark_read=True)` pulls the "
+            "self-explanatory lines and clears the unread count (read-only stream, no room created "
+            "per node; the page's input box still posts to the --room MessageBox room).\n"
+            "Translations: detail panel has a target-language selector (zh/en/ja) — the page's translate "
+            "button calls the DeepSeek chat API and stores the result in `translations` (v_translations; "
+            "cached per node+lang, durable across reloads); `translate(ref, lang='zh')` does the same "
+            "from the channel.\n"
             "The page bottom input box posts plain text into a MessageBox room (named notice `room`, "
-            "default ghost inbox; `--room owner:name` changes it); selection text arrives as `selection`. "
-            "Translation: the page's 翻译 [中文] button calls the DeepSeek chat API for the selected detail "
-            "node — results are pushed to the page only, nothing stored."
+            "default ghost inbox; `--room owner:name` changes it); selection text arrives as `selection`."
         )
 
     @chan.build.named_notices
@@ -88,6 +170,14 @@ def build_web_research_channel(
         room = getattr(surface, "room", lambda: "")() if surface is not None else ""
         if room:
             out["room"] = room
+        unread = store.activity_unread_count()
+        recent = store.activity_recent(limit=2, unread_only=True) or store.activity_recent(limit=1)
+        if unread or recent:
+            parts = []
+            for a in recent[-2:]:
+                txt = " ".join(str(a.get("text", "")).split())[:60]
+                parts.append(f"{a['kind']} {a['addr']} {txt}".strip())
+            out["activity"] = f"{unread} unread · " + " · ".join(parts)
         return out
 
     @chan.build.notice
@@ -112,23 +202,74 @@ def build_web_research_channel(
         state["topic"] = current_topic
         surface.push_state(state)
 
+    def _current_topic() -> TopicRow:
+        cur = surface.topic() if surface is not None and hasattr(surface, "topic") else ""
+        if cur:
+            try:
+                return store.get_topic(int(str(cur).lstrip("#").split("/")[0]))
+            except (StoreError, ValueError):
+                pass
+        topics = store.topics(days=None)
+        if not topics:
+            raise ValueError("no current topic — open_topic(title) first")
+        return topics[-1]
+
     @chan.build.command(always_observe=True)
-    async def open_topic(title: str) -> str:
+    async def open_topic(title: str, desc: str = "") -> str:
         """Open a new research topic — the root (#N) of one causal graph.
 
         Topics are the top level of the workbench: the page's left column lists the
-        recent ones (5 days by default); all of them stay in the SQLite file.
+        recent ones (5 days by default); all of them stay in the SQLite file. The
+        return value is the topic overview: desc + last 8 round entries + todos.
 
         :param title: one line naming what this exploration is about
+        :param desc: optional topic intro (markdown); shown at the top of the page's topic panel
         """
         try:
-            topic = store.create_topic(title)
+            topic = store.create_topic(title, desc=desc)
         except StoreError as exc:
             raise ValueError(str(exc)) from exc
         if surface is not None:
             surface.set_topic(topic.addr)
         _emit_state(selected=topic.addr)
-        return f"[{_TOOL_PREFIX}] topic {topic.addr} created: {topic.title}"
+        return f"[{_TOOL_PREFIX}] topic {topic.addr} created\n" + _format_topic(store, topic)
+
+    @chan.build.command(always_observe=True)
+    async def topic_commit(text: str) -> str:
+        """Append one round / commit-like entry to the current topic (address #N@k).
+
+        The page's topic panel shows the latest 8 entries with time + text; open_topic
+        returns them as an overview. Use this to record what one round of research found.
+
+        :param text: the round entry — what was done or concluded
+        """
+        try:
+            topic = _current_topic()
+            entry = store.add_topic_commit(topic, text, by="ego")
+        except StoreError as exc:
+            raise ValueError(str(exc)) from exc
+        _emit_state()
+        return (
+            f"[{_TOOL_PREFIX}] topic_commit {entry['addr']} ← {topic.addr}  "
+            f"({_fmt_ts(entry['created_at'])})\n  {entry['text']}"
+        )
+
+    @chan.build.command(always_observe=True)
+    async def todo(text: str) -> str:
+        """Add one follow-up todo to the current topic (address #N~id, status open).
+
+        The page's topic panel lists todos; humans tick them (open/done, done_at).
+        Mark done via the page or sql(UPDATE todos SET status='done' ... ).
+
+        :param text: one follow-up task
+        """
+        try:
+            topic = _current_topic()
+            item = store.add_todo(topic, text, by="ego")
+        except StoreError as exc:
+            raise ValueError(str(exc)) from exc
+        _emit_state()
+        return f"[{_TOOL_PREFIX}] todo {item['addr']} [open] ← {topic.addr}\n  {item['text']}"
 
     @chan.build.command(always_observe=True)
     async def search(ref: str, query: str, count: int = 10) -> str:
@@ -235,11 +376,15 @@ def build_web_research_channel(
     async def sql(query: str) -> str:
         """Run one whitelisted SQL statement against the research SQLite.
 
-        Schema (see README): tables topics / nodes / edges / pois / node_pois + views
-        v_topics / v_nodes / v_node_pois (each row carries addr like '#0/K1'). Allowed:
-        SELECT (any), UPDATE topics|nodes (desc, importance, next) / pois (label, color,
-        desc) ... WHERE ..., INSERT/DELETE on edges / pois / node_pois. Everything else
-        is refused. A write broadcasts the new state to the page.
+        Schema (see README): tables topics / nodes / edges / pois / node_pois /
+        topic_commits / todos / translations / activity + views v_topics / v_nodes /
+        v_node_pois / v_topic_commits / v_todos / v_translations / v_activity (each row
+        carries addr like '#0/K1', '#0@1', '#0~1').
+        Allowed: SELECT (any), UPDATE topics|nodes (desc, importance, next) / pois
+        (label, color, desc) / todos (status, text, done_at) ... WHERE ..., INSERT/DELETE
+        on edges / pois / node_pois / topic_commits / todos / translations. Everything
+        else is refused.
+        A write broadcasts the new state to the page.
 
         :param query: one SQL statement, e.g. SELECT * FROM v_nodes WHERE kind='search'
         """
@@ -247,7 +392,8 @@ def build_web_research_channel(
             out = store.execute_sql(query)
         except StoreError as exc:
             raise ValueError(str(exc)) from exc
-        if out.startswith(("updated", "edges:")):
+        if out.startswith(("updated", "edges:", "pois:", "node_pois:", "topic_commits:", "todos:",
+                           "translations:")):
             _emit_state()
         return f"[{_TOOL_PREFIX}] sql: {out}"
 
@@ -279,6 +425,8 @@ def build_web_research_channel(
             surface.set_topic(topic.addr)
         target = node.addr if node is not None else topic.addr
         _emit_state(selected=target)
+        if node is None:
+            return f"[{_TOOL_PREFIX}] selected {target}\n" + _format_topic(store, topic)
         return f"[{_TOOL_PREFIX}] selected {target}"
 
     @chan.build.command(always_observe=False)
@@ -297,6 +445,47 @@ def build_web_research_channel(
                     raise ValueError(str(exc)) from exc
         _emit_state()
         return f"[{_TOOL_PREFIX}] showing {'all days' if days <= 0 else f'last {days} days'}"
+
+    @chan.build.command(always_observe=True)
+    async def activity(limit: int = 20, after: int = 0, mark_read: bool = True) -> str:
+        """Pull human page-interaction events (named notice `activity` shows the unread count).
+
+        The page appends an event for every interaction: select / topic / selection / days / poi
+        (attach or detach) / poi_create / todo / send / translate / refresh. With after=0 the latest
+        `limit` events are returned; with after=<id> only events newer than that id. `mark_read=True`
+        clears them from the unread count.
+
+        :param limit: how many events to return (default 20, max 200)
+        :param after: cursor — last activity id you already saw (0 = latest page)
+        :param mark_read: mark the returned events as read (default True)
+        """
+        items, remaining = store.activity_list(limit=limit, after=after, mark_read=mark_read)
+        if not items:
+            return f"[{_TOOL_PREFIX}] activity: no new events ({remaining} unread)"
+        lines = [f"[{_TOOL_PREFIX}] activity: {len(items)} event(s) ({remaining} unread left)"]
+        for a in items:
+            text = " ".join(str(a.get("text", "")).split())[:120]
+            lines.append(f"  #{a['id']}  {_fmt_ts(a.get('ts'))}  {a['kind']}  {a['addr']}  {text}".rstrip())
+        return "\n".join(lines)
+
+    @chan.build.command(always_observe=True)
+    async def translate(ref: str, lang: str = "zh") -> str:
+        """Translate a detail/result node into a target language (cached in SQLite).
+
+        Same LLM path the page's translate button uses; the result is stored in `translations`
+        (v_translations) and returned. A cached translation is reused without a new LLM call.
+
+        :param ref: node address, e.g. "#0/D1" or "#0/R2"
+        :param lang: target language code — zh / en / ja (others map by name; default zh)
+        """
+        try:
+            text, cached = await translate_node(store, web, ref, lang=lang)
+        except (StoreError, DeepSeekWebError) as exc:
+            raise ValueError(str(exc)) from exc
+        _emit_state()
+        preview = " ".join(text.split())[:200]
+        tag = "cached" if cached else "fresh"
+        return f"[{_TOOL_PREFIX}] translation {ref} ({lang_name(lang)}, {tag}, {len(text)} chars)\n  {preview}"
 
     @chan.build.startup
     async def _startup() -> None:

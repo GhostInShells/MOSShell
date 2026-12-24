@@ -64,6 +64,20 @@
   .poi-picker .poi-chip:hover { border-color: var(--accent); }
   .poi-picker .poi-chip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: rgba(120,120,220,.22); }
   .poi-dot { stroke: #0b0b16; stroke-width: 1.2px; pointer-events: none; }
+  /* 新建 POI（人也可以建标签） */
+  .poi-picker .poi-add { border-style: dashed; color: #cfd4ff; background: transparent; }
+  .poi-new { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 14px; }
+  .poi-new input[type="text"] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+  .poi-new .poi-label { width: 140px; }
+  .poi-new .poi-desc { width: 180px; }
+  .poi-new input[type="color"] { width: 28px; height: 26px; padding: 0; border: 1px solid var(--line);
+    border-radius: 6px; background: transparent; cursor: pointer; }
+  .poi-new button { padding: 4px 10px; border-radius: 7px; cursor: pointer; font-size: 12px;
+    background: rgba(120, 120, 220, .22); color: #e6e6ff; border: 1px solid rgba(150, 140, 255, .5); }
+  .poi-new button:hover { border-color: var(--accent); }
+  .poi-new button.ghost { background: transparent; color: var(--dim); border-color: var(--line); }
+  .poi-new button:disabled { opacity: .5; cursor: default; }
   /* 图底的读/未读图例 */
   #graph .legend { position: absolute; left: 14px; bottom: 88px; display: flex; gap: 14px;
     font-size: 11px; color: var(--dim); pointer-events: none; }
@@ -95,6 +109,8 @@
   #desc .tr-btn:hover { background: rgba(124, 200, 255, .24); }
   #desc .tr-btn:disabled { opacity: .5; cursor: default; }
   #desc .tr-state { font-size: 11.5px; color: var(--dim); }
+  #desc .tr-lang { background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 5px 8px; font-size: 12px; }
   #desc .tr-block { border-left: 2px solid rgba(124, 200, 255, .5); padding-left: 14px; margin: 14px 0 20px; }
   #desc .tr-block .block-title { color: #9cc8ff; }
   #desc .tr-err { color: #ff8f8f; font-size: 12px; }
@@ -103,6 +119,9 @@
     display: flex; align-items: center; gap: 6px; }
   #graph .graph-days select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
     border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+  #graph .graph-days button { background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+  #graph .graph-days button:hover { border-color: var(--accent); color: #fff; }
   .node { cursor: pointer; }
   .node .node-body {
     stroke-width: 1.8px;
@@ -132,6 +151,25 @@
   .node.dimmed { opacity: .14; }
   .link.dimmed { opacity: .1; }
   .link-label.dimmed { opacity: .12; }
+  /* topic 轮次记录 / 后续任务 */
+  .commit-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+  .commit { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 8px;
+    background: var(--panel-2); border: 1px solid var(--line); }
+  .commit .c-addr { color: var(--accent); font-size: 11px; font-family: ui-monospace, monospace; flex: none; }
+  .commit .c-time { color: var(--dim); font-size: 10.5px; flex: none; }
+  .commit .c-text { color: var(--text); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  .todo-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .todo { display: flex; gap: 9px; align-items: flex-start; padding: 6px 8px; border-radius: 7px;
+    cursor: pointer; user-select: none; border: 1px solid transparent; }
+  .todo:hover { background: var(--panel-2); border-color: var(--line); }
+  .todo .t-box { flex: none; width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid #8c8fe8;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: #fff;
+    margin-top: 2px; }
+  .todo.done .t-box { background: #4c7a66; border-color: #4c7a66; }
+  .todo .t-text { font-size: 12.5px; line-height: 1.55; color: var(--text); word-break: break-word; }
+  .todo.done .t-text { color: var(--dim); text-decoration: line-through; }
+  .todo .t-id { color: var(--dim); font-size: 10.5px; font-family: ui-monospace, monospace; margin-right: 5px; }
+  .todo .t-time { color: var(--dim); font-size: 10px; margin-left: 6px; }
   #node-tip {
     position: absolute; z-index: 20; max-width: 360px; pointer-events: none;
     padding: 10px 12px; border-radius: 10px; background: rgba(14, 14, 30, .96);
@@ -220,6 +258,7 @@
             <option value="0">全部历史</option>
           </select>
         </label>
+        <button id="graph-refresh" type="button" title="刷新画布：重新布局并重新拉取状态">⟳ 刷新画布</button>
       </div>
       <div class="hint">悬停看 desc · 点击节点看详情（search 聚焦画布）· 左上 POI 标签可点击过滤 · 拖拽移动 · 滚轮缩放</div>
       <div id="poi-bar" title="POI 标签：点击过滤（多选并集，再点取消；全部取消 = 显示全部）· 贴/摘在右侧详情面板里"></div>
@@ -255,15 +294,35 @@ let topic = '';
 let poiFilter = new Set();
 let focusSearch = '';     // 聚焦的 search 节点（POI：画布聚焦 + 邻近微亮）
 let ws = null;
-let translations = {};    // addr -> { state: 'loading'|'ok'|'error', text?, error? } (page-only, not stored)
+let translations = {};    // addr -> { lang -> { state: 'loading'|'ok'|'error', text?, error?, cached? } } (persisted in SQLite)
+let trLang = 'zh';        // target language for the translate button
+try { const savedTr = localStorage.getItem('webresearch.trLang'); if (savedTr) trLang = savedTr; } catch (e) {}
 let pendingSend = '';     // last text sent to the room; clears the input on ack
 const POI_PALETTE = ['#ffd666', '#7fe3b0', '#6fb8ff', '#c79bff', '#ff9f7a', '#9ff0e0', '#ff8fc7'];
+const TR_LANGS = [
+  { code: 'zh', label: '中文' },
+  { code: 'en', label: 'English' },
+  { code: 'ja', label: '日本語' },
+  { code: 'ko', label: '한국어' },
+];
+function trLangLabel(code) {
+  const hit = TR_LANGS.find((o) => o.code === code);
+  if (hit) return hit.label;
+  return code === 'zh-cn' || code === 'zh-hans' ? '中文' : (code || '');
+}
 
 const $ = (s) => document.querySelector(s);
 
 function short(text, n) {
   text = String(text || '').replace(/\s+/g, ' ').trim();
   return text.length > n ? text.slice(0, n - 1) + '…' : text;
+}
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts) * 1000);
+  if (isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -357,10 +416,10 @@ function applyPoiFilter() {
     .classed('dimmed', (l) => !poiFilterMatch(l.target));
 }
 
-// 右侧详情里的 POI 打标器: 选中节点后, 点色签贴/摘 (人打标只在这里做).
+// 右侧详情里的 POI 打标器: 选中节点后, 点色签贴/摘; 人也可以新建 POI (自动贴到当前节点).
 function renderPoiPicker(desc, selNode) {
   const pois = state.pois || [];
-  if (!pois.length || !selNode) return null;
+  if (!selNode) return null;
   const all = state.nodes || [];
   const selPois = new Set((selNode.pois || []).map((p) => p.id));
   const bt = document.createElement('div');
@@ -388,8 +447,43 @@ function renderPoiPicker(desc, selNode) {
     });
     row.appendChild(chip);
   });
+  const addBtn = document.createElement('span');
+  addBtn.className = 'poi-chip poi-add';
+  addBtn.textContent = '+ 新建 POI';
+  addBtn.title = '新建一个 POI 标签并贴到 ' + selNode.addr;
+  row.appendChild(addBtn);
   desc.appendChild(bt);
   desc.appendChild(row);
+
+  let form = null;
+  addBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (form) { form.remove(); form = null; return; }
+    form = document.createElement('div');
+    form.className = 'poi-new';
+    const labelIn = document.createElement('input');
+    labelIn.type = 'text'; labelIn.className = 'poi-label'; labelIn.placeholder = 'POI 名称'; labelIn.maxLength = 24;
+    const colorIn = document.createElement('input');
+    colorIn.type = 'color'; colorIn.value = POI_PALETTE[pois.length % POI_PALETTE.length];
+    colorIn.title = 'POI 颜色';
+    const descIn = document.createElement('input');
+    descIn.type = 'text'; descIn.className = 'poi-desc'; descIn.placeholder = '说明（可选）'; descIn.maxLength = 80;
+    const ok = document.createElement('button');
+    ok.type = 'button'; ok.textContent = '创建并贴上';
+    ok.addEventListener('click', (e2) => {
+      e2.stopPropagation();
+      const label = labelIn.value.trim();
+      if (!label) { labelIn.focus(); return; }
+      send({ type: 'poi_create', label, color: colorIn.value, desc: descIn.value.trim(), addr: selNode.addr });
+      ok.disabled = true; ok.textContent = '创建中…';
+    });
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'ghost'; cancel.textContent = '取消';
+    cancel.addEventListener('click', (e2) => { e2.stopPropagation(); form.remove(); form = null; });
+    form.append(labelIn, colorIn, descIn, ok, cancel);
+    desc.appendChild(form);
+    labelIn.focus();
+  });
   return row;
 }
 
@@ -498,6 +592,100 @@ function refreshNodeClasses() {
     .each(function (d) { applyRadii(d3.select(this)); });
 }
 
+// 层次化的椭圆初始布局: topic 居中, search 一圈, result/detail 外圈;
+// 每个分支按叶子权重分扇区, 子节点长在父节点方向的扇区里 —— 不再是随机一团.
+function seedGraphLayout(data, links, W, H) {
+  const byAddr = new Map(data.map((d) => [d.addr, d]));
+  const kids = new Map();
+  for (const l of links) {
+    const s = l.source && l.source.addr ? l.source.addr : l.source;
+    const t = l.target && l.target.addr ? l.target.addr : l.target;
+    const td = byAddr.get(t);
+    if (!td || s === t) continue;
+    if (!kids.has(s)) kids.set(s, []);
+    kids.get(s).push(td);
+  }
+  const root = byAddr.get(topic) || data[0];
+  const depth = new Map();
+  const queue = [root];
+  depth.set(root.addr, 0);
+  while (queue.length) {
+    const d = queue.shift();
+    for (const k of (kids.get(d.addr) || [])) {
+      if (depth.has(k.addr)) continue;
+      depth.set(k.addr, (depth.get(d.addr) || 0) + 1);
+      queue.push(k);
+    }
+  }
+  for (const d of data) if (!depth.has(d.addr)) depth.set(d.addr, 2);
+  const weight = new Map();
+  function w(d, seen) {
+    if (weight.has(d.addr)) return weight.get(d.addr);
+    if (seen.has(d.addr)) return 1;
+    seen.add(d.addr);
+    let n = 1;
+    for (const k of (kids.get(d.addr) || [])) {
+      if ((depth.get(k.addr) || 0) === (depth.get(d.addr) || 0) + 1) n += w(k, seen);
+    }
+    weight.set(d.addr, n);
+    return n;
+  }
+  for (const d of data) w(d, new Set());
+  const ring = [0, 0.5, 0.78, 0.98];
+  const ringOf = (dep) => ring[Math.min(dep, ring.length - 1)];
+  const cx = W / 2, cy = H / 2, rx = W * 0.43, ry = H * 0.42;
+  const placed = new Set();
+  function place(d, a0, a1) {
+    if (placed.has(d.addr)) return;
+    placed.add(d.addr);
+    const dep = depth.get(d.addr) || 0;
+    const ang = (a0 + a1) / 2;
+    const rr = ringOf(dep);
+    d.x = cx + Math.cos(ang) * rx * rr;
+    d.y = cy + Math.sin(ang) * ry * rr;
+    d._ring = rr;
+    d._depth = dep;
+    const cs = (kids.get(d.addr) || []).filter((k) => !placed.has(k.addr)
+      && (depth.get(k.addr) || 0) === dep + 1);
+    if (!cs.length) return;
+    const total = cs.reduce((acc, k) => acc + (weight.get(k.addr) || 1), 0);
+    const span = (a1 - a0) * 0.94;
+    let cursor = a0 + (a1 - a0 - span) / 2;
+    for (const k of cs) {
+      const frac = (weight.get(k.addr) || 1) / total;
+      const end = cursor + span * frac;
+      place(k, cursor, end);
+      cursor = end;
+    }
+  }
+  place(root, -Math.PI / 2, Math.PI * 1.5);
+  for (const d of data) {
+    if (placed.has(d.addr)) continue;
+    const i = placed.size; placed.add(d.addr);
+    const ang = -Math.PI / 2 + i * 2.39996;
+    d.x = cx + Math.cos(ang) * rx; d.y = cy + Math.sin(ang) * ry;
+    d._ring = 0.95; d._depth = 2;
+  }
+}
+
+// 椭圆向心: 每层节点被轻轻拉回自己那一圈椭圆 (替代 forceRadial, 适配宽画布).
+function ellipseForce(cx, cy, rx, ry, strength) {
+  let nodes = [];
+  function force(alpha) {
+    for (const d of nodes) {
+      const dx = d.x - cx, dy = d.y - cy;
+      if (Math.abs(dx) + Math.abs(dy) < 1) continue;
+      const ang = Math.atan2(dy, dx);
+      const rf = d._ring == null ? 0.8 : d._ring;
+      const k = strength * alpha;
+      d.vx += (cx + Math.cos(ang) * rx * rf - d.x) * k;
+      d.vy += (cy + Math.sin(ang) * ry * rf - d.y) * k;
+    }
+  }
+  force.initialize = (ns) => { nodes = ns || []; };
+  return force;
+}
+
 function renderGraph() {
   const data = visibleNodes();
   $('#graph-empty').style.display = (state.topics.length === 0 || !data.length) ? 'flex' : 'none';
@@ -512,15 +700,18 @@ function renderGraph() {
   graphScaleVal = computeGraphScale();
   const S = graphScaleVal;
 
+  seedGraphLayout(data, links, W, H);
   sim = d3.forceSimulation(data)
     .force('link', d3.forceLink(links).id((d) => d.addr).distance((l) =>
-      (l.target.kind === 'search' ? 150 : 105) * S).strength(0.5))
+      (l.target.kind === 'search' ? 105 : 80) * S + nodeRadius(l.source) + nodeRadius(l.target))
+      .strength(0.16))
     .force('charge', d3.forceManyBody().strength((d) =>
-      (d.kind === 'topic' ? -900 : -380) * S * S))
-    .force('center', d3.forceCenter(W / 2, H / 2))
-    .force('collide', d3.forceCollide().radius((d) => nodeRadius(d) + 20 * S))
-    .force('x', d3.forceX(W / 2).strength(0.04))
-    .force('y', d3.forceY(H / 2).strength(0.04));
+      (d.kind === 'topic' ? -1500 : d.kind === 'search' ? -850 : -320) * S * S).distanceMax(1100 * S))
+    .force('ellipse', ellipseForce(W / 2, H / 2, W * 0.43, H * 0.42, 0.085))
+    .force('x', d3.forceX(W / 2).strength(0.006))
+    .force('y', d3.forceY(H / 2).strength(0.006))
+    .force('collide', d3.forceCollide().radius((d) => nodeRadius(d) + 18 * S).strength(1))
+    .alphaDecay(0.045);
 
   const link = linkLayer.selectAll('line').data(links).join('line')
     .attr('class', (l) => 'link ' + (l.target.kind === 'search' ? 'search ' : '') + (l.dashed ? 'dashed' : '')
@@ -795,38 +986,72 @@ function renderPanel() {
       if (selNode.snippet && selNode.snippet !== selNode.desc) addMd(desc, '片段', selNode.snippet);
       if (selNode.kind === 'detail') {
         addMd(desc, '正文', selNode.content || selNode.summary || '');
-        // 翻译 [中文]: 页面小功能 -> LLM Func (DeepSeek chat); 译文只推给页面不落库
-        const tr = translations[selNode.addr] || null;
+        // 翻译: 目标语种可选; 结果由后端写入 translations 表 (同节点同语种缓存复用)
+        const trans = translations[selNode.addr] || {};
+        const lang = trLang;
+        const tr = trans[lang] || null;
         const row = document.createElement('div');
         row.className = 'tr-row';
+        const selL = document.createElement('select');
+        selL.className = 'tr-lang';
+        selL.title = '目标语言';
+        const langOpts = TR_LANGS.slice();
+        if (lang && !langOpts.some((o) => o.code === lang)) langOpts.push({ code: lang, label: trLangLabel(lang) });
+        for (const opt of langOpts) {
+          const o = document.createElement('option');
+          o.value = opt.code; o.textContent = opt.label;
+          selL.appendChild(o);
+        }
+        selL.value = lang;
+        selL.addEventListener('change', (ev) => {
+          ev.stopPropagation();
+          trLang = selL.value;
+          try { localStorage.setItem('webresearch.trLang', trLang); } catch (e) {}
+          renderPanel();
+        });
+        row.appendChild(selL);
         const btn = document.createElement('button');
         btn.type = 'button'; btn.className = 'tr-btn';
         const busy = tr && tr.state === 'loading';
-        btn.textContent = busy ? '翻译中…' : '翻译 [中文]';
+        btn.textContent = busy ? '翻译中…' : '翻译 [' + trLangLabel(lang) + ']';
         btn.disabled = busy;
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          translations[selNode.addr] = { state: 'loading' };
-          send({ type: 'translate', addr: selNode.addr });
+          translations[selNode.addr] = translations[selNode.addr] || {};
+          translations[selNode.addr][lang] = { state: 'loading' };
+          send({ type: 'translate', addr: selNode.addr, lang });
           renderPanel();
         });
         row.appendChild(btn);
         const st = document.createElement('span');
         st.className = 'tr-state';
         st.textContent = tr ? (tr.state === 'loading' ? '调用 LLM 翻译中…'
-          : tr.state === 'error' ? '' : '译文（中文）') : 'LLM Func · 结果只给页面看，不存库';
+          : tr.state === 'error' ? ''
+          : (tr.cached ? '译文（' + trLangLabel(lang) + '）· 来自库缓存' : '译文（' + trLangLabel(lang) + '）· 已入库'))
+          : 'LLM Func · 译文入库，可复用';
         row.appendChild(st);
         desc.appendChild(row);
-        if (tr && tr.state === 'error') {
-          const e = document.createElement('div'); e.className = 'tr-err';
-          e.textContent = '翻译失败：' + (tr.error || 'unknown error');
-          desc.appendChild(e);
+        const seenTr = new Set();
+        for (const code of Object.keys(trans)) {
+          const item = trans[code];
+          if (!item || seenTr.has(code)) continue;
+          seenTr.add(code);
+          if (item.state === 'error') {
+            const e = document.createElement('div'); e.className = 'tr-err';
+            e.textContent = '翻译失败（' + trLangLabel(code) + '）：' + (item.error || 'unknown error');
+            desc.appendChild(e);
+          } else if (item.state === 'ok' && item.text) {
+            const b = document.createElement('div');
+            b.className = 'tr-block';
+            b.dataset.lang = code;
+            addMd(b, '翻译 · ' + trLangLabel(code) + (item.cached ? ' · 已入库' : ''), item.text);
+            desc.appendChild(b);
+          }
         }
-        if (tr && tr.state === 'ok') {
-          const b = document.createElement('div');
-          b.className = 'tr-block';
-          addMd(b, '翻译 · 中文', tr.text || '');
-          desc.appendChild(b);
+        if (tr && tr.state === 'loading') {
+          const e = document.createElement('div'); e.className = 'tr-state';
+          e.textContent = '调用 LLM 翻译中…';
+          desc.appendChild(e);
         }
       } else if (selNode.summary && selNode.summary !== selNode.snippet) {
         addMd(desc, '摘要', selNode.summary);
@@ -842,7 +1067,68 @@ function renderPanel() {
     if (selTopic.importance) {
       const b = document.createElement('span'); b.className = 'badge imp'; b.textContent = '★ important'; desc.appendChild(b);
     }
-    addMd(desc, '描述', selTopic.desc || '点中间图上的节点看搜索/结果/详情。');
+    addMd(desc, '简介', selTopic.desc || '点中间图上的节点看搜索/结果/详情。');
+    // 最近 8 轮条目（topic_commits）
+    const commits = selTopic.commits || [];
+    {
+      const bt = document.createElement('div'); bt.className = 'block-title';
+      bt.textContent = '最近轮次 (' + commits.length + ' / 最近 8 条)';
+      desc.appendChild(bt);
+      if (commits.length) {
+        const box = document.createElement('div'); box.className = 'commit-list';
+        for (const c of commits) {
+          const el = document.createElement('div'); el.className = 'commit';
+          const a = document.createElement('span'); a.className = 'c-addr'; a.textContent = c.addr;
+          const tm = document.createElement('span'); tm.className = 'c-time'; tm.textContent = fmtTime(c.created_at);
+          const tx = document.createElement('span'); tx.className = 'c-text'; tx.textContent = c.text;
+          el.append(a, tm, tx);
+          box.appendChild(el);
+        }
+        desc.appendChild(box);
+      } else {
+        const m = document.createElement('div'); m.className = 'muted';
+        m.textContent = '还没有轮次记录 — ghost 可以用 topic_commit(text) 追加。';
+        desc.appendChild(m);
+      }
+    }
+    // 后续任务（todos，open 的可点击勾选 → WS todo 帧）
+    const todos = selTopic.todos || [];
+    const openCount = todos.filter((t) => t.status !== 'done').length;
+    {
+      const bt = document.createElement('div'); bt.className = 'block-title';
+      bt.textContent = '后续任务 (open ' + openCount + ')';
+      desc.appendChild(bt);
+      if (todos.length) {
+        const box = document.createElement('div'); box.className = 'todo-list';
+        const sorted = todos.slice().sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.id - b.id);
+        for (const td of sorted) {
+          const done = td.status === 'done';
+          const el = document.createElement('div');
+          el.className = 'todo' + (done ? ' done' : '');
+          el.title = done ? '已完成 — 点击重新打开' : '点击标记完成';
+          const bx = document.createElement('span'); bx.className = 't-box'; bx.textContent = done ? '✓' : '';
+          const tx = document.createElement('span'); tx.className = 't-text';
+          const id = document.createElement('span'); id.className = 't-id'; id.textContent = td.addr;
+          tx.appendChild(id);
+          tx.appendChild(document.createTextNode(td.text));
+          if (done && td.done_at) {
+            const tm = document.createElement('span'); tm.className = 't-time'; tm.textContent = fmtTime(td.done_at);
+            tx.appendChild(tm);
+          }
+          el.append(bx, tx);
+          el.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            send({ type: 'todo', id: td.id, done: !done });
+          });
+          box.appendChild(el);
+        }
+        desc.appendChild(box);
+      } else {
+        const m = document.createElement('div'); m.className = 'muted';
+        m.textContent = '没有后续任务 — ghost 可以用 todo(text) 添加。';
+        desc.appendChild(m);
+      }
+    }
     if (searches.length) {
       const bt = document.createElement('div'); bt.className = 'block-title';
       bt.textContent = '搜索 (' + searches.length + ')'; desc.appendChild(bt);
@@ -908,6 +1194,15 @@ $('#days-sel').addEventListener('change', (e) => {
   send({ type: 'days', days: v });
 });
 
+// 刷新画布: 重跑布局 + 重置缩放 + 让后端回一份新状态 (交互记入 activity).
+$('#graph-refresh').addEventListener('click', (e) => {
+  e.stopPropagation();
+  send({ type: 'refresh' });
+  if (sim) sim.stop();
+  svg.transition().duration(260).call(zoom.transform, d3.zoomIdentity);
+  renderGraph();
+});
+
 // ---- bottom input box -> MessageBox room ----
 function sendAsk() {
   const input = $('#ask-input');
@@ -932,6 +1227,16 @@ function connect() {
     if (!f || !f.type) return;
     if (f.type === 'state') {
       state = f;
+      // 持久化的译文从 state 里恢复 (同 node+lang 只保留已有项, 不覆盖正在翻译中的状态)
+      for (const n of (state.nodes || [])) {
+        if (!n.translations || !n.translations.length) continue;
+        translations[n.addr] = translations[n.addr] || {};
+        for (const tr of n.translations) {
+          if (!translations[n.addr][tr.lang]) {
+            translations[n.addr][tr.lang] = { state: 'ok', text: tr.text || '', cached: true };
+          }
+        }
+      }
       if (f.selected) selected = f.selected;
       if (f.topic) topic = f.topic;
       if (f.days !== undefined) {
@@ -958,13 +1263,27 @@ function connect() {
         note.textContent = '发送失败：' + (f.error || 'unknown error');
       }
     } else if (f.type === 'translation') {
-      if (f.state === 'loading') translations[f.addr] = { state: 'loading' };
-      else if (f.state === 'error') translations[f.addr] = { state: 'error', error: f.error || '' };
-      else translations[f.addr] = { state: 'ok', text: f.text || '' };
+      const tlang = f.lang || 'zh';
+      translations[f.addr] = translations[f.addr] || {};
+      if (f.state === 'loading') translations[f.addr][tlang] = { state: 'loading' };
+      else if (f.state === 'error') translations[f.addr][tlang] = { state: 'error', error: f.error || '' };
+      else translations[f.addr][tlang] = { state: 'ok', text: f.text || '', cached: !!f.cached };
       if (selected === f.addr) renderPanel();
+    } else if (f.type === 'poi_create_result') {
+      if (f.ok === false) {
+        const note = $('#ask-note');
+        note.className = 'err'; note.textContent = '新建 POI 失败: ' + (f.error || 'error');
+      } else if (f.ok) {
+        const note = $('#ask-note');
+        note.className = 'ok'; note.textContent = '已新建 POI' + (f.attached ? '并贴上' : '');
+        setTimeout(() => { if (note.textContent.startsWith('已新建')) { note.textContent = ''; note.className = ''; } }, 2400);
+      }
     } else if (f.type === 'poi_result' && f.ok === false) {
       const note = $('#ask-note');
       note.className = 'err'; note.textContent = 'POI: ' + (f.error || 'error');
+    } else if (f.type === 'todo_result' && f.ok === false) {
+      const note = $('#ask-note');
+      note.className = 'err'; note.textContent = 'TODO: ' + (f.error || 'error');
     }
   };
   ws.onclose = () => {

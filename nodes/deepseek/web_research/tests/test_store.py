@@ -185,3 +185,104 @@ def test_poi_tags_via_sql_and_human_toggle(tmp_path):
             s.toggle_node_poi("#0", st["pois"][0]["id"])
     finally:
         s.close()
+
+
+def test_topic_commits_todos_and_views(tmp_path):
+    s = _store(tmp_path)
+    try:
+        t = s.create_topic("轮次测试", desc="简介 markdown")
+        assert t.desc == "简介 markdown"
+        c1 = s.add_topic_commit(t, "第一轮：找到官方文档")
+        c2 = s.add_topic_commit(t, "第二轮：对比 API", by="ego")
+        assert c1["addr"] == "#0@1" and c2["addr"] == "#0@2"
+        td = s.add_todo(t, "读一下 rate limit 文档")
+        assert td["addr"] == f"#0~{td['id']}" and td["status"] == "open"
+        # human ticks it via the page callback
+        done = s.set_todo_status(td["id"], True, by="human")
+        assert done["status"] == "done" and done["done_at"]
+        assert s.set_todo_status(td["id"], False)["status"] == "open"
+
+        # views + sql whitelist
+        assert "#0@1" in s.execute_sql("SELECT addr, text FROM v_topic_commits ORDER BY seq")
+        assert "#0~" in s.execute_sql("SELECT addr, status FROM v_todos")
+        assert "changed" in s.execute_sql(
+            "INSERT INTO topic_commits(topic_id, text, by) SELECT id, 'via sql', 'ghost' FROM topics WHERE seq=0"
+        )
+        commits = s.topic_commits(t.id)
+        assert [c["seq"] for c in commits] == [1, 2, 3]
+        assert "updated 1" in s.execute_sql(
+            f"UPDATE todos SET status='done', done_at=1 WHERE id={td['id']}"
+        )
+        assert s.todos(t.id)[0]["status"] == "done"
+        with pytest.raises(StoreError):
+            s.execute_sql("UPDATE todos SET by='x' WHERE id=1")
+        with pytest.raises(StoreError):
+            s.execute_sql("UPDATE topics SET title='x' WHERE seq=0")
+
+        st = s.state(days=None)
+        top = st["topics"][0]
+        assert len(top["commits"]) == 3 and top["commits"][-1]["text"] == "via sql"
+        assert top["todos"][0]["status"] == "done"
+    finally:
+        s.close()
+
+
+def test_translations_and_activity_log(tmp_path):
+    s = _store(tmp_path)
+    try:
+        t = s.create_topic("翻译测试")
+        _, results = s.add_search(t, None, "q", [{"url": "https://a.example/1", "title": "A"}])
+        d = s.add_detail(t, results[0], "https://a.example/1", "# Page\nhello", title="A page")
+
+        # translation cache: save twice -> one row per (node, lang), state carries it
+        s.save_translation(d.id, "zh", "第一版译文")
+        s.save_translation(d.id, "zh", "更新后的译文")
+        s.save_translation(d.id, "en", "English text")
+        got = s.get_translation(d.id, "zh")
+        assert got and got["text"] == "更新后的译文"
+        st = s.state(days=None)
+        node = next(n for n in st["nodes"] if n["addr"] == d.addr)
+        assert {x["lang"]: x["text"] for x in node["translations"]} == {"zh": "更新后的译文", "en": "English text"}
+        out = s.execute_sql("SELECT addr, lang, chars FROM v_translations ORDER BY lang")
+        assert f"{d.addr}@en" in out and f"{d.addr}@zh" in out
+        assert "translations: 1 changed" in s.execute_sql(
+            f"DELETE FROM translations WHERE node_id = {d.id} AND lang = 'en'"
+        )
+
+        # activity log: append, unread count, recent, pull + mark read
+        a1 = s.log_activity("select", "#0/R1", "node")
+        a2 = s.log_activity("poi_create", "#0/R1", "值得探索 (#ffd666)")
+        a3 = s.log_activity("todo", "#0~1", "done")
+        assert [a1["id"], a2["id"], a3["id"]] == sorted([a1["id"], a2["id"], a3["id"]])
+        assert s.activity_unread_count() == 3
+        assert [a["kind"] for a in s.activity_recent(2)] == ["poi_create", "todo"]
+        items, remaining = s.activity_list(limit=2, after=0, mark_read=False)
+        assert [i["id"] for i in items] == [a2["id"], a3["id"]] and remaining == 3
+        items, remaining = s.activity_list(limit=10, after=a1["id"], mark_read=True)
+        assert [i["id"] for i in items] == [a2["id"], a3["id"]] and remaining == 1
+        items, remaining = s.activity_list(limit=10, after=0, mark_read=True)
+        assert len(items) == 3 and remaining == 0
+        out = s.execute_sql("SELECT ref, kind, addr FROM v_activity ORDER BY id")
+        assert "#1" in out and "poi_create" in out
+    finally:
+        s.close()
+
+
+def test_human_create_poi_and_attach(tmp_path):
+    s = _store(tmp_path)
+    try:
+        t = s.create_topic("POI 人工新建")
+        _, results = s.add_search(t, None, "q", [{"url": "https://a.example/1", "title": "A"}])
+        poi = s.create_poi("人工标签", color="#ffd666", desc="人建的", created_by="human")
+        assert poi["label"] == "人工标签" and poi["created_by"] == "human"
+        msg = s.attach_node_poi("#0/R1", poi["id"], by="human")
+        assert "attached" in msg
+        # idempotent
+        s.attach_node_poi("#0/R1", poi["id"], by="human")
+        st = s.state(days=None)
+        r1 = next(n for n in st["nodes"] if n["addr"] == "#0/R1")
+        assert [p["label"] for p in r1["pois"]] == ["人工标签"]
+        with pytest.raises(StoreError):
+            s.create_poi("  ")
+    finally:
+        s.close()

@@ -87,6 +87,51 @@ CREATE TABLE IF NOT EXISTS node_pois (
 );
 CREATE INDEX IF NOT EXISTS idx_node_pois_node ON node_pois(node_id);
 CREATE INDEX IF NOT EXISTS idx_node_pois_poi ON node_pois(poi_id);
+CREATE TABLE IF NOT EXISTS topic_commits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic_id INTEGER NOT NULL REFERENCES topics(id),
+    seq INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL,
+    by TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL DEFAULT (strftime('%s','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_topic_commits_topic ON topic_commits(topic_id);
+CREATE TRIGGER IF NOT EXISTS trg_topic_commits_seq AFTER INSERT ON topic_commits
+WHEN NEW.seq = 0
+BEGIN
+    UPDATE topic_commits SET seq = (
+        SELECT COALESCE(MAX(seq), 0) + 1 FROM topic_commits
+        WHERE topic_id = NEW.topic_id AND id < NEW.id
+    ) WHERE id = NEW.id;
+END;
+CREATE TABLE IF NOT EXISTS todos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic_id INTEGER NOT NULL REFERENCES topics(id),
+    text TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    by TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL DEFAULT (strftime('%s','now')),
+    done_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_todos_topic ON todos(topic_id);
+CREATE TABLE IF NOT EXISTS translations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    node_id INTEGER NOT NULL REFERENCES nodes(id),
+    lang TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at REAL NOT NULL DEFAULT (strftime('%s','now')),
+    UNIQUE(node_id, lang)
+);
+CREATE INDEX IF NOT EXISTS idx_translations_node ON translations(node_id);
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL DEFAULT (strftime('%s','now')),
+    kind TEXT NOT NULL,
+    addr TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_activity_read ON activity(read, id);
 """
 
 
@@ -197,6 +242,31 @@ class ResearchStore:
             "JOIN nodes n ON n.id = np.node_id JOIN topics t ON t.id = n.topic_id "
             "JOIN pois p ON p.id = np.poi_id"
         )
+        self._conn.execute("DROP VIEW IF EXISTS v_topic_commits")
+        self._conn.execute(
+            "CREATE VIEW v_topic_commits AS SELECT '#' || t.seq || '@' || c.seq AS addr, "
+            "c.id, c.topic_id, '#' || t.seq AS topic, c.seq, c.text, c.by, c.created_at, "
+            "date(c.created_at, 'unixepoch', 'localtime') AS day "
+            "FROM topic_commits c JOIN topics t ON t.id = c.topic_id"
+        )
+        self._conn.execute("DROP VIEW IF EXISTS v_todos")
+        self._conn.execute(
+            "CREATE VIEW v_todos AS SELECT '#' || t.seq || '~' || td.id AS addr, "
+            "td.id, td.topic_id, '#' || t.seq AS topic, td.text, td.status, td.by, "
+            "td.created_at, td.done_at FROM todos td JOIN topics t ON t.id = td.topic_id"
+        )
+        self._conn.execute("DROP VIEW IF EXISTS v_translations")
+        self._conn.execute(
+            "CREATE VIEW v_translations AS SELECT '#' || t.seq || '/' || n.label || '@' || tr.lang AS addr, "
+            "tr.id, tr.node_id, '#' || t.seq || '/' || n.label AS node, '#' || t.seq AS topic, "
+            "tr.lang, length(tr.text) AS chars, tr.text, tr.created_at FROM translations tr "
+            "JOIN nodes n ON n.id = tr.node_id JOIN topics t ON t.id = n.topic_id"
+        )
+        self._conn.execute("DROP VIEW IF EXISTS v_activity")
+        self._conn.execute(
+            "CREATE VIEW v_activity AS SELECT '#' || id AS ref, id, "
+            "datetime(ts, 'unixepoch', 'localtime') AS at, kind, addr, text, read FROM activity"
+        )
         self._conn.execute(
             "CREATE VIEW v_nodes AS SELECT '#' || t.seq || '/' || n.label AS addr, n.id, "
             "t.seq AS topic_seq, '#' || t.seq AS topic, n.kind, n.seq, n.label, n.parent_id, "
@@ -210,7 +280,7 @@ class ResearchStore:
 
     # -- topics -----------------------------------------------------------
 
-    def create_topic(self, title: str, *, now: float | None = None) -> TopicRow:
+    def create_topic(self, title: str, *, desc: str = "", now: float | None = None) -> TopicRow:
         title = (title or "").strip()
         if not title:
             raise StoreError("topic title is empty")
@@ -218,11 +288,11 @@ class ResearchStore:
         cur = self._conn.execute("SELECT COALESCE(MAX(seq), -1) + 1 AS nxt FROM topics")
         seq = int(cur.fetchone()["nxt"])
         cur = self._conn.execute(
-            "INSERT INTO topics(seq, title, created_at, day) VALUES (?, ?, ?, ?)",
-            (seq, title, ts, local_day(ts)),
+            "INSERT INTO topics(seq, title, desc, created_at, day) VALUES (?, ?, ?, ?, ?)",
+            (seq, title, (desc or "").strip(), ts, local_day(ts)),
         )
         self._conn.commit()
-        return TopicRow(cur.lastrowid, seq, title, ts, local_day(ts))
+        return TopicRow(cur.lastrowid, seq, title, ts, local_day(ts), (desc or "").strip())
 
     def topics(self, *, days: int | None = RETENTION_DAYS, now: float | None = None) -> list[TopicRow]:
         if days is None:
@@ -362,6 +432,111 @@ class ResearchStore:
             self._read_ids.add(parent.id)
         return self.node_by_id(detail_id)
 
+    # -- topic commits / todos ---------------------------------------------
+
+    def add_topic_commit(self, topic: TopicRow, text: str, *, by: str = "ego",
+                         now: float | None = None) -> dict[str, Any]:
+        """Append one round/commit entry to a topic; returns the v_topic_commits row."""
+        text = (text or "").strip()
+        if not text:
+            raise StoreError("topic_commit text is empty")
+        ts = time.time() if now is None else float(now)
+        cur = self._conn.execute(
+            "SELECT COALESCE(MAX(seq), 0) + 1 AS nxt FROM topic_commits WHERE topic_id = ?",
+            (topic.id,),
+        )
+        seq = int(cur.fetchone()["nxt"])
+        ins = self._conn.execute(
+            "INSERT INTO topic_commits(topic_id, seq, text, by, created_at) VALUES (?, ?, ?, ?, ?)",
+            (topic.id, seq, text, str(by or "ego"), ts),
+        )
+        self._conn.commit()
+        return {"id": ins.lastrowid, "topic_id": topic.id, "topic": topic.addr, "seq": seq,
+                "addr": f"{topic.addr}@{seq}", "text": text, "by": str(by or "ego"),
+                "created_at": ts, "day": local_day(ts)}
+
+    def topic_commits(self, topic_id: int, limit: int | None = None) -> list[dict[str, Any]]:
+        """Commit entries of a topic, oldest -> newest; with `limit`, the most recent N."""
+        if limit is None:
+            rows = self._conn.execute(
+                "SELECT * FROM topic_commits WHERE topic_id = ? ORDER BY seq ASC, id ASC",
+                (int(topic_id),),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM topic_commits WHERE topic_id = ? ORDER BY seq DESC, id DESC LIMIT ?",
+                (int(topic_id), max(1, int(limit))),
+            ).fetchall()[::-1]
+        topic_seq = self._conn.execute(
+            "SELECT seq FROM topics WHERE id = ?", (int(topic_id),)
+        ).fetchone()
+        tseq = int(topic_seq["seq"]) if topic_seq is not None else -1
+        return [{"id": r["id"], "topic_id": r["topic_id"], "topic": f"#{tseq}",
+                 "seq": r["seq"], "addr": f"#{tseq}@{r['seq']}", "text": r["text"],
+                 "by": r["by"] or "", "created_at": r["created_at"],
+                 "day": local_day(r["created_at"])} for r in rows]
+
+    def add_todo(self, topic: TopicRow, text: str, *, by: str = "ego",
+                 now: float | None = None) -> dict[str, Any]:
+        """Add one follow-up todo under a topic (status 'open')."""
+        text = (text or "").strip()
+        if not text:
+            raise StoreError("todo text is empty")
+        ts = time.time() if now is None else float(now)
+        cur = self._conn.execute(
+            "INSERT INTO todos(topic_id, text, status, by, created_at) VALUES (?, ?, 'open', ?, ?)",
+            (topic.id, text, str(by or "ego"), ts),
+        )
+        self._conn.commit()
+        return self._todo_row(self._conn.execute(
+            "SELECT * FROM todos WHERE id = ?", (cur.lastrowid,)
+        ).fetchone(), topic.addr)
+
+    def _todo_row(self, r: sqlite3.Row, topic_addr: str) -> dict[str, Any]:
+        return {"id": r["id"], "topic_id": r["topic_id"], "topic": topic_addr,
+                "addr": f"{topic_addr}~{r['id']}", "text": r["text"],
+                "status": r["status"] or "open", "by": r["by"] or "",
+                "created_at": r["created_at"], "done_at": r["done_at"]}
+
+    def todos(self, topic_id: int, *, status: str | None = None) -> list[dict[str, Any]]:
+        topic_seq = self._conn.execute(
+            "SELECT seq FROM topics WHERE id = ?", (int(topic_id),)
+        ).fetchone()
+        taddr = f"#{int(topic_seq['seq'])}" if topic_seq is not None else "#?"
+        if status:
+            rows = self._conn.execute(
+                "SELECT * FROM todos WHERE topic_id = ? AND status = ? ORDER BY id ASC",
+                (int(topic_id), status),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM todos WHERE topic_id = ? ORDER BY id ASC", (int(topic_id),)
+            ).fetchall()
+        return [self._todo_row(r, taddr) for r in rows]
+
+    def set_todo_status(self, todo_id: int, done: bool | str, *, by: str = "human") -> dict[str, Any]:
+        """Tick / untick a todo (page click or SQL); returns the updated todo."""
+        row = self._conn.execute("SELECT * FROM todos WHERE id = ?", (int(todo_id),)).fetchone()
+        if row is None:
+            raise StoreError(f"no todo {todo_id}")
+        if isinstance(done, str):
+            d = done.strip().lower() in ("1", "true", "done", "closed", "yes")
+            status = "done" if d else "open"
+        else:
+            status = "done" if bool(done) else "open"
+        ts = time.time() if status == "done" else None
+        self._conn.execute(
+            "UPDATE todos SET status = ?, done_at = ? WHERE id = ?", (status, ts, int(todo_id))
+        )
+        self._conn.commit()
+        tseq = self._conn.execute(
+            "SELECT seq FROM topics WHERE id = ?", (row["topic_id"],)
+        ).fetchone()
+        taddr = f"#{int(tseq['seq'])}" if tseq is not None else "#?"
+        return self._todo_row(self._conn.execute(
+            "SELECT * FROM todos WHERE id = ?", (int(todo_id),)
+        ).fetchone(), taddr)
+
     # -- POI tags ---------------------------------------------------------
 
     def pois(self) -> list[dict[str, Any]]:
@@ -411,6 +586,147 @@ class ResearchStore:
         self._conn.commit()
         return f"attached {prow['label']!r} to {addr}"
 
+    def create_poi(self, label: str, *, color: str = "", desc: str = "",
+                   created_by: str = "human", topic_id: int | None = None,
+                   now: float | None = None) -> dict[str, Any]:
+        """Create one POI tag (usually from the page's 新建 POI form)."""
+        label = (label or "").strip()
+        if not label:
+            raise StoreError("poi label is empty")
+        ts = time.time() if now is None else float(now)
+        cur = self._conn.execute(
+            "INSERT INTO pois(label, color, desc, topic_id, created_by, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (label, (color or "").strip(), (desc or "").strip(), topic_id,
+             str(created_by or "human"), ts),
+        )
+        self._conn.commit()
+        row = self._conn.execute("SELECT * FROM pois WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return {"id": row["id"], "label": row["label"], "color": row["color"] or "",
+                "desc": row["desc"] or "", "topic_id": row["topic_id"],
+                "created_by": row["created_by"] or "", "created_at": row["created_at"]}
+
+    def attach_node_poi(self, addr: str, poi_id: int, *, by: str = "human") -> str:
+        """Attach a POI to a node without toggling (idempotent)."""
+        _topic, node = self.resolve_ref(addr)
+        if node is None:
+            raise StoreError(f"{addr!r} is a topic — POI tags attach to nodes")
+        prow = self._conn.execute("SELECT id, label FROM pois WHERE id = ?", (int(poi_id),)).fetchone()
+        if prow is None:
+            raise StoreError(f"no poi {poi_id}")
+        self._conn.execute(
+            "INSERT OR IGNORE INTO node_pois(node_id, poi_id, by, at) VALUES (?, ?, ?, ?)",
+            (node.id, int(poi_id), str(by or "human"), time.time()),
+        )
+        self._conn.commit()
+        return f"attached {prow['label']!r} to {addr}"
+
+    # -- translations (LLM result cache / SQL-readable) -------------------
+
+    def get_translation(self, node_id: int, lang: str) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM translations WHERE node_id = ? AND lang = ?",
+            (int(node_id), str(lang)),
+        ).fetchone()
+        if row is None:
+            return None
+        return {"id": row["id"], "node_id": row["node_id"], "lang": row["lang"],
+                "text": row["text"], "created_at": row["created_at"]}
+
+    def save_translation(self, node_id: int, lang: str, text: str,
+                         *, now: float | None = None) -> dict[str, Any]:
+        lang = (lang or "").strip() or "zh"
+        text = (text or "").strip()
+        if not text:
+            raise StoreError("translation text is empty")
+        ts = time.time() if now is None else float(now)
+        self._conn.execute(
+            "INSERT INTO translations(node_id, lang, text, created_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(node_id, lang) DO UPDATE SET text = excluded.text, created_at = excluded.created_at",
+            (int(node_id), lang, text, ts),
+        )
+        self._conn.commit()
+        row = self._conn.execute(
+            "SELECT * FROM translations WHERE node_id = ? AND lang = ?", (int(node_id), lang)
+        ).fetchone()
+        return {"id": row["id"], "node_id": row["node_id"], "lang": row["lang"],
+                "text": row["text"], "created_at": row["created_at"]}
+
+    def _translations_map(self, node_ids: Iterable[int]) -> dict[int, list[dict[str, Any]]]:
+        ids = [int(i) for i in node_ids]
+        if not ids:
+            return {}
+        marks = ",".join("?" for _ in ids)
+        rows = self._conn.execute(
+            f"SELECT * FROM translations WHERE node_id IN ({marks}) ORDER BY lang ASC", ids
+        ).fetchall()
+        out: dict[int, list[dict[str, Any]]] = {}
+        for r in rows:
+            out.setdefault(int(r["node_id"]), []).append({
+                "lang": r["lang"], "text": r["text"], "created_at": r["created_at"],
+            })
+        return out
+
+    # -- activity (page interactions the ghost can pull) -------------------
+
+    _ACTIVITY_KEEP = 500
+    "Only the most recent N interaction rows stay in SQLite (a rolling log, not history)."
+
+    def log_activity(self, kind: str, addr: str = "", text: str = "",
+                     *, now: float | None = None) -> dict[str, Any]:
+        """Append one human-page interaction to the activity log (prunes to 500 rows)."""
+        kind = (kind or "").strip() or "event"
+        ts = time.time() if now is None else float(now)
+        cur = self._conn.execute(
+            "INSERT INTO activity(ts, kind, addr, text, read) VALUES (?, ?, ?, ?, 0)",
+            (ts, kind, str(addr or ""), str(text or ""),),
+        )
+        self._conn.execute(
+            "DELETE FROM activity WHERE id NOT IN "
+            "(SELECT id FROM activity ORDER BY id DESC LIMIT ?)",
+            (self._ACTIVITY_KEEP,),
+        )
+        self._conn.commit()
+        row = self._conn.execute("SELECT * FROM activity WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return self._activity_row(row)
+
+    @staticmethod
+    def _activity_row(r: sqlite3.Row) -> dict[str, Any]:
+        return {"id": r["id"], "ts": r["ts"], "kind": r["kind"],
+                "addr": r["addr"] or "", "text": r["text"] or "", "read": bool(r["read"])}
+
+    def activity_unread_count(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) AS n FROM activity WHERE read = 0").fetchone()
+        return int(row["n"] or 0)
+
+    def activity_recent(self, limit: int = 2, *, unread_only: bool = False) -> list[dict[str, Any]]:
+        where = "WHERE read = 0 " if unread_only else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM activity {where}ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+        ).fetchall()[::-1]
+        return [self._activity_row(r) for r in rows]
+
+    def activity_list(self, limit: int = 20, after: int = 0, *,
+                      mark_read: bool = True) -> tuple[list[dict[str, Any]], int]:
+        """Pull activity rows (after a cursor, or the latest N) and optionally mark them read."""
+        limit = max(1, min(int(limit), 200))
+        if int(after) > 0:
+            rows = self._conn.execute(
+                "SELECT * FROM activity WHERE id > ? ORDER BY id ASC LIMIT ?", (int(after), limit)
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM activity ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()[::-1]
+        items = [self._activity_row(r) for r in rows]
+        if mark_read and items:
+            marks = ",".join("?" for _ in items)
+            self._conn.execute(
+                f"UPDATE activity SET read = 1 WHERE id IN ({marks})", [a["id"] for a in items]
+            )
+            self._conn.commit()
+        return items, self.activity_unread_count()
+
     # -- edges / sql / view ------------------------------------------------
 
     def add_edge(self, topic: TopicRow, src: str, dst: str, kind: str = "note",
@@ -434,15 +750,17 @@ class ResearchStore:
         "topics": {"desc", "importance"},
         "nodes": {"desc", "importance", "next"},
         "pois": {"label", "color", "desc"},
+        "todos": {"status", "text", "done_at"},
     }
-    _WRITE_TABLES = ("edges", "pois", "node_pois")
+    _WRITE_TABLES = ("edges", "pois", "node_pois", "topic_commits", "todos", "translations")
 
     def execute_sql(self, query: str, limit: int = 200) -> str:
         """Run one whitelisted SQL statement for the ghost; returns a compact text table.
 
         - SELECT / WITH: read-only query against the schema / views (v_topics, v_nodes, edges).
-        - UPDATE topics|nodes SET ... WHERE ...: only desc / importance / next may change.
-        - INSERT INTO edges ... / DELETE FROM edges WHERE ...: graph edges.
+        - UPDATE topics|nodes SET ... WHERE ...: only desc / importance / next (todos: status,
+          text, done_at) may change.
+        - INSERT/DELETE on edges / pois / node_pois / topic_commits / todos.
         Anything else is refused.
         """
         raw = (query or "").strip().rstrip(";").strip()
@@ -466,7 +784,7 @@ class ResearchStore:
                 out.append(f"... ({len(rows)} rows, showing {limit})")
             return "\n".join(out)
         import re as _re
-        m = _re.match(r"^update\s+(topics|nodes|pois)\s+set\s+(.+?)\s+where\s+(.+)$", raw, _re.IGNORECASE | _re.DOTALL)
+        m = _re.match(r"^update\s+(topics|nodes|pois|todos)\s+set\s+(.+?)\s+where\s+(.+)$", raw, _re.IGNORECASE | _re.DOTALL)
         if m:
             table, set_part, where_part = m.group(1).lower(), m.group(2), m.group(3)
             allowed = self._WRITE_COLS[table]
@@ -489,8 +807,9 @@ class ResearchStore:
                 self._conn.commit()
                 return f"{table}: {cur.rowcount} changed"
         raise StoreError(
-            "sql: only SELECT, UPDATE topics/nodes(desc, importance, next)/pois(label, color, desc), "
-            "and INSERT/DELETE on edges / pois / node_pois are allowed"
+            "sql: only SELECT, UPDATE topics/nodes(desc, importance, next)/pois(label, color, desc)/"
+            "todos(status, text, done_at), and INSERT/DELETE on edges / pois / node_pois / "
+            "topic_commits / todos / translations are allowed"
         )
 
     def execute_view(self, sql: str) -> str:
@@ -558,9 +877,12 @@ class ResearchStore:
                 "id": t.id, "addr": t.addr, "seq": t.seq, "title": t.title,
                 "desc": t.desc, "importance": bool(t.importance),
                 "created_at": t.created_at, "day": t.day,
+                "commits": self.topic_commits(t.id, limit=8),
+                "todos": self.todos(t.id),
             })
             rows = self._topic_node_rows(t.id)
             poi_map = self.node_pois_map(r.id for r in rows)
+            trans_map = self._translations_map(r.id for r in rows)
             child_count: dict[int, int] = {}
             for r in rows:
                 if r.kind == "result" and r.parent_id is not None:
@@ -579,6 +901,7 @@ class ResearchStore:
                     d["content"] = ((crow["content"] if crow is not None else "") or "")[:6000]
                 d["read"] = r.id in self._read_ids
                 d["pois"] = poi_map.get(r.id, [])
+                d["translations"] = trans_map.get(r.id, [])
                 if self._view_addrs is not None and d["addr"] not in self._view_addrs:
                     continue
                 node_dicts.append(d)
@@ -607,6 +930,7 @@ class ResearchStore:
                 d["edge_label"] = e["label"]
                 rpoi = self.node_pois_map([rnode.id]).get(rnode.id, [])
                 d["pois"] = rpoi
+                d["translations"] = self._translations_map([rnode.id]).get(rnode.id, [])
                 node_dicts.append(d)
                 seen_addrs.add(d["addr"])
         return {

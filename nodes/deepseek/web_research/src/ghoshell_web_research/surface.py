@@ -30,6 +30,9 @@ class ResearchSurface:
             on_send: Any = None,
             on_translate: Any = None,
             on_poi: Any = None,
+            on_todo: Any = None,
+            on_poi_create: Any = None,
+            on_activity: Any = None,
     ) -> None:
         self._host = host
         self.port = port
@@ -40,6 +43,9 @@ class ResearchSurface:
         self._on_send = on_send
         self._on_translate = on_translate
         self._on_poi = on_poi
+        self._on_todo = on_todo
+        self._on_poi_create = on_poi_create
+        self._on_activity = on_activity
         self._days: int | None = RETENTION_DAYS
         self._topic = ""
         self._selected = ""
@@ -118,6 +124,17 @@ class ResearchSurface:
             return
         loop.create_task(self._broadcast(self._state))
 
+    # -- activity log -----------------------------------------------------
+
+    def _note(self, kind: str, addr: str = "", text: str = "") -> None:
+        """Tell the node's channel one page interaction happened (activity stream)."""
+        if self._on_activity is None:
+            return
+        try:
+            self._on_activity(kind, addr, text)
+        except Exception:  # noqa: BLE001 — an activity log failure must not break the page
+            pass
+
     # -- server -----------------------------------------------------------
 
     def _process_request(self, connection: ServerConnection, request: Any):
@@ -172,29 +189,41 @@ class ResearchSurface:
                         self.set_selected(addr)
                         if "/" not in addr and addr.startswith("#"):
                             self.set_topic(addr)
+                    self._note("select", addr, "topic" if ("/" not in addr) else "node")
                     await self._broadcast(self.snapshot())
                 elif kind == "topic":
-                    self.set_topic(str(frame.get("addr", "") or ""))
+                    addr = str(frame.get("addr", "") or "")
+                    self.set_topic(addr)
+                    self._note("topic", addr)
                     await self._broadcast(self.snapshot())
                 elif kind == "selection":
                     text = str(frame.get("text", "") or "").strip()
                     self._selection = text[:1200] if text else ""
+                    if text:
+                        self._note("selection", self._selected or self._topic, text[:100])
+                    else:
+                        self._note("selection", self._selected or self._topic, "(cleared)")
                 elif kind == "days":
                     try:
                         v = int(frame.get("days", RETENTION_DAYS))
                     except (TypeError, ValueError):
                         v = RETENTION_DAYS
                     self.set_days(v if v > 0 else None)
+                    self._note("days", "", str(v))
                     await self._broadcast(self.snapshot())
                 elif kind == "send":
                     text = str(frame.get("text", "") or "").strip()
                     if not text:
                         continue
+                    await self._note_async("send", "", text[:200])
                     await self._handle_send(text)
                 elif kind == "translate":
                     addr = str(frame.get("addr", "") or "")
+                    lang = str(frame.get("lang", "") or "zh").strip().lower() or "zh"
+                    if addr:
+                        self._note("translate", addr, lang)
                     if addr and self._on_translate is not None:
-                        asyncio.create_task(self._handle_translate(addr))
+                        asyncio.create_task(self._handle_translate(addr, lang))
                 elif kind == "poi":
                     addr = str(frame.get("addr", "") or "")
                     try:
@@ -203,13 +232,53 @@ class ResearchSurface:
                         continue
                     if addr and poi_id and self._on_poi is not None:
                         try:
-                            await asyncio.to_thread(self._on_poi, addr, poi_id)
+                            msg = await asyncio.to_thread(self._on_poi, addr, poi_id)
                         except Exception as exc:  # noqa: BLE001 — report, do not kill the socket
                             await self._broadcast({"type": "poi_result", "ok": False, "error": str(exc)})
                         else:
+                            self._note("poi", addr, str(msg or ""))
                             await self._broadcast(self.snapshot())
+                elif kind == "poi_create":
+                    label = str(frame.get("label", "") or "").strip()
+                    color = str(frame.get("color", "") or "").strip()
+                    desc = str(frame.get("desc", "") or "").strip()
+                    addr = str(frame.get("addr", "") or "").strip()
+                    if not label or self._on_poi_create is None:
+                        continue
+                    try:
+                        out = await asyncio.to_thread(self._on_poi_create, label, color, desc, addr)
+                    except Exception as exc:  # noqa: BLE001
+                        await self._broadcast({"type": "poi_create_result", "ok": False, "error": str(exc)})
+                    else:
+                        poi = out.get("poi", {}) if isinstance(out, dict) else {}
+                        attached = str(out.get("attached", "") or "") if isinstance(out, dict) else ""
+                        self._note("poi_create", addr, f"{label} ({poi.get('color', color)}) {attached}".strip())
+                        await self._broadcast({"type": "poi_create_result", "ok": True, "poi": poi,
+                                               "attached": attached})
+                        await self._broadcast(self.snapshot())
+                elif kind == "todo":
+                    try:
+                        todo_id = int(frame.get("id", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    done = bool(frame.get("done", True))
+                    if todo_id and self._on_todo is not None:
+                        try:
+                            item = await asyncio.to_thread(self._on_todo, todo_id, done)
+                        except Exception as exc:  # noqa: BLE001 — report, do not kill the socket
+                            await self._broadcast({"type": "todo_result", "ok": False, "error": str(exc)})
+                        else:
+                            addr = str((item or {}).get("addr", "")) if isinstance(item, dict) else ""
+                            self._note("todo", addr, "done" if done else "open")
+                            await self._broadcast(self.snapshot())
+                elif kind == "refresh":
+                    self._note("refresh")
+                    await self._broadcast(self.snapshot())
         finally:
             self._clients.discard(connection)
+
+    async def _note_async(self, kind: str, addr: str = "", text: str = "") -> None:
+        await asyncio.to_thread(self._note, kind, addr, text)
 
     async def _handle_send(self, text: str) -> None:
         if self._on_send is None:
@@ -226,14 +295,25 @@ class ResearchSurface:
         await self._broadcast({"type": "sent", "ok": True, "room": room or self._room,
                               "text": text[:200]})
 
-    async def _handle_translate(self, addr: str) -> None:
-        await self._broadcast({"type": "translation", "addr": addr, "state": "loading"})
+    async def _handle_translate(self, addr: str, lang: str = "zh") -> None:
+        lang = (lang or "zh").strip().lower() or "zh"
+        await self._broadcast({"type": "translation", "addr": addr, "lang": lang, "state": "loading"})
         try:
-            text = await self._on_translate(addr)  # type: ignore[misc]
+            out = await self._on_translate(addr, lang)  # type: ignore[misc]
         except Exception as exc:  # noqa: BLE001
-            await self._broadcast({"type": "translation", "addr": addr, "state": "error", "error": str(exc)})
+            await self._broadcast({"type": "translation", "addr": addr, "lang": lang,
+                                   "state": "error", "error": str(exc)})
             return
-        await self._broadcast({"type": "translation", "addr": addr, "state": "ok", "text": str(text or "")})
+        if isinstance(out, dict):
+            text = str(out.get("text", "") or "")
+            cached = bool(out.get("cached", False))
+        else:
+            text = str(out or "")
+            cached = False
+        await self._broadcast({"type": "translation", "addr": addr, "lang": lang, "state": "ok",
+                               "text": text, "cached": cached})
+        # the translation was saved to SQLite — push state so a reload keeps it
+        await self._broadcast(self.snapshot())
 
     async def _broadcast(self, frame: dict[str, Any]) -> None:
         if not self._clients:
