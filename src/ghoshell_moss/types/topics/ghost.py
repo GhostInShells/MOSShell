@@ -24,6 +24,8 @@ __all__ = [
     "GHOST_TOOL_RESULT",
     "GHOST_OUTPUT",
     "GHOST_WAIT",
+    "GHOST_REASONING_DELTA",
+    "GHOST_CONTENT_DELTA",
 ]
 
 # Namespaced, so consumers dispatch by name and ghosts never collide. These four
@@ -42,6 +44,23 @@ screen's top bar does — so a human coming back knows what the ghost is waiting
 shows. Unlike the other events it is large by nature: one per turn, and it is
 the text itself, not a summary. One event rather than a stream, because a
 surface wants the finished answer, not the deltas."""
+
+GHOST_REASONING_DELTA = "ghost/reasoning/delta"
+"""A chunk of the model's reasoning stream, in arrival order.
+
+``content`` is the text itself (concatenate all deltas of one stream to read it);
+the payload carries nothing — no turn, step or stream id. A producer's counters are
+session-local and may be renumbered by a fork or resume, so grouping belongs to the
+event sequence instead: one contiguous run of the same delta event is one stream,
+closed by any other ghost event (the other delta kind, a tool call, ``ghost/output``,
+``ghost/lifecycle/idle``...). A producer may coalesce several tokens into one delta;
+consumers must treat a delta as an arbitrary (non-empty) chunk of text."""
+
+GHOST_CONTENT_DELTA = "ghost/content/delta"
+"""A chunk of the model's visible answer (text) stream, same contract as
+``GHOST_REASONING_DELTA`` — the text the ghost is actually saying, not its private
+thinking and not its tool-call arguments (``tool-call-delta`` rides the logos stream
+as CTML, never here)."""
 
 
 class GhostEventTopic(GhostEvent, TopicModel):

@@ -29,7 +29,12 @@ import logging
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Union, AsyncGenerator
 from typing_extensions import Self
 from ghoshell_moss.core.blueprint.ghost import GhostEvent
-from ghoshell_moss.types.topics.ghost import GHOST_THINKING, GHOST_WAIT
+from ghoshell_moss.types.topics.ghost import (
+    GHOST_CONTENT_DELTA,
+    GHOST_REASONING_DELTA,
+    GHOST_THINKING,
+    GHOST_WAIT,
+)
 from ghoshell_moss.core.blueprint.mindflow import ActionExitedException, Thinking
 from ghoshell_moss.core.concepts.errors import InterpretError
 from ghoshell_moss.contracts.logger import get_moss_logger
@@ -88,6 +93,10 @@ _FORWARDED_DSH_EVENTS = frozenset({
 
 # event 名前缀: 观测面是共享流, 不带命名空间会和别的 ghost 事件撞名.
 _DSH_EVENT_NAME_PREFIX = "dsh/"
+
+# 模型流式 delta 上总线前先攒一小段: 逐 token 打主题 + WS 太吵, 但攒太久气泡会顿.
+# 只按字符数 flush (不引计时器 —— 不拿超时去 cancel anext(events), 那会关掉生成器).
+_STREAM_DELTA_FLUSH_CHARS = 48
 
 # 事件上总线时只带一句话摘要: 原文留在 session 的 output 面. 摘要有两条硬约束, 都不是风格问题.
 #
@@ -971,6 +980,38 @@ class DoloresRun:
         yield GhostEvent(event=GHOST_THINKING, content="thinking")
         events = self._events()
         streams: dict[str, _StreamedCtml] = {}
+        # Coalesce token deltas into small chunks; the protocol leaves chunking to
+        # the producer (see GHOST_REASONING_DELTA). Emit whatever is pending before
+        # any other event, so an answer's text never arrives after the event that
+        # closed its stream.
+        delta_kind = ""
+        delta_parts: list[str] = []
+        delta_len = 0
+
+        def flush_deltas() -> list[GhostEvent]:
+            nonlocal delta_kind, delta_len
+            if not delta_parts:
+                delta_kind, delta_len = "", 0
+                return []
+            ev = GhostEvent(event=delta_kind, content="".join(delta_parts))
+            delta_parts.clear()
+            delta_kind, delta_len = "", 0
+            return [ev]
+
+        def push_delta(kind: str, text: str) -> list[GhostEvent]:
+            nonlocal delta_kind, delta_len
+            if not text:
+                return []
+            out: list[GhostEvent] = []
+            if delta_kind and delta_kind != kind:
+                out.extend(flush_deltas())
+            delta_kind = kind
+            delta_parts.append(text)
+            delta_len += len(text)
+            if delta_len >= _STREAM_DELTA_FLUSH_CHARS:
+                out.extend(flush_deltas())
+            return out
+
         try:
             while True:
                 # 消费一个 dsh turn 的事件, 直到 turn/end.
@@ -980,6 +1021,8 @@ class DoloresRun:
                     event = await anext(events)
                     # 转发先于 turn/end 判定: 那个判定会 break 内层循环, turn/end 必须在它之前 yield 出去.
                     if event.meta.type in _FORWARDED_DSH_EVENTS and not _is_own_tool_call(event):
+                        for delta in flush_deltas():
+                            yield delta
                         yield GhostEvent(
                             event=f"{_DSH_EVENT_NAME_PREFIX}{event.meta.type}",
                             content=_event_content(event),
@@ -989,22 +1032,39 @@ class DoloresRun:
                         turn_aborted = self._interrupt_aborted
                         break
                     if chunk := model_from_event(AssistantChunk, event):
+                        chunk_type = chunk.chunk.type
+                        if chunk_type == "reasoning-delta":
+                            for delta in push_delta(GHOST_REASONING_DELTA, chunk.chunk.text or ""):
+                                yield delta
+                            continue
+                        if chunk_type == "text-delta":
+                            for delta in push_delta(GHOST_CONTENT_DELTA, chunk.chunk.text or ""):
+                                yield delta
+                            continue
                         logos_delta = await self._handle_ctml_delta(
                             chunk.chunk, streams,
                             turn=chunk.turn, step=chunk.step, seq=chunk.meta.seq,
                         )
                         if logos_delta is not None:
+                            for delta in flush_deltas():
+                                yield delta
                             yield logos_delta
                         continue
                     if tool := model_from_event(ToolCallEvent, event):
+                        for delta in flush_deltas():
+                            yield delta
                         await self._handle_tool_use_event(tool, streams)
                         for pending in self._pending_ghost_events:
                             yield pending
                         self._pending_ghost_events.clear()
                 if turn_aborted:
+                    for delta in flush_deltas():
+                        yield delta
                     return
                 # normal turn/end → settle 竞速: 决定继续(新 turn 已 steer)还是退出.
                 if not await self._settle_after_turn_end():
+                    for delta in flush_deltas():
+                        yield delta
                     return
                 # continue: 回到外层循环消费下一 turn 的事件.
         finally:

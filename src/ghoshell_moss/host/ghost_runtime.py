@@ -14,8 +14,10 @@ from ghoshell_moss.host.pause_controller import PauseController
 from ghoshell_moss.host.safe_mode import SafeModeImpl
 from ghoshell_moss.core.blueprint.ghost import Ghost, GhostEvent, GhostHome, GhostMeta
 from ghoshell_moss.types.topics.ghost import (
+    GHOST_CONTENT_DELTA,
     GHOST_IDLE,
     GHOST_OUTPUT,
+    GHOST_REASONING_DELTA,
     GHOST_THINKING,
     GHOST_WAIT,
     GhostEventTopic,
@@ -30,6 +32,8 @@ _PUBLISHED_EVENT_NAMES = frozenset({
     GHOST_IDLE,
     GHOST_OUTPUT,
     GHOST_WAIT,
+    GHOST_REASONING_DELTA,
+    GHOST_CONTENT_DELTA,
     "dsh/tool/call",
 })
 from ghoshell_moss.core.blueprint.mindflow import (

@@ -474,8 +474,8 @@ class TestDoloresRun:
         assert len(session.handlers) == 0  # 解绑
 
     @pytest.mark.asyncio
-    async def test_logos_skips_text_and_stops_on_turn_end(self):
-        """plain text 跳过 (不解析为 CTML), turn/end 被转发成 GhostEvent 后 logos() 自止."""
+    async def test_logos_streams_text_as_content_delta_and_stops_on_turn_end(self):
+        """plain text 不解析为 CTML, 作为 content delta 上流; turn/end 只收线、不转发."""
         session = FakeRunSession()
         ego = FakeRunEgo(session)
         thinking = FakeRunThinking()
@@ -486,14 +486,17 @@ class TestDoloresRun:
             collected = []
             async for delta in run.logos():
                 collected.append(delta)
-        # plain text 不产出 logos; 流以 thinking 开场, turn/end 只收线、不再转发.
-        assert [d.event for d in collected] == ["ghost/lifecycle/thinking"]
+        assert [d.event for d in collected] == [
+            "ghost/lifecycle/thinking",
+            "ghost/content/delta",
+        ]
+        assert collected[1].content == "plain text nobody reads"
         assert thinking.articulators == []  # 无 articulator 被创建
         assert thinking.abort_reasons == []  # completed → 不打断
 
     @pytest.mark.asyncio
     async def test_logos_forwards_complete_dsh_events_only(self):
-        """只转发完整事件 (turn/tool/assistant-message); assistant/chunk 逐 token 流被排除."""
+        """完整事件 (turn/tool/assistant-message) 原样转发; 逐 token 流变成 ghost delta."""
         session = FakeRunSession()
         ego = FakeRunEgo(session)
         thinking = FakeRunThinking()
@@ -503,23 +506,74 @@ class TestDoloresRun:
             await session.emit(dsh_event("assistant/message", {"turn": 1, "step": 1, "message": {}}, seq=2))
             await session.emit(dsh_event("tool/call", {"callId": "c1", "name": "mystery_tool", "arguments": "{}"}, seq=3))
             await session.emit(dsh_event("tool/result", {"message": {}, "error": None}, seq=4))
-            await session.emit(self._text_chunk("reasoning nobody sees", seq=5))  # 排除: 流
+            await session.emit(self._text_chunk("the answer text", seq=5))
             await session.emit(dsh_event("turn/end", {"turn": 1}, seq=6))
             collected = []
             async for delta in run.logos():
                 collected.append(delta)
-        # lifecycle/thinking 开场; 之后只剩行动脊椎 —— 完整的 assistant/message 与 tool/call.
-        # turn/* 和 tool/result 还在 session log 里, 但不再往观测面复制一遍.
         assert [e.event for e in collected] == [
             "ghost/lifecycle/thinking",
             "dsh/assistant/message",
             "dsh/tool/call",
+            "ghost/content/delta",
         ]
         # 转发的 payload 是原始信封 (to_dict), data 原样在内.
         assert collected[2].payload["seq"] == 3
         # content 是给表面的那一行: 摘要由我们自己拼, 不指望 dsh 给.
         assert collected[0].content == "thinking"
         assert collected[2].content == "mystery_tool"
+        assert collected[3].content == "the answer text"
+
+    @pytest.mark.asyncio
+    async def test_logos_emits_reasoning_delta_then_content_delta(self):
+        """reasoning-delta 与 text-delta 各自成为原生 ghost event, 顺序按到达."""
+        session = FakeRunSession()
+        ego = FakeRunEgo(session)
+        run = self._run(session=session, ego=ego, thinking=FakeRunThinking())
+        async with run:
+            await session.emit(dsh_event("assistant/chunk", {
+                "turn": 1, "step": 1, "chunk": {"type": "reasoning-delta", "text": "hmm "},
+            }, seq=1))
+            await session.emit(dsh_event("assistant/chunk", {
+                "turn": 1, "step": 1, "chunk": {"type": "reasoning-delta", "text": "ok"},
+            }, seq=2))
+            await session.emit(self._text_chunk("hello ", seq=3))
+            await session.emit(self._text_chunk("world", seq=4))
+            await session.emit(dsh_event("turn/end", {"turn": 1}, seq=5))
+            collected = []
+            async for delta in run.logos():
+                collected.append(delta)
+        assert [d.event for d in collected] == [
+            "ghost/lifecycle/thinking",
+            "ghost/reasoning/delta",
+            "ghost/content/delta",
+        ]
+        assert collected[1].content == "hmm ok"
+        assert collected[2].content == "hello world"
+
+    @pytest.mark.asyncio
+    async def test_logos_flushes_pending_delta_before_another_event(self):
+        """长 delta 合并; 遇到下一种事件前把还没吐出的文本先 flush 掉."""
+        session = FakeRunSession()
+        ego = FakeRunEgo(session)
+        run = self._run(session=session, ego=ego, thinking=FakeRunThinking())
+        long_text = "x" * 60
+        async with run:
+            await session.emit(self._text_chunk(long_text, seq=1))
+            await session.emit(dsh_event(
+                "tool/call", {"callId": "c1", "name": "mystery_tool", "arguments": "{}"}, seq=2,
+            ))
+            await session.emit(dsh_event("turn/end", {"turn": 1}, seq=3))
+            collected = []
+            async for delta in run.logos():
+                collected.append(delta)
+        names = [d.event for d in collected]
+        assert names == [
+            "ghost/lifecycle/thinking",
+            "ghost/content/delta",
+            "dsh/tool/call",
+        ]
+        assert collected[1].content == long_text
 
     @pytest.mark.asyncio
     async def test_tool_event_summary_prefers_the_callers_own_description(self):
