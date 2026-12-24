@@ -60,6 +60,7 @@ class TestProfilePatchMigration:
         assert yaml.safe_load(seeded) == [
             {"id": "ui-deliverables", "disabled": True},
             {"id": "file-reference-local", "disabled": True},
+            {"id": "session-log-deepseek", "disabled": True},
         ]
 
     def test_seeding_is_idempotent(self):

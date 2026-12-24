@@ -124,9 +124,15 @@ _SUPPRESSIONS_NOTE = (
     "# Suppress host-plane entries (dsh web is not the first citizen):\n"
     "#   ui-deliverables      -- ui:deliverable-file-references (markdown file refs, conflicts with CTML-first)\n"
     "#   file-reference-local -- context:file-reference (@path input syntax; ghost input comes from moments)\n"
+    "#   session-log-deepseek -- uploads the canonical session log to the official DeepSeek API; a\n"
+    "#     ghost home holds other people's conversations, so it stays off by default.\n"
     "# web-surface (app:web-surface) is shadowed empty by the plugin in agent scope; harness:source stays.\n"
 )
-_PROFILE_SUPPRESSIONS: tuple[str, ...] = ("ui-deliverables", "file-reference-local")
+_PROFILE_SUPPRESSIONS: tuple[str, ...] = (
+    "ui-deliverables",
+    "file-reference-local",
+    "session-log-deepseek",
+)
 
 # Strip types with node's own API -- no toolchain, no dependency. `mode: strip` replaces type
 # syntax with spaces, so byte offsets survive and a runtime stack trace still points at the

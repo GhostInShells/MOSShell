@@ -1431,6 +1431,12 @@ class DshLauncher(DshConnection):
         extra_env: dict[str, str] = {}
         if self.config.home is not None:
             extra_env["DSH_HOME"] = str(self.config.home)
+            # The single-file (pkg) dsh runtime unpacks native addons — sharp/libvips on the
+            # image path — under $PKG_NATIVE_CACHE_PATH (default ~/.cache/pkg). Keep that cache
+            # inside the home: it is under the host's write boundary, while ~/.cache may not be.
+            native_cache = Path(self.config.home) / "cache" / "pkg-native"
+            native_cache.mkdir(parents=True, exist_ok=True)
+            extra_env.setdefault("PKG_NATIVE_CACHE_PATH", str(native_cache))
         managed_process = await self._subprocess_manager.execute(
             *args,
             name="dsh",
