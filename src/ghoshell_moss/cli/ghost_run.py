@@ -50,7 +50,7 @@ _WORKER_ENV = "MOSS_GHOST_WORKER"
 @click.option(
     "--sandbox",
     type=click.Choice(["on", "off"]),
-    default="on",
+    default="off",
     show_default=True,
     help="OS file-write boundary for the headless host worker: project home + temp dirs writable, "
          "everything else denied; reads/network open. TUI is not sandboxed. off = run unconfined.",
