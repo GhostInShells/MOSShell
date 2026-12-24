@@ -196,6 +196,13 @@ class ZenohOperator(ServiceOperator):
         )
         return [m for m in metas if m is not None]
 
+    async def get_all_services(self) -> list[ServiceMeta]:
+        pairs = list(set(self._live_services()))
+        metas = await asyncio.gather(
+            *[self._fetch_meta(d, k) for d, k in pairs],
+        )
+        return [m for m in metas if m is not None]
+
     def on_service_start(
             self,
             kind: str,

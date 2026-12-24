@@ -187,6 +187,14 @@ class ServiceOperator(ABC):
         """All service kinds declared at a given ``address``."""
 
     @abstractmethod
+    async def get_all_services(self) -> list[ServiceMeta]:
+        """All currently declared (and live) services, of every kind.
+
+        The discovery surface for a consumer that does not know the kinds in
+        advance — e.g. a gateway that routes by the kind carried in the meta.
+        """
+
+    @abstractmethod
     def on_service_start(
             self,
             kind: str,

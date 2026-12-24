@@ -511,6 +511,18 @@ class Matrix(Facade):
         await self.add_lifecycle_object(server)
         return server
 
+    async def register(self, service: 'MatrixLifecycleObject') -> 'MatrixLifecycleObject':
+        """Register a runtime object into this matrix's lifecycle (entered with the matrix).
+
+        The entry point for a service built on the caller side — an ``RpcService``::
+
+            rpc = RpcService.new(matrix, type="agent_swarm", name="hive-1")
+            rpc.register("call", Request, Response, callback)
+            await matrix.register(rpc)
+        """
+        await self.add_lifecycle_object(service)
+        return service
+
     async def connect_service(self, client_cls: Type[CLIENT]) -> CLIENT:
         """Start a Service Client through its Facade or Adapter and register it with the Matrix lifecycle. """
         client = client_cls.new(self)

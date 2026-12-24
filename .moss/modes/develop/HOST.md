@@ -3,6 +3,7 @@ bringup_nodes:
 - nodes/screens/screen_manager
 - nodes/os/file_editor
 - nodes/os/terminal
+- nodes/system/gateway
 description: develop mode — development as human-machine collaboration; align first, act
   second, keep the human in the loop
 exclude_node_paths: []
