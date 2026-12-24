@@ -969,3 +969,36 @@ async def test_say_lives_on_the_root_and_speech_is_no_longer_a_gated_child():
         # the module's say is the streaming one (chunks__), not a bespoke text-only verb.
         cmd = runtime.get_command("say")
         assert "chunks__" in cmd.meta().interface
+
+
+@pytest.mark.asyncio
+async def test_ghost_talk_bullets_are_queued_and_paced(monkeypatch):
+    """ClauseTopic text now arrives before playback — the mirror must not launch
+    all of it at once: pieces queue up and fly one by one with a gap."""
+    import ghoshell_screen_manager.channel as ch
+
+    monkeypatch.setattr(ch, "_GHOST_TALK_GAP", 0.05)
+    rec = Recorder()
+    feed = _FakeClauses()
+    chan = build_screen_channel(
+        ScreenModel(), surface=rec, audio=MockAudioSource(), clauses=feed
+    )
+
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        # two sentences arrive at once (text-first ClauseTopic) — they must not
+        # launch together
+        await feed.handler(_Clause("第一句到页面。", "ghost"))
+        await feed.handler(_Clause("第二句也要到。", "ghost"))
+        await asyncio.sleep(0.01)
+        bullets = [f for f in rec.of("veil") if f.get("gesture") == "danmaku"]
+        assert [b["content"] for b in bullets] == ["第一句到页面。"]
+        await asyncio.sleep(0.12)
+        bullets = [f for f in rec.of("veil") if f.get("gesture") == "danmaku"]
+        assert [b["content"] for b in bullets] == ["第一句到页面。", "第二句也要到。"]
+        await runtime.execute_command("stage", kwargs={"talk": "off"})
+
+    # a long single sentence is cut short instead of flying as one long banner
+    assert ch._talk_pieces("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十")
+    assert all(len(p) <= ch._GHOST_TALK_MAX_CHARS for p in
+               ch._talk_pieces("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十"))

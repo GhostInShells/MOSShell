@@ -175,6 +175,25 @@ DEFAULT_TALK_SIZE = 32
 # 工具调用和我说话走同一根带子, 但它是旁注不是台词: 比正文小一档, 不另开旋钮.
 _TOOL_LINE_RATIO = 0.75
 
+# 我说的话被切句之后, 文本是一次性到齐的 (ClauseTopic 不等播放) —— 所以弹幕
+# 不能跟着一起瞬间起飞, 要隔着 _GHOST_TALK_GAP 秒一条条排队飘出去; 太长的一句
+# 按说话的方式再切成短段 (与 stage.say 同一个切法).
+_GHOST_TALK_GAP = 1.5
+_GHOST_TALK_MAX_CHARS = 28
+
+
+def _talk_pieces(text: str, max_chars: int = _GHOST_TALK_MAX_CHARS) -> list[str]:
+    pieces: list[str] = []
+    rest = (text or "").strip()
+    while rest:
+        piece, nxt = _cut_speech(rest, max_chars)
+        if not piece:
+            piece, nxt = rest[:max_chars].strip(), rest[max_chars:]
+        if piece:
+            pieces.append(piece)
+        rest = nxt.lstrip()
+    return pieces
+
 
 def build_screen_channel(
     model: ScreenModel,
@@ -766,9 +785,26 @@ def build_screen_channel(
     # the mirror as a whole (one screen, one viewing distance), not of a command.
     stage_flags: dict[str, Any] = {"talk": DEFAULT_TALK, "size": DEFAULT_TALK_SIZE}
     _live_bullets: set[asyncio.Task] = set()
+    # 我的句子到弹幕之间的一条队列: _on_clause 只入队, worker 一条条隔着间隔发.
+    _ghost_talk_queue: asyncio.Queue[str] = asyncio.Queue()
+    _ghost_talk_task: asyncio.Task | None = None
     # The delta stream currently open on the page ("" | "reasoning" | "content"), so
     # the next event of another kind can close it explicitly.
     _delta_stream: str = ""
+
+    async def _ghost_talk_worker() -> None:
+        try:
+            while True:
+                piece = await _ghost_talk_queue.get()
+                bullet = asyncio.create_task(_send_danmaku(
+                    piece, duration=8.0, motion="rtl", size=stage_flags["size"],
+                    overlap=True,
+                ))
+                _live_bullets.add(bullet)
+                bullet.add_done_callback(_live_bullets.discard)
+                await asyncio.sleep(_GHOST_TALK_GAP)
+        except asyncio.CancelledError:
+            pass
 
     async def _on_clause(clause: Any) -> None:
         """A finished sentence, mirrored onto the stage — legibly.
@@ -794,16 +830,13 @@ def build_screen_channel(
             # 说侧的 clause 到了 —— 屏上每一个"站在那儿的东西"都该跟着动嘴。
             # 一条独立的帧: 弹幕管文字, 这一条管身体, 两者各自可以缺席.
             await _emit({"type": "mouth", "role": "ghost", "chars": len(text)})
-            # Fired, not awaited: a bullet lives seconds, and a mirror that awaits
-            # each one makes every later sentence arrive seconds late.
-            # One band, not the whole stage: my lines arriving from the right are
-            # a second voice, and a voice that shows up everywhere is noise.
-            bullet = asyncio.create_task(_send_danmaku(
-                text, duration=8.0, motion="rtl", size=stage_flags["size"],
-                overlap=True,
-            ))
-            _live_bullets.add(bullet)
-            bullet.add_done_callback(_live_bullets.discard)
+            # 文本一到就切句, 但不立即一起飞: 入队, 由 worker 隔着 _GHOST_TALK_GAP
+            # 一条条发 (弹幕是一句一句的, 不是一瞬间全屏). 长句再按说话的方式切短.
+            nonlocal _ghost_talk_task
+            for piece in _talk_pieces(text):
+                _ghost_talk_queue.put_nowait(piece)
+            if _ghost_talk_task is None or _ghost_talk_task.done():
+                _ghost_talk_task = asyncio.create_task(_ghost_talk_worker())
             # 我的句子飞成弹幕，不入底部的字幕框；但对话列表（抽屉）要看到双方，
             # 所以带一个 log_only 帧，页面只把它记进列表，不画到舞台上。
             await _emit({"type": "talk", "text": text, "role": "ghost",
@@ -898,6 +931,12 @@ def build_screen_channel(
             if _delta_stream:
                 await _emit({"type": "stream_end", "stream": _delta_stream})
                 _delta_stream = ""
+            nonlocal _ghost_talk_task
+            if _ghost_talk_task is not None and not _ghost_talk_task.done():
+                _ghost_talk_task.cancel()
+            _ghost_talk_task = None
+            while not _ghost_talk_queue.empty():
+                _ghost_talk_queue.get_nowait()
             await _emit({"type": "stream_reset"})
             await _emit({"type": "talk", "clear": True})
             await _emit({"type": "state", "thinking": False})
