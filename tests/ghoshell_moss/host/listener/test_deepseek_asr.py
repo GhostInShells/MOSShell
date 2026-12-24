@@ -172,27 +172,16 @@ async def test_commit_flushes_clause_and_tail(monkeypatch):
 # ── provider 降级选择 ──
 
 
-class _FakeCon:
-    def __init__(self, store, logger):
-        self._store = store
-        self._logger = logger
-
-    def force_fetch(self, key):
-        from ghoshell_moss.contracts.configs import ConfigStore
-        from ghoshell_moss.contracts.logger import LoggerItf
-        if key is ConfigStore:
-            return self._store
-        if key is LoggerItf:
-            return self._logger
-        raise LookupError(key)
-
-
 def _provider(tmp_path, environ):
-    from ghoshell_moss.contracts.configs import YamlConfigStore
+    from ghoshell_container import Container
+    from ghoshell_moss.contracts.configs import ConfigStore, YamlConfigStore
+    from ghoshell_moss.contracts.logger import LoggerItf
     from ghoshell_moss.contracts.workspace import LocalStorage
 
     store = YamlConfigStore(LocalStorage(tmp_path), environ=environ)
-    con = _FakeCon(store, logging.getLogger("test"))
+    con = Container()
+    con.set(ConfigStore, store)
+    con.set(LoggerItf, logging.getLogger("test"))
     return AudioASRProvider().factory(con)
 
 
@@ -213,6 +202,15 @@ def test_asr_provider_stays_volcengine_with_seed_key(tmp_path):
 
     asr = _provider(tmp_path, {"SEED_API_KEY": "seed-key"})
     assert isinstance(asr, VolcengineSaucASR)
+
+
+def test_asr_provider_use_env_picks_deepseek(tmp_path):
+    asr = _provider(tmp_path, {
+        "SEED_API_KEY": "seed-key",
+        "DEEPSEEK_API_KEY": "sk-test",
+        "MOSS_ASR_PROVIDER": "deepseek_asr",
+    })
+    assert isinstance(asr, DeepSeekASR)
 
 
 @pytest.mark.asyncio

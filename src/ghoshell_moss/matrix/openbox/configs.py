@@ -13,12 +13,14 @@
 
 from ghoshell_moss.contracts.llms import LLMConfig
 from ghoshell_moss.host.audios.miniaudio_impl.configs import MiniAudioFactoryConfig
+from ghoshell_moss.host.providers.audio_asr_provider import ASRManagerConfig
 from ghoshell_moss.host.providers.tts_service_provider import TTSManagerConfig
 from ghoshell_moss.mcp.config import MCPHubConfig
 
 __all__ = [
     'llm_config',
     'tts_config',
+    'asr_config',
     'miniaudio_factory_config',
     'mcp_hub_config',
 ]
@@ -26,8 +28,11 @@ __all__ = [
 # LLM 配置中心 (conf: llms)
 llm_config = LLMConfig()
 
-# TTS 语音合成 (conf: tts_factory)
+# TTS 语音合成 (conf: tts_manager)
 tts_config = TTSManagerConfig()
+
+# ASR 语音识别 (conf: asr_manager)
+asr_config = ASRManagerConfig()
 
 # miniaudio 音频设备 (conf: miniaudio_factory) — 播放/采集是同一个 factory 的一对 stream,
 # 共享设备几何 (采样率等), 不再各自声明配置.

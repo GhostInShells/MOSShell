@@ -6,5 +6,11 @@ audio_capture.*
 miniaudio_factory.*
 mcp_hub.*
 tts_factory.*
+tts_manager.*
+seed_tts_conf.*
+deepseek_tts.*
+mimo_tts.*
 seed_asr_config.*
+asr_manager.*
+deepseek_asr_config.*
 listener_etiquette.*

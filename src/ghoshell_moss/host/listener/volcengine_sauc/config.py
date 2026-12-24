@@ -110,7 +110,8 @@ class VolcengineSaucConfig(ConfigType):
     def conf_name(cls) -> str:
         return 'seed_asr_config'
 
-    def validate_configuration(self) -> None:
+    def validate_configuration(self) -> str | None:
         """resolved 后自校验: api_key 非空 (env 缺失时 resolve 保留 $VAR 占位)."""
         if not self.api_key or self.api_key.startswith("$"):
-            raise ValueError("Volcengine ASR env not set: api_key")
+            return "Volcengine ASR env not set: SEED_API_KEY"
+        return None

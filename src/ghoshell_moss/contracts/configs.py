@@ -89,6 +89,12 @@ class ConfigType(BaseModel, ABC):
             json_schema=cls.model_json_schema(),
         )
 
+    def validate_configuration(self) -> str | None:
+        """override for business validation for a service, such as env key.
+        return error or None as passed
+        """
+        return None
+
 
 CONF_TYPE = TypeVar('CONF_TYPE', bound=ConfigType)
 

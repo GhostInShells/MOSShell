@@ -68,7 +68,8 @@ class DeepSeekASRConf(ConfigType):
     def resolved_api_key(self) -> str:
         return self.unwrap_env(self.api_key)
 
-    def validate_configuration(self) -> None:
+    def validate_configuration(self) -> str | None:
         """resolved 后自校验: api_key 非空 (env 缺失时 resolve 保留 $VAR 占位)."""
         if not self.api_key or self.api_key.startswith("$"):
-            raise ValueError("DeepSeek ASR env not set: api_key")
+            return "DeepSeek ASR env not set: DEEPSEEK_API_KEY"
+        return None

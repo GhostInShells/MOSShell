@@ -7,6 +7,7 @@ from ghoshell_moss.message import unique_id
 from pydantic import Field
 
 from ghoshell_moss.contracts.speech import AudioFormat, TTSInfo
+from ghoshell_moss.contracts.configs import ConfigType
 
 from pydantic import BaseModel
 
@@ -353,7 +354,7 @@ _Head = dict[str, Any]
 _Url = str
 
 
-class VolcengineTTSConf(BaseModel):
+class VolcengineTTSConf(ConfigType):
     """
     火山引擎 tts 基础配置.
     """
@@ -459,6 +460,19 @@ class VolcengineTTSConf(BaseModel):
                 additions=additions,
             ),
         )
+
+    @classmethod
+    def conf_name(cls) -> str:
+        return "seed_tts_conf"
+
+    def validate_configuration(self) -> str | None:
+        if self.api_key and not self.api_key.startswith("$"):
+            return None
+        # legacy console credentials (app_key + access_token) stay supported for compatibility.
+        for v in (self.app_key, self.access_token):
+            if not v or v.startswith("$") or not v.strip():
+                return "Volcengine TTS without proper api_key (set SEED_API_KEY)"
+        return None
 
     def to_tts_info(self, current_tone: str = "") -> TTSInfo:
         return TTSInfo(

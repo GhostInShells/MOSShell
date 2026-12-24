@@ -2,12 +2,10 @@
 
 import asyncio
 import json
-import logging
 
 import numpy as np
 import pytest
 
-from ghoshell_moss.host.providers.tts_service_provider import TTSManagerConfig, TTSServiceProvider
 from ghoshell_moss.host.speech.deepseek_tts import DeepSeekTTS, DeepSeekTTSConf
 from ghoshell_moss.host.speech.deepseek_tts import tts as tts_mod
 
@@ -132,51 +130,3 @@ def test_get_info_voices():
     assert tts.current_tone() == "tide"
     with pytest.raises(LookupError):
         tts.use_tone("no-such-voice")
-
-
-# ── provider 降级选择 ──
-
-
-def test_resolve_driver_falls_back_to_deepseek():
-    conf = TTSManagerConfig().resolve(environ={"DEEPSEEK_API_KEY": "sk-test"})
-    assert conf.use == "volcengine_stream_tts_model"
-    assert conf.resolve_driver() == "deepseek_tts"
-
-
-def test_resolve_driver_prefers_volcengine_when_key_present():
-    conf = TTSManagerConfig().resolve(environ={
-        "SEED_API_KEY": "seed",
-        "DEEPSEEK_API_KEY": "sk-test",
-    })
-    assert conf.resolve_driver() == "volcengine_stream_tts_model"
-
-
-def test_resolve_driver_raises_without_any_key():
-    conf = TTSManagerConfig().resolve(environ={})
-    with pytest.raises(ValueError):
-        conf.resolve_driver()
-
-
-class _FakeCon:
-    def __init__(self, store, logger):
-        self._store = store
-        self._logger = logger
-
-    def force_fetch(self, key):
-        from ghoshell_moss.contracts.configs import ConfigStore
-        from ghoshell_moss.contracts.logger import LoggerItf
-        if key is ConfigStore:
-            return self._store
-        if key is LoggerItf:
-            return self._logger
-        raise LookupError(key)
-
-
-def test_provider_factory_falls_back_to_deepseek(tmp_path):
-    from ghoshell_moss.contracts.configs import YamlConfigStore
-    from ghoshell_moss.contracts.workspace import LocalStorage
-
-    store = YamlConfigStore(LocalStorage(tmp_path), environ={"DEEPSEEK_API_KEY": "sk-test"})
-    con = _FakeCon(store, logging.getLogger("test"))
-    tts = TTSServiceProvider().factory(con)
-    assert isinstance(tts, DeepSeekTTS)

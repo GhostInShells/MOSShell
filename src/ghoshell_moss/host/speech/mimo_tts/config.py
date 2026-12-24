@@ -1,5 +1,6 @@
 import os
 from pydantic import BaseModel, Field
+from ghoshell_moss.contracts.configs import ConfigType
 from ghoshell_moss.contracts.speech import (
     TTSInfo,
     AudioFormat,
@@ -33,7 +34,7 @@ class MiMoSpeakerConf(BaseModel):
     description: str = Field(default="", description="音色描述")
 
 
-class MiMoTTSConf(BaseModel):
+class MiMoTTSConf(ConfigType):
     """MiMo HTTP TTS 配置"""
 
     api_key: str = Field(default="$MIMO_API_KEY", description="MiMo API key")
@@ -57,6 +58,15 @@ class MiMoTTSConf(BaseModel):
         description="可用音色",
     )
     default_speaker: str = Field(default="冰糖", description="默认音色展示名")
+
+    @classmethod
+    def conf_name(cls) -> str:
+        return 'mimo_tts'
+
+    def validate_configuration(self) -> str | None:
+        if not self.api_key or self.api_key.startswith("$"):
+            return "MiMo TTS env not set: MIMO_API_KEY"
+        return None
 
     @classmethod
     def unwrap_env(cls, value: str, default: str = "") -> str:
