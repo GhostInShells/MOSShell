@@ -2,20 +2,20 @@
 
 The screen's voice reuses the core speech implementation (``SpeechChannelModule`` →
 ``say(chunks__)``, streaming synthesis, progress, interruption, mute): only the
-player differs. ``PageAudioPlayer`` collects one utterance's PCM and hands it to the
-page as a single WAV over the WS ``speech_audio`` frame, then waits for the page to
-acknowledge that it finished playing (``speech_done``). The page is the audio device
-here, so its clock is the truth — the host does not guess playback duration.
+player differs. ``PageAudioPlayer`` forwards each synthesized PCM chunk to the page
+as a ``speech_chunk`` frame as soon as it arrives (so the first sound is heard
+without waiting for the whole line to synthesize), then sends a ``speech_end``
+marker and waits for the page's ``speech_done`` acknowledgement — the page is the
+audio device here, so its clock decides when the utterance is really over.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
-import io
 import logging
 import time
-import wave
 from typing import Any, Callable
 
 import numpy as np
@@ -33,13 +33,7 @@ __all__ = ["PageAudioPlayer", "build_page_speech"]
 
 
 class PageAudioPlayer(StreamAudioPlayer):
-    """A stream player whose audio device is the browser page.
-
-    One utterance (all chunks added for a stream) is sent as one WAV — chunked
-    streaming is not needed when the page can decode a whole blob in one Audio
-    element; what matters is that we wait for the page's ``speech_done`` before
-    saying the utterance is over.
-    """
+    """A stream player whose audio device is the browser page."""
 
     audio_type = AudioFormat.PCM_S16LE
     channels = 1
@@ -49,27 +43,43 @@ class PageAudioPlayer(StreamAudioPlayer):
         self._surface = surface
         self._logger = logger or logging.getLogger("moss")
         self._chunks: dict[str, dict] = {}
-        self._seq = 0
-        self._current_id = ""
         self._observers: list[Callable[[PlaybackSample], None]] = []
         self._on_play: list[Callable[[np.ndarray], None]] = []
         self._on_play_done: list[Callable[[], None]] = []
+        self._out: asyncio.Queue[dict | None] | None = None
+        self._sender: asyncio.Task | None = None
         self._playing = False
         self._closed = False
 
     async def start(self) -> None:
-        pass
+        if self._sender is None:
+            self._out = asyncio.Queue()
+            self._sender = asyncio.create_task(self._send_loop(), name="screen-speech-sender")
+
+    async def _send_loop(self) -> None:
+        assert self._out is not None
+        while True:
+            frame = await self._out.get()
+            if frame is None:
+                return
+            try:
+                await self._surface.broadcast(frame)
+            except Exception:  # noqa: BLE001 — a gone page must not kill the player
+                self._logger.debug("screen speech frame dropped", exc_info=True)
 
     async def close(self) -> None:
         await self.clear()
+        if self._sender is not None and self._out is not None:
+            self._out.put_nowait(None)
+            with contextlib.suppress(Exception):
+                await self._sender
+            self._sender = None
         self._closed = True
 
     async def clear(self) -> None:
         self._chunks.clear()
-        try:
-            await self._surface.broadcast({"type": "speech_stop"})
-        except Exception:  # noqa: BLE001 — a gone page must not break clear
-            pass
+        if self._out is not None:
+            self._out.put_nowait({"type": "speech_stop"})
         self._playing = False
 
     def add(
@@ -95,11 +105,24 @@ class PageAudioPlayer(StreamAudioPlayer):
             self.channels = int(channels)
         if int(rate) != self.sample_rate:
             samples = _resample(samples, origin_rate=int(rate), target_rate=self.sample_rate)
-        entry = self._chunks.setdefault(stream_id, {"parts": [], "text": [], "duration": 0.0})
+        sid = stream_id or "page-speech"
+        entry = self._chunks.setdefault(sid, {"parts": [], "text": [], "duration": 0.0})
         entry["parts"].append(samples)
         entry["text"].append(text or "")
         entry["duration"] += len(samples) / self.sample_rate if self.sample_rate else 0.0
         total = sum(e["duration"] for e in self._chunks.values())
+        self._playing = True
+        for callback in list(self._on_play):
+            with contextlib.suppress(Exception):
+                callback(samples)
+        if self._out is not None and samples.size:
+            self._out.put_nowait({
+                "type": "speech_chunk",
+                "speech_id": sid,
+                "rate": int(self.sample_rate),
+                "channels": int(self.channels),
+                "data": base64.b64encode(samples.tobytes()).decode("ascii"),
+            })
         return time.time() + total
 
     def observe(self, callback: Callable[[PlaybackSample], None]) -> Callable[[], None]:
@@ -132,15 +155,6 @@ class PageAudioPlayer(StreamAudioPlayer):
     def is_closed(self) -> bool:
         return self._closed
 
-    def _wav_bytes(self, audio: np.ndarray) -> bytes:
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(int(self.channels))
-            wf.setsampwidth(2)
-            wf.setframerate(int(self.sample_rate))
-            wf.writeframes(audio.tobytes())
-        return buf.getvalue()
-
     async def wait_play_done(self, timeout: float | None = None) -> None:
         if not self._chunks:
             return
@@ -154,16 +168,11 @@ class PageAudioPlayer(StreamAudioPlayer):
             stream_id = sid
             duration += entry["duration"]
         audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.int16)
-        self._seq += 1
-        speech_id = f"{stream_id}#{self._seq}"
-        self._current_id = speech_id
-        self._playing = True
-        for callback in list(self._on_play):
-            with contextlib.suppress(Exception):
-                callback(audio)
+        speech_id = stream_id or "page-speech"
         waiter = self._surface.add_speech_waiter(speech_id)
         try:
-            await self._surface.speech_audio(self._wav_bytes(audio), speech_id=speech_id)
+            if self._out is not None:
+                self._out.put_nowait({"type": "speech_end", "speech_id": speech_id})
             wait_timeout = timeout if timeout is not None else duration + 15.0
             try:
                 await asyncio.wait_for(waiter.wait(), timeout=wait_timeout)
@@ -174,13 +183,12 @@ class PageAudioPlayer(StreamAudioPlayer):
                 )
             except asyncio.CancelledError:
                 # interrupted / cleared while the page is still playing: cut the page.
-                with contextlib.suppress(Exception):
-                    await self._surface.broadcast({"type": "speech_stop"})
+                if self._out is not None:
+                    self._out.put_nowait({"type": "speech_stop"})
                 raise
         finally:
             self._surface.discard_speech_waiter(speech_id, waiter)
             self._playing = False
-            self._current_id = ""
         # The page has actually finished playing: report one sample for the utterance so
         # played seconds and clause alignment mean something on the host too.
         if audio.size and self.sample_rate:

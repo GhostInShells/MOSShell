@@ -116,8 +116,12 @@ function route(f) {
       setHeard('ASR 出错：' + (f.message || ''));
       break;
     }
-    case 'speech_audio': {
-      if (f.data) enqueueSpeech(f.mime || 'audio/wav', f.data, f.speech_id || '');
+    case 'speech_chunk': {
+      if (f.data) enqueueSpeechChunk(f.data, f.rate || 24000, f.channels || 1, f.speech_id || '');
+      break;
+    }
+    case 'speech_end': {
+      endSpeechStream(f.speech_id || '');
       break;
     }
     case 'speech_stop': {
