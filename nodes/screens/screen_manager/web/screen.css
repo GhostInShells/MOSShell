@@ -290,7 +290,7 @@
   .mode-chip:hover { background: rgba(255, 255, 255, .06); color: #dfe9f2; }
   .mode-chip.on { color: #8fd0ff; border-color: rgba(120, 200, 255, .45); background: rgba(120, 200, 255, .1); }
   #voice-input {
-    display: none; align-items: flex-end; gap: 6px; padding: 5px 6px 5px 14px; min-height: 42px;
+    display: none; width: 360px; align-items: flex-end; gap: 6px; padding: 5px 6px 5px 14px; min-height: 42px;
     border-radius: 21px; background: rgba(12, 12, 22, .94); border: 1px solid var(--rail-border);
     cursor: text; transition: border-color .15s, box-shadow .15s;
   }
@@ -299,7 +299,7 @@
     border-color: rgba(120, 200, 255, .6); box-shadow: 0 0 0 3px rgba(120, 200, 255, .16);
   }
   #voice-input textarea {
-    flex: 1; min-width: 300px; padding: 6px 4px; margin: 0; border: none; outline: none; resize: none;
+    flex: 1; min-width: 0; padding: 6px 4px; margin: 0; border: none; outline: none; resize: none;
     background: transparent; color: #e9f1f8; font-family: inherit; font-size: 14px; line-height: 1.45;
     max-height: 160px; overflow-y: hidden;
   }
@@ -974,9 +974,11 @@
 
   /* ===== ghost stream bubbles（右下）：thinking / answer 流式气泡 ===== */
   #ghost-bubbles {
-    position: fixed; right: 22px; bottom: 300px; z-index: 34;
-    display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
-    max-width: min(420px, 42vw); pointer-events: none;
+    /* 和语音列对齐：JS 把顶边钉在 #voice-wrap 顶边、放在它左侧（同静音输入框宽 360px），
+       默认值只是 CSS 兜底。 */
+    position: fixed; right: 88px; bottom: 282px; z-index: 34;
+    display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+    width: 360px; max-width: min(360px, 42vw); pointer-events: none;
   }
   .ghost-bubble {
     display: none; max-width: 100%; padding: 8px 12px; border-radius: 12px;
@@ -997,7 +999,7 @@
   }
   .ghost-bubble .bubble-text::-webkit-scrollbar { display: none; }
   .ghost-bubble.thinking { color: #a9b8cc; border-color: rgba(150, 140, 255, .22); }
-  .ghost-bubble.thinking .bubble-text { max-height: 54px; }
+  .ghost-bubble.thinking .bubble-text { max-height: 74px; }
   .ghost-bubble.answer {
     color: #e9f1f8; border-color: rgba(120, 200, 255, .42); cursor: pointer;
     background: rgba(20, 18, 38, .94);

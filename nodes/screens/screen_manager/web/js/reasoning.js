@@ -18,9 +18,21 @@ function _reasonBlockText(kind) {
   return '';
 }
 
+function _placeBubbles() {
+  // 贴在语音列（#voice-wrap）左侧：气泡顶边与按钮列顶边齐平，宽度与静音输入框一致。
+  const el = document.getElementById('ghost-bubbles');
+  const wrap = document.getElementById('voice-wrap');
+  if (!el || !wrap) return;
+  const r = wrap.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  el.style.top = r.top + 'px';
+  el.style.bottom = 'auto';
+  el.style.right = (window.innerWidth - r.left + 10) + 'px';
+}
+
 function _showBubble(id) {
   const el = document.getElementById(id);
-  if (el) el.classList.add('on');
+  if (el) { _placeBubbles(); el.classList.add('on'); }
 }
 function _hideBubble(id) {
   const el = document.getElementById(id);
@@ -170,3 +182,16 @@ document.getElementById('bubble-answer')?.addEventListener('click', () => {
 });
 
 syncReasoningIcon();
+
+window.addEventListener('resize', _placeBubbles);
+// 拖拽 voice-bar 或展开模式菜单/输入框时，语音列会动：气泡跟着重新锚定。
+{
+  const wrap = document.getElementById('voice-wrap');
+  if (wrap && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(_placeBubbles).observe(wrap);
+  }
+  const bar = document.getElementById('voice-bar');
+  if (bar && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(_placeBubbles).observe(bar, { attributes: true, attributeFilter: ['style', 'class'] });
+  }
+}
