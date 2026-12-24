@@ -178,14 +178,37 @@
   #voice-bar.hidden { display: none; }
   /* 两个小（grip / home 30px）+ 两个大（打断 / 大按钮 58px），同轴居中；
      列里所有件都按中线对齐，不能按右边对齐 —— 否则宽度不同会让它们错位。 */
+  /* 不在 home 时整组控件收成一个 Ghost 图标（可拖、大一点、点击展开/收起）.
+     home 时照旧是展开的控件列. */
+  #voice-ghost-icon {
+    display: none; align-items: center; justify-content: center;
+    width: 46px; height: 46px; padding: 0; cursor: grab; touch-action: none; user-select: none;
+    border-radius: 50%; background: rgba(22, 20, 42, .94); color: #c9c6ff;
+    border: 1px solid rgba(150, 140, 255, .55);
+    box-shadow: 0 0 0 1px rgba(150, 140, 255, .2), 0 0 20px rgba(150, 140, 255, .45);
+    transition: transform .15s, box-shadow .15s;
+  }
+  #voice-ghost-icon:hover { transform: scale(1.06); box-shadow: 0 0 0 1px rgba(150, 140, 255, .35), 0 0 26px rgba(150, 140, 255, .65); }
+  #voice-ghost-icon.dragging { cursor: grabbing; }
+  body.not-home #voice-ghost-icon { display: flex; }
+  body.not-home #voice-grip { display: none; }
+  /* collapsed: only the ghost icon remains; expanded: the whole column (icon acts as collapse). */
+  body.voice-collapsed #voice-bar > :not(#voice-wrap) { display: none !important; }
+  body.voice-collapsed #voice-wrap > :not(#voice-ghost-icon) { display: none !important; }
+  body.voice-collapsed #qa-prompt, body.voice-collapsed #ghost-bubbles { display: none !important; }
   #voice-grip {
     display: flex; align-items: center; justify-content: center;
     width: 30px; height: 30px; padding: 0; cursor: grab; touch-action: none; user-select: none;
-    border-radius: 50%; background: rgba(14, 13, 28, .72); color: #7e8ea0;
-    border: 1px solid rgba(150, 140, 255, .22);
-    opacity: .72; transition: opacity .15s, color .15s, border-color .15s;
+    border-radius: 50%; background: rgba(22, 20, 42, .9); color: #a9b4e8;
+    border: 1px solid rgba(150, 140, 255, .32);
+    /* 拖拽手柄要有可见的光晕: 不然它看上去跟别的圆钮一样, 没人知道这块面板能被拖. */
+    box-shadow: 0 0 0 1px rgba(150, 140, 255, .14), 0 0 12px rgba(150, 140, 255, .26);
+    opacity: .86; transition: opacity .15s, color .15s, border-color .15s, box-shadow .15s;
   }
-  #voice-grip:hover { opacity: 1; color: #dfe9f2; border-color: rgba(150, 140, 255, .45); }
+  #voice-grip:hover {
+    opacity: 1; color: #f0f2ff; border-color: rgba(150, 140, 255, .65);
+    box-shadow: 0 0 0 1px rgba(150, 140, 255, .3), 0 0 18px rgba(150, 140, 255, .55);
+  }
   #voice-grip.dragging { cursor: grabbing; }
   #voice-home {
     display: flex; align-items: center; justify-content: center;

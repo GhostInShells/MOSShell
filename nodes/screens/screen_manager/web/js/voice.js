@@ -30,6 +30,10 @@ function downsampleTo16k(f32, srcRate) {
 const VOICE_MODES = { free_auto: '自由聆听', ptt: '按住说话', silent: '静音输入' };
 let micOn = false;
 let micMode = 'ptt';
+try {
+  const savedMode = localStorage.getItem('moss-voice-mode');
+  if (savedMode && ['ptt', 'free_auto', 'silent'].includes(savedMode)) micMode = savedMode;
+} catch (e) { /* private mode: keep default */ }
 let voiceModesOpen = false;
 let pttHolding = false;
 let pttSource = '';   // 'pointer' | 'key' — 谁按住的，就由谁松开
@@ -210,6 +214,7 @@ function setMode(mode) {
   cancelPttTail();
   if (micOn) stopMic();
   micMode = VOICE_MODES[mode] ? mode : 'ptt';
+  try { localStorage.setItem('moss-voice-mode', micMode); } catch (e) { /* ignore */ }
   reportInput();
   voiceModesOpen = false;
   setHeard('');
@@ -513,15 +518,77 @@ voiceText?.addEventListener('paste', (ev) => {
 // ===== home 快捷 / 整组拖拽复位 / 顶栏显隐开关 =====
 const voiceHome = document.getElementById('voice-home');
 const voiceGrip = document.getElementById('voice-grip');
+const voiceGhostIcon = document.getElementById('voice-ghost-icon');
 const voiceBarEl = document.getElementById('voice-bar');
+const GHOST_ICONS = {
+  idle: '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19V10a6 6 0 0 1 12 0v9l-2-1.6L14 19l-2-1.6L10 19l-2-1.6L6 19Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="9.6" cy="10.5" r="1.2" fill="currentColor"/><circle cx="14.4" cy="10.5" r="1.2" fill="currentColor"/></svg>',
+  thinking: '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19V10a6 6 0 0 1 12 0v9l-2-1.6L14 19l-2-1.6L10 19l-2-1.6L6 19Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="9.6" cy="10.5" r="1.2" fill="currentColor"/><circle cx="14.4" cy="10.5" r="1.2" fill="currentColor"/><circle cx="19.5" cy="6" r="1.1" fill="currentColor"/><circle cx="21.6" cy="3.6" r="0.9" fill="currentColor"/></svg>',
+  listening: '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19V10a6 6 0 0 1 12 0v9l-2-1.6L14 19l-2-1.6L10 19l-2-1.6L6 19Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 11.5a3 3 0 0 1 6 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/></svg>',
+  speaking: '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19V10a6 6 0 0 1 12 0v9l-2-1.6L14 19l-2-1.6L10 19l-2-1.6L6 19Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.5 12.5c.8-.9 1.7-.9 2.5 0s1.7.9 2.5 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+};
+let voiceCollapsed = false;
+let atHomeNow = true;
 const navVoiceBtn = document.getElementById('nav-voice');
 const VOICE_BAR_POS_KEY = 'moss-voice-bar-pos';
 const VOICE_BAR_OFF_KEY = 'moss-voice-bar-hidden';
 
+function applyVoiceCollapsed() {
+  document.body.classList.toggle('voice-collapsed', voiceCollapsed);
+}
+
+function updateGhostIcon() {
+  if (!voiceGhostIcon) return;
+  let st = 'idle';
+  if (speechPlaying) st = 'speaking';
+  else if (micOn) st = 'listening';
+  else if (typeof ghostBeatAt !== 'undefined' && ghostBeatAt > 0
+           && performance.now() - ghostBeatAt < (typeof GHOST_KEEP_MS !== 'undefined' ? GHOST_KEEP_MS : 3000)) {
+    st = 'thinking';
+  }
+  if (voiceGhostIcon.dataset.state !== st) {
+    voiceGhostIcon.dataset.state = st;
+    voiceGhostIcon.innerHTML = GHOST_ICONS[st];
+  }
+}
+// 状态图标: 按 说话/听/思考/空闲 在 Ghost SVG 之间切换.
+setInterval(updateGhostIcon, 800);
+updateGhostIcon();
+// 展开/收起时保住 Ghost 图标在屏幕上的位置: 面板以右下角锚定, 变高时正常会整体往上顶
+// (图标在最上面就会弹起来). 这里量一下图标 before/after 的 top, 把 bottom 补偿掉 ——
+// 效果是图标钉在原地, 展开的控件从它下面长出来. 只在用户点击时做; 换 home 的自动收放不弹.
+function setVoiceCollapsed(v) {
+  if (voiceCollapsed === v) return;
+  const before = voiceGhostIcon ? voiceGhostIcon.getBoundingClientRect().top : null;
+  voiceCollapsed = v;
+  applyVoiceCollapsed();
+  if (before != null && voiceGhostIcon && voiceBarEl) {
+    const after = voiceGhostIcon.getBoundingClientRect().top;
+    const delta = before - after;   // >0: 展开后图标被顶上去多少
+    if (Math.abs(delta) > 0.5) {
+      const curBottom = parseFloat(getComputedStyle(voiceBarEl).bottom) || 24;
+      voiceBarEl.style.bottom = Math.max(6, curBottom - delta) + 'px';
+      voiceBarEl.style.top = 'auto';
+      saveVoiceBarPos();
+    }
+  }
+}
+voiceGhostIcon?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setVoiceCollapsed(!voiceCollapsed);
+});
+
 function syncHomeButton() {
   // home 是「回到瓷砖那层」：在组里、或在焦点视图里（arena 可能还是 desktop）
   // 点它都应生效 —— 焦点态由 switch_view 一并清掉，与左上角 rail home 同一语义。
-  if (voiceHome) voiceHome.classList.toggle('at-home', arena === '' && !focusId);
+  const home = arena === '' && !focusId;
+  if (voiceHome) voiceHome.classList.toggle('at-home', home);
+  document.body.classList.toggle('not-home', !home);
+  // 离开 home -> 默认收成 Ghost 图标; 回到 home -> 展开成套控件.
+  if (home) voiceCollapsed = false;
+  else if (atHomeNow) voiceCollapsed = true;
+  atHomeNow = home;
+  applyVoiceCollapsed();
+  updateGhostIcon();
 }
 voiceHome?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -571,45 +638,51 @@ function restoreVoiceBarPos() {
   } catch (e) { /* ignore a bad stored value */ }
 }
 
-if (voiceGrip && voiceBarEl) {
+if (voiceBarEl) {
   let drag = null;
-  voiceGrip.addEventListener('pointerdown', (e) => {
-    if (e.button !== undefined && e.button !== 0) return;
-    // 不 preventDefault：那会吞掉同一次手势的 dblclick（复位靠它）。
-    e.stopPropagation();
-    const r = voiceBarEl.getBoundingClientRect();
-    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false };
-    voiceGrip.classList.add('dragging');
-    try { voiceGrip.setPointerCapture(e.pointerId); } catch (_) {}
-  });
-  voiceGrip.addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    drag.moved = true;
-    const r = voiceBarEl.getBoundingClientRect();
-    const left = e.clientX - drag.dx, top = e.clientY - drag.dy;
-    const [right, bottom] = clampVoiceBar(
-      window.innerWidth - left - r.width, window.innerHeight - top - r.height);
-    voiceBarEl.style.right = right + 'px';
-    voiceBarEl.style.bottom = bottom + 'px';
-    voiceBarEl.style.left = 'auto';
-    voiceBarEl.style.top = 'auto';
-  });
-  const endDrag = (e) => {
-    if (!drag) return;
-    const moved = drag.moved;
-    drag = null;
-    voiceGrip.classList.remove('dragging');
-    try { voiceGrip.releasePointerCapture(e.pointerId); } catch (_) {}
-    if (moved) saveVoiceBarPos();
-  };
-  voiceGrip.addEventListener('pointerup', endDrag);
-  voiceGrip.addEventListener('pointercancel', endDrag);
-  voiceGrip.addEventListener('dblclick', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    applyVoiceBarPos(null);
-    try { localStorage.removeItem(VOICE_BAR_POS_KEY); } catch (_) {}
-  });
+  let dragEl = null;
+  for (const handle of [voiceGrip, voiceGhostIcon]) {
+    if (!handle) continue;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      // 不 preventDefault：那会吞掉同一次手势的 dblclick（复位靠它）。
+      e.stopPropagation();
+      const r = voiceBarEl.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false };
+      dragEl = handle;
+      handle.classList.add('dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      drag.moved = true;
+      const r = voiceBarEl.getBoundingClientRect();
+      const left = e.clientX - drag.dx, top = e.clientY - drag.dy;
+      const [right, bottom] = clampVoiceBar(
+        window.innerWidth - left - r.width, window.innerHeight - top - r.height);
+      voiceBarEl.style.right = right + 'px';
+      voiceBarEl.style.bottom = bottom + 'px';
+      voiceBarEl.style.left = 'auto';
+      voiceBarEl.style.top = 'auto';
+    });
+    const endDrag = (e) => {
+      if (!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      dragEl?.classList.remove('dragging');
+      try { handle.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (dragEl === handle) dragEl = null;
+      if (moved) saveVoiceBarPos();
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+    handle.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      applyVoiceBarPos(null);
+      try { localStorage.removeItem(VOICE_BAR_POS_KEY); } catch (_) {}
+    });
+  }
 }
 restoreVoiceBarPos();
 window.addEventListener('resize', restoreVoiceBarPos);

@@ -8,7 +8,6 @@ function setExpect(text) {
 function applyState(f) {
   if ('watch' in f) { watchOn = !!f.watch; syncWatchWidget(); }
   arena = f.arena || '';
-  syncHomeButton();
   if (f.groups) groupNames = f.groups;
   if (f.group_descriptions) groupDescs = f.group_descriptions;
   if (f.order) poolIds = f.order;
@@ -16,6 +15,7 @@ function applyState(f) {
   desktopIds = f.desktop || [];
   focusId = f.focus || null;
   overlayId = f.overlay || null;
+  syncHomeButton();   // 必须在 arena/focusId 都更新之后: 否则刷新后不在 home 也按 home 算.
   if ('presence' in f) syncPresence(f.presence);
   renderStage(ids, f.layout);
   renderRail();
