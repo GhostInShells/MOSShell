@@ -100,6 +100,19 @@ Dolores 启动时自动用 bundled runtime。本次只做**测试版**：不改�
   ghoshell-moss b4 → Docker 验收。
 - 先重启一次 ghost（不 replan）让新代码生效（delta 协议 / kernel seam 等），再继续本 workstream。
 
+### Kernel dsh 版本冻结（2026-12-24，thirdgerb 决定）
+
+- **kernel 不再追 dsh 上游版本**：bundled kernel 冻结在 dsh `0.2.2-rc.1` 基线，只保证编译与运行
+  正常，不再随 dsh 升级重新 fork。理由：dsh 越来越产品化（UI 插件 / client modules / telemetry /
+  office / desktop），每次升级都变重；kernel 的职责是确定性的 runtime，不应继承上游产品面。
+- **需要 dsh 能力时走 dsh hive + 外部 dsh**：Ghost 通过 dsh hive 启动环境中的 dsh，兼容性统一
+  收在 `ghoshell_dsh` 这一层持续维护，不反向拖拽 kernel 升级。
+- **边界约束**：
+  - kernel home 与外部 dsh 的 `DSH_HOME` / sessions 保持隔离（dsh session format 只迁移、不降级）。
+  - “冻结”指不追上游，不代表放弃可重建：fork 单 commit、`pnpm-lock.yaml`、build 脚本与 wheel
+    hash 需长期可复现。
+  - `ghoshell_dsh` 只承诺明确的版本区间（如 0.2.x），保留针对外部 dsh 的小块版本测试。
+
 ## Exploration paths
 
 ## Methods
@@ -114,3 +127,9 @@ Dolores 启动时自动用 bundled runtime。本次只做**测试版**：不改�
 - Docker 验收 = linux wheel 的硬约束：不要只发 macos wheel 就进 Docker。
 - 发布后 `ghoshell-dsh` 的版本兼容要回归：`ghoshell-moss b4` 与 PyPI 上旧
   `ghoshell-dsh 0.1.0.dev0` 的接口是否一致。
+- **web boot 修复（2026-12-24）**：bundled `@local/ghoshell-dsh-bridge/client.js` 的
+  `__ModuleLoader__` 注册 id 误写为 `@local/ghoshell-dsh`，导致 web 启动时 bridge entry 未激活
+  （home 配置无关，`.dsh` 里旧的 `@local` 副本已由 `_retire_installed_bundles` 清理）。已在
+  fork 工作树修正 id、重打并安装 macos-arm64 runtime wheel，headless Chromium 实测 boot 通过
+  （仅余已知的 office-to-pdf / libreoffice-kit 非致命告警）。fork 内改动未提交，待 moss the Ghost
+  接手处理 fork 的提交 / 发布。
