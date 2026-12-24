@@ -261,6 +261,32 @@
   #voice-big.listening {
     color: #8fd0ff; border-color: rgba(120, 200, 255, .6); background: rgba(60, 130, 190, .22);
     box-shadow: 0 0 20px rgba(120, 200, 255, .38), 0 8px 24px rgba(0, 0, 0, .5);
+    animation: voice-listen-breathe 2.6s ease-in-out infinite;
+  }
+  @keyframes voice-listen-breathe {
+    0%, 100% {
+      box-shadow: 0 0 0 0 rgba(120, 200, 255, 0), 0 0 16px rgba(120, 200, 255, .28),
+                  0 8px 24px rgba(0, 0, 0, .5);
+    }
+    50% {
+      box-shadow: 0 0 0 7px rgba(120, 200, 255, .07), 0 0 30px rgba(120, 200, 255, .6),
+                  0 8px 24px rgba(0, 0, 0, .5);
+    }
+  }
+  /* 按住说话的空格键帽：和鼠标按下是同一个动作，只是给键盘一个看得见的形状。 */
+  .ptt-keycap {
+    display: flex; align-items: center; justify-content: center;
+    min-width: 58px; height: 16px; padding: 0 7px; box-sizing: border-box;
+    border-radius: 4px; background: rgba(14, 13, 28, .9); color: #8fa0b6;
+    border: 1px solid rgba(150, 140, 255, .24); border-bottom-color: rgba(150, 140, 255, .4);
+    box-shadow: inset 0 -1px 0 rgba(150, 140, 255, .18);
+    font-size: 9px; letter-spacing: .1em; text-transform: uppercase; line-height: 1;
+    opacity: .72; transition: color .12s, border-color .12s, background .12s, opacity .12s;
+  }
+  .ptt-keycap.hidden { display: none; }
+  .ptt-keycap.on {
+    color: #ff8893; border-color: rgba(255, 92, 107, .6); background: rgba(255, 92, 107, .16);
+    opacity: 1;
   }
   #voice-big.holding {
     color: #ff8893; border-color: rgba(255, 92, 107, .6); background: rgba(255, 92, 107, .22);
@@ -998,7 +1024,9 @@
     overflow-y: auto; scrollbar-width: none;
   }
   .ghost-bubble .bubble-text::-webkit-scrollbar { display: none; }
-  .ghost-bubble.thinking { color: #a9b8cc; border-color: rgba(150, 140, 255, .22); }
+  .ghost-bubble.thinking { color: #a9b8cc; border-color: rgba(150, 140, 255, .22); cursor: pointer; }
+  /* 抽屉占着右侧时，右下角的语音组件让位——两者不会同时用。 */
+  body.drawer-open #voice-bar, body.drawer-open #ghost-bubbles { display: none; }
   .ghost-bubble.thinking .bubble-text { max-height: 74px; }
   .ghost-bubble.answer {
     color: #e9f1f8; border-color: rgba(120, 200, 255, .42); cursor: pointer;

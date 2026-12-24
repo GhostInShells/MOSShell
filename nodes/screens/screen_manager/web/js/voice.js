@@ -33,6 +33,7 @@ let micMode = 'ptt';
 let voiceModesOpen = false;
 let voiceHeardText = '';
 let pttHolding = false;
+let pttSource = '';   // 'pointer' | 'key' — 谁按住的，就由谁松开
 let suppressClick = false;
 let micCtx = null, micStream = null, micNode = null;
 
@@ -44,6 +45,7 @@ const voiceBig = document.getElementById('voice-big');
 const voiceInput = document.getElementById('voice-input');
 const voiceText = document.getElementById('voice-text');
 const micHeard = document.getElementById('mic-heard');
+const voicePttKey = document.getElementById('voice-ptt-key');
 
 const ICON_MIC = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
 const ICON_STOP = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>';
@@ -84,6 +86,33 @@ function syncVoiceUI() {
   }
   voiceInput?.classList.toggle('on', micMode === 'silent');
   micHeard.classList.toggle('on', !!voiceHeardText && micMode !== 'silent');
+  if (voicePttKey) {
+    voicePttKey.classList.toggle('on', micMode === 'ptt' && pttHolding && !speaking);
+    voicePttKey.classList.toggle('hidden', micMode !== 'ptt' || speaking);
+  }
+}
+
+function isEditableTarget(t) {
+  if (!t) return false;
+  const tag = (t.tagName || '').toLowerCase();
+  return tag === 'input' || tag === 'textarea' || t.isContentEditable;
+}
+
+function beginPtt(source) {
+  if (micMode !== 'ptt' || pttHolding) return;
+  pttSource = source;
+  pttHolding = true;
+  syncVoiceUI();
+  if (!micOn) startMic();
+}
+
+function endPtt(source) {
+  if (!pttHolding) return;
+  if (source && pttSource && source !== pttSource) return;
+  pttHolding = false;
+  pttSource = '';
+  syncVoiceUI();
+  if (micMode === 'ptt' && micOn) stopMic();
 }
 
 function setMode(mode) {
@@ -188,17 +217,29 @@ voiceBig?.addEventListener('pointerdown', (e) => {
   }
   if (micMode !== 'ptt') return;
   e.preventDefault();
-  pttHolding = true;
   try { voiceBig.setPointerCapture(e.pointerId); } catch (err) {}
-  if (!micOn) startMic();
+  beginPtt('pointer');
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) => {
-  voiceBig?.addEventListener(evt, () => {
-    const wasHolding = pttHolding;
-    pttHolding = false;
-    if (wasHolding && micMode === 'ptt' && micOn) stopMic();
-  });
+  voiceBig?.addEventListener(evt, () => endPtt('pointer'));
 });
+
+// PTT 键盘等价：按住空格说话（输入框/编辑态里空格照常输入）。视觉上是一枚键帽。
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (isEditableTarget(e.target)) return;
+  if (micMode !== 'ptt' || speechPlaying) return;
+  e.preventDefault();
+  beginPtt('key');
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code !== 'Space') return;
+  if (pttSource !== 'key') return;
+  e.preventDefault();
+  endPtt('key');
+});
+window.addEventListener('blur', () => { if (pttSource === 'pointer') endPtt('pointer'); else endPtt('key'); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) endPtt(''); });
 voiceBig?.addEventListener('click', () => {
   if (suppressClick) { suppressClick = false; return; }
   if (speechPlaying) { stopSpeech(); return; }

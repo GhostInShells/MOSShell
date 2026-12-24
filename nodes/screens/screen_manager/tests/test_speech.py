@@ -52,7 +52,10 @@ async def test_page_audio_player_streams_chunks_then_waits_for_the_page_ack():
     assert surface.frames[0]["speech_id"] == "s1"
     assert surface.frames[0]["rate"] == 16000
     assert surface.frames[-1]["speech_id"] == "s1"
-    # each chunk reports a playback sample as it is added (feeds AudioSampleTopic)
+    # playback samples are paced over the chunks' real duration (feeds AudioSampleTopic)
+    deadline = asyncio.get_running_loop().time() + 1.0
+    while len(samples) < 2 and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.02)
     assert len(samples) == 2
     assert sum(s.duration for s in samples) == pytest.approx(1600 / 16000)
     assert "".join(s.text for s in samples) == "hi there"
@@ -73,3 +76,57 @@ async def test_page_audio_player_clear_stops_the_page():
     await asyncio.sleep(0.02)
     assert surface.frames[-1] == {"type": "speech_stop"}
     await player.close()
+
+
+@pytest.mark.asyncio
+async def test_clause_fallback_bridge_publishes_segment_when_tts_has_no_clauses():
+    """TTS without word-timed clauses still reaches ClauseTopic at segment end."""
+    from types import SimpleNamespace
+
+    from ghoshell_screen_manager.speech import clause_fallback_bridge
+
+    class _Publisher:
+        def __init__(self):
+            self.published = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        def pub(self, topic):
+            self.published.append(topic)
+
+    class _Topics:
+        def __init__(self):
+            self.publisher = _Publisher()
+
+        def model_publisher(self, *, creator, model):
+            return self.publisher
+
+    class _Speech:
+        def __init__(self):
+            self.cbs = []
+
+        def on_segment(self, cb):
+            self.cbs.append(cb)
+
+            def _dispose():
+                if cb in self.cbs:
+                    self.cbs.remove(cb)
+            return _dispose
+
+    speech = _Speech()
+    topics = _Topics()
+    async with clause_fallback_bridge(
+        speech, topics=topics, speaker_id="p", speaker_name="moss", creator="ghost/moss",
+    ):
+        speech.cbs[0](SimpleNamespace(text="你好", clauses=[], interrupted=False))
+        speech.cbs[0](SimpleNamespace(text="有分句", clauses=[object()], interrupted=False))
+        speech.cbs[0](SimpleNamespace(text="被打断", clauses=[], interrupted=True))
+    assert len(topics.publisher.published) == 1
+    topic = topics.publisher.published[0]
+    assert topic.text == "你好"
+    assert topic.role == "ghost"
+    assert topic.speaker_name == "moss"

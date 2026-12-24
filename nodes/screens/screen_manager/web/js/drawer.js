@@ -31,6 +31,7 @@ function renderDrawer() {
   const title = document.getElementById('drawer-title');
   if (!dr || !body || !title) return;
   dr.classList.toggle('open', !!drawerKind);
+  document.body.classList.toggle('drawer-open', !!drawerKind);
   dr.classList.toggle('talk', drawerKind === 'talk');
   document.getElementById('nav-talk')?.classList.toggle('on', drawerKind === 'talk');
   document.getElementById('nav-danmaku')?.classList.toggle('on', drawerKind === 'danmaku');

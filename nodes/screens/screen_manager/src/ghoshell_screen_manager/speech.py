@@ -16,6 +16,7 @@ import base64
 import contextlib
 import logging
 import time
+from collections import deque
 from typing import Any, Callable
 
 import numpy as np
@@ -29,7 +30,10 @@ from ghoshell_moss.contracts.speech import (
 )
 from ghoshell_moss.core.speech import BaseTTSSpeech
 
-__all__ = ["PageAudioPlayer", "build_page_speech"]
+__all__ = ["PageAudioPlayer", "build_page_speech", "clause_fallback_bridge"]
+
+#: 播放样本的回调节拍: 5Hz, 与 AudioSampleTopic 的消费节奏一致.
+PACE_INTERVAL = 0.2
 
 
 class PageAudioPlayer(StreamAudioPlayer):
@@ -50,6 +54,9 @@ class PageAudioPlayer(StreamAudioPlayer):
         self._sender: asyncio.Task | None = None
         self._playing = False
         self._closed = False
+        # 按真实播放节奏回调观察者的队列: (pcm int16, stream_id, fragment_id, text)
+        self._pace_pending: deque[tuple[np.ndarray, str, str, str]] = deque()
+        self._pace_task: asyncio.Task | None = None
 
     async def start(self) -> None:
         if self._sender is None:
@@ -78,9 +85,83 @@ class PageAudioPlayer(StreamAudioPlayer):
 
     async def clear(self) -> None:
         self._chunks.clear()
+        self._cancel_pacing()
         if self._out is not None:
             self._out.put_nowait({"type": "speech_stop"})
         self._playing = False
+
+    # -- playback pacing ---------------------------------------------------
+    #
+    # Observers (AudioSampleTopic: rain / mouth / command play progress) must
+    # follow the page's real playback clock, not TTS synthesis time. `add()`
+    # gets chunks as fast as synthesis produces them; the pacer hands them to
+    # observers in PACE_INTERVAL slices with that much sleep between them.
+
+    def _cancel_pacing(self) -> None:
+        self._pace_pending.clear()
+        task = self._pace_task
+        self._pace_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _ensure_pacing(self) -> None:
+        if self._pace_task is not None and not self._pace_task.done():
+            return
+        if not self._pace_pending:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:          # no loop (tests calling sync): cannot pace
+            return
+        self._pace_task = loop.create_task(self._pace_loop(), name="screen-speech-pace")
+
+    def _take_pace_slice(self, size: int):
+        if not self._pace_pending:
+            return None
+        samples, stream_id, fragment_id, text = self._pace_pending.popleft()
+        if samples.size > size:
+            self._pace_pending.appendleft((samples[size:], stream_id, fragment_id, text))
+            samples = samples[:size]
+        return samples, stream_id, fragment_id, text
+
+    def _emit_sample(self, samples: np.ndarray, stream_id: str,
+                     fragment_id: str, text: str) -> None:
+        if not samples.size or not self.sample_rate:
+            return
+        f = samples.astype(np.float32) / 32768.0
+        rms_db = float(20.0 * np.log10(max(float(np.sqrt(np.mean(f * f))), 1e-10)))
+        sample = PlaybackSample(
+            pcm=samples.tobytes(),
+            segment_id=stream_id,
+            fragment_id=fragment_id,
+            text=text,
+            timestamp=time.time(),
+            duration=samples.size / self.sample_rate,
+            sample_rate=self.sample_rate,
+            rms_db=rms_db,
+            peak=float(np.max(np.abs(f))),
+        )
+        for callback in list(self._observers):
+            with contextlib.suppress(Exception):
+                callback(sample)
+
+    async def _pace_loop(self) -> None:
+        try:
+            while self._pace_pending:
+                slice_n = max(1, int(self.sample_rate * PACE_INTERVAL)) if self.sample_rate else 0
+                if slice_n <= 0:
+                    break
+                piece = self._take_pace_slice(slice_n)
+                if piece is None:
+                    break
+                samples, stream_id, fragment_id, text = piece
+                await asyncio.sleep(samples.size / self.sample_rate)
+                self._emit_sample(samples, stream_id, fragment_id, text)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if self._pace_task is asyncio.current_task():
+                self._pace_task = None
 
     def add(
             self,
@@ -115,27 +196,12 @@ class PageAudioPlayer(StreamAudioPlayer):
         for callback in list(self._on_play):
             with contextlib.suppress(Exception):
                 callback(samples)
-        # Per-chunk playback sample at add time: this is what feeds the shared
-        # AudioSampleTopic (waveform / live2d mouth) while the line is streaming.
-        # It is approximate (synthesis time, not the page's device clock) — good
-        # enough for visuals, and the page's ack still decides when the line ends.
+        # Playback samples are paced like the page actually plays them: queue the
+        # chunk and let the pacer hand observers 5Hz slices over its duration.
+        # (The page's ack still decides when the line is really over.)
         if samples.size and self.sample_rate:
-            f = samples.astype(np.float32) / 32768.0
-            rms_db = float(20.0 * np.log10(max(float(np.sqrt(np.mean(f * f))), 1e-10)))
-            sample = PlaybackSample(
-                pcm=samples.tobytes(),
-                segment_id=stream_id,
-                fragment_id=fragment_id,
-                text=text,
-                timestamp=time.time(),
-                duration=samples.size / self.sample_rate,
-                sample_rate=self.sample_rate,
-                rms_db=rms_db,
-                peak=float(np.max(np.abs(f))),
-            )
-            for callback in list(self._observers):
-                with contextlib.suppress(Exception):
-                    callback(sample)
+            self._pace_pending.append((samples, stream_id, fragment_id, text))
+            self._ensure_pacing()
         if self._out is not None and samples.size:
             self._out.put_nowait({
                 "type": "speech_chunk",
@@ -205,6 +271,7 @@ class PageAudioPlayer(StreamAudioPlayer):
         finally:
             self._surface.discard_speech_waiter(speech_id, waiter)
             self._playing = False
+            self._cancel_pacing()
         for callback in list(self._on_play_done):
             with contextlib.suppress(Exception):
                 callback()
@@ -214,3 +281,52 @@ def build_page_speech(*, surface: Any, tts: Any, logger: Any = None) -> TTSSpeec
     """Wrap the host TTS into a ``TTSSpeech`` that speaks through the screen page."""
     player = PageAudioPlayer(surface=surface, logger=logger)
     return BaseTTSSpeech(player=player, tts=tts, logger=logger)
+
+
+@contextlib.asynccontextmanager
+async def clause_fallback_bridge(
+        speech: Any,
+        *,
+        topics: Any,
+        speaker_id: str = "",
+        speaker_name: str = "",
+        creator: str = "",
+):
+    """Publish one ClauseTopic(role='ghost') at segment end when TTS gives no clauses.
+
+    The shared ``clause_topic_bridge`` fires on ``speech.on_clause``, which is aligned
+    to word-timed TTS clauses. Some TTS providers (e.g. DeepSeek TTS) report no
+    clauses at all, so that callback never fires and the ghost's speech never reaches
+    ClauseTopic — no danmaku, no conversation trail. The segment callback still runs
+    at the end of every utterance with the full spoken text; this bridge fills exactly
+    that gap, and stays silent when the provider does produce clauses.
+    """
+    from ghoshell_moss.types.topics.audio import ClauseTopic
+
+    publisher = topics.model_publisher(
+        creator=creator or f"ghost/{speaker_name}",
+        model=ClauseTopic,
+    )
+    await publisher.__aenter__()
+
+    def _on_segment(segment: Any) -> None:
+        if getattr(segment, "clauses", None):
+            return
+        if getattr(segment, "interrupted", False):
+            return
+        text = str(getattr(segment, "text", "") or "").strip()
+        if not text:
+            return
+        publisher.pub(ClauseTopic(
+            text=text,
+            speaker_id=speaker_id,
+            speaker_name=speaker_name,
+            role="ghost",
+        ))
+
+    disposer = speech.on_segment(_on_segment)
+    try:
+        yield
+    finally:
+        disposer()
+        await publisher.__aexit__(None, None, None)

@@ -243,7 +243,7 @@ async def main(matrix: Matrix) -> None:
     speech_topics = contextlib.AsyncExitStack()
     await speech_topics.__aenter__()
     if tts is not None:
-        from ghoshell_screen_manager.speech import build_page_speech
+        from ghoshell_screen_manager.speech import build_page_speech, clause_fallback_bridge
         from ghoshell_moss.host.voice.speech_topics import (
             audio_sample_topic_bridge,
             clause_topic_bridge,
@@ -254,6 +254,15 @@ async def main(matrix: Matrix) -> None:
         # (stage mirror, live2d mouth, ...) follow it exactly like the host voice.
         env = matrix.env
         await speech_topics.enter_async_context(clause_topic_bridge(
+            speech,
+            topics=matrix.session.topics,
+            speaker_id=env.project_id,
+            speaker_name=env.ghost_name,
+            creator=f"ghost/{env.ghost_name}",
+        ))
+        # TTS providers without word-timed clauses never fire on_clause; publish
+        # the utterance at segment end instead (guarded: no-op when clauses exist).
+        await speech_topics.enter_async_context(clause_fallback_bridge(
             speech,
             topics=matrix.session.topics,
             speaker_id=env.project_id,

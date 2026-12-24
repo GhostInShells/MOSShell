@@ -159,6 +159,8 @@ class ScreenSurface:
         self._mic_task: asyncio.Task | None = None
         self._mic_mode = "ptt"
         self._mic_buf: list[str] = []
+        self._mic_published = False
+        """Whether the current recording already streamed a ClauseTopic slice."""
         self._current: ServerConnection | None = None
         """The one window that *is* the screen. Every other page is told to mask."""
         self._uids: dict[ServerConnection, str] = {}
@@ -641,6 +643,7 @@ class ScreenSurface:
         self._mic_mode = mode or "ptt"
         if self._mic_task is not None:
             return
+        self._mic_published = False
         if self._asr is None:
             await self._send(self._current, {"type": "mic_error", "message": "no ASR bound"})
             return
@@ -697,7 +700,11 @@ class ScreenSurface:
         self._mic_buf = []
         if text:
             self._say(text)
-            self._publish_clause(text)
+            # Slices already went to ClauseTopic while recording; only fall back to
+            # one whole-utterance notice when the ASR stream gave no clause events.
+            if not self._mic_published:
+                self._publish_clause(text)
+        self._mic_published = False
 
     def _publish_clause(self, text: str) -> None:
         """Publish a user sentence to ClauseTopic so conversation pages see it.
@@ -728,6 +735,10 @@ class ScreenSurface:
                         # ptt: 按住期间先攒着, 松手（tail）再整段发送;
                         # free_manual: 同样攒着, 等页面按 send.
                         self._mic_buf.append(clause_text)
+                        # 但对话总线要实时看到切片: 每个 clause 到达就发一条
+                        # ClauseTopic(role='user'), 别等松手才一次性补.
+                        self._publish_clause(clause_text)
+                        self._mic_published = True
                     said = True
                 await self._send(self._current, {"type": "mic_partial", "text": text, "phase": phase})
                 if phase == "tail":
@@ -738,7 +749,9 @@ class ScreenSurface:
                         out = buffered or text
                         if out:
                             self._say(out)
-                            self._publish_clause(out)
+                            if not self._mic_published:
+                                self._publish_clause(out)
+                        self._mic_published = False
                         await self._send(self._current, {"type": "mic_final", "text": text})
                         break
                     # free_*: 一段结束, 继续听; 没发出过的整段兜底说一次。

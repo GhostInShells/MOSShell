@@ -32,7 +32,13 @@ function _placeBubbles() {
 
 function _showBubble(id) {
   const el = document.getElementById(id);
-  if (el) { _placeBubbles(); el.classList.add('on'); }
+  if (!el) return;
+  _placeBubbles();
+  // 位置只有一个：新的 thinking/answer 接管气泡，另一个立刻退场，绝不同时叠着。
+  for (const other of ['bubble-thinking', 'bubble-answer']) {
+    if (other !== id) document.getElementById(other)?.classList.remove('on');
+  }
+  el.classList.add('on');
 }
 function _hideBubble(id) {
   const el = document.getElementById(id);
@@ -175,11 +181,15 @@ reasoningBtn?.addEventListener('click', () => toggleDrawer('reasoning'));
 reasoningBtn?.addEventListener('mouseenter', () => openDrawerHover('reasoning'));
 reasoningBtn?.addEventListener('mouseleave', () => scheduleDrawerClose());
 
-// click on the answer bubble opens the same drawer (it is the trail of what was said)
-document.getElementById('bubble-answer')?.addEventListener('click', () => {
-  drawerKind = 'reasoning';
-  renderDrawer();
-});
+// 点任何一个气泡都拉开同一个 thinking & answer 历史抽屉；
+// stopPropagation：否则 document 的"点别处收起抽屉"会立刻把它关掉。
+for (const id of ['bubble-thinking', 'bubble-answer']) {
+  document.getElementById(id)?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    drawerKind = 'reasoning';
+    renderDrawer();
+  });
+}
 
 syncReasoningIcon();
 

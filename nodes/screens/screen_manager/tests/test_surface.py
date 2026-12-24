@@ -76,7 +76,7 @@ def _mic_surface():
 
 
 @pytest.mark.asyncio
-async def test_ptt_accumulates_clauses_and_sends_once_on_tail():
+async def test_ptt_publishes_clause_slices_while_holding_and_sends_once_on_tail():
     surface, said = _mic_surface()
     surface._mic_mode = "ptt"
     published: list[str] = []
@@ -86,8 +86,9 @@ async def test_ptt_accumulates_clauses_and_sends_once_on_tail():
         _event("clause", "世界", "世界"),
         _event("tail", "你好世界"),
     ]))
+    # clauses stream out while holding; the tail does not re-publish the whole line
     assert said == ["你好世界"]
-    assert published == ["你好世界"]
+    assert published == ["你好", "世界"]
 
 
 @pytest.mark.asyncio

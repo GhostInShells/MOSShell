@@ -443,6 +443,26 @@ function drawListenerRise(dt, now) {
   bctx.globalAlpha = 1;
 }
 
+// 自由聆听的"安全线"：把 GATE (-45dB) 画在听侧升字区里的同一个高度上。
+// 字长过这条线 = 人声已经进入 VAD 的安全区间；线自己慢慢呼吸，表示它在听。
+function drawListenThreshold(now) {
+  if (typeof micMode === 'undefined' || micMode !== 'free_auto' || !micOn) return;
+  const tGate = Math.max(0, Math.min(1, (GATE - BAR_DB_FLOOR) / (BAR_DB_CEIL - BAR_DB_FLOOR)));
+  const baseY = viewH - 2;
+  const y = baseY - RISE_ROWS * GH * tGate - GH / 2;
+  const breath = 0.5 + 0.5 * Math.sin(now / 900);
+  bctx.save();
+  bctx.globalAlpha = 0.10 + 0.10 * breath;
+  bctx.strokeStyle = cssVar('--rain-head', '#e7e2ff');
+  bctx.lineWidth = 1;
+  bctx.setLineDash([5, 9]);
+  bctx.beginPath();
+  bctx.moveTo(0, y);
+  bctx.lineTo(viewW, y);
+  bctx.stroke();
+  bctx.restore();
+}
+
 let lastB = performance.now();
 let fpsFrames = 0, fpsAt = performance.now();
 function bgLoop() {
@@ -470,6 +490,7 @@ function bgLoop() {
   stepRain(dt, now);
   // 听侧常画：静音时只剩一格底痕，但那一层始终在 —— 人不需要先出声才发现自己被听着。
   drawListenerRise(dt, now);
+  drawListenThreshold(now);
   // 池子：home 空闲时，所有 item 的那片场（缓慢漂移，视差分档）
   stepPool(dt);
 }
