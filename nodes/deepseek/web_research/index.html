@@ -1,0 +1,979 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepSeek Web Research</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+  :root {
+    --bg: #0b0b16; --panel: #12121f; --panel-2: #17172b; --line: #2c2c4a;
+    --text: #e9e9f5; --dim: #9aa0c0; --accent: #b7b7ff; --kw: #8c8fe8;
+    --res: #6fb8ff; --det: #c79bff; --topic: #b7b7ff; --good: #7fe3b0;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Helvetica Neue", ui-sans-serif, sans-serif; overflow: hidden; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 700; letter-spacing: .02em; }
+  header .sub { font-size: 12px; color: var(--dim); }
+  header .spacer { flex: 1; }
+  main { flex: 1; display: flex; min-height: 0; }
+  /* left */
+  #left { width: 240px; flex: none; border-right: 1px solid var(--line);
+    background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  #left .hd { padding: 10px 12px 6px; font-size: 12px; color: var(--dim); }
+  #topics { overflow-y: auto; padding: 4px 8px 12px; flex: 1; }
+  .topic { padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 6px;
+    border: 1px solid transparent; background: var(--panel-2); }
+  .topic:hover { border-color: var(--kw); }
+  .topic.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .topic .addr { color: var(--accent); font-size: 12px; font-weight: 700; margin-right: 6px; }
+  .topic .title { font-size: 12.5px; line-height: 1.4; }
+  .topic .day { font-size: 11px; color: var(--dim); margin-top: 3px; }
+  /* middle */
+  #graph { flex: 1; min-width: 0; position: relative; background:
+      radial-gradient(circle at 50% 45%, #15152c 0%, var(--bg) 70%); }
+  #graph svg { width: 100%; height: 100%; display: block; }
+  #graph .hint { position: absolute; left: 14px; bottom: 70px; font-size: 11px; color: var(--dim);
+    pointer-events: none; }
+  #graph .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--dim); font-size: 13px; text-align: center; line-height: 1.8; }
+  /* POI 图例: ghost 用 SQL 建标签; 画布左上只读计数 (贴/摘在右侧详情面板里做) */
+  #poi-bar { position: absolute; left: 14px; top: 12px; display: flex; flex-wrap: wrap; gap: 6px;
+    max-width: 70%; z-index: 5; pointer-events: none; }
+  .poi-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    cursor: pointer; font-size: 11.5px; color: var(--text); background: rgba(18, 18, 36, .88);
+    border: 1px solid var(--line); user-select: none; pointer-events: auto;
+    transition: border-color .12s, box-shadow .12s, background .12s, opacity .12s; }
+  #poi-bar .poi-chip:hover { border-color: var(--accent); }
+  #poi-bar .poi-chip.on { border-color: var(--accent); background: rgba(120, 120, 220, .3);
+    box-shadow: 0 0 0 1px var(--accent) inset, 0 0 10px rgba(140, 143, 232, .45); }
+  #poi-bar .poi-chip.on .poi-count { color: #fff; font-weight: 700; }
+  #poi-bar .poi-chip.off { opacity: .45; }
+  #poi-bar .poi-clear { cursor: pointer; pointer-events: auto; font-size: 11px; color: var(--dim);
+    background: transparent; border: 1px dashed var(--line); border-radius: 999px; padding: 4px 9px; }
+  #poi-bar .poi-clear:hover { color: var(--text); border-color: var(--accent); }
+  .poi-chip .poi-dot-inline { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .poi-chip .poi-count { color: var(--dim); font-size: 10.5px; }
+  /* 右栏详情里的 POI 打标器 */
+  .poi-picker { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 14px; }
+  .poi-picker .poi-chip { cursor: pointer; }
+  .poi-picker .poi-chip:hover { border-color: var(--accent); }
+  .poi-picker .poi-chip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: rgba(120,120,220,.22); }
+  .poi-dot { stroke: #0b0b16; stroke-width: 1.2px; pointer-events: none; }
+  /* 图底的读/未读图例 */
+  #graph .legend { position: absolute; left: 14px; bottom: 88px; display: flex; gap: 14px;
+    font-size: 11px; color: var(--dim); pointer-events: none; }
+  #graph .legend b { color: var(--good); font-weight: 700; }
+  #graph .legend i { color: #6b7396; font-style: normal; }
+  /* 画布底部（图区里）的输入框 -> MessageBox room; 亮一点、可读 */
+  #askbar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 12;
+    display: flex; align-items: center; gap: 9px; padding: 9px 10px 9px 14px;
+    width: min(620px, calc(100% - 36px));
+    background: rgba(26, 26, 54, .96); border: 1px solid rgba(150, 140, 255, .5);
+    border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, .55);
+    backdrop-filter: blur(8px); }
+  #askbar .room { font-size: 12px; color: #cfd4ff; white-space: nowrap; max-width: 34vw;
+    overflow: hidden; text-overflow: ellipsis; }
+  #ask-input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 9px; font-size: 14px;
+    background: rgba(48, 48, 92, .92); color: #f4f4ff; border: 1px solid rgba(150, 140, 255, .45); outline: none; }
+  #ask-input::placeholder { color: #a6add8; }
+  #ask-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(183, 183, 255, .18); }
+  #ask-send { padding: 9px 16px; border-radius: 9px; cursor: pointer; font-size: 13.5px; font-weight: 600;
+    background: rgba(120, 200, 255, .24); color: #d8edff; border: 1px solid rgba(120, 200, 255, .65); }
+  #ask-send:hover { background: rgba(120, 200, 255, .38); }
+  #ask-note { font-size: 12px; color: #cfd4ff; white-space: nowrap; }
+  #ask-note.err { color: #ff8f8f; }
+  #ask-note.ok { color: var(--good); }
+  /* 翻译按钮与译文块 */
+  #desc .tr-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; }
+  #desc .tr-btn { padding: 5px 12px; border-radius: 8px; cursor: pointer; font-size: 12px;
+    background: rgba(124, 200, 255, .12); color: #9cc8ff; border: 1px solid rgba(124, 200, 255, .4); }
+  #desc .tr-btn:hover { background: rgba(124, 200, 255, .24); }
+  #desc .tr-btn:disabled { opacity: .5; cursor: default; }
+  #desc .tr-state { font-size: 11.5px; color: var(--dim); }
+  #desc .tr-block { border-left: 2px solid rgba(124, 200, 255, .5); padding-left: 14px; margin: 14px 0 20px; }
+  #desc .tr-block .block-title { color: #9cc8ff; }
+  #desc .tr-err { color: #ff8f8f; font-size: 12px; }
+  /* 「显示最近 5 天」只在图上有意义（不再在 header 重复） */
+  #graph .graph-days { position: absolute; top: 10px; right: 12px; font-size: 12px; color: var(--dim);
+    display: flex; align-items: center; gap: 6px; }
+  #graph .graph-days select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+  .node { cursor: pointer; }
+  .node .node-body {
+    stroke-width: 1.8px;
+    transform-box: fill-box; transform-origin: center;
+    animation: node-breathe 4.6s ease-in-out infinite;
+    transition: stroke-width .12s, filter .12s;
+  }
+  @keyframes node-breathe {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.07); }
+  }
+  @media (prefers-reduced-motion: reduce) { .node .node-body { animation: none; } }
+  .node text { fill: var(--text); pointer-events: none; user-select: none; }
+  .node .node-inner { font-size: 11px; font-weight: 700; }
+  .node .node-label { font-size: 11.5px; fill: #b7bedd; }
+  .node.selected .node-body { stroke: #ffffff !important; stroke-width: 3px; }
+  .node:hover .node-body { filter: brightness(1.25); }
+  .node.important .node-body { filter: drop-shadow(0 0 9px rgba(255, 214, 102, .85)); }
+  .node.important .node-body { stroke: #ffd666 !important; }
+  /* 点 search 节点时：画布聚焦, 邻近 search 节点微亮 */
+  .node.neighbor .node-body { filter: drop-shadow(0 0 7px rgba(183, 183, 255, .65)) brightness(1.15); }
+  .node.searchfocus .node-body { stroke-width: 3px; filter: drop-shadow(0 0 12px rgba(140, 143, 232, .9)); }
+  .node .read-badge { font-size: 10px; fill: #7fe3b0; pointer-events: none; user-select: none;
+    transition: fill .12s; }
+  .node .read-badge.unread { fill: #9aa3cf; }
+  .node:hover .read-badge { fill: #ffffff; }
+  .node.dimmed { opacity: .14; }
+  .link.dimmed { opacity: .1; }
+  .link-label.dimmed { opacity: .12; }
+  #node-tip {
+    position: absolute; z-index: 20; max-width: 360px; pointer-events: none;
+    padding: 10px 12px; border-radius: 10px; background: rgba(14, 14, 30, .96);
+    border: 1px solid rgba(150, 140, 255, .45); box-shadow: 0 12px 34px rgba(0, 0, 0, .55);
+    font-size: 12px; line-height: 1.55; color: #dfe2f2; display: none;
+  }
+  #node-tip.on { display: block; }
+  #node-tip .tip-addr { color: var(--accent); font-weight: 700; margin-right: 6px; }
+  #node-tip .tip-kicker { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); margin-bottom: 3px; }
+  #node-tip .tip-desc { color: #cfd4ea; word-break: break-word; }
+  #node-tip .tip-foot { margin-top: 5px; font-size: 10.5px; color: var(--dim); }
+  .link { stroke: #4b4d8a; stroke-width: 1.4px; }
+  .link.search { stroke: #7b6fe0; }
+  .link.dashed { stroke-dasharray: 5 4; stroke: #8e7ccf; }
+  .link-label { font-size: 10px; fill: #9b8fd8; pointer-events: none; user-select: none; }
+  /* right */
+  #right {
+    width: 43%; min-width: 400px; max-width: 720px; flex: none; border-left: 1px solid var(--line);
+    background: var(--panel); display: flex; flex-direction: column; min-height: 0;
+    transition: width .18s ease;
+  }
+  #tabs { display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+    border-bottom: 1px solid var(--line); flex: none; }
+  #tabs .tab { color: var(--text); font-size: 12.5px; }
+  #tabs .viewtag { margin-left: auto; font-size: 11px; color: var(--dim); }
+  #panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* 右下角被 screen 自己的语音控件盖住：正文底部留安全区. */
+  #desc { flex: 1; overflow-y: auto; padding: 24px 28px 300px; font-size: 14px; line-height: 1.82; }
+  .md { color: #dfe2f2; }
+  .md h2, .md h3, .md h4, .md h5 { margin: 18px 0 8px; line-height: 1.4; color: var(--text); }
+  .md h2 { font-size: 18px; } .md h3 { font-size: 16px; } .md h4, .md h5 { font-size: 14.5px; }
+  .md p { margin: 9px 0; }
+  .md ul, .md ol { margin: 9px 0; padding-left: 24px; }
+  .md li { margin: 4px 0; }
+  .md code { background: rgba(120,120,200,.18); padding: 2px 5px; border-radius: 4px; font-size: 12.5px; }
+  .md pre { background: rgba(10,10,24,.8); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px 14px; overflow-x: auto; margin: 12px 0; }
+  .md pre code { background: transparent; padding: 0; font-size: 12px; line-height: 1.6; white-space: pre; }
+  .md a { color: var(--res); word-break: break-all; }
+  #desc h2 { font-size: 18px; margin: 0 0 8px; line-height: 1.4; }
+  #desc .addrline { color: var(--accent); font-size: 12.5px; margin-bottom: 10px; }
+  #desc .meta { color: var(--dim); font-size: 12.5px; margin-bottom: 16px; word-break: break-all; }
+  #desc .urlline { font-size: 12.5px; margin: 4px 0 14px; word-break: break-all; }
+  #desc .urlline a { color: var(--res); }
+  #desc .muted { color: var(--dim); }
+  #desc .block { margin: 18px 0; }
+  #desc .block-title { font-size: 11px; letter-spacing: .14em; color: var(--dim); text-transform: uppercase; margin-bottom: 7px; }
+  #desc pre { white-space: pre-wrap; word-break: break-word; margin: 0; font: inherit; color: #cfd4ea; }
+  #desc .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--dim); margin-right: 6px; }
+  #desc .badge.read { color: var(--good); border-color: rgba(127, 227, 176, .45); }
+  #desc .badge.imp { color: #ffd666; border-color: rgba(255, 214, 102, .45); }
+  .result { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 11px;
+    cursor: pointer; background: var(--panel-2); }
+  .result:hover { border-color: var(--res); }
+  .result.on { border-color: var(--res); box-shadow: 0 0 0 1px var(--res) inset; }
+  .result .r-addr { color: var(--res); font-size: 11px; margin-right: 6px; }
+  .result .r-title { font-size: 13px; }
+  .result .r-url { font-size: 11px; color: var(--dim); word-break: break-all; margin-top: 2px; }
+  .result .r-url a { color: var(--res); text-decoration: none; }
+  .result .r-url a:hover { text-decoration: underline; }
+  .result .r-flag { font-size: 10px; color: var(--good); margin-left: 6px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>DeepSeek Web Research</h1>
+    <span class="sub" id="sub">loading…</span>
+    <span class="spacer"></span>
+  </header>
+  <main>
+    <aside id="left">
+      <div class="hd">Topics</div>
+      <div id="topics"></div>
+    </aside>
+    <section id="graph">
+      <svg id="svg"></svg>
+      <div class="graph-days">
+        <label>显示
+          <select id="days-sel">
+            <option value="5">最近 5 天</option>
+            <option value="1">今天</option>
+            <option value="3">最近 3 天</option>
+            <option value="30">最近 30 天</option>
+            <option value="0">全部历史</option>
+          </select>
+        </label>
+      </div>
+      <div class="hint">悬停看 desc · 点击节点看详情（search 聚焦画布）· 左上 POI 标签可点击过滤 · 拖拽移动 · 滚轮缩放</div>
+      <div id="poi-bar" title="POI 标签：点击过滤（多选并集，再点取消；全部取消 = 显示全部）· 贴/摘在右侧详情面板里"></div>
+      <div class="legend">
+        <span><b>✓</b> 已读 — ghost 在本节点生命周期 fetch 过</span>
+        <span><i>○</i> 未读 — 尚未 fetch</span>
+      </div>
+      <div id="node-tip"><div class="tip-kicker"></div><div class="tip-desc"></div><div class="tip-foot"></div></div>
+      <div class="empty" id="graph-empty">还没有 topic。<br>模型可以 open_topic(title) 开一个主题。</div>
+      <div id="askbar">
+        <span class="room" id="ask-room">room: -</span>
+        <input id="ask-input" type="text" placeholder="给 ghost 发一条纯文本…" autocomplete="off">
+        <button id="ask-send" type="button">发送</button>
+        <span id="ask-note"></span>
+      </div>
+    </section>
+    <aside id="right">
+      <div id="tabs">
+        <span class="tab">描述</span>
+        <span class="viewtag" id="viewtag"></span>
+      </div>
+      <div id="panel">
+        <div id="desc"><div class="muted">点左边的 topic 或中间的任意节点。</div></div>
+      </div>
+    </aside>
+  </main>
+</div>
+<script>
+'use strict';
+let state = { topics: [], nodes: [], edges: [], pois: [], view: null, days: 5, selected: '', topic: '', room: '', retention_days: 5 };
+let selected = '';
+let topic = '';
+let poiFilter = new Set();
+let focusSearch = '';     // 聚焦的 search 节点（POI：画布聚焦 + 邻近微亮）
+let ws = null;
+let translations = {};    // addr -> { state: 'loading'|'ok'|'error', text?, error? } (page-only, not stored)
+let pendingSend = '';     // last text sent to the room; clears the input on ack
+const POI_PALETTE = ['#ffd666', '#7fe3b0', '#6fb8ff', '#c79bff', '#ff9f7a', '#9ff0e0', '#ff8fc7'];
+
+const $ = (s) => document.querySelector(s);
+
+function short(text, n) {
+  text = String(text || '').replace(/\s+/g, ' ').trim();
+  return text.length > n ? text.slice(0, n - 1) + '…' : text;
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+function send(frame) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(frame));
+}
+function nodeByAddr(addr) { return state.nodes.find((n) => n.addr === addr) || null; }
+function topicByAddr(addr) { return state.topics.find((t) => t.addr === addr) || null; }
+
+// ---- left topics ----
+function renderTopics() {
+  const box = $('#topics');
+  box.replaceChildren();
+  for (const t of state.topics) {
+    const el = document.createElement('div');
+    el.className = 'topic' + (t.addr === topic ? ' on' : '');
+    const addr = document.createElement('span');
+    addr.className = 'addr'; addr.textContent = t.addr;
+    const title = document.createElement('span');
+    title.className = 'title'; title.textContent = t.title;
+    const day = document.createElement('div');
+    day.className = 'day'; day.textContent = t.day || '';
+    el.append(addr, title, day);
+    el.addEventListener('click', () => {
+      topic = t.addr; selected = t.addr; focusSearch = '';
+      send({ type: 'topic', addr: t.addr });
+      send({ type: 'select', addr: t.addr });
+      render();
+    });
+    box.appendChild(el);
+  }
+}
+
+// ---- POI chips (ghost creates them with SQL; the human attaches them) ----
+function poiColor(p, i) { return p.color || POI_PALETTE[i % POI_PALETTE.length]; }
+function renderPoiBar() {
+  const bar = $('#poi-bar');
+  bar.replaceChildren();
+  const pois = state.pois || [];
+  if (!pois.length) return;
+  const nodes = (state.nodes || []).filter((n) => n.topic === topic);
+  pois.forEach((p, i) => {
+    const count = nodes.filter((n) => (n.pois || []).some((x) => x.id === p.id)).length;
+    const on = poiFilter.has(p.id);
+    const chip = document.createElement('span');
+    chip.className = 'poi-chip' + (on ? ' on' : (poiFilter.size ? ' off' : ''));
+    chip.title = (p.desc || p.label) + ' — 点击' + (on ? '取消过滤' : '过滤：只亮出带此 POI 的节点');
+    const dot = document.createElement('span');
+    dot.className = 'poi-dot-inline';
+    dot.style.background = poiColor(p, i);
+    const lab = document.createElement('span');
+    lab.textContent = p.label;
+    const cnt = document.createElement('span');
+    cnt.className = 'poi-count';
+    cnt.textContent = String(count);
+    chip.append(dot, lab, cnt);
+    chip.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (poiFilter.has(p.id)) poiFilter.delete(p.id); else poiFilter.add(p.id);
+      renderPoiBar();
+      applyPoiFilter();
+    });
+    bar.appendChild(chip);
+  });
+  if (poiFilter.size) {
+    const clr = document.createElement('span');
+    clr.className = 'poi-clear';
+    clr.textContent = '清除筛选';
+    clr.title = '显示全部节点';
+    clr.addEventListener('click', (ev) => { ev.stopPropagation(); poiFilter.clear(); renderPoiBar(); applyPoiFilter(); });
+    bar.appendChild(clr);
+  }
+}
+
+function poiFilterMatch(d) {
+  if (!poiFilter.size) return true;
+  if (d.kind === 'topic') return true;   // topic 始终作为锚点保留
+  return (d.pois || []).some((p) => poiFilter.has(p.id));
+}
+
+// 点击 POI 过滤 chip 后，不用重跑布局：只按数据切换 dimmed 类（多选并集；空 = 全部亮）。
+function applyPoiFilter() {
+  nodeLayer.selectAll('g.node')
+    .classed('dimmed', (d) => !poiFilterMatch(d));
+  linkLayer.selectAll('line')
+    .classed('dimmed', (l) => !poiFilterMatch(l.target));
+  linkLabelLayer.selectAll('text')
+    .classed('dimmed', (l) => !poiFilterMatch(l.target));
+}
+
+// 右侧详情里的 POI 打标器: 选中节点后, 点色签贴/摘 (人打标只在这里做).
+function renderPoiPicker(desc, selNode) {
+  const pois = state.pois || [];
+  if (!pois.length || !selNode) return null;
+  const all = state.nodes || [];
+  const selPois = new Set((selNode.pois || []).map((p) => p.id));
+  const bt = document.createElement('div');
+  bt.className = 'block-title';
+  bt.textContent = 'POI 标签';
+  const row = document.createElement('div');
+  row.className = 'poi-picker';
+  pois.forEach((p, i) => {
+    const count = all.filter((n) => (n.pois || []).some((x) => x.id === p.id)).length;
+    const chip = document.createElement('span');
+    chip.className = 'poi-chip' + (selPois.has(p.id) ? ' on' : '');
+    chip.title = (p.desc || p.label) + (selPois.has(p.id) ? ' — 点击摘掉' : ' — 点击贴到 ' + selNode.addr);
+    const dot = document.createElement('span');
+    dot.className = 'poi-dot-inline';
+    dot.style.background = poiColor(p, i);
+    const lab = document.createElement('span');
+    lab.textContent = p.label;
+    const cnt = document.createElement('span');
+    cnt.className = 'poi-count';
+    cnt.textContent = String(count);
+    chip.append(dot, lab, cnt);
+    chip.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      send({ type: 'poi', addr: selNode.addr, poi_id: p.id });
+    });
+    row.appendChild(chip);
+  });
+  desc.appendChild(bt);
+  desc.appendChild(row);
+  return row;
+}
+
+// ---- middle graph (POI) ----
+let sim = null;
+let zoomT = null;
+const svg = d3.select('#svg');
+const root = svg.append('g');
+const linkLayer = root.append('g');
+const linkLabelLayer = root.append('g');
+const nodeLayer = root.append('g');
+const zoom = d3.zoom().scaleExtent([0.3, 3]).on('zoom', (e) => root.attr('transform', e.transform));
+svg.call(zoom);
+
+function layoutLinks(nodes) {
+  const byAddr = new Map(nodes.map((d) => [d.addr, d]));
+  const links = [];
+  const seen = new Set();
+  for (const d of nodes) {
+    if (d.kind === 'topic') continue;
+    const src = byAddr.get(d.parent) || byAddr.get(topic);
+    if (!src) continue;
+    const dashed = !!d.dashed || d.edge_kind === 'recall';
+    links.push({ source: src, target: d, dashed, label: d.edge_label || '' });
+    seen.add(d.addr + '<' + src.addr);
+  }
+  for (const e of (state.edges || [])) {
+    const s = byAddr.get(e.src), t = byAddr.get(e.dst);
+    if (!s || !t || seen.has(e.dst + '<' + e.src)) continue;
+    const dashed = e.kind === 'recall' || e.kind === 'time';
+    links.push({ source: s, target: t, dashed, label: e.label || '' });
+    seen.add(e.dst + '<' + e.src);
+  }
+  return links;
+}
+
+function visibleNodes() {
+  if (!topic) return [];
+  const view = Array.isArray(state.view) ? new Set(state.view) : null;
+  const inTopic = state.nodes.filter((n) => n.topic === topic && (!view || view.has(n.addr)));
+  const ids = new Set(inTopic.map((n) => n.addr));
+  const out = [{ addr: topic, kind: 'topic', label: topic, title: (topicByAddr(topic) || {}).title || '' }];
+  for (const n of inTopic) {
+    out.push({ ...n, parent: (n.parent && (n.parent === topic || ids.has(n.parent))) ? n.parent : topic });
+  }
+  return out;
+}
+
+// 图里一切尺寸（节点半径 / 字号 / 连线 / 力导向参数）都跟画布大小成比例 ——
+// 大屏上不该是一撮固定像素的小点。以 min(W,H)/620 为比例，夹在 [0.8, 2.4]。
+let graphScaleVal = 1;
+function computeGraphScale() {
+  const g = document.getElementById('graph');
+  const W = (g && g.clientWidth) || 800, H = (g && g.clientHeight) || 600;
+  return Math.max(0.8, Math.min(2.4, Math.min(W, H) / 620));
+}
+function nodeRadius(n) {
+  const s = graphScaleVal;
+  if (n.kind === 'topic') return 34 * s;
+  if (n.kind === 'search') return 26 * s;
+  return 16 * s;
+}
+function nodeFill(n) {
+  if (n.kind === 'topic') return '#2e2e6e';
+  if (n.kind === 'search') return '#34345f';
+  if (n.kind === 'result') return '#1c3a5c';
+  return '#3a2b5c';
+}
+function nodeStroke(n) {
+  if (n.kind === 'topic') return '#b7b7ff';
+  if (n.kind === 'search') return '#8c8fe8';
+  if (n.kind === 'result') return '#6fb8ff';
+  return '#c79bff';
+}
+
+function nodeClasses(d) {
+  let c = 'node ' + d.kind;
+  if (d.addr === selected) c += ' selected';
+  if (d.importance) c += ' important';
+  if (focusSearch && d.kind === 'search') {
+    c += d.addr === focusSearch ? ' searchfocus' : ' neighbor';
+  }
+  if (poiFilter.size && !poiFilterMatch(d)) c += ' dimmed';
+  return c;
+}
+
+function applyRadii(node) {
+  node.selectAll('circle.node-body').attr('r', (d) => {
+    let r = nodeRadius(d);
+    if (d.addr === selected) r *= (d.kind === 'search' || d.kind === 'topic') ? 1.12 : 1.35;
+    if (focusSearch && d.addr === focusSearch) r *= 1.18;
+    return r;
+  });
+}
+
+function zoomToNode(d) {
+  const W = $('#graph').clientWidth || 800, H = $('#graph').clientHeight || 600;
+  const s = d.kind === 'search' ? 1.55 : 1.25;
+  const t = d3.zoomIdentity.translate(W / 2, H / 2).scale(s).translate(-d.x, -d.y);
+  svg.transition().duration(320).call(zoom.transform, t);
+}
+
+function refreshNodeClasses() {
+  nodeLayer.selectAll('g.node')
+    .attr('class', nodeClasses)
+    .each(function (d) { applyRadii(d3.select(this)); });
+}
+
+function renderGraph() {
+  const data = visibleNodes();
+  $('#graph-empty').style.display = (state.topics.length === 0 || !data.length) ? 'flex' : 'none';
+  linkLayer.selectAll('*').remove();
+  linkLabelLayer.selectAll('*').remove();
+  nodeLayer.selectAll('*').remove();
+  if (sim) sim.stop();
+  if (!data.length) return;
+
+  const links = layoutLinks(data);
+  const W = $('#graph').clientWidth || 800, H = $('#graph').clientHeight || 600;
+  graphScaleVal = computeGraphScale();
+  const S = graphScaleVal;
+
+  sim = d3.forceSimulation(data)
+    .force('link', d3.forceLink(links).id((d) => d.addr).distance((l) =>
+      (l.target.kind === 'search' ? 150 : 105) * S).strength(0.5))
+    .force('charge', d3.forceManyBody().strength((d) =>
+      (d.kind === 'topic' ? -900 : -380) * S * S))
+    .force('center', d3.forceCenter(W / 2, H / 2))
+    .force('collide', d3.forceCollide().radius((d) => nodeRadius(d) + 20 * S))
+    .force('x', d3.forceX(W / 2).strength(0.04))
+    .force('y', d3.forceY(H / 2).strength(0.04));
+
+  const link = linkLayer.selectAll('line').data(links).join('line')
+    .attr('class', (l) => 'link ' + (l.target.kind === 'search' ? 'search ' : '') + (l.dashed ? 'dashed' : '')
+      + (poiFilter.size && !poiFilterMatch(l.target) ? ' dimmed' : ''))
+    .style('stroke-width', (l) => (l.target.kind === 'search' ? 1.8 : 1.4) * S + 'px');
+  const linkLabel = linkLabelLayer.selectAll('text').data(links.filter((l) => l.label)).join('text')
+    .attr('class', (l) => 'link-label' + (poiFilter.size && !poiFilterMatch(l.target) ? ' dimmed' : ''))
+    .attr('text-anchor', 'middle').text((l) => l.label)
+    .style('font-size', (10 * S) + 'px');
+
+  const node = nodeLayer.selectAll('g').data(data).join('g')
+    .attr('class', nodeClasses)
+    .call(d3.drag()
+      .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.25).restart(); d.fx = d.x; d.fy = d.y; })
+      .on('drag', (e, d) => { d.fx = e.x; d.fy = e.y; })
+      .on('end', (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }))
+    .on('click', (e, d) => {
+      selected = d.addr;
+      if (d.kind !== 'topic') topic = d.topic; else topic = d.addr;
+      if (d.kind === 'search') focusSearch = d.addr;
+      else focusSearch = '';
+      if (d.kind !== 'topic') send({ type: 'select', addr: d.addr });
+      refreshNodeClasses();
+      if (d.kind === 'search' || d.kind === 'result' || d.kind === 'detail') zoomToNode(d);
+      renderPanel();
+      $('#node-tip').classList.remove('on');
+    });
+
+  node.append('circle')
+    .attr('class', 'node-body')
+    .attr('r', (d) => nodeRadius(d))
+    .attr('fill', (d) => nodeFill(d))
+    .attr('stroke', (d) => nodeStroke(d))
+    .style('animation-delay', (d, i) => (-((i * 0.83) % 4.6)) + 's')
+    .style('animation-duration', (d) => (4.0 + ((d.addr.length * 0.37) % 1.6)) + 's');
+  // 圆内：topic 显示 #N; search 显示 K 编号; result/detail 显示 R/D 编号
+  node.append('text').attr('class', 'node-inner')
+    .attr('text-anchor', 'middle').attr('dy', 4 * S)
+    .style('font-size', (11 * S) + 'px')
+    .text((d) => d.kind === 'topic' ? d.addr : short(d.label || '', 4));
+  // 标签：只有 topic（topic label）和 search（search label）显示；result/detail 卫星不显示
+  node.append('text').attr('class', 'node-label')
+    .attr('dy', (d) => nodeRadius(d) + 18 * S).attr('text-anchor', 'middle')
+    .style('font-size', (11.5 * S) + 'px')
+    .text((d) => {
+      if (d.kind === 'topic') return short(d.title || '', 20);
+      if (d.kind === 'search') return short(d.bubble || d.query || d.label || '', 18);
+      return '';
+    });
+  // read / unread 图标（result / detail：当前 node 生命周期是否 fetch 过）
+  const badges = node.filter((d) => (d.kind === 'result' || d.kind === 'detail'))
+    .append('text').attr('class', (d) => 'read-badge' + (d.read ? '' : ' unread'))
+    .attr('text-anchor', 'middle')
+    .attr('y', (d) => -nodeRadius(d) - 5 * S)
+    .style('font-size', (10 * S) + 'px')
+    .text((d) => d.read ? '✓' : '○');
+  badges.append('title').text((d) => d.read
+    ? '已读 — ghost 在本节点生命周期 fetch 过此页'
+    : '未读 — ghost 尚未 fetch 此页');
+  // POI 卫星点: 每个 POI 是节点边上的一颗小卫星（带它的颜色+微光），不遮挡节点本体和 label.
+  const poiIndex = new Map((state.pois || []).map((p, i) => [p.id, i]));
+  node.filter((d) => d.pois && d.pois.length).each(function (d) {
+    const g = d3.select(this);
+    const n = d.pois.length, r0 = nodeRadius(d);
+    d.pois.forEach((p, i) => {
+      const ang = -Math.PI * 0.42 + (i - (n - 1) / 2) * 0.42;
+      const color = p.color || POI_PALETTE[(poiIndex.get(p.id) || i) % POI_PALETTE.length];
+      const dist = r0 + 8 * S;
+      const dot = g.append('circle').attr('class', 'poi-dot')
+        .attr('cx', Math.cos(ang) * dist)
+        .attr('cy', Math.sin(ang) * dist)
+        .attr('r', 4.6 * S)
+        .attr('fill', color)
+        .style('filter', 'drop-shadow(0 0 4px ' + color + ')');
+      dot.append('title').text((p.desc || p.label) + (p.label ? ' — ' + p.label : ''));
+    });
+  });
+  applyRadii(node);
+
+  const tip = $('#node-tip');
+  const placeTip = (e) => {
+    const g = $('#graph').getBoundingClientRect();
+    let x = e.clientX - g.left + 16, y = e.clientY - g.top + 14;
+    const tw = tip.offsetWidth || 280, th = tip.offsetHeight || 90;
+    if (x + tw > g.width - 8) x = e.clientX - g.left - tw - 14;
+    if (y + th > g.height - 8) y = e.clientY - g.top - th - 12;
+    tip.style.left = Math.max(8, x) + 'px';
+    tip.style.top = Math.max(8, y) + 'px';
+  };
+  node.on('mouseenter', function (e, d) {
+    const desc = d.kind === 'topic' ? (d.desc || d.title || d.addr)
+      : (d.desc || d.snippet || d.summary || d.title || d.url || d.label || '');
+    tip.querySelector('.tip-kicker').textContent = d.kind + (d.importance ? ' · important' : '')
+      + ((d.kind === 'result' || d.kind === 'detail') ? (d.read ? ' · ✓ 已读' : ' · ○ 未读') : '');
+    tip.querySelector('.tip-desc').textContent = desc || '';
+    const poiTxt = (d.pois || []).map((p) => '● ' + esc(p.label)).join('  ');
+    tip.querySelector('.tip-foot').innerHTML = '<span class="tip-addr">' + esc(d.addr) + '</span>'
+      + (poiTxt ? ' · POI: ' + poiTxt : '');
+    tip.classList.add('on');
+    placeTip(e);
+  })
+    .on('mousemove', placeTip)
+    .on('mouseleave', () => tip.classList.remove('on'));
+
+  sim.on('tick', () => {
+    link.attr('x1', (d) => d.source.x).attr('y1', (d) => d.source.y)
+      .attr('x2', (d) => d.target.x).attr('y2', (d) => d.target.y);
+    linkLabel.attr('x', (d) => (d.source.x + d.target.x) / 2)
+      .attr('y', (d) => (d.source.y + d.target.y) / 2 - 4);
+    node.attr('transform', (d) => `translate(${d.x},${d.y})`);
+  });
+}
+
+// 画布尺寸变了 -> 比例重算, 图按新尺寸重排 (节点/字号/距离/斥力全部跟着变).
+let graphResizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(graphResizeTimer);
+  graphResizeTimer = setTimeout(() => {
+    if (state && state.topics && state.topics.length) renderGraph();
+  }, 180);
+});
+
+// ---- markdown (a small, dependency-free renderer) ----
+function mdInline(text) {
+  let t = esc(text);
+  t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
+  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  t = t.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return t;
+}
+function mdToHtml(md) {
+  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inCode = false, codeBuf = [], para = [], listType = null;
+  const flushPara = () => {
+    if (para.length) { out.push('<p>' + para.map(mdInline).join('<br>') + '</p>'); para = []; }
+  };
+  const closeList = () => { if (listType) { out.push('</' + listType + '>'); listType = null; } };
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) {
+      if (!inCode) { flushPara(); closeList(); inCode = true; codeBuf = []; }
+      else { out.push('<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>'); inCode = false; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    if (!line.trim()) { flushPara(); closeList(); continue; }
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (h) {
+      flushPara(); closeList();
+      const lv = Math.min(5, h[1].length + 1);
+      out.push('<h' + lv + '>' + mdInline(h[2]) + '</h' + lv + '>');
+      continue;
+    }
+    const ul = /^\s*[-*+]\s+(.*)$/.exec(line);
+    const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    if (ul || ol) {
+      flushPara();
+      const want = ul ? 'ul' : 'ol';
+      if (listType !== want) { closeList(); out.push('<' + want + '>'); listType = want; }
+      out.push('<li>' + mdInline((ul || ol)[1]) + '</li>');
+      continue;
+    }
+    closeList();
+    para.push(line);
+  }
+  if (inCode) out.push('<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>');
+  flushPara(); closeList();
+  return out.join('\n');
+}
+function addMd(parent, label, text, cls) {
+  if (!text) return;
+  const b = document.createElement('div');
+  b.className = 'block ' + (cls || '');
+  if (label) {
+    const bt = document.createElement('div');
+    bt.className = 'block-title';
+    bt.textContent = label;
+    b.appendChild(bt);
+  }
+  const md = document.createElement('div');
+  md.className = 'md';
+  md.innerHTML = mdToHtml(text);
+  b.appendChild(md);
+  parent.appendChild(b);
+}
+
+function urlLine(parent, url) {
+  if (!url) return;
+  const d = document.createElement('div');
+  d.className = 'urlline';
+  const a = document.createElement('a');
+  a.href = url; a.target = '_blank'; a.rel = 'noopener';
+  a.textContent = url;
+  d.appendChild(a);
+  parent.appendChild(d);
+}
+
+// ---- right panel (description, markdown) ----
+function renderPanel() {
+  const desc = $('#desc');
+  desc.replaceChildren();
+  const selNode = nodeByAddr(selected);
+  const selTopic = topicByAddr(selected);
+
+  const head = (title, addrLine, metaLine) => {
+    const h = document.createElement('h2'); h.textContent = title; desc.appendChild(h);
+    if (addrLine) { const a = document.createElement('div'); a.className = 'addrline'; a.textContent = addrLine; desc.appendChild(a); }
+    if (metaLine) { const m = document.createElement('div'); m.className = 'meta'; m.textContent = metaLine; desc.appendChild(m); }
+  };
+  const badges = (n) => {
+    const row = document.createElement('div');
+    row.className = 'meta';
+    if (n.importance) {
+      const b = document.createElement('span'); b.className = 'badge imp'; b.textContent = '★ important'; row.appendChild(b);
+    }
+    if (n.kind === 'result' || n.kind === 'detail') {
+      const b = document.createElement('span');
+      b.className = 'badge' + (n.read ? ' read' : '');
+      b.textContent = n.read ? '✓ 已读' : '○ 未读';
+      row.appendChild(b);
+    }
+    if ((n.pois || []).length) {
+      const p = document.createElement('span'); p.className = 'badge';
+      p.textContent = '● ' + n.pois.map((x) => x.label).join(' · ');
+      row.appendChild(p);
+    }
+    if (row.childNodes.length) desc.appendChild(row);
+  };
+
+  if (selNode) {
+    const parent = selNode.parent || selNode.topic;
+    if (selNode.kind === 'search') {
+      const kids = state.nodes.filter((n) => n.parent === selNode.addr);
+      const focused = focusSearch === selNode.addr;
+      head(selNode.query || '(search)', selNode.addr + ' ← ' + parent,
+        '搜索节点 · ' + [selNode.day, selNode.topic].filter(Boolean).join(' · ') + (focused ? ' · 画布聚焦中' : ''));
+      badges(selNode);
+      renderPoiPicker(desc, selNode);
+      const descText = (selNode.desc_custom ? selNode.desc : (selNode.desc || ''))
+        + (focused && selNode.desc_custom ? '' : '');
+      addMd(desc, focused ? '描述' : '描述', descText || ('搜索：' + (selNode.query || '') + ' · ' + kids.length + ' 条结果'));
+      const bt = document.createElement('div'); bt.className = 'block-title';
+      bt.textContent = '结果 (' + kids.length + ')'; desc.appendChild(bt);
+      for (const r of kids) {
+        const el = document.createElement('div');
+        el.className = 'result' + (r.addr === selected ? ' on' : '');
+        const a = document.createElement('span'); a.className = 'r-addr'; a.textContent = r.addr;
+        const t = document.createElement('span'); t.className = 'r-title'; t.textContent = r.bubble || r.title || r.url;
+        if (r.read) { const f = document.createElement('span'); f.className = 'r-flag'; f.textContent = '✓ 已读'; el.appendChild(f); }
+        const u = document.createElement('div'); u.className = 'r-url';
+        if (r.url) {
+          const link = document.createElement('a'); link.href = r.url; link.target = '_blank'; link.rel = 'noopener';
+          link.textContent = r.url;
+          link.addEventListener('click', (ev) => ev.stopPropagation());
+          u.appendChild(link);
+        } else { u.textContent = r.desc || ''; }
+        el.append(a, t, u);
+        el.addEventListener('click', () => {
+          selected = r.addr; focusSearch = ''; send({ type: 'select', addr: r.addr });
+          refreshNodeClasses(); renderPanel();
+        });
+        desc.appendChild(el);
+      }
+    } else {
+      head(selNode.bubble || selNode.title || selNode.url || selNode.label,
+        selNode.addr + ' ← ' + parent,
+        [selNode.site_name, selNode.date, selNode.day].filter(Boolean).join(' · '));
+      badges(selNode);
+      renderPoiPicker(desc, selNode);
+      urlLine(desc, selNode.url);
+      addMd(desc, '描述', selNode.desc || selNode.snippet || selNode.summary);
+      if (selNode.snippet && selNode.snippet !== selNode.desc) addMd(desc, '片段', selNode.snippet);
+      if (selNode.kind === 'detail') {
+        addMd(desc, '正文', selNode.content || selNode.summary || '');
+        // 翻译 [中文]: 页面小功能 -> LLM Func (DeepSeek chat); 译文只推给页面不落库
+        const tr = translations[selNode.addr] || null;
+        const row = document.createElement('div');
+        row.className = 'tr-row';
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'tr-btn';
+        const busy = tr && tr.state === 'loading';
+        btn.textContent = busy ? '翻译中…' : '翻译 [中文]';
+        btn.disabled = busy;
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          translations[selNode.addr] = { state: 'loading' };
+          send({ type: 'translate', addr: selNode.addr });
+          renderPanel();
+        });
+        row.appendChild(btn);
+        const st = document.createElement('span');
+        st.className = 'tr-state';
+        st.textContent = tr ? (tr.state === 'loading' ? '调用 LLM 翻译中…'
+          : tr.state === 'error' ? '' : '译文（中文）') : 'LLM Func · 结果只给页面看，不存库';
+        row.appendChild(st);
+        desc.appendChild(row);
+        if (tr && tr.state === 'error') {
+          const e = document.createElement('div'); e.className = 'tr-err';
+          e.textContent = '翻译失败：' + (tr.error || 'unknown error');
+          desc.appendChild(e);
+        }
+        if (tr && tr.state === 'ok') {
+          const b = document.createElement('div');
+          b.className = 'tr-block';
+          addMd(b, '翻译 · 中文', tr.text || '');
+          desc.appendChild(b);
+        }
+      } else if (selNode.summary && selNode.summary !== selNode.snippet) {
+        addMd(desc, '摘要', selNode.summary);
+      }
+    }
+  } else if (selTopic) {
+    const ns = state.nodes.filter((n) => n.topic === selTopic.addr);
+    const searches = ns.filter((n) => n.kind === 'search');
+    head(selTopic.title, selTopic.addr + ' · Topic',
+      (selTopic.day || '') + ' · ' + searches.length + ' 次搜索 · '
+      + ns.filter((n) => n.kind === 'result').length + ' 条结果 · '
+      + ns.filter((n) => n.kind === 'detail').length + ' 个详情页');
+    if (selTopic.importance) {
+      const b = document.createElement('span'); b.className = 'badge imp'; b.textContent = '★ important'; desc.appendChild(b);
+    }
+    addMd(desc, '描述', selTopic.desc || '点中间图上的节点看搜索/结果/详情。');
+    if (searches.length) {
+      const bt = document.createElement('div'); bt.className = 'block-title';
+      bt.textContent = '搜索 (' + searches.length + ')'; desc.appendChild(bt);
+      for (const k of searches) {
+        const el = document.createElement('div');
+        el.className = 'result' + (k.addr === selected ? ' on' : '');
+        const a = document.createElement('span'); a.className = 'r-addr'; a.textContent = k.addr;
+        const t = document.createElement('span'); t.className = 'r-title'; t.textContent = k.bubble || k.query || k.label;
+        const u = document.createElement('div'); u.className = 'r-url'; u.textContent = k.desc || '';
+        el.append(a, t, u);
+        el.addEventListener('click', () => { selected = k.addr; focusSearch = k.addr; send({ type: 'select', addr: k.addr }); refreshNodeClasses(); renderPanel(); });
+        desc.appendChild(el);
+      }
+    }
+  } else {
+    const m = document.createElement('div'); m.className = 'muted';
+    m.textContent = state.topics.length ? '点左边的 topic 或中间的任意节点。' : '还没有 topic。让模型 open_topic(title) 开始一个主题。';
+    desc.appendChild(m);
+  }
+  document.querySelectorAll('.node').forEach((g) => {
+    g.classList.toggle('selected', g.__data__ && g.__data__.addr === selected);
+  });
+}
+
+function render() {
+  const viewNote = Array.isArray(state.view) ? ` · view(${state.view.length})` : '';
+  $('#sub').textContent = `${state.topics.length} topic(s) · ${state.nodes.length} node(s)${viewNote}`;
+  $('#viewtag').textContent = Array.isArray(state.view) ? `view(sql) · ${state.view.length} node(s)` : '';
+  renderTopics();
+  renderPoiBar();
+  renderGraph();
+  renderPanel();
+  if (state.room) {
+    $('#ask-room').textContent = '→ ' + state.room;
+    $('#ask-input').placeholder = '给 ' + state.room + ' 发一条纯文本…';
+  }
+}
+
+// 页面选中文本 -> named notice `selection`（参考 file_editor：选中即感知）
+let lastSelText = '';
+let selTimer = null;
+function flushSelection() {
+  selTimer = null;
+  const sel = window.getSelection();
+  let text = '';
+  if (sel && sel.rangeCount) {
+    const range = sel.getRangeAt(0);
+    const node = range.commonAncestorContainer;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    if (el && el.closest && el.closest('#desc')) text = sel.toString().trim();
+  }
+  if (text === lastSelText) return;
+  lastSelText = text;
+  send({ type: 'selection', text: text.slice(0, 1200) });
+}
+document.addEventListener('selectionchange', () => {
+  if (selTimer) return;
+  selTimer = setTimeout(flushSelection, 180);
+});
+
+$('#days-sel').addEventListener('change', (e) => {
+  const v = parseInt(e.target.value, 10);
+  send({ type: 'days', days: v });
+});
+
+// ---- bottom input box -> MessageBox room ----
+function sendAsk() {
+  const input = $('#ask-input');
+  const text = (input.value || '').trim();
+  if (!text) return;
+  pendingSend = text;
+  const note = $('#ask-note');
+  note.className = ''; note.textContent = '发送中…';
+  send({ type: 'send', text });
+}
+$('#ask-send').addEventListener('click', (e) => { e.stopPropagation(); sendAsk(); });
+$('#ask-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAsk(); }
+});
+
+function connect() {
+  const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+  ws = new WebSocket(wsUrl);
+  ws.onopen = () => { $('#sub').textContent = 'online'; };
+  ws.onmessage = (e) => {
+    const f = JSON.parse(e.data);
+    if (!f || !f.type) return;
+    if (f.type === 'state') {
+      state = f;
+      if (f.selected) selected = f.selected;
+      if (f.topic) topic = f.topic;
+      if (f.days !== undefined) {
+        const sel = $('#days-sel');
+        const want = String(f.days === null ? 0 : f.days);
+        if ([...sel.options].some((o) => o.value === want)) sel.value = want;
+      }
+      if (selected && !nodeByAddr(selected) && !topicByAddr(selected)) {
+        selected = '';
+        focusSearch = '';
+      }
+      if (selected && nodeByAddr(selected)?.kind === 'search') focusSearch = selected;
+      if (selected && !topicByAddr(topic) && state.topics.length) topic = state.topics[state.topics.length - 1].addr;
+      render();
+    } else if (f.type === 'sent') {
+      const note = $('#ask-note');
+      if (f.ok) {
+        note.className = 'ok';
+        note.textContent = '已发送 → ' + (f.room || state.room || '');
+        if (pendingSend) { $('#ask-input').value = ''; pendingSend = ''; }
+        setTimeout(() => { if (note.textContent.startsWith('已发送')) { note.textContent = ''; note.className = ''; } }, 2600);
+      } else {
+        note.className = 'err';
+        note.textContent = '发送失败：' + (f.error || 'unknown error');
+      }
+    } else if (f.type === 'translation') {
+      if (f.state === 'loading') translations[f.addr] = { state: 'loading' };
+      else if (f.state === 'error') translations[f.addr] = { state: 'error', error: f.error || '' };
+      else translations[f.addr] = { state: 'ok', text: f.text || '' };
+      if (selected === f.addr) renderPanel();
+    } else if (f.type === 'poi_result' && f.ok === false) {
+      const note = $('#ask-note');
+      note.className = 'err'; note.textContent = 'POI: ' + (f.error || 'error');
+    }
+  };
+  ws.onclose = () => {
+    $('#sub').textContent = 'link down — retrying…';
+    setTimeout(connect, 1000);
+  };
+}
+connect();
+window.addEventListener('resize', () => { if (sim) renderGraph(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# Local data + runtime artifacts of this node — the trail is local, not history.
+/data/
+/runtime/
+__pycache__/
