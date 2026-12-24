@@ -954,11 +954,18 @@ async def test_stage_watch_toggles_auto_follow_and_emits_state():
 
 @pytest.mark.asyncio
 async def test_say_lives_on_the_root_and_speech_is_no_longer_a_gated_child():
-    """Speaking to the screen is a direct root verb — no sub-channel, no mount_child."""
-    chan, _ = _channel()
+    """Speaking to the screen is a direct root verb — core SpeechModule, no sub-channel."""
+    from ghoshell_moss.core.speech import NullSpeech
+
+    chan = build_screen_channel(
+        ScreenModel(), surface=Recorder(), audio=MockAudioSource(), speech=NullSpeech(),
+    )
     async with chan.bootstrap() as runtime:
         await runtime.refresh_metas()
         meta = runtime.self_meta()
         assert "say" in {c.name for c in meta.commands}
         catalog = meta.named_notices.get("gated_children", "")
         assert "speech" not in catalog
+        # the module's say is the streaming one (chunks__), not a bespoke text-only verb.
+        cmd = runtime.get_command("say")
+        assert "chunks__" in cmd.meta().interface

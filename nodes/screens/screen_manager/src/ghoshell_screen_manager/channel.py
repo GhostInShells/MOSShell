@@ -184,7 +184,7 @@ def build_screen_channel(
     clauses: "_ClauseFeed | None" = None,
     events: "_EventFeed | None" = None,
     surface_url: str | Callable[[], str] | None = None,
-    tts: Any = None,
+    speech: Any = None,
     name: str = "webview_screen",
     description: str | None = None,
 ) -> Channel:
@@ -1363,51 +1363,6 @@ def build_screen_channel(
             CommandUtil.raise_observe(f"screen screenshot could not be decoded: {exc}")
         return CommandUtil.observe_image("screen capture", image, format="JPEG")
 
-    @chan.build.command(name="say")
-    async def speech_say(text: str) -> str:
-        """Speak a line through the screen's own voice: the host IoC's TTS renders it,
-        the page plays the audio. Does not touch the main speech channel."""
-        # On the root channel, not a gated child: speaking to the screen can never
-        # be the dangerous verb, and burying it behind mount_child only cost a step.
-        if tts is None:
-            CommandUtil.raise_observe("screen speech: no TTS bound in this container")
-        try:
-            import io as _io
-            import wave
-
-            import numpy as np
-
-            info = tts.get_info()
-            await tts.start()
-            try:
-                batch = tts.new_batch(batch_id=f"screen-speech-{id(text)}")
-                batch.feed(text)
-                batch.commit()
-                await batch.start()
-                chunks = []
-                async for item in batch.items():
-                    a = item.get("audio")
-                    if a is not None and len(a):
-                        chunks.append(np.asarray(a, dtype=np.int16))
-                if not chunks:
-                    CommandUtil.raise_observe("screen speech: TTS produced no audio")
-                audio = np.concatenate(chunks)
-                buf = _io.BytesIO()
-                with wave.open(buf, "wb") as wf:
-                    wf.setnchannels(int(info.channels))
-                    wf.setsampwidth(2)
-                    wf.setframerate(int(info.sample_rate))
-                    wf.writeframes(audio.tobytes())
-                await surface.speech_audio(buf.getvalue())
-                return f"[screen] spoke {len(text)} chars"
-            finally:
-                try:
-                    await tts.close()
-                except Exception:
-                    pass
-        except Exception as exc:
-            CommandUtil.raise_observe(f"screen speech failed: {exc}")
-
     chan.build.virtual_children(
         lambda: {
             "windows": windows,
@@ -1417,5 +1372,13 @@ def build_screen_channel(
             "vision": vision,
         }
     )
+
+    if speech is not None:
+        # The screen's `say` is the core speech module (chunks__ streaming, progress,
+        # interruption, mute), not a bespoke command: the bound TTSSpeech's player is
+        # the only screen-specific part — it pushes audio to the page.
+        from ghoshell_moss.core.speech import SpeechChannelModule
+
+        chan.with_module(SpeechChannelModule(speech=speech))
 
     return chan

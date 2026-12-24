@@ -238,6 +238,11 @@ async def main(matrix: Matrix) -> None:
         print(f"[webview_screen] no TTS: {e!r}", flush=True)
         tts = None
     print(f"[webview_screen] tts: {type(tts).__name__ if tts else None}", flush=True)
+    speech = None
+    if tts is not None:
+        from ghoshell_screen_manager.speech import build_page_speech
+        speech = build_page_speech(surface=surface, tts=tts, logger=matrix.logger)
+        await speech.start()
 
     channel = build_screen_channel(
         model,
@@ -246,9 +251,13 @@ async def main(matrix: Matrix) -> None:
         clauses=clauses,
         events=events,
         surface_url=lambda: surface.url,
-        tts=tts,
+        speech=speech,
     )
-    await matrix.provide_channel(channel)
+    try:
+        await matrix.provide_channel(channel)
+    finally:
+        if speech is not None:
+            await speech.close()
 
 
 if __name__ == "__main__":

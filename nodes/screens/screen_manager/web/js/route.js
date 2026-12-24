@@ -120,6 +120,10 @@ function route(f) {
       if (f.data) enqueueSpeech(f.mime || 'audio/wav', f.data);
       break;
     }
+    case 'speech_stop': {
+      stopSpeech();
+      break;
+    }
     case 'capture': {
       const data = captureFrame();
       send({ type: 'capture_result', id: f.id, data });
