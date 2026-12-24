@@ -168,3 +168,6 @@ cython_debug/
 packages/ghoshell-dsh/.vendors/*
 !packages/ghoshell-dsh/.vendors/dsh-research/
 packages/ghoshell-dsh/.vendors/dsh-research/*/source/
+
+# ghoshell-dolores-kernel — own repo (fork dsh distribution + built-in plugins), not tracked here
+packages/ghoshell-dolores-kernel/
