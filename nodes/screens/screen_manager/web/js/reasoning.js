@@ -239,12 +239,12 @@ reasoningBtn?.addEventListener('click', () => toggleDrawer('reasoning'));
 reasoningBtn?.addEventListener('mouseenter', () => openDrawerHover('reasoning'));
 reasoningBtn?.addEventListener('mouseleave', () => scheduleDrawerClose());
 
-// 点任何一个气泡都拉开同一个 thinking & answer 历史抽屉；
+// 点任何一个气泡都拉开统一的「记录」抽屉（thinking / answer 在里面是可折叠卡片）；
 // stopPropagation：否则 document 的"点别处收起抽屉"会立刻把它关掉。
 for (const id of ['bubble-thinking', 'bubble-answer']) {
   document.getElementById(id)?.addEventListener('click', (e) => {
     e.stopPropagation();
-    drawerKind = 'reasoning';
+    drawerKind = 'notes';
     renderDrawer();
   });
 }

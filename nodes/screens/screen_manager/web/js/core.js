@@ -175,6 +175,8 @@ function connect() {
     if (savedMuted()) send({ type: 'mute', on: true });
     // 屏幕用户身份也补报一次: 节点重启后 ghost 仍能知道屏前是谁.
     if (typeof currentUser !== 'undefined') send({ type: 'user', name: currentUser });
+    // 恢复的草稿 / 焦点状态：输入姿态也要补报一次（页面重连后别让 ghost 当没人在打字）.
+    if (typeof reportInput === 'function') reportInput();
   };
   ws.onmessage = (e) => { const f = JSON.parse(e.data); route(f); };
   ws.onerror = () => { try { ws.close(); } catch (_) {} };

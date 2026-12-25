@@ -165,6 +165,7 @@ function syncVoiceUI() {
     voiceBig.title = micOn ? '在听…松开结束' : '按住说话';
   }
   voiceInput?.classList.toggle('on', micMode === 'silent');
+  if (micMode === 'silent') autoGrowVoice();   // 输入框刚变可见/刚恢复草稿时也要量一次高度
   micHeard.classList.toggle('on', heardVisible());
   if (voicePttKey) {
     voicePttKey.classList.toggle('on', micMode === 'ptt' && pttHolding && !speaking);
@@ -376,6 +377,33 @@ function pulseSent() {
   setTimeout(() => el.classList.remove('sent'), 480);
 }
 
+// ===== input draft cache =====
+// 还没发出去的文字存在 localStorage：页面热重载 / 刷新 / 重连都不该把
+// 人正在写的那句话吃掉。发送成功才清掉；发送失败（没连上）保留。
+const VOICE_DRAFT_KEY = 'moss-voice-draft';
+let voiceDraftTimer = null;
+function saveVoiceDraft() {
+  if (!voiceText) return;
+  try {
+    const v = voiceText.value || '';
+    if (v) localStorage.setItem(VOICE_DRAFT_KEY, v);
+    else localStorage.removeItem(VOICE_DRAFT_KEY);
+  } catch (e) { /* private mode: nothing to persist */ }
+}
+function scheduleVoiceDraftSave() {
+  clearTimeout(voiceDraftTimer);
+  voiceDraftTimer = setTimeout(saveVoiceDraft, 250);
+}
+function restoreVoiceDraft() {
+  if (!voiceText || voiceText.value) return;
+  let v = '';
+  try { v = localStorage.getItem(VOICE_DRAFT_KEY) || ''; } catch (e) { /* ignore */ }
+  if (!v) return;
+  voiceText.value = v;
+  autoGrowVoice();
+  reportInput();
+}
+
 function sendVoiceText() {
   if (voiceComposing) return;   // 中文输入法选词的确认 Enter 不算发送
   const text = (voiceText?.value || '').trim();
@@ -390,12 +418,16 @@ function sendVoiceText() {
   pulseSent();
   voiceText.value = '';
   autoGrowVoice();
+  clearTimeout(voiceDraftTimer);
+  saveVoiceDraft();             // 发送成功 → 草稿清掉
   hideSlash();
   voiceText.focus();
 }
 
 voiceText?.addEventListener('input', autoGrowVoice);
 voiceText?.addEventListener('input', () => { maybeShowSlash(); });
+voiceText?.addEventListener('input', scheduleVoiceDraftSave);
+window.addEventListener('beforeunload', saveVoiceDraft);
 voiceText?.addEventListener('focus', reportInput);
 voiceText?.addEventListener('blur', () => { reportInput(); setTimeout(hideSlash, 120); });
 voiceText?.addEventListener('input', reportInput);
@@ -621,6 +653,9 @@ window.addEventListener('resize', restoreVoiceBarPos);
 function setVoiceBarVisible(v) {
   const on = v !== false;
   voiceBarEl?.classList.toggle('hidden', !on);
+  // #ghost-bubbles 是 #voice-bar 的兄弟节点，不在它里面 —— 只藏 voice-bar
+  // 会留下一个悬空的 thinking/answer 气泡。整组隐藏由 body 上的同一个态管。
+  document.body.classList.toggle('voice-bar-off', !on);
   if (navVoiceBtn) {
     navVoiceBtn.classList.toggle('on', on);
     navVoiceBtn.dataset.hint = on ? '交互组件 — 点击隐藏右下控件' : '交互组件 — 点击显示右下控件';
@@ -640,6 +675,10 @@ navVoiceBtn?.addEventListener('click', () => {
 // ===== context hover tip (ghost icon, ~0.7s) =====
 const ghostContextTip = document.getElementById('ghost-context-tip');
 let ghostTipTimer = null;
+function hideGhostTip() {
+  clearTimeout(ghostTipTimer);
+  ghostContextTip?.classList.remove('on');
+}
 function placeGhostTip() {
   if (!ghostContextTip || !voiceGhostIcon) return;
   const r = voiceGhostIcon.getBoundingClientRect();
@@ -653,20 +692,30 @@ function placeGhostTip() {
   ghostContextTip.style.left = left + 'px';
   ghostContextTip.style.top = top + 'px';
 }
+// 一段一行: 内容本身是 `A · B · C` 的句子, 让它自己折行会把
+// "compact at" 和数值拆开 — 按分隔符显式分行.
+function renderGhostTip(text) {
+  if (!ghostContextTip) return;
+  ghostContextTip.replaceChildren();
+  String(text || '').split(' · ').forEach((part, i) => {
+    if (i) ghostContextTip.appendChild(document.createElement('br'));
+    ghostContextTip.appendChild(document.createTextNode(part));
+  });
+}
 voiceGhostIcon?.addEventListener('mouseenter', () => {
   if (!ghostContext || !ghostContext.content) return;
   clearTimeout(ghostTipTimer);
   ghostTipTimer = setTimeout(() => {
     if (!ghostContext || !ghostContextTip) return;
-    ghostContextTip.textContent = ghostContext.content;
+    renderGhostTip(ghostContext.content);
     ghostContextTip.classList.add('on');
     placeGhostTip();
   }, 700);
 });
-voiceGhostIcon?.addEventListener('mouseleave', () => {
-  clearTimeout(ghostTipTimer);
-  ghostContextTip?.classList.remove('on');
-});
+voiceGhostIcon?.addEventListener('mouseleave', hideGhostTip);
+// 拖拽时鼠标一直压在图标上 (pointer capture), mouseleave 不触发 —— 提示要么藏起来,
+// 要么跟着走. 拖拽不是看数的时机: 按下就收起.
+voiceGhostIcon?.addEventListener('pointerdown', hideGhostTip);
 
 // ===== user identity chip (topbar left) =====
 const USER_KEY = 'moss:user';
@@ -807,6 +856,7 @@ function renderSlash(items, query) {
         if (voiceText) {
           voiceText.value = (d.body || '').replace(/\s+$/, '');
           autoGrowVoice();
+          saveVoiceDraft();
           voiceText.focus();
           const len = voiceText.value.length;
           try { voiceText.setSelectionRange(len, len); } catch (_) {}
@@ -835,6 +885,7 @@ async function maybeShowSlash() {
 }
 
 initUser();
+restoreVoiceDraft();
 syncHomeButton();
 syncVoiceUI();
 

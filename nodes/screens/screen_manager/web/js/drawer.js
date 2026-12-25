@@ -10,6 +10,13 @@ let qaPending = null;  // the pending ask shown in the prompt above the input
 let qaSelected = new Set();  // 1-based option indices selected locally
 let inboxEntries = []; // bell inbox: unread notes, newest first (server-ordered)
 
+// 人侧的说话人标签：用屏幕左上角的身份名（user chip），未注册时退回 'user'。
+// 'me' 是错的概念 —— 这块屏前的人不是「我」。
+function speakerLabel(role) {
+  if (role === 'ghost') return 'ghost';
+  return (typeof currentUser !== 'undefined' && currentUser) ? currentUser : 'user';
+}
+
 function updateInboxBadge() {
   const b = document.getElementById('nav-inbox-count');
   if (!b) return;
@@ -259,7 +266,7 @@ function renderDrawer() {
     talkLog.forEach((ln) => entries.push({
       at: ((ln.at || 0) < 1e12 ? (ln.at || 0) * 1000 : (ln.at || 0)),
       kind: 'talk', cls: 'talk ' + (ln.role === 'ghost' ? 'ghost' : 'user'),
-      tag: (ln.role === 'ghost' ? 'ghost' : 'me') + ' · ' + new Date((ln.at || 0) < 1e12 ? (ln.at || 0) * 1000 : (ln.at || 0)).toLocaleTimeString(),
+      tag: speakerLabel(ln.role) + ' · ' + new Date((ln.at || 0) < 1e12 ? (ln.at || 0) * 1000 : (ln.at || 0)).toLocaleTimeString(),
       text: ln.text,
     }));
     reasonBlocks.forEach((b) => entries.push({
@@ -330,7 +337,7 @@ function renderDrawer() {
     if (typeof renderReasoningDrawer === 'function') renderReasoningDrawer(body, title);
   } else if (drawerKind === 'talk') {
     title.textContent = '对话';
-    talkLog.forEach((ln) => body.appendChild(drawerLine(ln.role === 'ghost' ? 'ghost' : 'me', ln.text)));
+    talkLog.forEach((ln) => body.appendChild(drawerLine(ln.role === 'ghost' ? 'ghost' : 'user', ln.text)));
     body.scrollTop = body.scrollHeight;
   } else if (drawerKind === 'danmaku') {
     title.textContent = '弹幕';
