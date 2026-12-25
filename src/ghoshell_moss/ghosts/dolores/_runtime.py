@@ -580,6 +580,15 @@ class Dolores(Ghost):
                 """
                 return self._install_idle(text__)
 
+            @channel.build.command(name="inspect")
+            async def inspect() -> str:
+                """One-shot self-inspection: environment, ego/context/memento counters, and the
+                dsh kernel session and token picture. Low-frequency — call it when you need hard
+                runtime facts in one place instead of grepping files with the shell; it reads
+                live runtime objects (env / ego / memento / dsh), not logs.
+                """
+                return await self._inspect_text()
+
             @channel.build.command(name="shutdown")
             async def shutdown(reboot: bool = False) -> str:
                 """Shut this ghost down gracefully — `reboot=True` asks the supervisor to bring it back.
@@ -755,6 +764,119 @@ class Dolores(Ghost):
                 if callable(read):
                     notices[key] = read()
         return notices
+
+    async def _inspect_text(self) -> str:
+        """The text behind ``ghost:inspect`` — live runtime facts, section by section."""
+        from ._ego import _fmt_token_count
+
+        def _fmt_big(n: int) -> str:
+            if n >= 1_000_000_000:
+                return f"{n / 1e9:.2f}B"
+            if n >= 1_000_000:
+                return f"{n / 1e6:.1f}M"
+            if n >= 1_000:
+                return f"{n / 1e3:.1f}k"
+            return str(n)
+
+        lines: list[str] = ["== Environment Configuration =="]
+        env = self._matrix.env
+        try:
+            for key, value in env.dump_runtime_scope().items():
+                lines.append(f"{key} {value}")
+            lines.append(f"SELF_PID     {env.pid}")
+        except Exception as exc:  # noqa: BLE001
+            lines.append(f"(unavailable: {exc})")
+
+        lines.append("")
+        lines.append("== Ego / Context ==")
+        ego = self._ego
+        if ego is None:
+            lines.append("(no ego yet)")
+        else:
+            session_id = ego._ego_session_id or "(none)"
+            branch = getattr(self._memento_manager, "active_branch", "") or "(none)"
+            total_commits = 0
+            tip = ""
+            stats = getattr(self._memento_manager, "branch_stats", None)
+            if callable(stats):
+                try:
+                    total_commits, tip = await stats()
+                except Exception:  # noqa: BLE001
+                    pass
+            lines.append(
+                f"session {session_id} · turn {ego._state.turn} · branch {branch}"
+            )
+            lines.append(
+                f"memento commits {total_commits} (tip {tip or '-'}) · "
+                f"session commits {ego._session_commits} · compactions {ego._session_compactions}"
+            )
+            ctx = ego.context_snapshot()
+            if ctx is None:
+                lines.append("context (no usage observed yet)")
+            else:
+                lines.append(
+                    f"context {_fmt_token_count(ctx.used)} / {_fmt_token_count(ctx.window)} "
+                    f"({ctx.percent:.0f}%) · growth {_fmt_token_count(ego._growth)} · "
+                    f"soft {_fmt_token_count(ego._compact_warn_tokens())} · "
+                    f"hard {_fmt_token_count(ego._compact_threshold())}"
+                )
+                lines.append(
+                    f"last usage: cache_read {ctx.cache_read} · cache_write {ctx.cache_write} · "
+                    f"out {ctx.output}"
+                )
+            cfg = getattr(self._memento_manager, "config", None)
+            warn_tokens = int(getattr(cfg, "warn_tokens", 0) or 0)
+            force_tokens = int(getattr(cfg, "force_tokens", 0) or 0)
+            lines.append(
+                f"commit thresholds: warn {_fmt_token_count(warn_tokens)} · "
+                f"force {_fmt_token_count(force_tokens)} · "
+                f"pending_compact {'yes' if ego._pending_compact else 'no'} · "
+                f"hard_cut {'yes' if ego._compact_hard else 'no'} · idle_pings {ego._idle_pings}"
+            )
+            last_coord = ego._last_compact_coord or "-"
+            last_kind = ego._last_compact_kind or "-"
+            lines.append(f"last compact {last_coord} ({last_kind})")
+
+        lines.append("")
+        lines.append("== DSH Kernel ==")
+        try:
+            launcher = self.dsh_launcher
+            sessions = await launcher.list_sessions()
+            running = [s for s in sessions if s.running]
+            lines.append(
+                f"sessions {len(sessions)} known · {len(running)} running"
+            )
+            for s in running[:8]:
+                lines.append(f"  active {s.sessionId}  cwd={s.cwd or '-'}")
+            followed = getattr(launcher, "_follow_sessions", None)
+            if followed is not None:
+                lines.append(f"this connection follows {len(followed)} session(s)")
+            if ego is not None and ego._ego_session_id:
+                summary = next(
+                    (s for s in sessions if s.sessionId == ego._ego_session_id), None
+                )
+                usage = None
+                if summary is not None and summary.projections is not None:
+                    usage = (summary.projections.values or {}).get("tokenUsage")
+                if isinstance(usage, dict):
+                    uncached = int(usage.get("uncachedInputTokens") or 0)
+                    cache_read = int(usage.get("cacheReadTokens") or 0)
+                    cache_write = int(usage.get("cacheWriteTokens") or 0)
+                    output = int(usage.get("outputTokens") or 0)
+                    total = uncached + cache_read + cache_write + output
+                    denom = cache_read + uncached
+                    hit = (cache_read / denom * 100.0) if denom else 0.0
+                    lines.append(
+                        f"ego session tokens {_fmt_big(total)} "
+                        f"(uncached {uncached} · cache_read {cache_read} · "
+                        f"cache_write {cache_write} · out {output} · cache hit {hit:.1f}%)"
+                    )
+                else:
+                    lines.append("ego session token usage unavailable in dsh projection")
+        except Exception as exc:  # noqa: BLE001
+            lines.append(f"(dsh unavailable: {exc})")
+
+        return "\n".join(lines)
 
     # ── the idle hook ────────────────────────────────────────────────────
 

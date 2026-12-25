@@ -480,6 +480,9 @@ class DoloresEgo:
         self._idle_ping_task: asyncio.Task[None] | None = None
         self._idle_pings: int = 0
         self._idle_replan_sent: bool = False
+        # 进程级自省计数 (ghost:inspect): 本 session 落锚次数 / 压缩次数.
+        self._session_commits: int = 0
+        self._session_compactions: int = 0
         # compact 已发往 plugin、epoch 尚未开启时的 outcome 暂存. 取消可能落在 RPC 中间:
         # 插件可能已经换了 surface, 而调用方还没拿到返回值 —— 由下一帧取走并补开 epoch.
         self._compact_outcome: CompactOutcome | None = None
@@ -1437,6 +1440,7 @@ class DoloresEgo:
             return None
         self._growth = 0
         self._warned = False
+        self._session_commits += 1
         try:
             coord = await manager.coord(anchor)
         except Exception:  # noqa: BLE001 — a manager without coord still anchors
@@ -1662,6 +1666,7 @@ class DoloresEgo:
                 self._compact_outcome = None
                 return None
             self._compact_outcome = None
+            self._session_compactions += 1
             self._logger.info("dolores compact at turn %s (window=%s)", cut_turn, self._window_size)
             return outcome
         except asyncio.CancelledError:

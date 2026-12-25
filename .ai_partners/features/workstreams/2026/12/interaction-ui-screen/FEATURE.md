@@ -238,3 +238,9 @@ thirdgerb 定，moss 排版：
   content / ask / tool）；移除附件 UI 与 paste 入口。
 - **真机验证**：用 `moss audio speak --save` 生成临时 WAV，重启 screen 节点后经
   `audio.play` 播完 2.3s 自动 `audio_ended` → notice 从 `playing` 变 `stopped`。
+
+- **ghost:inspect**（12-25 夜）：ghost channel 的低频状态自省 command，从活对象读——环境
+  `env.dump_runtime_scope()` + pid、ego/context/memento（commits/tip、session commits、
+  compactions、窗口 soft/hard、pending/hard_cut、idle_pings、last compact）、dsh kernel
+  （`list_sessions()` 的 known/running、connection follows 数、ego session 的 tokenUsage
+  直接走 dsh session 投影：uncached/cache_read/cache_write/out + 命中率）。不读文件、不进 instruction。
