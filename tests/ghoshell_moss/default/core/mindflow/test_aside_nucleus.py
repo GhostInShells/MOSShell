@@ -35,8 +35,8 @@ from ghoshell_moss.message import Message
 # AsideSignalMeta — 协议往返
 # ============================================================
 
-def test_signal_meta_default_priority_notice():
-    assert AsideSignalMeta.priority() == Priority.NOTICE
+def test_signal_meta_default_priority_info():
+    assert AsideSignalMeta.priority() == Priority.INFO
 
 
 def test_signal_meta_match_rejects_wrong_name():
@@ -47,7 +47,7 @@ def test_signal_meta_match_rejects_wrong_name():
 def test_new_aside_signal_helper():
     sig = new_aside_signal(Message.new().with_content('data'))
     assert sig.name == AsideSignalMeta.signal_name()
-    assert sig.priority == Priority.NOTICE
+    assert sig.priority == Priority.INFO
     assert len(sig.messages) == 1
 
 

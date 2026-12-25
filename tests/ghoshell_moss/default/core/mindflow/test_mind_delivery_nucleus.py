@@ -21,7 +21,8 @@ from ghoshell_moss.core.mindflow.mind_delivery_nucleus import (
 
 def test_signal_meta_name_and_default_priority():
     assert MindDeliverySignalMeta.signal_name() == "mind/delivery"
-    assert MindDeliverySignalMeta().to_signal().priority == Priority.NOTICE
+    # BACKGROUND: a delivery must never preempt the current attention.
+    assert MindDeliverySignalMeta().to_signal().priority == Priority.BACKGROUND
 
 
 def test_meta_exposes_the_signal_type():

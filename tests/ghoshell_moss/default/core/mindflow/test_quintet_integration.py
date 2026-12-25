@@ -87,7 +87,7 @@ def _input_signal(text: str, *, priority: Priority = Priority.NOTICE):
 
 @pytest.mark.asyncio
 async def test_input_signal_drives_attention():
-    """InputSignalNucleus: input signal → default mode → attention with effort=''."""
+    """InputSignalNucleus: input signal → default mode → attention runs at the INFO run tier."""
     mindflow = _quintet_mindflow()
     async with mindflow:
         await mindflow.wait_started()
@@ -96,7 +96,9 @@ async def test_input_signal_drives_attention():
         async with thinking:
             impulse = thinking.attention.draw_from()
             assert impulse.source == 'input_signal_nucleus'
-            assert impulse.priority == Priority.NOTICE
+            # 挑战档位 (NOTICE) 只在抢 attention 时用; 赢下后降回 run tier (INFO),
+            # 下一条 input 的 NOTICE 才能凭优先级打断它 (规则同 ListenerNucleus).
+            assert impulse.priority == Priority.INFO
             assert impulse.mode == ''  # default
             assert impulse.thinking_effort == ''
             thinking.abort('test done')
@@ -386,3 +388,26 @@ async def test_quintet_nuclei_discovered_in_mindflow():
         assert 'notify_nucleus' in faculties
         assert 'aside_nucleus' in faculties
         assert 'interrupt_nucleus' in faculties
+
+
+@pytest.mark.asyncio
+async def test_mind_deliveries_queued_together_are_all_delivered():
+    """queued 的帧用 attended() 加工过的 impulse：同轮 buffer 里多条投递合成一条
+    carrier 进下一帧，一条都不丢（MindDeliveryNucleus 的合并契约）。"""
+    from ghoshell_moss.core.mindflow.mind_delivery_nucleus import (
+        MindDeliveryNucleus, new_mind_delivery_signal,
+    )
+
+    mindflow = BaseMindflow(InputSignalNucleus(), MindDeliveryNucleus())
+    async with mindflow:
+        await mindflow.wait_started()
+        mindflow.add_signal(_input_signal('hello'))
+        thinking = await asyncio.wait_for(_first_thinking(mindflow), timeout=2.0)
+        async with thinking:
+            # 两条投递在同一次 challenge 之前都进了 buffer.
+            mindflow.add_signal(new_mind_delivery_signal('delivery-A', kind='test'))
+            mindflow.add_signal(new_mind_delivery_signal('delivery-B', kind='test'))
+            await asyncio.sleep(0.2)
+            texts = _texts(mindflow.moments.peek().percepts_messages())
+            assert 'delivery-A' in texts and 'delivery-B' in texts
+            thinking.abort('test done')

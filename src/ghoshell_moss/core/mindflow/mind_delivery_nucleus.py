@@ -69,7 +69,10 @@ class MindDeliverySignalMeta(SignalMeta):
 
     @classmethod
     def priority(cls) -> Priority:
-        return Priority.NOTICE
+        # BACKGROUND, not NOTICE: a delivery must never preempt the current attention
+        # ("never wake the main path"). BACKGROUND never wins a challenge; the lost
+        # verdict for mode=next is queued -> delivered on the next frame.
+        return Priority.BACKGROUND
 
 
 class MindDeliveryNucleus(Nucleus):
@@ -213,7 +216,7 @@ class MindDeliveryNucleusMeta(NucleusMeta):
 def new_mind_delivery_signal(
         *messages: ContextType,
         kind: str = "",
-        priority: Priority = Priority.NOTICE,
+        priority: Priority = Priority.BACKGROUND,
         description: str = "",
         hint: str = "",
 ) -> Signal:

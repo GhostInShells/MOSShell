@@ -44,7 +44,10 @@ class AsideSignalMeta(SignalMeta):
 
     @classmethod
     def priority(cls) -> Priority:
-        return Priority.NOTICE
+        # Baseline: an aside never interrupts, so it has no reason to carry the
+        # escalation tier (NOTICE). A sender that wants it to beat a busy attention
+        # passes a higher priority explicitly.
+        return Priority.INFO
 
 
 class AsideNucleus(Nucleus):
@@ -267,7 +270,7 @@ class AsideNucleusMeta(NucleusMeta):
 
 def new_aside_signal(
         *messages: ContextType,
-        priority: Priority = Priority.NOTICE,
+        priority: Priority = Priority.INFO,
         description: str = '',
         stale_timeout: float = 0,
         hint: str = '',

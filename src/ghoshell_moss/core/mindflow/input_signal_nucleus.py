@@ -191,10 +191,34 @@ class InputSignalNucleus(Nucleus):
             # Materialize the full impulse from the sorted buffer — the stub only
             # carried the challenge weight; attention runs on the real payload.
             full = self._materialize(impulse)
+            attended_priority = self._resolve_attended_priority()
             self._attended_cnt += 1
             self._last_attended = self._brief(full) if full else self._buffer_brief()
             self.clear()
-            return full
+        if full is None:
+            return None
+        # 挑战档位 vs 运行档位: NOTICE 是「这条消息期待回应」的挑战提权, 不是它赢下
+        # attention 之后的常驻档位. 赢下后降到 `attended_priority` (meta 没写 = INFO),
+        # 下一条 input 才能凭 NOTICE 再打断它 —— 规则同 ListenerNucleus.
+        if full.priority != attended_priority:
+            full.priority = attended_priority
+        return full
+
+    def _resolve_attended_priority(self) -> Priority:
+        """The run tier after the attention is won — ``InputSignalMeta.attended_priority``
+        from the newest buffered signal, falling back to INFO (the engineering baseline).
+
+        Read from the newest signal, like ``role`` / ``description`` / ``hint`` in
+        ``_materialize``. Called under the lock, before ``clear``.
+        """
+        valid = [s for s in self._signals if not s.is_stale()]
+        if not valid:
+            return Priority.INFO
+        newest = max(valid, key=lambda s: s.created_at.timestamp())
+        meta = InputSignalMeta.from_signal(newest)
+        if meta is not None and meta.attended_priority is not None:
+            return meta.attended_priority
+        return Priority.INFO
 
     def ignored(self, impulse: Impulse) -> None:
         with self._data_state_lock:

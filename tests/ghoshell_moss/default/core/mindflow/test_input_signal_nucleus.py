@@ -332,3 +332,31 @@ async def test_escalation_breaks_cooldown():
         nuc.add_signal(Signal.new("input", Message.new().with_content("high"), priority=Priority.WARNING))
         await asyncio.sleep(0.01)
         assert len(notified) == 2
+
+
+@pytest.mark.asyncio
+async def test_attended_drops_to_the_run_tier_by_default():
+    """挑战档位 (NOTICE) 只在抢 attention 时用; attended 后回 run tier (INFO),
+    下一条 input 的 NOTICE 才能凭优先级打断当前 attention (规则同 listener)."""
+    async with InputSignalNucleus() as nuc:
+        nuc.add_signal(Signal.new("input", Message.new().with_content("hi"), priority=Priority.NOTICE))
+        await asyncio.sleep(0.01)
+        stub = nuc.peek()
+        assert stub.priority == Priority.NOTICE
+        full = nuc.attended(stub)
+        assert full is not None
+        assert full.priority == Priority.INFO
+
+
+@pytest.mark.asyncio
+async def test_attended_priority_rides_the_signal_meta():
+    """InputSignalMeta.attended_priority 按消息指定 attended 后的档位; None = INFO."""
+    from ghoshell_moss.core.blueprint.mindflow import InputSignalMeta
+    async with InputSignalNucleus() as nuc:
+        signal = InputSignalMeta(attended_priority=Priority.WARNING).to_signal(
+            Message.new().with_content("hold"), priority=Priority.NOTICE,
+        )
+        nuc.add_signal(signal)
+        await asyncio.sleep(0.01)
+        full = nuc.attended(nuc.peek())
+        assert full is not None and full.priority == Priority.WARNING

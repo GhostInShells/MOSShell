@@ -395,6 +395,13 @@ class InputSignalMeta(SignalMeta):
     is said next.
     """
 
+    attended_priority: Priority | None = Field(
+        default=None,
+        description="the priority of the attention after this input wins it; None = the "
+                    "nucleus's run tier (INFO). The NOTICE challenge tier is only for "
+                    "winning: once attended, running lower lets the next input preempt.",
+    )
+
     @classmethod
     def signal_name(cls) -> SignalName:
         return 'input'

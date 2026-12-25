@@ -734,11 +734,13 @@ class AbsMindflow(Mindflow, ABC):
             # 创建一个新的 impulse. attended 加工在 _create_attention_from_impulse 内统一消费.
             await self._create_attention_from_impulse(challenger)
         elif verdict == 'buffered':
-            self._notify_impulse_attended(challenger)
-            self._moments_observer.buffer_impulse(challenger)
+            # attended() 可以加工 impulse (e.g. MindDeliveryNucleus 的同轮合并);
+            # 这一帧要送的是加工后的它, 不是挑战用的那个 — 别把返回值丢掉.
+            delivered = self._notify_impulse_attended(challenger) or challenger
+            self._moments_observer.buffer_impulse(delivered)
         elif verdict == 'queued':
-            self._notify_impulse_attended(challenger)
-            self._moments_observer.buffer_impulse(challenger)
+            delivered = self._notify_impulse_attended(challenger) or challenger
+            self._moments_observer.buffer_impulse(delivered)
             self._moments_observer.add_echoes([], need_observe=True)
         elif verdict == 'absorbed':
             self._notify_impulse_attended(challenger)
