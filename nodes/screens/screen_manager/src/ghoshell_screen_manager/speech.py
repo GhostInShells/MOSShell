@@ -347,6 +347,11 @@ async def clause_text_bridge(
 ):
     """Publish the ghost's words as ``ClauseTopic(role='ghost')`` the moment the text arrives.
 
+    DEPRECATED (2026-12-25): this is the "fake clause" path — it cuts on punctuation
+    before synthesis/playback, so every clause lands at the same instant. DeepSeek TTS
+    now emits real playback-aligned clauses by synthesizing sentence-by-sentence; use
+    ``clause_topic_bridge`` (+ ``clause_fallback_bridge``) instead.
+
     The older ``clause_topic_bridge`` fires on ``on_clause``, which is aligned to playback;
     providers without word-timed clauses never fire it at all, and its segment fallback
     only reaches ClauseTopic after the whole line has finished playing. Text is enough to

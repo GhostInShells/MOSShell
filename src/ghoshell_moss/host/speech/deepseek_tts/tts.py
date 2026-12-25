@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Any, Optional
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -25,10 +26,12 @@ from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 from ghoshell_moss.contracts.speech import (
     TTS,
     AudioFormat,
+    SpeechClause,
     TTSAudioCallback,
     TTSBatch,
     TTSInfo,
     TTSItem,
+    Word,
     speech_tail,
 )
 from ghoshell_moss.core.helpers.asyncio_utils import ThreadSafeEvent
@@ -55,8 +58,23 @@ def _build_ws_url(conf: DeepSeekTTSConf, voice_id: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, merged, parts.fragment))
 
 
+#: 句子边界 — 中文/英文句读 + 换行; 英文句点只有跟空白才算 (avoid 3.14 / e.g.).
+_SENTENCE_END = re.compile(r"[。！？!?；;\n]+|\.(?=\s)")
+
+
+def _next_sentence_end(buf: str) -> int:
+    """Where the first complete sentence ends in ``buf`` (index after boundary), -1 if none."""
+    m = _SENTENCE_END.search(buf)
+    return m.end() if m else -1
+
+
 class DeepSeekTTSBatch(TTSBatch):
-    """一个 DeepSeek TTS 会话 (一条 WebSocket) = 一个 batch."""
+    """一个 DeepSeek TTS 会话 = 一个 batch; 每个句子一条 WebSocket 请求.
+
+    DeepSeek TTS 没有服务端分句事件 (clauses() 原本恒空). 这里把文本按句切段,
+    一句一个合成请求、顺序合成顺序播放; 每句的音频时长写成该句 SpeechClause 的
+    words[].end_time (累计), 让说侧在真实播放边界触发 clause, 而不是按文本标点预切.
+"""
 
     def __init__(
             self,
@@ -88,7 +106,10 @@ class DeepSeekTTSBatch(TTSBatch):
         self._started = ThreadSafeEvent()
         self._done = ThreadSafeEvent()
         self._chunks: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
-        self._text_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        self._sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        self._pending_text = ""
+        self._clauses: list[SpeechClause] = []
+        self._clause_seconds = 0.0
         self._task: Optional[asyncio.Task] = None
         self._sentinel_sent = False
         self._log_prefix = f"[DeepSeekTTSBatch][id={self._batch_id} tone={self._tone}]"
@@ -104,14 +125,37 @@ class DeepSeekTTSBatch(TTSBatch):
     def feed(self, text: str) -> None:
         if self._done.is_set() or not text:
             return
-        self._call_in_loop(self._text_queue.put_nowait, text)
+        self._call_in_loop(self._feed_in_loop, text)
+
+    def _feed_in_loop(self, text: str) -> None:
+        self._full_text += text
+        self._pending_text += text
+        while True:
+            end = _next_sentence_end(self._pending_text)
+            if end < 0:
+                break
+            sentence = self._pending_text[:end].strip()
+            self._pending_text = self._pending_text[end:]
+            if sentence:
+                self._sentence_queue.put_nowait(sentence)
 
     def commit(self) -> None:
         if self._committed:
             return
         self._committed = True
         self._logger.info("%s committed", self._log_prefix)
-        self._call_in_loop(self._text_queue.put_nowait, None)
+        self._call_in_loop(self._enqueue_tail)
+
+    def _enqueue_tail(self) -> None:
+        tail = self._pending_text.strip()
+        self._pending_text = ""
+        if tail:
+            self._sentence_queue.put_nowait(tail)
+        self._sentence_queue.put_nowait(None)
+
+    def clauses(self) -> list[SpeechClause]:
+        """每句一个 SpeechClause — words[].end_time 是该句结束时的累计音频秒数."""
+        return list(self._clauses)
 
     def is_committed(self) -> bool:
         return self._committed
@@ -207,76 +251,90 @@ class DeepSeekTTSBatch(TTSBatch):
         )
 
     async def _run(self) -> None:
-        url = _build_ws_url(self._conf, self._voice_id)
-        headers = {"Authorization": f"Bearer {self._api_key}"}
-        send_task: Optional[asyncio.Task] = None
         try:
-            async with connect(
-                    url,
-                    additional_headers=headers,
-                    open_timeout=self._conf.request_timeout,
-            ) as ws:
-                send_task = asyncio.create_task(self._send_loop(ws))
-                await self._recv_loop(ws)
+            while True:
+                sentence = await self._sentence_queue.get()
+                if sentence is None:
+                    break
+                await self._run_sentence(sentence)
+            self._done.set()
         except asyncio.CancelledError:
             raise
-        except (ConnectionClosedOK, ConnectionClosed) as e:
-            if not self._done.is_set():
-                self.fail(RuntimeError(f"DeepSeek TTS connection closed: {e}"))
         except Exception as e:
             if not self._done.is_set():
                 self.fail(e)
         finally:
-            if send_task is not None and not send_task.done():
-                send_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await send_task
             self._done.set()
             self._put_sentinel()
 
-    async def _send_loop(self, ws) -> None:
+    async def _run_sentence(self, sentence: str) -> None:
+        """Synthesize one sentence over its own WebSocket request; record its clause."""
+        url = _build_ws_url(self._conf, self._voice_id)
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        samples = 0
+        async with connect(
+                url,
+                additional_headers=headers,
+                open_timeout=self._conf.request_timeout,
+        ) as ws:
+            send_task = asyncio.create_task(self._send_sentence(ws, sentence))
+            try:
+                async for message in ws:
+                    if isinstance(message, (bytes, bytearray)):
+                        data = bytes(message)
+                        if len(data) % 2 != 0:
+                            data = data[: len(data) - 1]
+                        if not data:
+                            continue
+                        np_chunk = np.frombuffer(data, dtype=np.int16)
+                        samples += len(np_chunk)
+                        if self._callback is not None:
+                            self._callback(np_chunk)
+                        self._chunks.put_nowait(np_chunk)
+                        continue
+                    try:
+                        data = json.loads(message)
+                    except (TypeError, ValueError):
+                        self._logger.warning("%s ignore non-JSON message", self._log_prefix)
+                        continue
+                    if data.get("event") == "finish":
+                        code = data.get("code", "")
+                        if code != "success":
+                            msg = data.get("message", "")
+                            self._logger.error(
+                                "%s finish with error %s: %s", self._log_prefix, code, msg
+                            )
+                            raise RuntimeError(f"DeepSeek TTS failed: {code}: {msg}")
+                        break
+            finally:
+                if not send_task.done():
+                    send_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await send_task
+        duration = samples / float(self._conf.sample_rate) if self._conf.sample_rate else 0.0
+        start = self._clause_seconds
+        end = start + duration
+        self._clause_seconds = end
+        if sentence.strip():
+            # No word timings from DeepSeek: one synthetic word spanning the sentence's
+            # own audio duration, so the speech layer aligns the clause to real playback.
+            self._clauses.append(SpeechClause(
+                text=sentence,
+                words=[Word.model_validate({
+                    "word": sentence,
+                    "startTime": start,
+                    "endTime": end,
+                })],
+            ))
+
+    async def _send_sentence(self, ws, sentence: str) -> None:
         try:
-            while True:
-                text = await self._text_queue.get()
-                if text is None:
-                    # commit: 结束文本, 等音频流收尾.
-                    await ws.send(json.dumps({"event": "finish_text"}))
-                    return
-                if not text:
-                    continue
-                self._full_text += text
-                await ws.send(json.dumps({"event": "text", "text": text}))
+            await ws.send(json.dumps({"event": "text", "text": sentence}))
+            await ws.send(json.dumps({"event": "finish_text"}))
         except asyncio.CancelledError:
             raise
         except Exception as e:
             self.fail(e)
-
-    async def _recv_loop(self, ws) -> None:
-        async for message in ws:
-            if isinstance(message, (bytes, bytearray)):
-                data = bytes(message)
-                if len(data) % 2 != 0:
-                    data = data[: len(data) - 1]
-                if not data:
-                    continue
-                np_chunk = np.frombuffer(data, dtype=np.int16)
-                if self._callback is not None:
-                    self._callback(np_chunk)
-                self._chunks.put_nowait(np_chunk)
-                continue
-            # 文本帧 — 目前只有 finish.
-            try:
-                data = json.loads(message)
-            except (TypeError, ValueError):
-                self._logger.warning("%s ignore non-JSON message", self._log_prefix)
-                continue
-            if data.get("event") == "finish":
-                code = data.get("code", "")
-                if code != "success":
-                    msg = data.get("message", "")
-                    self._logger.error("%s finish with error %s: %s", self._log_prefix, code, msg)
-                    self.fail(RuntimeError(f"DeepSeek TTS failed: {code}: {msg}"))
-                return
 
 
 class DeepSeekTTS(TTS):

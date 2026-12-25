@@ -243,15 +243,25 @@ async def main(matrix: Matrix) -> None:
     speech_topics = contextlib.AsyncExitStack()
     await speech_topics.__aenter__()
     if tts is not None:
-        from ghoshell_screen_manager.speech import build_page_speech, clause_text_bridge
-        from ghoshell_moss.host.voice.speech_topics import audio_sample_topic_bridge
+        from ghoshell_screen_manager.speech import build_page_speech, clause_fallback_bridge
+        from ghoshell_moss.host.voice.speech_topics import (
+            audio_sample_topic_bridge,
+            clause_topic_bridge,
+        )
         speech = build_page_speech(surface=surface, tts=tts, logger=matrix.logger)
         await speech.start()
-        # 纯文本一到就发 ClauseTopic(role='ghost') —— 不等合成、不等播放：
-        # 弹幕/对话轨迹在话还没说完时就能看见（clause 对齐的旧桥只有播放到才发，
-        # 无 clause 的后端更是整句播完才兜底发）。
+        # 真实 clause 对齐: 每句真的播完才发 ClauseTopic(role='ghost')。DeepSeek TTS
+        # 现在按句拆多个合成请求, 每句自带真实播放边界; 只有真无 clause 的后端才用
+        # 整段兜底, 不再按标点预切文本(假 clause)。
         env = matrix.env
-        await speech_topics.enter_async_context(clause_text_bridge(
+        await speech_topics.enter_async_context(clause_topic_bridge(
+            speech,
+            topics=matrix.session.topics,
+            speaker_id=env.project_id,
+            speaker_name=env.ghost_name,
+            creator=f"ghost/{env.ghost_name}",
+        ))
+        await speech_topics.enter_async_context(clause_fallback_bridge(
             speech,
             topics=matrix.session.topics,
             speaker_id=env.project_id,

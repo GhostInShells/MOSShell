@@ -211,7 +211,9 @@ class TTSSpeechStream(SpeechStream):
         clauses = self._tts_batch.clauses()
         while self._clause_cursor < len(clauses):
             clause = clauses[self._clause_cursor]
-            if self._played_duration < self._clause_end(clause):
+            # 1ms 容差: 逐 chunk 累加的浮点时长可能差一个 epsilon, 否则最后一句永远
+            # 差 1e-16 追不上边界、on_clause 永远不触发.
+            if self._played_duration + 1e-3 < self._clause_end(clause):
                 break
             clause.timestamp = sample.timestamp
             for callback in self._clause_callbacks:
