@@ -399,6 +399,7 @@ DOLORES_ACTION_PROTOCOL = """\
 - project home: {{project_home}}
 - ghost home: {{ghost_home}}
 - mode home: {{mode_home}}
+- dsh home: {{dsh_home}} — the dsh kernel's runtime land; its agent sessions live under `sessions/`
 
 ## Tool Primitives
 

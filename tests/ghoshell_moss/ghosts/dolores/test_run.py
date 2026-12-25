@@ -1422,10 +1422,10 @@ class TestDoloresRun:
 
 
 class TestGhostContextEmission:
-    """ghost/context: turn 末的最后一帧; compact 后下一帧开头再补一帧."""
+    """ghost/context: 每条带 usage 的 assistant/message 后一帧; compact 后下一帧开头再补一帧."""
 
     @pytest.mark.asyncio
-    async def test_logos_emits_context_at_turn_end(self):
+    async def test_logos_emits_context_on_usage_bearing_assistant_message(self):
         from ghoshell_moss.core.blueprint.ghost_events import GhostContext
         from ghoshell_moss.ghosts.dolores._run import DoloresRun
 
@@ -1446,15 +1446,51 @@ class TestGhostContextEmission:
             thinking_event=asyncio.Event(), facade=_NoopShellFacade(),
         )
         async with run:
-            await session.emit(dsh_event("turn/end", {"turn": 1}, seq=1))
+            await session.emit(dsh_event(
+                "assistant/message",
+                {"turn": 1, "step": 1, "message": {"role": "assistant"},
+                 "usage": {"inputTokens": 53_000, "cacheReadTokens": 312_000}},
+                seq=1,
+            ))
+            await session.emit(dsh_event("turn/end", {"turn": 1}, seq=2))
             collected = [ev async for ev in run.logos()]
-        assert [e.event for e in collected] == ["ghost/lifecycle/thinking", "ghost/context"]
-        last = collected[-1]
-        assert last.content == "Context 61% (365k / 600k)"
-        assert last.payload["window"] == 600_000
-        assert last.payload["used"] == 365_000
-        assert last.payload["percent"] == 60.8
-        assert last.payload["soon"] is False
+        assert [e.event for e in collected] == [
+            "ghost/lifecycle/thinking", "dsh/assistant/message", "ghost/context",
+        ]
+        ctx = collected[-1]
+        assert ctx.content == "Context 61% (365k / 600k)"
+        assert ctx.payload["window"] == 600_000
+        assert ctx.payload["used"] == 365_000
+        assert ctx.payload["percent"] == 60.8
+        assert ctx.payload["soon"] is False
+
+    @pytest.mark.asyncio
+    async def test_logos_skips_context_when_assistant_message_has_no_usage(self):
+        """没有 usage 的 assistant/message 不发 context 帧 (不刷旧账)."""
+        from ghoshell_moss.core.blueprint.ghost_events import GhostContext
+        from ghoshell_moss.ghosts.dolores._run import DoloresRun
+
+        session = FakeRunSession()
+
+        class _CtxEgo(FakeRunEgo):
+            def context_snapshot(self):
+                return GhostContext(content="Context 61%")
+
+        run = DoloresRun(
+            ego=_CtxEgo(session), thinking=FakeRunThinking(),
+            thinking_event=asyncio.Event(), facade=_NoopShellFacade(),
+        )
+        async with run:
+            await session.emit(dsh_event(
+                "assistant/message",
+                {"turn": 1, "step": 1, "message": {"role": "assistant"}},
+                seq=1,
+            ))
+            await session.emit(dsh_event("turn/end", {"turn": 1}, seq=2))
+            collected = [ev async for ev in run.logos()]
+        assert [e.event for e in collected] == [
+            "ghost/lifecycle/thinking", "dsh/assistant/message",
+        ]
 
     @pytest.mark.asyncio
     async def test_logos_emits_post_compact_context_at_the_start(self):

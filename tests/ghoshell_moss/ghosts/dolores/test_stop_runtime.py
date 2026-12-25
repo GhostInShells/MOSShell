@@ -1,4 +1,5 @@
-"""stop_runtime: prepare checks defer one cleanup turn, then close."""
+"""stop_runtime: prepare checks defer one cleanup turn; otherwise the stop is only a flag
+that takes effect at turn/end (never inside the command)."""
 
 from __future__ import annotations
 
@@ -45,32 +46,52 @@ class _Ego:
 
 
 @pytest.mark.asyncio
-async def test_stop_runtime_with_notes_defers_for_one_cleanup_turn_then_closes():
+async def test_stop_runtime_with_notes_defers_for_one_cleanup_turn_then_flags():
     matrix, ego = _Matrix(), _Ego()
     lifecycle = _Lifecycle(["emanations still live: commune/x (running)"])
     fake = SimpleNamespace(
         _lifecycle=lifecycle, _ego=ego, _matrix=matrix, _shutdown_reboot=False,
+        _stop_pending=False,
     )
     first = await Dolores._request_stop_runtime(fake, reboot=False)
     assert "deferred" in first and "cleanup turn" in first
     assert matrix.closed == 0
     assert ego.requested == [["emanations still live: commune/x (running)"]]
 
-    # the cleanup turn calls it again (granted) → closes even though notes repeat
+    # the cleanup turn calls it again (granted) → flags for the turn boundary, still not closing
     second = await Dolores._request_stop_runtime(fake, reboot=False)
-    assert "requested" in second and matrix.closed == 1
+    assert "requested" in second and "end of this turn" in second
+    assert fake._stop_pending is True
+    assert matrix.closed == 0
     assert ego.cleared >= 1
+    # turn/end applies it
+    Dolores._apply_pending_stop(fake)
+    assert matrix.closed == 1
 
 
 @pytest.mark.asyncio
-async def test_stop_runtime_without_notes_closes_immediately():
+async def test_stop_runtime_without_notes_flags_for_turn_end():
     matrix, ego = _Matrix(), _Ego()
     fake = SimpleNamespace(
         _lifecycle=_Lifecycle([]), _ego=ego, _matrix=matrix, _shutdown_reboot=False,
+        _stop_pending=False,
     )
     out = await Dolores._request_stop_runtime(fake, reboot=False)
-    assert "requested" in out and "无梦" in out
-    assert matrix.closed == 1 and ego.requested == []
+    assert "requested" in out and "无梦" in out and "end of this turn" in out
+    assert matrix.closed == 0, "stop_runtime must not close the matrix inside the command"
+    assert fake._stop_pending is True and fake._shutdown_reboot is False
+    assert ego.requested == []
+
+
+def test_apply_pending_stop_is_one_shot_and_noop_when_unset():
+    matrix = _Matrix()
+    fake = SimpleNamespace(_matrix=matrix, _stop_pending=False)
+    Dolores._apply_pending_stop(fake)
+    assert matrix.closed == 0
+    fake._stop_pending = True
+    Dolores._apply_pending_stop(fake)
+    Dolores._apply_pending_stop(fake)
+    assert matrix.closed == 1
 
 
 def test_stop_cleanup_flags_on_ego_are_one_shot():

@@ -131,6 +131,37 @@ class TestEgoMementoSidecar:
         assert self._state(manager, anchor.id) == "ready"
 
     @pytest.mark.asyncio
+    async def test_exit_waits_for_the_last_note_instead_of_cancelling(self, tmp_path: Path):
+        """退出 (主动或优雅) 不提前取消在飞的 note —— 最后一个 commit note 要写完."""
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        class _SlowSession(TestEgoMementoSidecar._Session):
+            async def chat_off_record(self, messages, *, anchor=None, **kwargs):
+                entered.set()
+                await release.wait()
+                return await super().chat_off_record(messages, anchor=anchor, **kwargs)
+
+        class _SlowConnection(TestEgoMementoSidecar._FakeConnection):
+            def attach_session(self, session_id, logger=None, *, follow=True):
+                self.follows.append((session_id, follow))
+                return _SlowSession(self, session_id)
+
+        conn = _SlowConnection({"text": "title\nbody"})
+        manager, memento = self._manager(tmp_path, conn)
+        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
+        await manager.schedule_note(anchor.id)
+        await entered.wait()
+
+        closing = asyncio.create_task(manager.__aexit__(None, None, None))
+        await asyncio.sleep(0.05)
+        assert not closing.done(), "exit drags behind the note instead of cancelling it"
+        release.set()
+        await closing
+
+        assert memento.get_branch("main").notes()[anchor.id].message == "title\nbody"
+
+    @pytest.mark.asyncio
     async def test_note_states_the_configured_body_budget(self, tmp_path: Path):
         """The body limit in the request comes from config, not from a literal in the prompt."""
         from ghoshell_moss.ghosts.dolores._ego_memento import EgoMementoConfig
@@ -265,19 +296,6 @@ class TestEgoMementoSidecar:
         await manager.drain_bypass()
 
         assert len(conn.chats) == 1
-
-    @pytest.mark.asyncio
-    async def test_exit_drops_inflight_note_run(self, tmp_path: Path):
-        conn = self._FakeConnection({"text": "x"}, hang=True)
-        manager, memento = self._manager(tmp_path, conn)
-        anchor = await manager.commit(session_id="s1", start_turn=0, end_turn=1)
-
-        async with manager:
-            await manager.schedule_note(anchor.id)
-            await conn.entered.wait()
-
-        assert manager.bypass[anchor.id].task.cancelled()
-        assert memento.get_branch("main").notes() == {}
 
 
 class TestMementoReadSurface:

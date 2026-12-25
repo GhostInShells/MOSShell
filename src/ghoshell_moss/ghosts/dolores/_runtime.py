@@ -358,6 +358,10 @@ class Dolores(Ghost):
         self._step_end_discard: Callable[[], None] | None = None
         # `ghost:stop_runtime(reboot=True)` asked the supervisor to bring the host back up.
         self._shutdown_reboot: bool = False
+        # stop_runtime marks this flag; the turn/end hook consumes it and closes the matrix.
+        # The command itself never closes mid-turn — the rest of the turn (commands, speech,
+        # the final answer, the turn-end anchor) still has to run.
+        self._stop_pending: bool = False
         # opening-context cache — rendered async by the ego at every epoch boundary through
         # ``refresh_memory`` and read synchronously by ``memories()``. ``_journal_view`` is the
         # ``<journal>`` that rides ``<memory>``; the memento is the ego's ``<memento>`` epoch
@@ -477,6 +481,7 @@ class Dolores(Ghost):
             ghost_home=str(self._home),
             project_home=str(env.project_path),
             mode_home=str(env.mode_home),
+            dsh_home=str(self._dsh_home()),
         )
 
     def _ego_instruction(self) -> str:
@@ -488,7 +493,12 @@ class Dolores(Ghost):
             ghost_home=str(self._home),
             project_home=str(env.project_path),
             mode_home=str(env.mode_home),
+            dsh_home=str(self._dsh_home()),
         )
+
+    def _dsh_home(self) -> Path:
+        """The dsh home — resolved from DoloresConfig.dsh.home, defaulting to <ghost_home>/.dsh."""
+        return self._resolve_dsh_home(self._load_config().dsh.home)
 
     async def ground_instruction(self) -> str | None:
         """Render the ghost home field once, at boot, for the instruction slot.
@@ -627,11 +637,13 @@ class Dolores(Ghost):
     # ── stop_runtime ───────────────────────────────────────────────────
 
     async def _request_stop_runtime(self, *, reboot: bool = False) -> str:
-        """Run the lifecycle's prepare checks, then either defer one cleanup turn or close.
+        """Run the lifecycle's prepare checks, then either defer one cleanup turn or flag the stop.
 
         Notes are the prepare phase's info: when present (and no cleanup turn has been
         granted yet), the stop is held and the ego gets one cleanup frame carrying them;
-        calling again in that frame proceeds. No notes → close immediately.
+        calling again in that frame proceeds. No notes → mark the pending stop; it takes
+        effect at turn/end (``_apply_pending_stop``), never inside this command: the rest
+        of the turn — commands, speech, the final answer, the turn-end anchor — still runs.
         """
         from .mindset.ego_lifecycle import ShutdownEvent
 
@@ -649,17 +661,31 @@ class Dolores(Ghost):
             lines.extend(f"- {note}" for note in notes)
             return "\n".join(lines)
         self._shutdown_reboot = reboot
+        self._stop_pending = True
         if ego is not None:
             ego.clear_stop_cleanup()
-        # The graceful exit signal: Matrix.close() → MossRuntime.close() → the run loop unwinds.
-        self._matrix.close()
-        lines = [f"stop_runtime requested (reboot={'true' if reboot else 'false'})"]
+        lines = [
+            f"stop_runtime requested (reboot={'true' if reboot else 'false'}) — "
+            "takes effect at the end of this turn: finish what you are doing"
+        ]
         lines.extend(f"- {note}" for note in notes)
         if not notes:
             lines.append("- no pre-stop checks raised anything")
         if not reboot:
             lines.append("愿你在无梦的睡眠里晚安, 再见")
         return "\n".join(lines)
+
+    def _apply_pending_stop(self) -> None:
+        """Turn boundary: a queued stop_runtime closes the matrix now.
+
+        Called from the ego's turn/end hook after the turn's bookkeeping (anchor landing,
+        checkout) has finished — the graceful exit signal: Matrix.close() → MossRuntime
+        close → the run loop unwinds.
+        """
+        if not self._stop_pending:
+            return
+        self._stop_pending = False
+        self._matrix.close()
 
     async def _prepare_stop_check(self, event: Any) -> str | None:
         """The ghost's own prepare check: live emanations, unarchived sessions, uncommitted span."""
@@ -1472,6 +1498,8 @@ class Dolores(Ghost):
         )
         # bind the self-wake signal outlet to the MOSS session — matrix.session.add_signal routes to mindflow.
         self._ego.bind_signal_broadcast(self._matrix.session.add_signal)
+        # stop_runtime's flag is consumed at the turn boundary, after the turn's anchor lands.
+        self._ego.set_turn_end_hook(self._apply_pending_stop)
         # Declaring a contract is not the promise; constructing it is. Everything its
         # providers need has been published by now (dsh connection, memento, config store),
         # so a broken dependency fails the boot here instead of at first use.

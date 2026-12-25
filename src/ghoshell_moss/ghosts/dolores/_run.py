@@ -1020,7 +1020,12 @@ class DoloresRun:
             return [ev]
 
         def context_events() -> list[GhostEvent]:
-            """The turn-end context frame (window usage) — one per turn, before thinking exits."""
+            """The window-usage frame — rides every usage-bearing assistant/message.
+
+            Not per run: a run stays open across the whole attention (sometimes tens of
+            minutes and dozens of steps), and a frame sent only when it closes leaves the
+            screen's accounting stale the entire time.
+            """
             snapshot = getattr(self._ego, "context_snapshot", None)
             if not callable(snapshot):
                 return []
@@ -1058,15 +1063,11 @@ class DoloresRun:
                         # dsh 事件; 下一帧由 fold_wants_next_frame 带 need_observe 打开并压缩.
                         for delta in flush_deltas():
                             yield delta
-                        for ev in context_events():
-                            yield ev
                         return
                     event = await anext(events)
                     if _hard_aborted():
                         for delta in flush_deltas():
                             yield delta
-                        for ev in context_events():
-                            yield ev
                         return
                     # 转发先于 turn/end 判定: 那个判定会 break 内层循环, turn/end 必须在它之前 yield 出去.
                     if event.meta.type in _FORWARDED_DSH_EVENTS and not _is_own_tool_call(event):
@@ -1086,6 +1087,12 @@ class DoloresRun:
                                 content=_event_content(event),
                                 payload=event_to_dict(event),
                             )
+                        if event.meta.type == "assistant/message":
+                            # 窗口账随每条带 usage 的 assistant/message 当场刷新 — 不等 run 收线.
+                            message = model_from_event(AssistantMessageEvent, event)
+                            if message is not None and message.usage is not None:
+                                for ev in context_events():
+                                    yield ev
                     if self._note_turn_end(event):
                         turn_aborted = self._interrupt_aborted
                         break
@@ -1118,15 +1125,11 @@ class DoloresRun:
                 if turn_aborted:
                     for delta in flush_deltas():
                         yield delta
-                    for ev in context_events():
-                        yield ev
                     return
                 # normal turn/end → settle 竞速: 决定继续(新 turn 已 steer)还是退出.
                 if not await self._settle_after_turn_end():
                     for delta in flush_deltas():
                         yield delta
-                    for ev in context_events():
-                        yield ev
                     return
                 # continue: 回到外层循环消费下一 turn 的事件.
         finally:

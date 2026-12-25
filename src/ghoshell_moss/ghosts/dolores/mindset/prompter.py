@@ -88,6 +88,7 @@ HOME_SLOTS: dict[str, str] = {
     "ghost_home": "absolute path to the ghost home",
     "project_home": "absolute path to the project home",
     "mode_home": "absolute path to the mode home",
+    "dsh_home": "absolute path to the dsh home (agent sessions live under its sessions/)",
 }
 
 

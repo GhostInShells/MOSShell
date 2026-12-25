@@ -850,6 +850,17 @@ class TestDoloresEgoCommit:
         assert memento.get_branch("main").notes()[commits[0].id].message == "exit: graceful shutdown"
 
     @pytest.mark.asyncio
+    async def test_turn_end_hook_runs_after_the_anchor_lands(self, tmp_path: Path):
+        """turn/end 钩子 (stop_runtime 的 flag 在此生效) 必须落在本轮记账之后."""
+        ego, memento = self._set_up(tmp_path)
+        seen: list[int] = []
+        ego.set_turn_end_hook(lambda: seen.append(len(memento.get_branch("main").commits())))
+
+        await ego._on_turn_end(self._turn_end(1))
+
+        assert seen == [1]
+
+    @pytest.mark.asyncio
     async def test_exit_adds_nothing_when_already_ratified(self, tmp_path: Path):
         """区间为空 (上一锚点就落在同一个 turn) → 不落空锚点, 也不白跑一次旁路."""
         ego, memento = self._set_up(tmp_path)
@@ -1435,6 +1446,26 @@ class TestGhostContextSnapshot:
         assert ctx.compact_at == 600_000 and ctx.soon is False
         assert "61%" in ctx.content and "365k / 600k" in ctx.content
         assert "compact at 600k" in ctx.content and "235k left" in ctx.content
+
+    @pytest.mark.asyncio
+    async def test_context_cache_hit_is_epoch_cumulative(self):
+        """cache hit 按本 epoch 累计算: 冷启动不该一上来就 100%."""
+        from ghoshell_moss.deepseek_harness.v0_2_0 import event_from_dict
+
+        def event(turn: int, input_tokens: int, cache_read: int):
+            return event_from_dict({
+                "type": "assistant/message", "seq": turn * 10,
+                "data": {
+                    "turn": turn, "step": 1, "message": {"role": "assistant"},
+                    "usage": {"inputTokens": input_tokens, "cacheReadTokens": cache_read},
+                },
+            })
+
+        ego = self._ego()
+        await ego._on_assistant_message(event(1, input_tokens=40_000, cache_read=10_000))
+        assert "cache hit 20%" in ego.context_snapshot().content
+        await ego._on_assistant_message(event(2, input_tokens=100, cache_read=49_900))
+        assert "cache hit 60%" in ego.context_snapshot().content
 
     def test_context_soon_when_at_threshold_or_pending(self):
         ego = self._ego()

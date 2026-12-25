@@ -416,18 +416,15 @@ class EgoMementoManager:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        """关停: 取消在飞的旁路任务, 不等它们收尾.
+        """关停: 等掉在飞的旁路任务, 不提前取消 —— 最后一个 commit note 也要写完.
 
-        旁路 note 是 best-effort —— 缺 note 的 commit 就空着 (内容仍可 read), 为一个 LLM 调用把
-        ghost 关闭拖住几秒不值得. 运行期排的旁路早就跑完了, 通常只有退出前刚排的那个会丢.
-        丢下的空 note 不是永久空洞: named notice 会把它暴露给 ghost —— 没有第二次补写机制.
+        退出前 ego 封尾会新排一个 note (封尾锚点是系统记录, 摘要归旁路); 不等它, 那条 note
+        就永远是空的. 模型不可用的重试窗由 ``note_retry_timeout`` 封顶, 不会无限拖.
         """
         running = [run for run in self._bypass.values() if run.task is not None and not run.task.done()]
-        for run in running:
-            run.task.cancel()
         if running:
+            self._logger.info("memento bypass: waiting for %d in-flight note run(s) to finish", len(running))
             await asyncio.gather(*(run.task for run in running), return_exceptions=True)
-            self._logger.info("memento bypass: %d in-flight note run(s) dropped at shutdown", len(running))
 
     @property
     def bypass(self) -> dict[str, BypassCommit]:

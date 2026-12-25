@@ -468,6 +468,11 @@ class DoloresEgo:
         # 最近一次 assistant/message 的 usage (dsh 的 token 记账) —— 供 ghost/context 事件翻译成
         # MOSS 自己的 GhostContext (screen 只认 mosshell, 不认 dsh 的类型).
         self._last_usage: Any = None
+        # 本 epoch (session 起点或上次 compact 之后) 的 prompt 账本: 每次 usage 累加未命中 input
+        # 与命中 cache_read. cache hit 看这一段累计, 不看最近一次调用 —— 后者在开局几乎全是
+        # 前缀命中, 会一上来就显示 100%.
+        self._epoch_uncached: int = 0
+        self._epoch_cache_read: int = 0
         # 本帧刚 compact 完 → 下一帧 logos 开头补一帧 GhostContext, 让屏上知道窗口已重置.
         self._compacted_context: GhostContext | None = None
         self._growth: int = 0  # 自上次 commit 以来的新增 token
@@ -515,6 +520,9 @@ class DoloresEgo:
         self._stop_cleanup_notes: list[str] = []
         self._stop_cleanup_pending: bool = False
         self._stop_cleanup_active: bool = False
+        # turn/end 钩子: 本轮的记账 (落锚 / 换线) 做完之后调用. runtime 用它消费
+        # stop_runtime 的 flag —— 停机只在这一刻生效, 不在命令里掐电.
+        self._turn_end_hook: Callable[[], None] | None = None
         # compact 已发往 plugin、epoch 尚未开启时的 outcome 暂存. 取消可能落在 RPC 中间:
         # 插件可能已经换了 surface, 而调用方还没拿到返回值 —— 由下一帧取走并补开 epoch.
         self._compact_outcome: CompactOutcome | None = None
@@ -965,6 +973,14 @@ class DoloresEgo:
         """
         self._signal_broadcast = broadcast
 
+    def set_turn_end_hook(self, hook: Callable[[], None]) -> None:
+        """Inject the turn-boundary hook — called after the turn's bookkeeping finishes.
+
+        The runtime consumes ``stop_runtime``'s flag here: the anchor has landed, the
+        checkout (if any) has run, and only then does the matrix start closing.
+        """
+        self._turn_end_hook = hook
+
     async def _on_session_activity(self, event: "SessionEvent") -> None:
         """External session activity callback (turn/start + user/message) — silent self-wake heartbeat.
 
@@ -1156,6 +1172,8 @@ class DoloresEgo:
                 )
             return
         self._last_usage = message.usage
+        self._epoch_uncached += int(getattr(message.usage, "inputTokens", 0) or 0)
+        self._epoch_cache_read += int(getattr(message.usage, "cacheReadTokens", 0) or 0)
         window = self._memento_manager.window_size(message.usage)
         self._window_size = window
         if self._last_window is None:
@@ -1332,6 +1350,16 @@ class DoloresEgo:
             or (window > 0 and soft <= 0 and used >= window)
             or self._pending_compact
         )
+        # "cache write" is a provider concept (Anthropic-style); DeepSeek reports write=None and
+        # only cache-hit vs uncached — a raw read/write/output breakdown is noise on a tooltip.
+        # One number people understand: hit rate. It is counted over this epoch (since the
+        # session started or the last compact), not the last call, so a fresh start reads cold
+        # instead of pinning 100% on its first nearly-all-cached request.
+        epoch_total = self._epoch_uncached + self._epoch_cache_read
+        if epoch_total > 0:
+            cache_hit = round(self._epoch_cache_read / epoch_total * 100.0)
+        else:
+            cache_hit = round(cache_read / used * 100.0) if used > 0 else 0
         if window > 0:
             left = max(window - used, 0)
             tail = (
@@ -1341,14 +1369,12 @@ class DoloresEgo:
             )
             content = (
                 f"Context {percent:.0f}% ({_fmt_token_count(used)} / {_fmt_token_count(window)}) · "
-                f"cache read {_fmt_token_count(cache_read)}, write {_fmt_token_count(cache_write)}, "
-                f"out {_fmt_token_count(output)} · {tail}"
+                f"cache hit {cache_hit}% · {tail}"
             )
         else:
             content = (
                 f"Context {_fmt_token_count(used)} tokens · compact disabled · "
-                f"cache read {_fmt_token_count(cache_read)}, write {_fmt_token_count(cache_write)}, "
-                f"out {_fmt_token_count(output)}"
+                f"cache hit {cache_hit}%"
             )
         return GhostContext(
             content=content,
@@ -1399,32 +1425,41 @@ class DoloresEgo:
         turn_end = model_from_event(TurnEnd, event)
         if turn_end is None:
             return
-        previous_turn = self._last_turn
-        self._last_turn = max(self._last_turn, turn_end.turn)
-        seq = getattr(turn_end.meta, "seq", 0) or 0
-        if seq and turn_end.turn >= previous_turn:
-            self._last_turn_seq = seq
-        self._state.turn = self._last_turn
-        self._state.turn_in_flight = None
-        if self._pending_checkout is not None:
-            request, self._pending_checkout = self._pending_checkout, None
-            await self._run_checkout(request)
-            return
-        if self._pending_commit:
-            note = self._pending_note
-            replan = self._replan_pending
-            self._pending_commit = False
-            self._pending_note = ""
-            self._replan_pending = False
-            await self._commit(message=note)
-            if replan:
-                # 新 tip 落地之后切点才存在, 而 surface 只在 run 边界安全 —— 登记给下一 run.
-                self._pending_compact = True
-                self._compact_no_tail = True
-                # 这一轮的最后一句随 fold 一起交给下一帧的 notice; 空轮次就是空.
-                self._fold_last_line = self._turn_last_line
-            return
-        await self._maybe_commit()
+        try:
+            previous_turn = self._last_turn
+            self._last_turn = max(self._last_turn, turn_end.turn)
+            seq = getattr(turn_end.meta, "seq", 0) or 0
+            if seq and turn_end.turn >= previous_turn:
+                self._last_turn_seq = seq
+            self._state.turn = self._last_turn
+            self._state.turn_in_flight = None
+            if self._pending_checkout is not None:
+                request, self._pending_checkout = self._pending_checkout, None
+                await self._run_checkout(request)
+                return
+            if self._pending_commit:
+                note = self._pending_note
+                replan = self._replan_pending
+                self._pending_commit = False
+                self._pending_note = ""
+                self._replan_pending = False
+                await self._commit(message=note)
+                if replan:
+                    # 新 tip 落地之后切点才存在, 而 surface 只在 run 边界安全 —— 登记给下一 run.
+                    self._pending_compact = True
+                    self._compact_no_tail = True
+                    # 这一轮的最后一句随 fold 一起交给下一帧的 notice; 空轮次就是空.
+                    self._fold_last_line = self._turn_last_line
+                return
+            await self._maybe_commit()
+        finally:
+            # 记账做完之后才通知 turn 边界 (stop_runtime 的 flag 在这里生效).
+            hook = self._turn_end_hook
+            if hook is not None:
+                try:
+                    hook()
+                except Exception:
+                    self._logger.exception("turn/end hook failed")
 
     async def _on_step_end(self, event: SessionEvent) -> None:
         """step/end 回调 — 把边界交给 lifecycle bus, 自己不做任何等待.
@@ -1719,6 +1754,9 @@ class DoloresEgo:
                 return None
             self._compact_outcome = None
             self._session_compactions += 1
+            # 新 epoch 的 prompt 重新起账: cache hit 从这一刻重新累计.
+            self._epoch_uncached = 0
+            self._epoch_cache_read = 0
             self._logger.info("dolores compact at turn %s (window=%s)", cut_turn, self._window_size)
             return outcome
         except asyncio.CancelledError:

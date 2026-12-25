@@ -138,16 +138,17 @@ def test_default_specs_seed_the_two_system_prompts(tmp_path: Path):
 
     rendered = manager.render(
         DefaultPrompterKeys.INTERACTION_PROTOCOL,
-        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+        ghost_home="/ghost", project_home="/project", mode_home="/mode", dsh_home="/dsh",
     )
     assert "ghost home: /ghost" in rendered
     assert "project home: /project" in rendered
     assert "mode home: /mode" in rendered
+    assert "dsh home: /dsh" in rendered
 
     # the inception declares the same slots as a superset and interpolates none by default
     inception = manager.render(
         DefaultPrompterKeys.INCEPTION,
-        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+        ghost_home="/ghost", project_home="/project", mode_home="/mode", dsh_home="/dsh",
     )
     assert inception.startswith("# The Inception for You")
     assert "/ghost" not in inception
@@ -162,12 +163,12 @@ def test_ghost_edit_wins_and_render_seed_is_the_fallback(tmp_path: Path):
     path.write_text("my own protocol at {{ghost_home}}", encoding="utf-8")
     assert manager.render(
         DefaultPrompterKeys.INTERACTION_PROTOCOL,
-        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+        ghost_home="/ghost", project_home="/project", mode_home="/mode", dsh_home="/dsh",
     ) == "my own protocol at /ghost"
 
     seed = manager.render_seed(
         DefaultPrompterKeys.INTERACTION_PROTOCOL,
-        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+        ghost_home="/ghost", project_home="/project", mode_home="/mode", dsh_home="/dsh",
     )
     assert "# Interaction Protocol" in seed
 
@@ -175,9 +176,9 @@ def test_ghost_edit_wins_and_render_seed_is_the_fallback(tmp_path: Path):
     with pytest.raises(SlotMismatchError):
         manager.render(
             DefaultPrompterKeys.INTERACTION_PROTOCOL,
-            ghost_home="/ghost", project_home="/project", mode_home="/mode",
+            ghost_home="/ghost", project_home="/project", mode_home="/mode", dsh_home="/dsh",
         )
     assert "# Interaction Protocol" in manager.render_seed(
         DefaultPrompterKeys.INTERACTION_PROTOCOL,
-        ghost_home="/ghost", project_home="/project", mode_home="/mode",
+        ghost_home="/ghost", project_home="/project", mode_home="/mode", dsh_home="/dsh",
     )
