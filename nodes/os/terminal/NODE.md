@@ -72,3 +72,23 @@ Boundaries worth knowing: output arrives at line granularity — a partial line 
 no newline yet is never visible — and this node orchestrates **processes**, not
 persistent shell sessions (no `cd`, no environment carried between commands; each
 command gets its explicit cwd).
+
+**View.** `render(card_id, text__)` attaches a model-written renderer to a card's
+output: `text__` is a JavaScript function body that receives `output` (the card's
+output text), `ctx` (`{title, state, exit_code, cwd, thread, chars}`) and `esc`,
+and returns an HTML string. The page runs it inside a sandboxed iframe (opaque
+origin, CSP blocks all network access) in the card's "view" tab; a card with a
+renderer opens on that tab and the list marks it `view`. The raw output tab always
+stays, so a failed render falls back to the text. Empty `text__` clears the
+renderer.
+
+**Trust, confirm and sandbox.** Trust starts on, but a terminal only hands over
+approval when there is a real boundary behind it. The ghost supervisor sets
+`MOSS_IN_SANDBOX=1` for a worker launched inside the host sandbox (and children
+inherit it); the node reports `sandbox=host` in its notice. When that env is
+absent the terminal wraps each command in its own OS file-write boundary restricted
+to the thread's cwd (macOS Seatbelt / Linux bubblewrap) and reports `sandbox=self`;
+if no runner is available the command fails closed. `exec(confirm=True)` forces a
+human verdict even while trust is on. The model may lower trust itself
+(`trust(on=False)`), but raising it is the human's click on the surface —
+`trust(on=True)` is refused. The notice carries `trust: on|off`.

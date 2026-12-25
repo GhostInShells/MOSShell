@@ -333,6 +333,13 @@ class CardStore:
     def output_text(self, card_id: int) -> str:
         return "".join(self._require(card_id).output_tail)
 
+    def set_render(self, card_id: int, code: str) -> Card:
+        """Set (or clear) a card's model-written output renderer."""
+        card = self._require(card_id)
+        card.render = (code or "").strip()
+        card.updated = time.time()
+        return card
+
     # -- verdicts -----------------------------------------------------------
 
     def waiter(self, card_id: int) -> asyncio.Future:

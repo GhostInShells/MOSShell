@@ -46,6 +46,8 @@ __all__ = [
     'ENV_MOSS_MODE_KEY',
     'ENV_CELL_ADDRESS_KEY',
     'ENV_PARENT_CELL_ADDRESS_KEY',
+    'ENV_MOSS_IN_SANDBOX_KEY',
+    'in_host_sandbox',
 
     'MOSSEnvConfigKey',
     'MOSSRuntimeScopeEnvKey',
@@ -147,6 +149,17 @@ NONE_GHOST_NAME = "none"
 
 ENV_CELL_ADDRESS_KEY = 'MOSS_CELL_ADDRESS'
 ENV_PARENT_CELL_ADDRESS_KEY = 'MOSS_PARENT_CELL_ADDRESS'
+
+# 当前进程是否跑在宿主沙箱 (文件写边界) 内. 由 supervisor 在把 worker 放进
+# OS 沙箱时设置, 并随环境变量下传给所有子进程 (node / dsh / shell). 没有这个
+# 边界的进程 (比如没开 --sandbox 起的 worker) 应当自己收边界: 例如 terminal node
+# 会按 thread 的 cwd 给每条命令套一层 sandbox.
+ENV_MOSS_IN_SANDBOX_KEY = 'MOSS_IN_SANDBOX'
+
+
+def in_host_sandbox() -> bool:
+    """Whether this process is running inside the host's OS sandbox."""
+    return os.environ.get(ENV_MOSS_IN_SANDBOX_KEY) == '1'
 
 PROJECT_MANIFESTS_PACKAGE = 'MOSS.manifests'
 GHOST_MANIFESTS_PACKAGE = 'MOSS.ghosts'

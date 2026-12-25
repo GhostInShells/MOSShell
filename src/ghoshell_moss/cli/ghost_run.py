@@ -129,7 +129,8 @@ def _supervise_run(obj: dict, ghost_name: str, surface: str) -> int:
     env.seal()
 
     worker_argv = [sys.executable, sys.argv[0], *sys.argv[1:]]
-    if obj.get("sandbox", "on") == "on":
+    sandboxed = obj.get("sandbox", "on") == "on"
+    if sandboxed:
         roots = default_writable_roots(env.project_path, env.workspace_path, env.ghost_home)
         try:
             worker_argv = build_sandbox_argv(worker_argv, roots)
@@ -139,6 +140,13 @@ def _supervise_run(obj: dict, ghost_name: str, surface: str) -> int:
 
     child_env = dict(os.environ)
     child_env[_WORKER_ENV] = "1"
+    # Children (nodes, dsh, shells) inherit this env — it is how a node knows
+    # whether it already sits inside a file-write boundary or must build one itself.
+    from ghoshell_moss.core.blueprint.environment import ENV_MOSS_IN_SANDBOX_KEY
+    if sandboxed:
+        child_env[ENV_MOSS_IN_SANDBOX_KEY] = "1"
+    else:
+        child_env.pop(ENV_MOSS_IN_SANDBOX_KEY, None)
 
     while True:
         try:

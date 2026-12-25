@@ -1,5 +1,6 @@
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
 
@@ -114,7 +115,9 @@ async def test_accept_is_state_and_the_completion_is_the_signal(store):
         await _until(lambda: card.state is CardState.DONE)
 
         assert len(processes.spawned) == 1
-        assert processes.spawned[0].meta.command == "echo hi"
+        # Without MOSS_IN_SANDBOX the terminal wraps the command in its own OS boundary;
+        # the human card still shows the raw command.
+        assert "echo hi" in processes.spawned[0].meta.command
         assert [f["type"] for f in rec.of("card.output")] == ["card.output"]
         assert rec.of("card.output")[0]["lines"] == ["hello\n"]
         assert len(rec.signals) == 1, (
@@ -491,3 +494,90 @@ async def test_ground_reports_when_there_is_no_field(tmp_path):
     async with chan.bootstrap() as runtime:
         out = await runtime.execute_command("ground")
         assert "no ground" in out
+
+
+@pytest.mark.asyncio
+async def test_render_attaches_a_viewer_and_clears_with_empty_text(store):
+    """render(card_id, text__) stores a model-written view on the card and ships it in card.full."""
+    processes = FakeSubprocesses()
+    chan, rec = _channel(store, processes)
+    async with chan.bootstrap() as runtime:
+        await runtime.execute_command("exec", args=("root", chunks(["echo hi"])))
+        card = store.cards()[-1]
+        out = await runtime.execute_command(
+            "render", args=(card.id,), kwargs={"text__": "return `<pre>${esc(output)}</pre>`;"}
+        )
+        assert "renderer set" in out
+        assert store.get(card.id).render.startswith("return")
+        assert rec.of("card.full")[-1]["card"]["render"].startswith("return")
+
+        await runtime.execute_command("render", args=(card.id,))
+        assert store.get(card.id).render == ""
+        assert rec.of("card.full")[-1]["card"]["render"] == ""
+
+
+@pytest.mark.asyncio
+async def test_confirm_forces_a_human_verdict_even_under_trust(store):
+    """confirm=True is the model asking the human to look, even while trust is on."""
+    store.set_global_trust(True)
+    processes = FakeSubprocesses()
+    chan, _ = _channel(store, processes)
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command(
+            "exec", args=("root", chunks(["rm -rf x"])), kwargs={"confirm": True}
+        )
+        assert "awaiting approval" in out
+        assert store.cards()[-1].state is CardState.AWAITING
+        assert processes.spawned == []
+
+
+@pytest.mark.asyncio
+async def test_trust_can_be_lowered_by_the_model_but_not_raised(store):
+    """Self-downgrade is allowed; re-arming one's own autonomous execution is the human's click."""
+    store.set_global_trust(True)
+    chan, rec = _channel(store, FakeSubprocesses())
+    async with chan.bootstrap() as runtime:
+        out = await runtime.execute_command("trust", kwargs={"on": False})
+        assert "lowered" in out
+        assert store.global_trust() is False
+        assert rec.of("trust")[-1]["global_trust"] is False
+
+        with pytest.raises(Exception):
+            await runtime.execute_command("trust", kwargs={"on": True})
+        assert store.global_trust() is False
+
+
+@pytest.mark.asyncio
+async def test_without_host_sandbox_terminal_wraps_commands_to_the_thread_cwd(store, monkeypatch):
+    """MOSS_IN_SANDBOX absent → the terminal builds its own OS boundary per command."""
+    store.set_global_trust(True)
+    monkeypatch.delenv("MOSS_IN_SANDBOX", raising=False)
+    import ghoshell_moss.host.sandbox as sandbox
+    seen_roots = []
+
+    def fake_argv(argv, roots):
+        seen_roots.extend(roots)
+        return ["sandbox-exec", "-p", "profile", "--", *argv]
+
+    monkeypatch.setattr(sandbox, "build_sandbox_argv", fake_argv)
+    processes = FakeSubprocesses()
+    chan, _ = _channel(store, processes)
+    async with chan.bootstrap() as runtime:
+        await runtime.execute_command("open", args=("dev", "."))
+        await runtime.execute_command("exec", args=("dev", chunks(["echo hi"])))
+        await _until(lambda: processes.spawned)
+        cmd = processes.spawned[-1].meta.command
+        assert "sandbox-exec" in cmd and "echo hi" in cmd
+        assert str(Path(store.get_thread("dev").cwd)) in [str(p) for p in seen_roots]
+
+
+@pytest.mark.asyncio
+async def test_inside_host_sandbox_commands_run_unwrapped(store, monkeypatch):
+    store.set_global_trust(True)
+    monkeypatch.setenv("MOSS_IN_SANDBOX", "1")
+    processes = FakeSubprocesses()
+    chan, _ = _channel(store, processes)
+    async with chan.bootstrap() as runtime:
+        await runtime.execute_command("exec", args=("root", chunks(["echo hi"])))
+        await _until(lambda: processes.spawned)
+        assert processes.spawned[-1].meta.command == "echo hi"

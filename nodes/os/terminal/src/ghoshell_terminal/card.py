@@ -158,6 +158,11 @@ class Card(BaseModel):
     output_file: str | None = None
     output_chars: int = 0
 
+    render: str = ""
+    """Optional model-written renderer for this card's output (a JS function body).
+    The page runs it in a sandboxed iframe against the output string, in the
+    card's "view" tab — a presentation of the output, never a source of state."""
+
     def interactions(self) -> list[str]:
         """What the human may do to this card right now."""
         return list(AWAITING_INTERACTIONS) if self.state is CardState.AWAITING else []

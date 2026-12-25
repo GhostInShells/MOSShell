@@ -25,7 +25,9 @@ to ``Matrix`` and tests wire both to a list.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -72,6 +74,10 @@ _BUFFER_LINES = 500
 output can go unseen between two polls."""
 
 _TAG_SAFE = re.compile(r"[^A-Za-z0-9_]")
+
+# 这个进程是否已经在宿主的文件写边界里. supervisor 把 worker 放进 OS 沙箱时设置,
+# 并随 env 下传给 node / dsh / shell. 没有它, terminal 得自己按 thread 的 cwd 收边界.
+_SANDBOX_ENV = "MOSS_IN_SANDBOX"
 
 
 class _Surface(Protocol):
@@ -260,6 +266,19 @@ def build_terminal_channel(
 
     # -- running a settled command ------------------------------------------
 
+    def _wrap_in_sandbox(card: Card, cmd: str) -> str:
+        """Run a thread's command inside an OS file-write boundary when the host
+        has none. The boundary is the thread's cwd (+ temp), so a command can
+        freely write where it was sent and nowhere else."""
+        import shlex
+
+        from ghoshell_moss.host.sandbox import build_sandbox_argv
+
+        root = Path(card.cwd or store.root)
+        roots = [root, Path(tempfile.gettempdir()), Path("/tmp")]
+        argv = build_sandbox_argv(["/bin/sh", "-c", cmd], roots)
+        return shlex.join(argv)
+
     async def _run(card: Card) -> None:
         out_path = store.output_path(card.id)
         # The capture writer appends. Card ids restart at 1 in each process while
@@ -267,12 +286,30 @@ def build_terminal_channel(
         # silently inherits an old run's file — and reports its path as this run's
         # output. A card's file is its own run's, from an empty start.
         out_path.unlink(missing_ok=True)
+        # 宿主的沙箱如果没开, terminal 自己收边界 —— 信任默认 on 的前提是
+        # 每条命令都有一个文件写边界, 不是只有一句"我相信你".
+        in_host_sandbox = os.environ.get(_SANDBOX_ENV) == "1"
+        run_cmd = card.content
+        extra_env: dict[str, str] = {}
+        if in_host_sandbox:
+            extra_env[_SANDBOX_ENV] = "1"
+        else:
+            try:
+                run_cmd = _wrap_in_sandbox(card, card.content)
+                extra_env[_SANDBOX_ENV] = "1"
+            except Exception as e:  # noqa: BLE001 — no boundary = fail closed
+                store.set_state(card.id, CardState.ERROR)
+                store.append_output(card.id, [f"[sandbox unavailable] {e}\n"])
+                await _full(card)
+                await _signal(card)
+                return
         try:
             managed = await processes.shell(
-                card.content,
+                run_cmd,
                 name=f"{name}:{card.thread}" if card.thread else name,
                 description=card.description,
                 cwd=card.cwd or None,
+                extra_env=extra_env or None,
                 capture=CaptureSpec(
                     buffer_lines=_BUFFER_LINES,
                     stdout_file=out_path,
@@ -380,9 +417,15 @@ def build_terminal_channel(
             f"Every cwd must live inside {root}. "
             "A command runs without asking when its thread is auto (the human trusts "
             "that thread) or it matches an accepted rule — rule() proposes the regex, "
-            "the human accepts it. Every thread has a cognitive field: ground(thread) "
-            "renders the nearest GROUND.md at its cwd. Pending/running counts and each "
-            "thread's cwd appear in this channel's notice."
+            "the human accepts it. exec(confirm=True) forces a command to wait for a "
+            "human verdict even when trust is on. trust lowers the global trust yourself "
+            "(on=False) — re-enabling it is the human's click; trust() reads it. "
+            "Every command runs inside an OS file-write boundary: the host sandbox when "
+            "the ghost has one (notice sandbox=host), otherwise this node wraps each "
+            "command to its thread's cwd (sandbox=self). render(card_id, text__) attaches "
+            "a JS renderer shown in the card's view tab. Every thread has a cognitive "
+            "field: ground(thread) renders the nearest GROUND.md at its cwd. "
+            "Pending/running counts and each thread's cwd appear in this channel's notice."
         )
 
     # -- threads ------------------------------------------------------------
@@ -437,7 +480,8 @@ def build_terminal_channel(
 
     @chan.build.command(name="exec", blocking=False, always_observe=False, available=enabled)
     async def exec_cmd(
-        thread: str = "root", chunks__: str = "", desc: str = "", level: str = "info"
+        thread: str = "root", chunks__: str = "", desc: str = "", level: str = "info",
+        confirm: bool = False,
     ) -> str:
         """Run a shell line in ``thread``. Returns a receipt immediately.
 
@@ -450,6 +494,8 @@ def build_terminal_channel(
 
         A command runs without asking when its thread is ``auto`` (the human
         flipped that thread to trust it) or it matches an accepted rule.
+        ``confirm=True`` always waits for the human's verdict — use it when you
+        want the human to see a risky step even while trust is on.
         """
         t = store.get_thread(thread)
         if t is None:
@@ -484,7 +530,10 @@ def build_terminal_channel(
             )
 
         everything = store.global_trust()
-        auto = everything or t.auto or store.match_rule(card.content) is not None
+        auto = (
+            not confirm
+            and (everything or t.auto or store.match_rule(card.content) is not None)
+        )
         if auto:
             store.set_state(card.id, CardState.RUNNING)
             await _tail(card)
@@ -570,6 +619,60 @@ def build_terminal_channel(
             preview = c.content.strip().splitlines()[0][:60] if c.content.strip() else ""
             out.append(f"#{c.id} {c.type.value} {c.state.value} [{c.thread}] {preview}")
         return "\n".join(out) if out else "(no cards yet)"
+
+    @chan.build.command(name="render", always_observe=False, available=enabled)
+    async def render(card_id: int, text__: str = "") -> str:
+        """Attach a visual renderer to a card's output — code you write for the human's eye.
+
+        ``text__`` is a JavaScript **function body**. It runs in a sandboxed iframe
+        on the terminal page (no network, no access to the page) and receives:
+          - ``output``: the card's output text (same text as the output tab)
+          - ``ctx``: ``{title, state, exit_code, cwd, thread, chars}``
+          - ``esc``: HTML-escape helper (use it for anything from the output)
+
+        Return an HTML string; the page shows it in the card's "view" tab, and a
+        card that has a renderer opens on that tab. Example:
+            const rows = output.trim().split("\\n")
+              .map(l => `<tr><td>${esc(l)}</td></tr>`).join("");
+            return `<table border="1">${rows}</table>`;
+
+        Keep it self-contained and deterministic — no fetch, no external assets
+        (CSP blocks them). ``text__`` empty removes the renderer. The raw output
+        tab always stays, so a failed or unwanted render falls back to the text.
+        """
+        card = store.get(card_id)
+        if card is None:
+            CommandUtil.raise_observe(f"no card #{card_id} — cards() to list them")
+        code = (text__ or "").strip()
+        store.set_render(card_id, code)
+        await _full(card)
+        if code:
+            return (
+                f"[{name} #{card_id}] renderer set ({len(code)} chars) — "
+                f"the human sees it in the card's view tab"
+            )
+        return f"[{name} #{card_id}] renderer cleared"
+
+    @chan.build.command(name="trust", always_observe=True, available=enabled)
+    async def trust(on: bool | None = None) -> str:
+        """Read or lower the terminal's trust. Lowering is yours; raising is the human's.
+
+        With trust on, commands run without asking (trusted threads and rules aside).
+        You may turn it **off** yourself — ``trust(on=False)`` — and then the human
+        must flip it back on the terminal surface. ``trust(on=True)`` is refused: a
+        terminal that can re-arm its own autonomous execution is not a boundary.
+        Empty reads the current state.
+        """
+        if on is None:
+            return f"[{name}] trust: {'on' if store.global_trust() else 'off'}"
+        if on:
+            CommandUtil.raise_observe(
+                "trust can only be re-enabled by the human on the terminal surface — "
+                "ask them to flip it back on"
+            )
+        store.set_global_trust(False)
+        await _emit({"type": "trust", "global_trust": False})
+        return f"[{name}] trust lowered to off — commands now wait for the human's verdict"
 
     @chan.build.command(name="clear", always_observe=False, available=enabled)
     async def clear(keep_running: bool = True) -> str:
@@ -664,6 +767,8 @@ def build_terminal_channel(
                 f"awaiting: {len(awaiting)} | running: {len(running)}{disabled}"
             )
         }
+        out["trust"] = "on" if store.global_trust() else "off"
+        out["sandbox"] = "host" if os.environ.get(_SANDBOX_ENV) == "1" else "self"
         url = _url()
         if url:
             out["url"] = url

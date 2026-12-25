@@ -269,6 +269,17 @@
      below the pinned blocks and scrolls inside, so a long output and a long
      conversation never resize the things above them. */
   .detail > .tab-body { flex: 1 1 auto; min-height: 160px; overflow-y: auto; margin-top: 8px; }
+  /* The model's renderer: a sandboxed iframe fed the output string. */
+  .d-view { display: flex; flex-direction: column; gap: 8px; min-height: 160px; }
+  .d-view iframe {
+    width: 100%; flex: 1 1 auto; min-height: 260px; border: 1px solid var(--line);
+    border-radius: 6px; background: #0d1016;
+  }
+  .d-view .d-view-src { white-space: pre-wrap; margin: 0; font-size: 13px; color: var(--dim); }
+  .view-mark {
+    font-size: 12px; color: var(--accent); border: 1px solid var(--line);
+    border-radius: 3px; padding: 0 5px; margin-left: 6px;
+  }
   .tab-hint { color: var(--dim); }
   .d-analyze { display: flex; flex-direction: column; gap: 6px; }
   .a-hist { display: flex; flex-direction: column; gap: 4px; max-height: 30vh; overflow-y: auto; }
@@ -453,6 +464,9 @@ function buildCard(card) {
   row.append(make("span", "id", "#" + card.id));
   row.append(make("span", "title", card.title || "(no intent)"));
   row.append(make("span", "badge s-" + card.state, card.state));
+  const vmark = make("span", "view-mark", "view");
+  vmark.hidden = !card.render;
+  row.append(vmark);
   box.append(row);
 
   const cmd = make("div", "cmd");
@@ -484,6 +498,8 @@ function renderCard(card) {
   box.className = "card s-" + card.state + (selectedId === card.id ? " selected" : "");
   box.querySelector(".badge").className = "badge s-" + card.state;
   box.querySelector(".badge").textContent = card.state;
+  const vmark = box.querySelector(".view-mark");
+  if (vmark) vmark.hidden = !card.render;
   box.querySelector(".cmd .txt").textContent = card.content ? card.content : "(empty)";
   renderActions(box.querySelector(".actions"), card);
   refreshAged();
@@ -532,6 +548,55 @@ function elapsedText(card) {
     return Math.max(0, Math.floor((Date.now() - card._startedAt) / 1000)) + "s";
   }
   return (card.elapsed ?? 0) + "s";
+}
+
+// -- model-written output renderers -----------------------------------------
+// A card may carry `render` — a JS function body written by the model. It runs
+// in a sandboxed iframe (opaque origin; CSP blocks every network fetch) against
+// the output string. The frame never touches this page: postMessage is the only
+// channel. The raw output tab always stays, so a broken render has a fallback.
+
+function _jsLiteral(value) {
+  // JSON is not enough inside a script element: a literal closing tag would end it.
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function _viewDoc(card) {
+  const output = (card.output_tail || []).join("");
+  const ctx = {
+    title: card.title || "",
+    state: card.state,
+    exit_code: card.exit_code ?? null,
+    cwd: card.cwd || "",
+    thread: card.thread || "",
+    chars: card.output_chars ?? output.length,
+  };
+  return '<!doctype html><html><head><meta charset="utf-8">'
+    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\'; style-src \'unsafe-inline\'">'
+    + '<style>:root{color-scheme:dark}html,body{margin:0;padding:10px;background:#0d1016;color:#d8dee9;'
+    + 'font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}'
+    + '.err{color:#ff9a94;white-space:pre-wrap}.note{color:#8b95a5}'
+    + 'table{border-collapse:collapse}td,th{padding:2px 6px}</style></head>'
+    + '<body><div id="root"></div><script>'
+    + 'let OUTPUT = ' + _jsLiteral(output) + ';'
+    + 'const CARD = ' + _jsLiteral(ctx) + ';'
+    + 'const CODE = ' + _jsLiteral(card.render || "") + ';'
+    + 'function esc(s){return String(s ?? "").replace(/[&<>"\']/g,function(c){'
+    + 'return {"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","\'":"&#39;"}[c];});}'
+    + 'function draw(){const root=document.getElementById("root");const box=document.createElement("div");'
+    + 'try{const fn=new Function("output","ctx","esc",CODE);const out=fn(OUTPUT,CARD,esc);'
+    + 'if(typeof out==="string"){root.innerHTML=out;return;}'
+    + 'if(out instanceof Node){root.replaceChildren(out);return;}'
+    + 'if(out==null&&root.childNodes.length){return;}'
+    + 'root.replaceChildren(box);box.className="note";box.textContent="render returned nothing";}'
+    + 'catch(e){root.replaceChildren(box);box.className="err";box.textContent="render failed: "+(e&&e.message||e);}}'
+    + 'window.addEventListener("message",function(ev){const d=ev.data;'
+    + 'if(!d||d.type!=="terminal-output")return;OUTPUT=String(d.output||"");CARD.chars=OUTPUT.length;draw();});'
+    + 'draw();'
+    + '<\/script></body></html>';
 }
 
 function renderDetail(card) {
@@ -615,11 +680,13 @@ function renderDetail(card) {
   // Take turns, not a stack: output / analyze / ground. Nothing below the pins
   // changes size because of what is open — the open tab owns the leftover room.
   const tabDefs = [["output", "what the command printed"]];
+  if (card.render) tabDefs.push(["view", "the model's renderer for this output"]);
   if (analyzeAvailable) tabDefs.push(["analyze", "ask a second, zero-context model about this command"]);
   if (card.thread) tabDefs.push(["ground", "the notes attached to this thread's folder"]);
   // Ground belongs to the folder and survives closing the card, so it is the one
   // tab whose content can already be stale-but-known: reuse it, do not re-ask.
   if (detailTab === "ground" && !card.thread) detailTab = "output";
+  if (detailTab === "view" && !card.render) detailTab = "output";
   if (!tabDefs.some(([k]) => k === detailTab)) detailTab = "output";
   if (tabDefs.length > 1) {
     const strip = make("div", "tabs");
@@ -636,7 +703,19 @@ function renderDetail(card) {
   }
 
   const body = make("div", "tab-body");
-  if (detailTab === "analyze" && analyzeAvailable) {
+  if (detailTab === "view" && card.render) {
+    const wrap = make("div", "d-view");
+    const frame = document.createElement("iframe");
+    frame.className = "d-view-frame";
+    frame.title = "model renderer for card #" + card.id;
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.srcdoc = _viewDoc(card);
+    wrap.append(frame);
+    const srcDetails = makeCollapsible("renderer source");
+    srcDetails.append(make("pre", "d-view-src", card.render));
+    wrap.append(srcDetails);
+    body.append(wrap);
+  } else if (detailTab === "analyze" && analyzeAvailable) {
     const aBox = make("div", "d-analyze");
     const aHist = make("div", "a-hist");
     for (const turn of analyzeHistory.get(card.id) || []) {
@@ -727,13 +806,14 @@ function toggle(id) {
 }
 function openDetail(id) {
   selectedId = id;
-  // A new card starts on its output: the lenses belong to a card, not to the page.
-  detailTab = "output";
+  // A card with a renderer opens on it (the model wrote that view for this
+  // output); everything else starts on its output.
+  const card = cards.get(id);
+  detailTab = (card && card.render) ? "view" : "output";
   // What the list showed at this moment is "already seen" — the chip counts only
   // what arrives after, so opening a card never starts with a backlog.
   detailOpenedIds = new Set(cards.keys());
   for (const [cid, box] of nodes) box.classList.toggle("selected", cid === id);
-  const card = cards.get(id);
   if (card) renderDetail(card);
   detailEl.classList.add("open");
 }
@@ -828,7 +908,19 @@ function onFrame(frame) {
       const card = cards.get(frame.id);
       if (!card) break;
       card.output_tail = (card.output_tail || []).concat(frame.lines);
-      if (selectedId === frame.id) renderDetail(card);
+      if (selectedId === frame.id) {
+        const viewFrame = detailEl.querySelector(".d-view-frame");
+        if (detailTab === "view" && card.render && viewFrame && viewFrame.contentWindow) {
+          // Live output goes into the existing iframe instead of rebuilding it —
+          // rebuilding would reload the model's renderer on every output line.
+          try {
+            viewFrame.contentWindow.postMessage(
+              { type: "terminal-output", output: (card.output_tail || []).join("") }, "*");
+          } catch (e) { renderDetail(card); }
+        } else {
+          renderDetail(card);
+        }
+      }
       maybeScroll();
       break;
     }
