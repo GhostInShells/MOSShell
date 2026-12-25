@@ -517,8 +517,9 @@ class TestDoloresRun:
             "dsh/tool/call",
             "ghost/content/delta",
         ]
-        # 转发的 payload 是原始信封 (to_dict), data 原样在内.
-        assert collected[2].payload["seq"] == 3
+        # tool/call 走 GhostToolCall 的弱类型 payload: name / description / protocol.
+        assert collected[2].payload["name"] == "mystery_tool"
+        assert collected[2].payload["protocol"] == "dsh/tool"
         # content 是给表面的那一行: 摘要由我们自己拼, 不指望 dsh 给.
         assert collected[0].content == "thinking"
         assert collected[2].content == "mystery_tool"
@@ -1344,3 +1345,71 @@ class TestDoloresRun:
                 pass
 
         assert ego.rpc_calls == [("c1", "ctml parse error", None, True)]
+
+
+class TestGhostContextEmission:
+    """ghost/context: turn 末的最后一帧; compact 后下一帧开头再补一帧."""
+
+    @pytest.mark.asyncio
+    async def test_logos_emits_context_at_turn_end(self):
+        from ghoshell_moss.core.blueprint.ghost_events import GhostContext
+        from ghoshell_moss.ghosts.dolores._run import DoloresRun
+
+        session = FakeRunSession()
+
+        class _CtxEgo(FakeRunEgo):
+            def context_snapshot(self):
+                return GhostContext(
+                    content="Context 61% (365k / 600k)",
+                    window=600_000, used=365_000, percent=60.8,
+                    cache_read=312_000, cache_write=12_000, output=2_100,
+                    compact_at=600_000, soon=False,
+                )
+
+        ego = _CtxEgo(session)
+        run = DoloresRun(
+            ego=ego, thinking=FakeRunThinking(),
+            thinking_event=asyncio.Event(), facade=_NoopShellFacade(),
+        )
+        async with run:
+            await session.emit(dsh_event("turn/end", {"turn": 1}, seq=1))
+            collected = [ev async for ev in run.logos()]
+        assert [e.event for e in collected] == ["ghost/lifecycle/thinking", "ghost/context"]
+        last = collected[-1]
+        assert last.content == "Context 61% (365k / 600k)"
+        assert last.payload["window"] == 600_000
+        assert last.payload["used"] == 365_000
+        assert last.payload["percent"] == 60.8
+        assert last.payload["soon"] is False
+
+    @pytest.mark.asyncio
+    async def test_logos_emits_post_compact_context_at_the_start(self):
+        from ghoshell_moss.core.blueprint.ghost_events import GhostContext
+        from ghoshell_moss.ghosts.dolores._run import DoloresRun
+
+        session = FakeRunSession()
+
+        class _CompactedEgo(FakeRunEgo):
+            def __init__(self, session):
+                super().__init__(session)
+                self._compacted = GhostContext(
+                    content="Context compacted — window reset", window=600_000,
+                )
+
+            def take_compacted_context(self):
+                ctx, self._compacted = self._compacted, None
+                return ctx
+
+        ego = _CompactedEgo(session)
+        run = DoloresRun(
+            ego=ego, thinking=FakeRunThinking(),
+            thinking_event=asyncio.Event(), facade=_NoopShellFacade(),
+        )
+        async with run:
+            await session.emit(dsh_event("turn/end", {"turn": 1}, seq=1))
+            collected = [ev async for ev in run.logos()]
+        assert [e.event for e in collected] == [
+            "ghost/lifecycle/thinking", "ghost/context",
+        ]
+        assert collected[1].content == "Context compacted — window reset"
+        assert collected[1].payload["used"] == 0

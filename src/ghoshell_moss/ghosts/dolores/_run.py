@@ -29,11 +29,17 @@ import logging
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Union, AsyncGenerator
 from typing_extensions import Self
 from ghoshell_moss.core.blueprint.ghost import GhostEvent
+from ghoshell_moss.core.blueprint.ghost_events import (
+    GhostContentDelta,
+    GhostContext,
+    GhostReasoningDelta,
+    GhostThinking,
+    GhostToolCall,
+    GhostWait,
+)
 from ghoshell_moss.types.topics.ghost import (
     GHOST_CONTENT_DELTA,
     GHOST_REASONING_DELTA,
-    GHOST_THINKING,
-    GHOST_WAIT,
 )
 from ghoshell_moss.core.blueprint.mindflow import ActionExitedException, Thinking
 from ghoshell_moss.core.concepts.errors import InterpretError
@@ -881,15 +887,11 @@ class DoloresRun:
         self._ego.set_wait_expect(expect)
         self._ego.quick_replies.set_prepared(call.prepare)
         self._pending_ghost_events.append(
-            GhostEvent(
-                event=GHOST_WAIT,
-                content=expect,
-                payload={
-                    "expect": expect,
-                    "timeout": call.timeout or 0,
-                    "prepared": bool((call.prepare or "").strip()),
-                },
-            )
+            GhostWait(
+                expect=expect,
+                timeout=call.timeout or 0,
+                prepared=bool((call.prepare or "").strip()),
+            ).to_ghost_event(content=expect)
         )
         return ToolCallResult(
             call=call.tool_call_event,
@@ -977,7 +979,13 @@ class DoloresRun:
             raise RuntimeError("DoloresRun.logos() can only be consumed once")
         self._logos_started = True
         # 思考从这里开始, 到 articulate 收线为止 —— 总线上的第一件事和最后一件事.
-        yield GhostEvent(event=GHOST_THINKING, content="thinking")
+        yield GhostThinking().to_ghost_event(content="thinking")
+        # 上一帧刚做过 compact (replan / 阈值): 在开头补一帧 context, 让屏上知道窗口已重置.
+        take_compacted = getattr(self._ego, "take_compacted_context", None)
+        if callable(take_compacted):
+            compacted = take_compacted()
+            if compacted is not None:
+                yield compacted.to_ghost_event(compacted.content)
         events = self._events()
         streams: dict[str, _StreamedCtml] = {}
         # Coalesce token deltas into small chunks; the protocol leaves chunking to
@@ -993,10 +1001,24 @@ class DoloresRun:
             if not delta_parts:
                 delta_kind, delta_len = "", 0
                 return []
-            ev = GhostEvent(event=delta_kind, content="".join(delta_parts))
+            text = "".join(delta_parts)
+            if delta_kind == GHOST_REASONING_DELTA:
+                ev = GhostReasoningDelta(text=text).to_ghost_event(content=text)
+            else:
+                ev = GhostContentDelta(text=text).to_ghost_event(content=text)
             delta_parts.clear()
             delta_kind, delta_len = "", 0
             return [ev]
+
+        def context_events() -> list[GhostEvent]:
+            """The turn-end context frame (window usage) — one per turn, before thinking exits."""
+            snapshot = getattr(self._ego, "context_snapshot", None)
+            if not callable(snapshot):
+                return []
+            ctx: GhostContext | None = snapshot()
+            if ctx is None:
+                return []
+            return [ctx.to_ghost_event(ctx.content)]
 
         def push_delta(kind: str, text: str) -> list[GhostEvent]:
             nonlocal delta_kind, delta_len
@@ -1023,11 +1045,19 @@ class DoloresRun:
                     if event.meta.type in _FORWARDED_DSH_EVENTS and not _is_own_tool_call(event):
                         for delta in flush_deltas():
                             yield delta
-                        yield GhostEvent(
-                            event=f"{_DSH_EVENT_NAME_PREFIX}{event.meta.type}",
-                            content=_event_content(event),
-                            payload=event_to_dict(event),
-                        )
+                        if event.meta.type == "tool/call":
+                            payload = _tool_payload(event)
+                            yield GhostToolCall(
+                                name=_tool_name(payload),
+                                description=_tool_description(payload),
+                                protocol="dsh/tool",
+                            ).to_ghost_event(content=_event_content(event))
+                        else:
+                            yield GhostEvent(
+                                event=f"{_DSH_EVENT_NAME_PREFIX}{event.meta.type}",
+                                content=_event_content(event),
+                                payload=event_to_dict(event),
+                            )
                     if self._note_turn_end(event):
                         turn_aborted = self._interrupt_aborted
                         break
@@ -1060,11 +1090,15 @@ class DoloresRun:
                 if turn_aborted:
                     for delta in flush_deltas():
                         yield delta
+                    for ev in context_events():
+                        yield ev
                     return
                 # normal turn/end → settle 竞速: 决定继续(新 turn 已 steer)还是退出.
                 if not await self._settle_after_turn_end():
                     for delta in flush_deltas():
                         yield delta
+                    for ev in context_events():
+                        yield ev
                     return
                 # continue: 回到外层循环消费下一 turn 的事件.
         finally:

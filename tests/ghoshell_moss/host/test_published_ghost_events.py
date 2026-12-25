@@ -19,6 +19,10 @@ def test_the_finished_answer_is_one_event():
     assert "ghost/output" in PUBLISHED
 
 
+def test_context_accounting_is_on_the_bus():
+    assert "ghost/context" in PUBLISHED
+
+
 def test_actions_are_on_the_bus():
     assert "dsh/tool/call" in PUBLISHED
 

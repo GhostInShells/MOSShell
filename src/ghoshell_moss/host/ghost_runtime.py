@@ -13,8 +13,10 @@ from ghoshell_moss.core.blueprint.host import IGhostRuntime, MOSShellRuntime, Lo
 from ghoshell_moss.host.pause_controller import PauseController
 from ghoshell_moss.host.safe_mode import SafeModeImpl
 from ghoshell_moss.core.blueprint.ghost import Ghost, GhostEvent, GhostHome, GhostMeta
+from ghoshell_moss.core.blueprint.ghost_events import GhostIdle, GhostOutput
 from ghoshell_moss.types.topics.ghost import (
     GHOST_CONTENT_DELTA,
+    GHOST_CONTEXT,
     GHOST_IDLE,
     GHOST_OUTPUT,
     GHOST_REASONING_DELTA,
@@ -34,6 +36,7 @@ _PUBLISHED_EVENT_NAMES = frozenset({
     GHOST_WAIT,
     GHOST_REASONING_DELTA,
     GHOST_CONTENT_DELTA,
+    GHOST_CONTEXT,
     "dsh/tool/call",
 })
 from ghoshell_moss.core.blueprint.mindflow import (
@@ -516,13 +519,11 @@ class GhostInShellDrivenByMindflow(IGhostRuntime, MindflowInShell):
             # Articulate is over, thinking is over: the stage stops glowing here.
             # In `finally` because a cancelled or failed turn is also "no longer
             # thinking" — the state is what matters, not how it ended.
-            await self._on_ghost_event(GhostEvent(event=GHOST_IDLE, content="idle"))
+            await self._on_ghost_event(GhostIdle().to_ghost_event(content="idle"))
             logos = "".join(logos_parts)
             if logos:
                 # 整段说完的话, 一条事件 —— 表面要的是成品, 不是逐字流.
-                await self._on_ghost_event(
-                    GhostEvent(event=GHOST_OUTPUT, content=logos)
-                )
+                await self._on_ghost_event(GhostOutput(text=logos).to_ghost_event(content=logos))
                 # logos 同时发一条原子 OutputItem — headless 观测面 (on_output)
                 # 看不到 stream (get_logos), 这里补上 articulate 返回值的可观测出口.
                 session.output('logos', logos)

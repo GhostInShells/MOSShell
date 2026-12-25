@@ -14,10 +14,30 @@ step.
 from __future__ import annotations
 
 from ghoshell_moss.core.blueprint.ghost import GhostEvent
+from ghoshell_moss.core.blueprint.ghost_events import (
+    GhostContentDelta,
+    GhostContext,
+    GhostEventModel,
+    GhostIdle,
+    GhostOutput,
+    GhostReasoningDelta,
+    GhostThinking,
+    GhostToolCall,
+    GhostWait,
+)
 from ghoshell_moss.core.concepts.topic import TopicModel
 
 __all__ = [
     "GhostEventTopic",
+    "GhostEventModel",
+    "GhostThinking",
+    "GhostIdle",
+    "GhostOutput",
+    "GhostWait",
+    "GhostReasoningDelta",
+    "GhostContentDelta",
+    "GhostToolCall",
+    "GhostContext",
     "GHOST_THINKING",
     "GHOST_IDLE",
     "GHOST_TOOL_CALL",
@@ -26,6 +46,7 @@ __all__ = [
     "GHOST_WAIT",
     "GHOST_REASONING_DELTA",
     "GHOST_CONTENT_DELTA",
+    "GHOST_CONTEXT",
 ]
 
 # Namespaced, so consumers dispatch by name and ghosts never collide. These four
@@ -33,7 +54,7 @@ __all__ = [
 # the same prefix.
 GHOST_THINKING = "ghost/lifecycle/thinking"
 GHOST_IDLE = "ghost/lifecycle/idle"
-GHOST_TOOL_CALL = "ghost/tool/call"
+GHOST_TOOL_CALL = GhostToolCall.event_name()  # "dsh/tool/call" on the wire
 GHOST_TOOL_RESULT = "ghost/tool/result"
 GHOST_OUTPUT = "ghost/output"
 GHOST_WAIT = "ghost/wait"
@@ -61,6 +82,12 @@ GHOST_CONTENT_DELTA = "ghost/content/delta"
 ``GHOST_REASONING_DELTA`` — the text the ghost is actually saying, not its private
 thinking and not its tool-call arguments (``tool-call-delta`` rides the logos stream
 as CTML, never here)."""
+
+GHOST_CONTEXT = "ghost/context"
+"""Context-window accounting: emitted at the end of a turn (before thinking exits)
+and again after a compaction. Payload is ``GhostContext`` — the window, the prompt
+size, cache / output counts; ``content`` is a one-line English summary a surface can
+show directly."""
 
 
 class GhostEventTopic(GhostEvent, TopicModel):

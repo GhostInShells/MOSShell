@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
 
 from ghoshell_moss.contracts.logger import get_moss_logger
+from ghoshell_moss.core.blueprint.ghost_events import GhostContext
 from ghoshell_moss.core.blueprint.moment import Moment
 from ghoshell_moss.core.blueprint.mindflow import Signal, Thinking
 from ghoshell_moss.deepseek_harness.v0_2_0 import (
@@ -77,6 +78,14 @@ __all__ = ["DoloresConfig", "DoloresEgo", "DoloresEgoConfig", "DoloresContext", 
 
 # Route constants — cross-language contract with the dsh plugin.
 _DOLORES_EGO_CREATE = "/moss-api/ghost/dolores/ego/create"
+
+
+def _fmt_token_count(n: int) -> str:
+    """365000 -> '365k', 2100 -> '2.1k', 500 -> '500' (display only)."""
+    if n >= 1000:
+        k = n / 1000.0
+        return f"{k:.0f}k" if k >= 10 else f"{k:.1f}k"
+    return str(n)
 _DOLORES_THINKING_ENTER = "/moss-api/ghost/dolores/thinking/enter"
 _DOLORES_THINKING_EXIT = "/moss-api/ghost/dolores/thinking/exit"
 _DOLORES_TOOL_RESULT = "/moss-api/ghost/dolores/tool-result"
@@ -424,6 +433,11 @@ class DoloresEgo:
         self._last_turn_seq: int | None = None
         self._window_size: int = 0  # 最近一次调用的 prompt 大小 (绝对窗口; compact 读它)
         self._last_window: int | None = None  # 上一次观测到的窗口; None = 尚未观测 (seed 作基线)
+        # 最近一次 assistant/message 的 usage (dsh 的 token 记账) —— 供 ghost/context 事件翻译成
+        # MOSS 自己的 GhostContext (screen 只认 mosshell, 不认 dsh 的类型).
+        self._last_usage: Any = None
+        # 本帧刚 compact 完 → 下一帧 logos 开头补一帧 GhostContext, 让屏上知道窗口已重置.
+        self._compacted_context: GhostContext | None = None
         self._growth: int = 0  # 自上次 commit 以来的新增 token
         self._warned: bool = False
         # 待落锚: commit 是请求, 不是写 —— 轮中登记, turn/end 才落地 (边界不切在脚下).
@@ -822,6 +836,7 @@ class DoloresEgo:
                 "cognition epoch: workspace ground failed — opening without it",
             )
         if outcome is not None:
+            self._compacted_context = self._compacted_context_event()
             self._open_cognition_epoch(
                 thinking,
                 memento=outcome.memento,
@@ -1010,6 +1025,7 @@ class DoloresEgo:
                     "and the K/T commit thresholds can never fire; automatic anchoring is silently dead"
                 )
             return
+        self._last_usage = message.usage
         window = self._memento_manager.window_size(message.usage)
         self._window_size = window
         if self._last_window is None:
@@ -1020,6 +1036,69 @@ class DoloresEgo:
             self._growth += max(0, window - self._last_window)
             self._last_window = window
         self._usage_missing_count = 0
+
+    # ── ghost/context (window accounting → GhostContext) ─────────────
+
+    def _compact_threshold(self) -> int:
+        """ego 配置的有效窗口 (= compact_tokens; 百分比的分母, 不是模型的真实 window)."""
+        cfg = getattr(self._memento_manager, "config", None)
+        return int(getattr(cfg, "compact_tokens", 0) or 0)
+
+    def context_snapshot(self) -> GhostContext | None:
+        """把最近一次 usage 翻译成 MOSS 的 GhostContext; 还没有 usage 时返回 None."""
+        usage = self._last_usage
+        if usage is None:
+            return None
+        compact_at = self._compact_threshold()
+        window = compact_at
+        cache_read = int(getattr(usage, "cacheReadTokens", 0) or 0)
+        cache_write = int(getattr(usage, "cacheWriteTokens", 0) or 0)
+        output = int(getattr(usage, "outputTokens", 0) or 0)
+        used = int(getattr(usage, "inputTokens", 0) or 0) + cache_read
+        percent = (used / window * 100.0) if window > 0 else 0.0
+        soon = bool(window > 0 and (used >= window or self._pending_compact))
+        if window > 0:
+            left = max(window - used, 0)
+            content = (
+                f"Context {percent:.0f}% ({_fmt_token_count(used)} / {_fmt_token_count(window)}) · "
+                f"cache read {_fmt_token_count(cache_read)}, write {_fmt_token_count(cache_write)}, "
+                f"out {_fmt_token_count(output)} · compact at {_fmt_token_count(compact_at)}, "
+                f"{_fmt_token_count(left)} left"
+            )
+        else:
+            content = (
+                f"Context {_fmt_token_count(used)} tokens · compact disabled · "
+                f"cache read {_fmt_token_count(cache_read)}, write {_fmt_token_count(cache_write)}, "
+                f"out {_fmt_token_count(output)}"
+            )
+        return GhostContext(
+            content=content,
+            window=window,
+            used=used,
+            percent=round(percent, 1),
+            cache_read=cache_read,
+            cache_write=cache_write,
+            output=output,
+            compact_at=compact_at,
+            soon=soon,
+        )
+
+    def _compacted_context_event(self) -> GhostContext:
+        compact_at = self._compact_threshold()
+        return GhostContext(
+            content=(
+                f"Context compacted — window reset "
+                f"({_fmt_token_count(compact_at)} threshold)"
+            ),
+            window=compact_at, used=0, percent=0.0,
+            cache_read=0, cache_write=0, output=0,
+            compact_at=compact_at, soon=False,
+        )
+
+    def take_compacted_context(self) -> GhostContext | None:
+        """Take the post-compact context frame, if a compact just happened (else None)."""
+        ctx, self._compacted_context = self._compacted_context, None
+        return ctx
 
     async def _on_request_header(self, event: SessionEvent) -> None:
         """request/header 回调 — 感知模型身份与思考档, 变化时排一条 notice (下一帧 enter 带出).

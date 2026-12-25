@@ -1367,3 +1367,54 @@ class TestDoloresEgoWaitExpect:
 
         await ego.enter_thinking(self._thinking(), 2)
         assert all("expect" not in n for n in launcher.calls[1][1]["notices"])
+
+
+class TestGhostContextSnapshot:
+    """ghost/context 的数值翻译: 从最近一次 usage + compact_tokens 算出 GhostContext."""
+
+    @staticmethod
+    def _ego(compact_tokens: int = 600_000):
+        ego = _make_ego()
+        ego._memento_manager.config = SimpleNamespace(compact_tokens=compact_tokens)
+        return ego
+
+    def test_context_snapshot_translates_usage(self):
+        from ghoshell_moss.core.blueprint.ghost_events import GhostContext
+
+        ego = self._ego()
+        assert ego.context_snapshot() is None  # no usage yet
+        ego._last_usage = SimpleNamespace(
+            inputTokens=53_000, cacheReadTokens=312_000,
+            cacheWriteTokens=12_000, outputTokens=2_100,
+        )
+        ctx = ego.context_snapshot()
+        assert isinstance(ctx, GhostContext)
+        assert (ctx.window, ctx.used, ctx.percent) == (600_000, 365_000, 60.8)
+        assert ctx.cache_read == 312_000 and ctx.cache_write == 12_000 and ctx.output == 2_100
+        assert ctx.compact_at == 600_000 and ctx.soon is False
+        assert "61%" in ctx.content and "365k / 600k" in ctx.content
+        assert "compact at 600k" in ctx.content and "235k left" in ctx.content
+
+    def test_context_soon_when_at_threshold_or_pending(self):
+        ego = self._ego()
+        ego._last_usage = SimpleNamespace(inputTokens=600_000, cacheReadTokens=0)
+        assert ego.context_snapshot().soon is True
+        ego._last_usage = SimpleNamespace(inputTokens=100, cacheReadTokens=0)
+        assert ego.context_snapshot().soon is False
+        ego._pending_compact = True
+        assert ego.context_snapshot().soon is True
+
+    def test_compact_disabled_still_reports_tokens(self):
+        ego = self._ego(compact_tokens=0)
+        ego._last_usage = SimpleNamespace(inputTokens=1_000, cacheReadTokens=500)
+        ctx = ego.context_snapshot()
+        assert ctx.window == 0 and ctx.percent == 0.0
+        assert "compact disabled" in ctx.content
+        assert "1.5k tokens" in ctx.content
+
+    def test_take_compacted_context_is_one_shot(self):
+        ego = self._ego()
+        ego._compacted_context = ego._compacted_context_event()
+        ctx = ego.take_compacted_context()
+        assert ctx is not None and "compacted" in ctx.content and ctx.used == 0
+        assert ego.take_compacted_context() is None
