@@ -30,7 +30,7 @@ def test_seed_writes_the_shims_with_a_pinned_interpreter(tmp_path: Path) -> None
     written = seed(workspace)
 
     names = sorted(path.name for path in written)
-    assert names == ["moss", "python", "python3"]
+    assert names == ["assets", "moss", "python", "python3"]
     shim = bin_dir(workspace) / "moss"
     text = shim.read_text(encoding="utf-8")
     assert text.startswith("#!/bin/sh\n")

@@ -21,7 +21,7 @@ bin_app = typer.Typer(
     no_args_is_help=True,
 )
 
-_EXPORTS = ("moss", "python", "python3")
+_EXPORTS = ("moss", "python", "python3", "assets")
 
 
 def _environment():
