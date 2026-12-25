@@ -1,0 +1,3 @@
+# Worktree contents are parallel checkouts: ignore everything except this file
+*
+!.gitignore
