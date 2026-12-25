@@ -184,7 +184,7 @@ def test_page_fingerprint_covers_web_assets(tmp_path: Path):
     assert surface._page_ver() != v1
 
 
-# -- typed input: plain text only (attachments were removed; upload belongs to dialogue-node) --
+# -- typed input: text + pasted screenshot attachments --
 
 
 def test_say_sends_plain_text_message():
@@ -208,6 +208,31 @@ def test_say_with_nothing_is_not_sent():
     )
     surface._say("   ")
     assert sent == []
+
+
+def test_say_with_a_pasted_image_sends_an_image_content_block():
+    sent = []
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=sent.append,
+        self_identity="test", html_path=Path("."),
+    )
+    surface._say("看这张", [{"kind": "image", "mime": "image/png", "data": "iVBORw0KGgo=", "name": "shot.png"}])
+    assert len(sent) == 1
+    msg = sent[0].messages[0]
+    assert [c["type"] for c in msg.contents] == ["text", "image"]
+    assert "看这张" in msg.contents[0]["text"]
+
+
+def test_say_with_only_a_pasted_image_is_still_a_message():
+    sent = []
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=sent.append,
+        self_identity="test", html_path=Path("."),
+    )
+    surface._say("", [{"kind": "image", "mime": "image/png", "data": "iVBORw0KGgo="}])
+    assert len(sent) == 1
+    msg = sent[0].messages[0]
+    assert [c["type"] for c in msg.contents] == ["image"]
 
 
 @pytest.mark.asyncio
@@ -249,7 +274,8 @@ class _Conn:
 
 
 @pytest.mark.asyncio
-async def test_user_identity_sets_state_broadcasts_and_notifies_once():
+async def test_user_identity_sets_state_broadcasts_and_stamps_the_change_time():
+    """身份变化是状态 (named notice 带修改时间), 不是一条塞进 inputs 的消息."""
     sent = []
     surface = ScreenSurface(
         ScreenModel(), MockAudioSource(), send_signal=sent.append,
@@ -264,13 +290,16 @@ async def test_user_identity_sets_state_broadcasts_and_notifies_once():
     await surface._set_user("  thirdgerb  ")
     assert surface.user_state() == "thirdgerb"
     assert frames and frames[0] == {"type": "user", "name": "thirdgerb"}
-    assert len(sent) == 1 and "thirdgerb" in sent[0].description
-    # same name again is a no-op
+    # no signal: the named notice `user` (with changed-at) is the one carrier
+    assert sent == []
+    assert surface.user_changed_state().startswith("D")
+    # same name again is a no-op (change time stays)
+    changed_at = surface._user_changed_at
     await surface._set_user("thirdgerb")
-    assert len(sent) == 1
-    # clearing is a change and notifies
+    assert surface._user_changed_at == changed_at
+    # clearing is a change and broadcasts
     await surface._set_user("")
-    assert surface.user_state() == "" and len(sent) == 2
+    assert surface.user_state() == "" and len(frames) == 2
 
 
 def test_prompts_endpoint_lists_and_serves_per_ghost_prompts(tmp_path: Path):

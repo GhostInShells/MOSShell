@@ -12,6 +12,8 @@ class Recorder:
         self.signals: list[object] = []
         self.rail: str = ""
         self.viewport: str = ""
+        self.user: str = ""
+        self.user_changed: str = ""
 
     async def broadcast(self, frame: dict) -> None:
         self.frames.append(frame)
@@ -23,6 +25,14 @@ class Recorder:
     def viewport_state(self) -> str:
         """Stand in for the current screen window's size."""
         return self.viewport
+
+    def user_state(self) -> str:
+        """Stand in for the screen user identity chip's value."""
+        return self.user
+
+    def user_changed_state(self) -> str:
+        """Stand in for when that identity last changed."""
+        return self.user_changed
 
     def __call__(self, signal: object) -> None:
         self.signals.append(signal)

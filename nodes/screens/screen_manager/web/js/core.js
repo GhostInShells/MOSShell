@@ -174,7 +174,8 @@ function connect() {
     // 语音开关是用户的偏好（浏览器 localStorage）; 节点/ghost 换了也把人的选择带过去.
     if (savedMuted()) send({ type: 'mute', on: true });
     // 屏幕用户身份也补报一次: 节点重启后 ghost 仍能知道屏前是谁.
-    if (typeof currentUser !== 'undefined') send({ type: 'user', name: currentUser });
+    // 空值不报: 新开的窗口 / 空 localStorage 不该把别人在这块屏上声明的身份冲掉.
+    if (typeof currentUser !== 'undefined' && currentUser) send({ type: 'user', name: currentUser });
     // 恢复的草稿 / 焦点状态：输入姿态也要补报一次（页面重连后别让 ghost 当没人在打字）.
     if (typeof reportInput === 'function') reportInput();
   };

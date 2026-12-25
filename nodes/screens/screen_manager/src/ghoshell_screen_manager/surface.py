@@ -49,7 +49,7 @@ from ghoshell_moss.contracts.audio import (
 from ghoshell_moss.core.blueprint.mindflow import Priority
 from ghoshell_moss.core.mindflow.interrupt_nucleus import new_interrupt_signal
 from ghoshell_moss.message import Message
-from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta, NotifySignalMeta
+from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta
 from ghoshell_moss.types.topics.audio import AudioSampleTopic, ClauseTopic
 
 from . import projection as P
@@ -190,6 +190,9 @@ class ScreenSurface:
         self._user = ""
         """The human's declared identity (the top-bar chip). Browser storage, not the OS
         account: the screen is a shared surface and the identity is a statement."""
+        self._user_changed_at = 0.0
+        """When the declared user last changed (wall clock). Rides the ``user`` named
+        notice so the ghost can see *when* the person at the screen became who they are."""
         self._audio_files: dict[str, Path] = {}
         """token -> audio file the playback queue may serve. Registered by
         ``add_audio`` only; the url alone never reads a path off disk."""
@@ -299,21 +302,23 @@ class ScreenSurface:
         """The declared screen user (empty = unregistered)."""
         return self._user
 
+    def user_changed_state(self) -> str:
+        """When the declared user last changed — ``D25 23:47``, empty when never set.
+
+        The ``user`` named notice carries this alongside the name: a change is a
+        *state*, not something that should be pushed as an input message (no signal).
+        """
+        if not self._user_changed_at:
+            return ""
+        return time.strftime("D%d %H:%M", time.localtime(self._user_changed_at))
+
     async def _set_user(self, name: str) -> None:
         name = " ".join(str(name or "").split())[:64]
         if name == self._user:
             return
         self._user = name
+        self._user_changed_at = time.time()
         await self.broadcast({"type": "user", "name": name})
-        if self._send_signal is not None:
-            content = (
-                f"Screen user identity: {name}"
-                if name else "Screen user identity cleared (unregistered)"
-            )
-            self._send_signal(NotifySignalMeta().to_signal(
-                Message.new(tag="webview_screen", name=self._identity).with_content(content),
-                description=f"[screen] user identity: {name or 'unregistered'}",
-            ))
 
     def bind_mute(self, setter: Any) -> None:
         """Wire the speech module's mute setter — the page button goes through it so
@@ -407,13 +412,20 @@ class ScreenSurface:
         """
         self._aside(f"human tapped #{item_id} on the desktop")
 
-    def _say(self, text: str, *, priority: int | None = None) -> None:
+    def _say(self, text: str, attachments: list | None = None, *, priority: int | None = None) -> None:
         """A human typed a line on the screen — the same thing as speaking it.
 
         Goes in as an input signal: typed input and push-to-talk are strong interaction
         (InputSignalMeta default = NOTICE); free-listening clauses pass ``Priority.INFO`` so
         they never claim the same tier as a deliberate address.
+
+        ``attachments`` come from the input box's paste handler: a pasted image
+        becomes an image content block (the model actually sees it), a pasted
+        file path becomes a ``[file] <path>`` line. Both are additive — an
+        attachment without text is still a message.
         """
+        from ghoshell_moss.message import Base64Image
+
         text = (text or "").strip()
         # 若有一个 pending 的 ask: 有选择就把它随这条输入带上（选中的是 1-based 展示序号），
         # 没选择就是「人直接打字/说话 = ignore」. 不发提前唤醒, 答案只随这次发送走.
@@ -437,11 +449,41 @@ class ScreenSurface:
                 _asyncio.ensure_future(self.broadcast({"type": "qa_clear"}))
             except Exception:
                 pass
-        if not text or self._send_signal is None:
+        images: list = []
+        paths: list[str] = []
+        for item in attachments or []:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            if kind == "image":
+                data = str(item.get("data") or "")
+                mime = str(item.get("mime") or "image/png")
+                if data.startswith("data:"):
+                    head, _, data = data.partition(",")
+                    mime = head[5:].split(";", 1)[0] or mime
+                if data:
+                    images.append(Base64Image.from_base64(mime, data))
+            elif kind == "path":
+                path = str(item.get("path") or "").strip()
+                if path:
+                    paths.append(path)
+        if not text and not images and not paths:
             return
+        if self._send_signal is None:
+            return
+        lines = []
+        if text:
+            lines.append(text)
+        lines.extend(f"[file] {p}" for p in paths)
+        message = Message.new(tag="webview_screen", name=self._identity)
+        if lines:
+            message.with_content("\n".join(lines))
+        for image in images:
+            message.with_content(image)
+        preview = text or (paths[0] if paths else "attachment")
         signal = InputSignalMeta().to_signal(
-            Message.new(tag="webview_screen", name=self._identity).with_content(text),
-            description=f"[screen] {text[:120]}",
+            message,
+            description=f"[screen] {preview[:120]}",
             priority=priority,
         )
         self._send_signal(signal)
@@ -1105,6 +1147,7 @@ class ScreenSurface:
                     await self._tap(str(frame.get("id", "")))
                 elif kind == "say":
                     text = str(frame.get("text", "")).strip()
+                    attachments = frame.get("attachments")
                     if text:
                         # unified notes timeline: typed input lands beside clause topics
                         # and ghost events in the same journal.
@@ -1112,7 +1155,12 @@ class ScreenSurface:
                         await self.broadcast({"type": "journal_entry", "entry": {
                             "kind": "talk", "role": "user", "text": text, "at": time.time(),
                         }})
-                    self._say(text)
+                    elif attachments:
+                        self._model.add_journal("talk", "[attachment]", role="user")
+                        await self.broadcast({"type": "journal_entry", "entry": {
+                            "kind": "talk", "role": "user", "text": "[attachment]", "at": time.time(),
+                        }})
+                    self._say(text, attachments)
                 elif kind == "interrupt":
                     self._interrupt()
                 elif kind == "rail":

@@ -1398,9 +1398,11 @@ def build_screen_channel(
         if camera:
             out["camera"] = camera
         # 人声明的身份: 顶栏最左的 chip, 人自己填; 不读系统账户 —— 未声明时省略 key.
+        # 带上最后修改时间: 身份变化是状态 (named notice), 不是要发信号塞进 inputs 的消息.
         user = getattr(surface, "user_state", lambda: "")() if surface is not None else ""
         if user:
-            out["user"] = user
+            changed = getattr(surface, "user_changed_state", lambda: "")() if surface is not None else ""
+            out["user"] = f"{user} · {changed}" if changed else user
         # 屏幕音频播放器: 状态是命名 notice, 命令面只留动作 (没有 status 命令).
         muted = (getattr(surface, "muted_state", lambda: "")() == "on") if surface is not None else False
         audio_notice = model.audio_notice(muted=muted)

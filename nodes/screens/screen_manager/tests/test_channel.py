@@ -492,6 +492,26 @@ async def test_notice_carries_the_human_side_rail_state():
 
 
 @pytest.mark.asyncio
+async def test_notice_carries_the_declared_user_with_its_change_time():
+    """人声明的身份挂 named notice, 带最后修改时间; 未声明时省略 key."""
+    model = ScreenModel()
+    chan, rec = _channel(model)
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await runtime.refresh_metas()
+        assert "user" not in runtime.self_meta().named_notices
+
+        rec.user = "thirdgerb"
+        rec.user_changed = "D25 23:47"
+        await runtime.refresh_metas()
+        assert runtime.self_meta().named_notices["user"] == "thirdgerb · D25 23:47"
+
+        rec.user = ""
+        await runtime.refresh_metas()
+        assert "user" not in runtime.self_meta().named_notices
+
+
+@pytest.mark.asyncio
 async def test_notice_carries_the_view_and_who_moved_it():
     """人的视图动作是**状态**，不是一条可能丢的消息。
 

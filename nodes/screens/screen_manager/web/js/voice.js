@@ -407,9 +407,16 @@ function restoreVoiceDraft() {
 function sendVoiceText() {
   if (voiceComposing) return;   // 中文输入法选词的确认 Enter 不算发送
   const text = (voiceText?.value || '').trim();
-  if (!text) return;
+  if (!text && !voiceAttachments.length) return;
+  const frame = { type: 'say', text };
+  if (voiceAttachments.length) {
+    frame.attachments = voiceAttachments.map((a) =>
+      a.kind === 'image'
+        ? { kind: 'image', name: a.name, mime: a.mime, data: a.data }
+        : { kind: 'path', path: a.path });
+  }
   // 没连上就别清输入框：静默丢帧 + 清空 = 人写了很久的东西直接消失。
-  if (!send({ type: 'say', text })) {
+  if (!send(frame)) {
     if (typeof setHeard === 'function') setHeard('还没连上 — 这条没发出去，文字还在');
     return;
   }
@@ -417,6 +424,8 @@ function sendVoiceText() {
   if (speechPlaying) stopSpeech(); // 正在播的 ghost 语音先断
   pulseSent();
   voiceText.value = '';
+  voiceAttachments = [];
+  renderVoiceAttachments();
   autoGrowVoice();
   clearTimeout(voiceDraftTimer);
   saveVoiceDraft();             // 发送成功 → 草稿清掉
@@ -446,6 +455,109 @@ voiceInput?.addEventListener('click', (e) => {
 voiceInput?.addEventListener('submit', (e) => {
   e.preventDefault();
   sendVoiceText();
+});
+
+// ===== input box attachments (paste) =====
+// ctrl+v / cmd+v on the textarea: an image in the clipboard (a screenshot) becomes
+// an image attachment — sent as an image content block, the model really sees it;
+// a copied file path (Finder's file:// URI or a single-line absolute path) becomes
+// a path chip (sent as a `[file] <path>` line). Ordinary text pastes normally.
+let voiceAttachments = [];
+const voiceAttachmentsEl = document.getElementById('voice-attachments');
+const PATH_LIKE = /^(?:\/|~\/|[A-Za-z]:[\\/])[^\n]*$/;
+
+function attachmentFromDataUrl(dataUrl, name) {
+  const m = /^data:([^;,]+);base64,(.*)$/.exec(dataUrl || '');
+  if (!m) return null;
+  return { kind: 'image', name: name || 'pasted-image', mime: m[1], data: m[2] };
+}
+
+function renderVoiceAttachments() {
+  if (!voiceAttachmentsEl) return;
+  voiceAttachmentsEl.replaceChildren();
+  voiceAttachmentsEl.classList.toggle('on', voiceAttachments.length > 0);
+  voiceAttachments.forEach((att, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'att-chip';
+    if (att.kind === 'image') {
+      const img = document.createElement('img');
+      img.src = `data:${att.mime};base64,${att.data}`;
+      img.alt = att.name;
+      chip.appendChild(img);
+    }
+    const name = document.createElement('span');
+    name.className = 'att-name';
+    name.textContent = att.kind === 'image' ? att.name : att.path;
+    name.title = name.textContent;
+    chip.appendChild(name);
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'att-x'; x.textContent = '×';
+    x.title = '移除附件';
+    x.addEventListener('click', (e) => {
+      e.stopPropagation();
+      voiceAttachments.splice(i, 1);
+      renderVoiceAttachments();
+    });
+    chip.appendChild(x);
+    voiceAttachmentsEl.appendChild(chip);
+  });
+}
+
+function addAttachment(att) {
+  if (!att) return;
+  if (att.kind === 'path' && voiceAttachments.some((a) => a.kind === 'path' && a.path === att.path)) return;
+  voiceAttachments.push(att);
+  renderVoiceAttachments();
+}
+
+function readClipboardImage(item) {
+  return new Promise((resolve) => {
+    const file = item.getAsFile();
+    if (!file) return resolve(null);
+    const reader = new FileReader();
+    reader.onload = () => resolve(attachmentFromDataUrl(String(reader.result || ''), file.name));
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+function pathsFromClipboard(ev) {
+  const out = [];
+  const uriList = (ev.clipboardData?.getData('text/uri-list') || '')
+    .split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
+  for (const uri of uriList) {
+    let p = uri;
+    if (p.startsWith('file://')) {
+      try { p = decodeURIComponent(new URL(p).pathname); } catch (e) { /* keep raw */ }
+    }
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+voiceText?.addEventListener('paste', (ev) => {
+  const data = ev.clipboardData;
+  if (!data) return;
+  const imageItems = [];
+  for (const it of data.items || []) {
+    if (it.kind === 'file' && it.type && it.type.startsWith('image/')) imageItems.push(it);
+  }
+  if (imageItems.length) {
+    ev.preventDefault();
+    Promise.all(imageItems.map(readClipboardImage)).then((items) => {
+      items.forEach(addAttachment);
+    });
+    return;
+  }
+  let paths = pathsFromClipboard(ev);
+  if (!paths.length) {
+    const text = (data.getData('text/plain') || '').trim();
+    if (text && !text.includes('\n') && PATH_LIKE.test(text)) paths = [text];
+  }
+  if (paths.length) {
+    ev.preventDefault();
+    paths.forEach((p) => addAttachment({ kind: 'path', path: p }));
+  }
 });
 
 // ===== home 快捷 / 整组拖拽复位 / 顶栏显隐开关 =====
