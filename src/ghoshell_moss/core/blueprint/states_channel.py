@@ -319,6 +319,7 @@ def new_moss_main_channel(
     """
     from ghoshell_moss.core.ctml.shell.ctml_main import inject_system_primitives
     from ghoshell_moss.channels.matrix_channel import build_matrix_channel
+    from ghoshell_moss.channels.resources_channel import build_resources_channel
     from ghoshell_moss.channels.runtime_channel import build_runtime_channel
 
     main = new_shell_main_channel(description=description)
@@ -326,8 +327,12 @@ def new_moss_main_channel(
     # -- 系统原语 --------------------------------------------------
     inject_system_primitives(main, extended=extended)
 
-    # -- matrix + runtime: siblings on the main channel
-    main.import_channels(build_matrix_channel(), build_runtime_channel())
+    # -- matrix + runtime + resources: siblings on the main channel
+    # resources resolves ResourceRegistry from the shell's container; None when the
+    # runtime has no registry, so the channel simply does not appear.
+    main.import_channels(
+        build_matrix_channel(), build_runtime_channel(), build_resources_channel(),
+    )
     return main
 
 

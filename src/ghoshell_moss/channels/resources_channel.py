@@ -1,4 +1,4 @@
-"""Resources — a read face over the host's ResourceRegistry.
+"""Resources — a read face over the host's ResourceRegistry | cognition | beta
 
 One registry, one channel: the registry is the storage of truth (scheme + host
 addressed storages), and this channel is its *view* for the ghost — self-describing,
@@ -9,6 +9,11 @@ Layout: every registered scheme gets a child channel (``resources.<name>``) with
 same four verbs — ``list`` / ``query`` (alias of list with a text query) / ``read`` /
 ``help``. Read-only: writes (adding files, indexing) are the storage's own business
 and are described in its ``help`` / ``usage`` text, never as CTML commands.
+
+Mount: root-level, sibling to ``matrix`` — ``new_moss_main_channel`` imports
+``build_resources_channel()``, which resolves ``ResourceRegistry`` from the IoC container
+and returns None when the runtime has none. The channel uid is derived from
+``hash(registry)`` so multiple shells resolving the same registry share one identity.
 """
 
 from __future__ import annotations
@@ -17,13 +22,27 @@ import re
 from typing import TYPE_CHECKING
 
 from ghoshell_moss.contracts.resource import ResourceInfo, ResourceRegistry
-from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, MutableChannel, new_channel
+from ghoshell_moss.core.blueprint.channel_builder import (
+    ChannelFactory, CommandUtil, MutableChannel, new_channel,
+)
 from ghoshell_moss.message import Message
 
 if TYPE_CHECKING:  # pragma: no cover
-    pass
+    from ghoshell_container import IoCContainer
 
-__all__ = ["new_resources_channel", "scheme_child_name"]
+__all__ = [
+    "new_resources_channel", "build_resources_channel", "resources_channel_uid", "scheme_child_name",
+]
+
+
+def resources_channel_uid(registry: ResourceRegistry) -> str:
+    """A registry-identity uid — two channels over the same registry share the same uid.
+
+    The registry is an IoC service; several shells in one process may all resolve the same
+    object, so the channel identity follows the registry, not the mounting site.
+    """
+    return f"resources:{hash(registry)}"
+
 
 _SAFE = re.compile(r"[^0-9A-Za-z_]")
 
@@ -55,11 +74,14 @@ def new_resources_channel(
         *,
         name: str = "resources",
         description: str = "",
+        uid: str = "",
 ) -> MutableChannel:
     """Build the resources channel over one ResourceRegistry.
 
     :param registry: the host's registry (from the IoC container) or a node's own.
         None reads ``ResourceRegistry`` from the runtime container at call time.
+    :param uid: channel identity; defaults to one derived from the registry (when known)
+        so shells resolving the same registry share it.
     """
     if description == "":
         description = (
@@ -68,7 +90,9 @@ def new_resources_channel(
             "CTML commands; each scheme's help says how its files are added."
         )
 
-    chan = new_channel(name=name, description=description)
+    if not uid and registry is not None:
+        uid = resources_channel_uid(registry)
+    chan = new_channel(name=name, description=description, uid=uid or None)
 
     def _registry() -> ResourceRegistry:
         reg = registry if registry is not None else CommandUtil.get_contract(ResourceRegistry)
@@ -211,3 +235,20 @@ def new_resources_channel(
 
     chan.build.virtual_children(_children)
     return chan
+
+
+def build_resources_channel(name: str = "resources") -> ChannelFactory:
+    """ChannelFactory: resolve the host's ResourceRegistry and open the resources channel on it.
+
+    Absent registry (runtime without resource declarations) → None, so the channel is simply
+    not mounted; no failure. ``new_moss_main_channel`` imports this as a root-level sibling
+    of ``matrix``.
+    """
+
+    def factory(container: "IoCContainer") -> MutableChannel | None:
+        registry = container.get(ResourceRegistry)
+        if registry is None:
+            return None
+        return new_resources_channel(registry, name=name)
+
+    return factory

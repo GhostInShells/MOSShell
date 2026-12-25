@@ -55,3 +55,23 @@ async def test_help_explains_how_files_are_added(registry):
         await child.refresh_metas()
         usage = await child.execute_command("usage")
         assert "放" in usage
+
+
+def test_build_resources_channel_resolves_the_registry_from_the_container(registry):
+    from ghoshell_container import Container
+    from ghoshell_moss.channels.resources_channel import build_resources_channel
+    from ghoshell_moss.contracts.resource import ResourceRegistry
+
+    container = Container(name="resources-test")
+    container.set(ResourceRegistry, registry)
+    chan = build_resources_channel()(container)
+    assert chan is not None and chan.name() == "resources"
+    # the channel identity follows the registry, not the mounting site
+    assert chan.id() == new_resources_channel(registry).id()
+
+
+def test_build_resources_channel_is_none_without_a_registry():
+    from ghoshell_container import Container
+    from ghoshell_moss.channels.resources_channel import build_resources_channel
+
+    assert build_resources_channel()(Container(name="resources-test")) is None

@@ -621,7 +621,6 @@ class Dolores(Ghost):
                     self._memento_channel(),
                     self._model_channel(),
                     self._messagebox_channel(),
-                    self._resources_channel(),
                     self._emanation_channel(),
                     self._routines_channel(),
                 ) if organ is not None
@@ -814,23 +813,6 @@ class Dolores(Ghost):
         if env.no_ghost:
             return None
         return new_messagebox_channel(f"ghost/{env.ghost_name}")
-
-    def _resources_channel(self) -> "Channel | None":
-        """The host's resources read face — one channel over one ResourceRegistry.
-
-        The registry is the truth; the channel is its view. A node that needs the same
-        face for its own registry can instantiate ``new_resources_channel(registry)``
-        directly (no IoC dependency in the channel itself).
-        """
-        from ghoshell_moss.channels.resources_channel import new_resources_channel
-
-        try:
-            registry = self._matrix.resources()
-        except Exception:  # noqa: BLE001 — no registry in this runtime, no channel
-            return None
-        if registry is None:
-            return None
-        return new_resources_channel(registry, name="resources")
 
     def _named_notices(self) -> dict[str, str | None]:
         """The root's warm face — only what changes: the running model, the installed idle hook.

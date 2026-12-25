@@ -344,3 +344,16 @@ channel，组网时能拿到；node 上挂领域 resources channel，ghost 就�
 
 **保留**：原 KD 里的 get(uri) 为主路径、Message 为交换物、全局 list/query 归 channel 治理
 —— 在本地化形状里仍成立；只是 host 不再绑定 cell 身份，zenoh 跨 cell 解析推迟到需要时再加。
+
+## Revision 2026-12-25 夜 — resources 是 root channel，不是 ghost 私有
+
+thirdgerb 对齐：resources 不是 ghost 的私有器官，和 `matrix` 平级 —— 一个 host 一份
+ResourceRegistry（IoC 服务），channel 是它挂在 shell 根上的视图。
+
+- `new_moss_main_channel` 的 root 导入里加上 `build_resources_channel()`：factory 从
+  IoC 取 `ResourceRegistry`，没有 registry 时返回 None（channel 就不出现）。
+- channel uid = `hash(registry)`（`resources_channel_uid`）：同一进程里多个 shell 解析到
+  同一个 registry 时共享同一个 channel 身份。
+- 删掉 ghost 的 `_resources_channel`（ghost 不再私挂）。
+- `moss manifests channel` 目前只反射 __main__ 单 manifest（不列导入的 root children）——
+  还没有 root channel 的环境发现层；"moss manifests 可见"等以后有 channel 发现机制再补。
