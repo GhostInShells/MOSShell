@@ -2,7 +2,6 @@ import pytest
 
 
 from ghoshell_screen_manager.model import (
-    WATCH_ARENA,
     Awaiting,
     ScreenModel,
     compute_layout,
@@ -475,100 +474,6 @@ def test_presence_survives_a_snapshot_without_becoming_an_item():
     assert f["presence"] == "http://ghost"
     assert f["items"] == []
 
-
-
-# -- watch (auto-follow) -----------------------------------------------------
-
-
-def test_watch_folds_active_items_into_the_base_arena():
-    m = ScreenModel()
-    a = m.open("http://a", group="g")
-    b = m.open("http://b", group="g")
-    m.activate("g")
-    c = m.open("http://c")
-    m.set_watch(True)
-    assert m.arena() == "g", "nothing active yet — the base group shows as is"
-
-    m.set_status(c.id, "working", None)
-    assert m.arena() == WATCH_ARENA
-    assert m.arena_items() == [c.id, a.id, b.id]
-
-    # activity ending does not retract the item; a newer awaiting takes the front.
-    m.set_status(c.id, None, None)
-    assert m.arena_items() == [c.id, a.id, b.id]
-    d = m.open("http://d")
-    m.set_status(d.id, None, Awaiting(description="approve"))
-    assert m.arena_items() == [d.id, c.id, a.id, b.id]
-    assert m.layout() is not None and m.layout().family == "stack"
-
-    m.set_watch(False)
-    assert m.arena() == "g"
-    assert m.arena_items() == [a.id, b.id]
-
-
-def test_choosing_a_view_drops_the_watch_wall():
-    """Home stays reachable while watch is on: picking a view cancels the wall."""
-    m = ScreenModel()
-    m.open("http://a", group="g")
-    c = m.open("http://c")
-    m.activate("g")
-    m.set_watch(True)
-    m.set_status(c.id, "working", None)
-    assert m.arena() == WATCH_ARENA
-
-    m.activate("")          # human goes home
-    assert m.arena() == ""
-    assert m.arena_items() == []
-    assert m.layout() is None
-
-    # watch is still on: the next activity folds in again
-    m.set_status(c.id, "working", Awaiting(description="approve"))
-    assert m.arena() == WATCH_ARENA
-
-
-def test_set_watch_clears_focus_and_reports_change():
-    m = ScreenModel()
-    a = m.open("http://a")
-    m.set_focus(a.id)
-    assert m.set_watch(True) is True
-    assert m.focus() is None
-    assert m.set_watch(True) is False
-
-
-def test_watch_pins_awaiting_and_orders_the_gallery_by_activity():
-    import time
-
-    from ghoshell_screen_manager.model import WATCH_QUIET_SECONDS  # noqa: F401
-
-    m = ScreenModel()
-    a = m.open("http://a")
-    b = m.open("http://b")
-    m.set_watch(True)
-
-    m.set_status(a.id, None, Awaiting(description="approve"))
-    time.sleep(0.01)
-    m.set_status(b.id, "working", None)
-    time.sleep(0.01)
-    m.set_status(b.id, "working 2", None)
-    assert m.arena_items() == [a.id, b.id], "awaiting stays pinned in front of newer activity"
-
-
-def test_watch_retires_a_long_quiet_item():
-    import time
-
-    from ghoshell_screen_manager.model import WATCH_QUIET_SECONDS
-
-    m = ScreenModel()
-    a = m.open("http://a")
-    m.set_watch(True)
-    m.set_status(a.id, "working", None)
-    assert m.arena_items() == [a.id]
-
-    m.set_status(a.id, None, None)
-    item = next(i for i in m.items() if i.id == a.id)
-    item.status_at = time.time() - WATCH_QUIET_SECONDS - 1
-    assert m.arena_items() != [a.id], "a long-quiet tile retires on its own"
-    assert m.arena() != WATCH_ARENA
 
 
 # -- screen audio queue: server-side player state ---------------------------

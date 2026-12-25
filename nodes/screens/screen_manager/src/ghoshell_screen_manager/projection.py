@@ -92,7 +92,6 @@ def _state(model: ScreenModel) -> dict:
         "theme": model.theme(),
 
         "view_by": model.view_by(),
-        "watch": model.watch_on(),
         "desktop": model.desktop_items(),
         "groups": model.groups(),
         "group_descriptions": {g: model.group_description(g) for g in model.groups()},

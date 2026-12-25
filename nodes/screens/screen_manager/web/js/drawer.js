@@ -1,18 +1,5 @@
-// web/js/drawer.js — drawer — top-right icon drawers, logs, watch widget
+// web/js/drawer.js — drawer — top-right icon drawers, logs
 
-// ===== 帧路由 =====
-let watchOn = false;
-function syncWatchWidget() {
-  const b = document.getElementById('nav-watch');
-  if (!b) return;
-  b.classList.toggle('on', watchOn);
-  b.dataset.hint = watchOn ? 'watch 已开 — 点击关闭自动跟随' : 'watch — 点击开启自动跟随';
-  const h = document.getElementById('nav-hint');
-  if (h && b.matches(':hover')) h.textContent = b.dataset.hint;
-}
-document.getElementById('nav-watch')?.addEventListener('click', () => {
-  send({ type: 'watch', on: !watchOn });
-});
 // ===== drawer：右上角图标 -> 右侧抽屉 =====
 let talkLog = [];       // 屏上收到过的对话（服务端 journal 回填 + 实时追加）
 let eventLog = [];      // 非对话的 ghost 事件（工具调用等），与对话同列进统一消息列表

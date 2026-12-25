@@ -10,7 +10,11 @@ requestFrame();
 
 // 标签页回来时接着画（hidden 时调度器停下，不空转）.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) {
+    if (typeof pausePoolIdle === 'function') pausePoolIdle(true);   // 后台：合成器动画也停
+    return;
+  }
+  if (typeof pausePoolIdle === 'function') pausePoolIdle(false);
   if (typeof lastB !== 'undefined') lastB = performance.now();
   if (typeof lastT !== 'undefined') lastT = performance.now();
   requestFrame();

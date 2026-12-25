@@ -939,20 +939,6 @@ def test_cut_speech_takes_the_last_break_inside_the_cap():
 
 
 @pytest.mark.asyncio
-async def test_stage_watch_toggles_auto_follow_and_emits_state():
-    model = ScreenModel()
-    chan, rec = _channel(model)
-    async with chan.bootstrap() as runtime:
-        runtime = await _mounted(runtime)
-        assert "watch=False" in await runtime.execute_command("stage")
-        await runtime.execute_command("stage", kwargs={"watch": True})
-        assert rec.of("state")[-1]["watch"] is True
-        assert "watch=True" in await runtime.execute_command("stage")
-        await runtime.execute_command("stage", kwargs={"watch": False})
-        assert rec.of("state")[-1]["watch"] is False
-
-
-@pytest.mark.asyncio
 async def test_say_lives_on_the_root_and_speech_is_no_longer_a_gated_child():
     """Speaking to the screen is a direct root verb — core SpeechModule, no sub-channel."""
     from ghoshell_moss.core.speech import NullSpeech

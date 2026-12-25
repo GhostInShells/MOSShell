@@ -64,7 +64,10 @@ function setMasked(on, reason) {
   // 拿到屏幕的那一刻就报一次画幅：节点那边是"人换了屏"，我这边是"我该按哪个尺寸画"。
   if (isCurrent) {
     reportViewport();
+    if (typeof pausePoolIdle === 'function') pausePoolIdle(false);
     if (typeof requestFrame === 'function') requestFrame();   // 从遮罩里醒过来
+  } else if (typeof pausePoolIdle === 'function') {
+    pausePoolIdle(true);                                      // 被遮罩：连 CSS 动画也停下
   }
 }
 
@@ -113,6 +116,8 @@ function syncViewport() {
   fitMossText(); initRainCols(); layoutDesktop();
   layoutPresence();          // 字宽刚量出来，人的位置才能定
   if (typeof syncListenThreshold === 'function') syncListenThreshold();
+  if (typeof exitPoolIdle === 'function') exitPoolIdle();     // 视口变了：池子坐标全变
+  if (typeof poolMarkMotion === 'function') poolMarkMotion();
   if (typeof requestFrame === 'function') requestFrame();
   reportViewport();
 }

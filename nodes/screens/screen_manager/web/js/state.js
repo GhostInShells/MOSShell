@@ -14,7 +14,6 @@ function setExpect(text) {
 }
 
 function applyState(f) {
-  if ('watch' in f) { watchOn = !!f.watch; syncWatchWidget(); }
   arena = f.arena || '';
   if (f.groups) groupNames = f.groups;
   if (f.group_descriptions) groupDescs = f.group_descriptions;

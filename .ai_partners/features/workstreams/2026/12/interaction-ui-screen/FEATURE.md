@@ -3,7 +3,7 @@ title: Interaction Ui Screen
 status: in-progress
 priority: P2
 created: 2026-12-23
-updated: 2026-12-24
+updated: 2026-12-25
 depends: []
 milestone:
 description: >-
@@ -244,3 +244,35 @@ thirdgerb 定，moss 排版：
   compactions、窗口 soft/hard、pending/hard_cut、idle_pings、last compact）、dsh kernel
   （`list_sessions()` 的 known/running、connection follows 数、ego session 的 tokenUsage
   直接走 dsh session 投影：uncached/cache_read/cache_write/out + 命中率）。不读文件、不进 instruction。
+
+### 12-25 夜：screen 性能优化（`screen-perf` 分支）
+
+**动机**：screen 页面的 CPU/内存开销明显高于预期（关掉一个重 iframe 后大幅回落）。
+fanout 源码排查 + Playwright/CDP 实测确认：三条自续 rAF 永远 60fps、每帧全屏 clear、
+每帧 `getComputedStyle`（cssVar）与全量瓷砖样式写、`backdrop-filter` 盖在动画 canvas 上、
+box-shadow 呼吸动画、流式每 token 查布局、页面 3s `/__ver` 轮询 + 服务端每 1.5s 读全站
+文件算 sha1、隐藏 iframe（含 dsh web）仍在跑 —— 空闲底噪 7~10%（headless），说话 20%+。
+
+**落地（细节见 `15c31f4b`、`9c2c5d43` 两个 commit）**：
+- 帧调度：三条 rAF 合并成一条按需调度（`requestFrame` / `step*Frame` 返回 false/true/ms）；
+  没东西要动就不跑；隐藏/被遮罩停帧，visibilitychange / 认领唤醒。雨与浪只在真的有声
+  （或余波未平）时画，静下来清一次画布；canvas 动画封顶 ~30fps；聆听阈值线改 DOM+CSS。
+- 热路径去样式读/写：`cssVar` 按主题缓存；池子写前比较、不变量提到循环外；气泡只在出现
+  时量一次几何、流式 `textContent` 合并到每帧；ghost 图标改事件驱动（去掉 800ms 轮询）。
+- 服务端：删客户端 `/__ver` 轮询；`_page_ver` 用 `(path, mtime, size)` 签名缓存，
+  `_watch_rev` 不再每 1.5s 全量读盘哈希。
+- **去掉 watch**（自动跟随墙）：产品决定；同时删 nav-watch 控件及模型/bridge/channel/
+  state 帧/测试里的 watch。
+- **iframe 按需**：makeSlot 不挂 src，只在 item 真在屏上（组 / 焦点 / overlay / 池子唤醒
+  预览）时加载；藏起来 8s 宽限后换 `about:blank` 卸载。不涉及 iframe 内部改造。
+- **池子呼吸/自转改 CSS 驱动**：WAAPI 写 `translate` 的动画（双八度漂移 + 缓转，周期对齐
+  62.83s / 125.66s；`POOL_SPIN` 0.055→0.05 为共周期），主线程停帧；悬停 / 换序 / awake
+  时退出动画接回 JS，收敛后无缝交回；隐藏 / 被遮罩暂停动画。
+- CSS：去掉 `#navbar`/`#rail` 的 `backdrop-filter`、`voice-big.listening` 的 box-shadow
+  呼吸（改伪元素只动 opacity/transform）、`#think` 顶部光条（纯装饰）。
+
+**trade off 的尺度**：保留交互体系与观感（弹幕、canvas 雨、池子呼吸都在），只拿掉明确的
+纯装饰（#think）与已退役的产品逻辑（watch）；能「不改变画面」的手段优先（调度 / 缓存 /
+写前比较 / stat），必须改变时选代价小的（~30fps 画布上限、8s 卸载宽限、毛玻璃换半透明
+渐变、漂移改合成器动画）。结果（headless 1600×900，10s 主线程 TaskDuration）：
+idle 0 砖 10.4%→0.4%；idle 6 砖 7.6%→0.47%；ghost 说话 20.8%→~15%；user 说话 ~6%。

@@ -11,7 +11,7 @@ const tiles = new Map();     // id -> { el, band, bl }
 let poolHover = null;        // 指针正停在哪一张上（焦点拉伸系数的来源）
 let poolPhase = 0;           // 漂移相位（一直在走：那是"活着"）
 let poolRot = 0;             // 螺旋的整体转角
-const POOL_SPIN = 0.055;     // 约 2 分钟一圈：慢到不打扰，快到看得见
+const POOL_SPIN = 0.05;      // 约 2 分钟一圈（2π/0.05≈126s）；取 0.05 是为了和漂移基频共周期，CSS 动画才有精确闭环
 let poolSpin = POOL_SPIN;    // 当前角速度（rad/s）—— 缓动，不是开关
 let poolSpinWant = POOL_SPIN;
 let tileSeed = 0;            // 每块砖出生时领一个稳定序号（漂移相位的身份，不是池序）
@@ -143,6 +143,7 @@ function makeTile(it) {
     hoverSince = performance.now();      // 每进一块砖，重新起算"停"了多久
     hoverTravel = 0;
     hintShow(items.get(it.id), ev);
+    poolMarkMotion();
     if (typeof requestFrame === 'function') requestFrame();
   });
   el.addEventListener('pointermove', (ev) => {
@@ -151,6 +152,7 @@ function makeTile(it) {
   el.addEventListener('pointerleave', () => {
     if (poolHover === it.id) poolHover = null;
     hintShow(null);
+    poolMarkMotion();
     if (typeof requestFrame === 'function') requestFrame();
   });
   // 一下点击 = 看它整屏。这是一次**视图动作**：服务端回广播，并把 view_by 写进
@@ -159,7 +161,10 @@ function makeTile(it) {
     // awaiting 带着该去的地方：点它时先把窗口指过去（多数时候与它自己的 url 相同），再 focus。
     const cur = items.get(it.id);
     const jump = cur && cur.awaiting && cur.awaiting.url;
-    if (jump && cur.iframe && cur.iframe.getAttribute('src') !== jump) cur.iframe.setAttribute('src', jump);
+    if (jump) {
+      cur.url = jump;
+      if (cur.iframe && cur.iframeLoaded && cur.iframe.getAttribute('src') !== jump) cur.iframe.setAttribute('src', jump);
+    }
     send({ type: 'focus', id: it.id });
   });
   poolEl.appendChild(el);
@@ -195,15 +200,17 @@ function awakeOn() {
   const ids = awakeNow();
   const same = ids.length === awakeIds.length && ids.every((id, k) => id === awakeIds[k]);
   if (same) { syncAwakeRects(); return; }
-  awakeIds.forEach((id) => { if (!ids.includes(id)) retreatSlot(id); });
+  const leaving = awakeIds.filter((id) => !ids.includes(id));
   const fresh = ids.filter((id) => !awakeIds.includes(id));
-  awakeIds = ids;
+  awakeIds = ids;                  // 先换名单，retreat/raise 里的 iframeNeeded 才看得到新状态
+  leaving.forEach(retreatSlot);
   fresh.forEach(raiseSlot);        // 只对"这一批新亮的"做淡入，已亮的不重放动画
   syncAwakeRects();
 }
 
 function raiseSlot(id) {
   const it = items.get(id); if (!it || !it.slot) return;
+  if (typeof loadIframe === 'function') loadIframe(it);   // 唤醒预览要看到真页面：这时才加载
   const s = it.slot;
   s.dataset.label = it.label || it.id;     // 名字跟着活页走（CSS ::after 取它）
   // 被 scale 的元素里，框与字都要预先乘回去；重排模式（PEEK_SCALE=false）没有缩放，乘 1。
@@ -226,11 +233,13 @@ function retreatSlot(id) {
   s.style.transform = '';
   // 回到它本来该在的位置：还在舞台上或正被看着的留可见，其余收回 hidden。
   if (!stageIds.includes(id) && focusId !== id) s.classList.add('hidden');
+  if (typeof scheduleIframeUnload === 'function') scheduleIframeUnload(it);   // 隐藏的 iframe 宽限后卸载
 }
 
 function hideAwake() {
-  awakeIds.forEach(retreatSlot);
+  const ids = awakeIds;
   awakeIds = [];
+  ids.forEach(retreatSlot);
 }
 
 // 框跟着砖走，而不是在亮出那一刻拍一张尺寸照：砖本身在漂、hover 放大也是缓动的，
@@ -267,22 +276,150 @@ function syncAwakeRects() {
   });
 }
 
-function layoutPool(dt = 0.016) {
+// ---- 池子的几何（layoutPool 与 CSS 空闲动画共用） ----
+function poolGeom() {
   const x0 = railWidth(), w = Math.max(1, viewW - x0);
   // 旋心略低于中线、偏左三分：正中是墓碑位，偏一点才像有人在构图。
   const cx = x0 + w * 0.46, cy = viewH * 0.60;
   const RY = 0.56;                       // 竖直压扁 = 伪透视（把圆摊成一片"地"）
-
   const rmax = Math.min(w * 0.50, viewH * 0.50);
+  const standing = document.body.classList.contains('presence-on')
+    && !document.body.classList.contains('compact');
+  return { w, cx, cy, RY, rmax, standing };
+}
+function poolSlotTarget(k, n, rot, g) {
+  // 黄金回旋：半径 ∝ √序号，角度 ∝ 序号 —— 不重叠、有机、增删不必重排全场。
+  // 旋心**留空**：那里站着"我"（overlay 的小人）。第一块砖不再压在正中，
+  // 所有砖都从内圈往外排 —— 家在中间，东西围着它。只有一件时也落在内圈上。
+  // 台上真站着人的时候，回旋让位给"泊位"：瓷砖沿底边排成一条，中间的画布
+  // 整个留给那个人和他的名字。围着他转好看，但两张砖就能把他糊住 ——
+  // 所以有人在场时，规则从"围着家"改成"排在家的下面"，两条都要能读。
+  if (g.standing) {
+    const step = Math.min(g.w * 0.15, 200);
+    return { u: 0.55, bx: g.cx + (k - (n - 1) / 2) * step, by: viewH - 150 };
+  }
+  const u = Math.max(
+    poolHole(),
+    n === 1 ? 1 : Math.sqrt((k + 0.6) / (n + 0.6)),   // 内圈 → 边缘/最老
+  );
+  const rad = g.rmax * u, ang = k * GOLDEN + rot;
+  return {
+    u,
+    bx: g.cx + rad * Math.cos(ang),
+    by: g.cy + rad * Math.sin(ang) * g.RY - u * 46,
+  };
+}
+function poolAmp(u, g) { return ((1 - u) * 0.022 * Math.min(g.w, viewH)) + 5; }
+function poolDrift(phase, seed, amp) {
+  return {
+    x: (Math.sin(phase * .7 + seed * .9) * .7 + Math.sin(phase * 1.9 + seed * 2.3) * .3) * amp,
+    y: (Math.cos(phase * .6 + seed * .7) * .7 + Math.cos(phase * 1.7 + seed * 1.9) * .3) * amp * .6,
+  };
+}
+
+// ---- CSS 驱动的空闲运动（Web Animations on `translate`） ----
+// 空闲时瓷砖的呼吸/自转交给合成器：每块砖一条 translate 动画，主线程一帧都不用跑。
+// 周期 T 是漂移基频 0.1 rad/s 的公倍数（62.83s）；自转取 0.05 rad/s = 2π/(2T)，
+// 于是自转也在同一个周期里闭合（T=2*62.83s 时正好一圈）。
+const POOL_IDLE_PERIOD = 2 * Math.PI / 0.1;
+const POOL_IDLE_STEPS = 256;
+let poolIdleActive = false;
+let poolIdleRotating = false;
+let poolIdlePhase0 = 0;
+let poolIdleRot0 = 0;
+let poolIdlePeriod = POOL_IDLE_PERIOD;
+let poolIdleAnims = [];
+let poolIdleRef = null;
+let poolIdleTiles = [];
+let poolMotionAt = 0;       // 最近一次"运动参数"变化（settle 判定用）
+function poolMarkMotion() { poolMotionAt = performance.now(); }
+
+function enterPoolIdle() {
+  const ids = poolOrder().slice(0, POOL_MAX);
+  const g = poolGeom();
+  const n = Math.max(1, ids.length);
+  const rotating = poolSpinWant > 0;
+  const T = POOL_IDLE_PERIOD * (rotating ? 2 : 1);
+  const omega = rotating ? (2 * Math.PI / T) : 0;
+  const phase0 = poolPhase, rot0 = poolRot;
+  poolIdleTiles = [];
+  poolIdleAnims = [];
+  poolIdleRef = null;
+  ids.forEach((id, k) => {
+    const t = tiles.get(id); if (!t) return;
+    const tgt = poolSlotTarget(k, n, rot0, g);
+    const amp = poolAmp(tgt.u, g);
+    const bx0 = t.bx, by0 = t.by;
+    poolIdleTiles.push({ t, bx: bx0, by: by0, k });
+    const frames = [];
+    for (let i = 0; i <= POOL_IDLE_STEPS; i++) {
+      const tau = T * i / POOL_IDLE_STEPS;
+      const rot = rot0 + omega * tau;
+      const tgt2 = poolSlotTarget(k, n, rot, g);
+      const d = poolDrift(phase0 + tau, t.seed, amp);
+      const x = bx0 + (tgt2.bx - tgt.bx) + d.x;
+      const y = by0 + (tgt2.by - tgt.by) + d.y;
+      frames.push({
+        offset: i / POOL_IDLE_STEPS,
+        translate: `${x.toFixed(1)}px ${y.toFixed(1)}px`,
+      });
+    }
+    const anim = t.el.animate(frames, {
+      duration: T * 1000, iterations: Infinity, easing: 'linear',
+    });
+    poolIdleAnims.push(anim);
+    if (!poolIdleRef) poolIdleRef = anim;
+  });
+  poolIdleActive = true;
+  poolIdleRotating = rotating;
+  poolIdlePhase0 = phase0;
+  poolIdleRot0 = rot0;
+  poolIdlePeriod = T;
+}
+
+function exitPoolIdle() {
+  if (!poolIdleActive) return;
+  const elapsed = poolIdleRef ? Math.max(0, (poolIdleRef.currentTime || 0) / 1000) : 0;
+  const omega = poolIdleRotating ? (2 * Math.PI / poolIdlePeriod) : 0;
+  const phase = poolIdlePhase0 + elapsed;
+  const rot = poolIdleRot0 + omega * elapsed;
+  poolPhase = phase;
+  poolRot = rot;
+  if (poolIdleRotating) poolSpin = omega;
+  const g = poolGeom();
+  const n = Math.max(1, poolOrder().slice(0, POOL_MAX).length);
+  // 把动画此刻的位置接回 JS 状态：t.bx = 动画位置 − 当前漂移；下一帧 JS 接着走.
+  poolIdleTiles.forEach((it) => {
+    const { t, bx: bx0, by: by0, k } = it;
+    const tgt0 = poolSlotTarget(k, n, poolIdleRot0, g);
+    const tgt1 = poolSlotTarget(k, n, rot, g);
+    const d = poolDrift(phase, t.seed, poolAmp(tgt1.u, g));
+    t.bx = bx0 + (tgt1.bx - tgt0.bx);
+    t.by = by0 + (tgt1.by - tgt0.by);
+    t.bu = tgt1.u;
+    t.hk = 0;
+    t.el.style.translate = `${(t.bx + d.x).toFixed(2)}px ${(t.by + d.y).toFixed(2)}px`;
+  });
+  poolIdleAnims.forEach((a) => a.cancel());
+  poolIdleAnims = [];
+  poolIdleRef = null;
+  poolIdleTiles = [];
+  poolIdleActive = false;
+}
+
+function pausePoolIdle(paused) {
+  for (const a of poolIdleAnims) { if (paused) a.pause(); else a.play(); }
+}
+
+function layoutPool(dt = 0.016) {
+  const g = poolGeom();
+  const w = g.w, standing = g.standing;
   // 瓷砖尺寸随视口短边等比：小屏不撑满，大屏不缩成邮票，字跟着一起长。
   const ts = Math.max(0.75, Math.min(1.6, Math.min(w, viewH) / 1000));
   if (poolTs !== ts) { poolTs = ts; poolEl.style.setProperty('--ts', ts.toFixed(3)); }
   tileW = 264 * ts; tileH = 164 * ts;
   const ids = poolOrder().slice(0, POOL_MAX);
   const n = Math.max(1, ids.length);
-  // 这两个状态整帧不变：提到循环外，别在每块砖里各查一次 body.classList.
-  const standing = document.body.classList.contains('presence-on')
-    && !document.body.classList.contains('compact');
   // hover 系数逐帧缓动（不用 CSS transition：位置本来每帧都在写，两套动画会打架）。
   // 缓动让"升起来"是呼吸，不是抽搐。
   ids.forEach((id) => {
@@ -300,21 +437,9 @@ function layoutPool(dt = 0.016) {
     // 台上真站着人的时候，回旋让位给"泊位"：瓷砖沿底边排成一条，中间的画布
     // 整个留给那个人和他的名字。围着他转好看，但两张砖就能把他糊住 ——
     // 所以有人在场时，规则从"围着家"改成"排在家的下面"，两条都要能读。
-    let u, bxT, byT;
-    if (standing) {
-      u = 0.55;
-      const step = Math.min(w * 0.15, 200);
-      bxT = cx + (k - (n - 1) / 2) * step;
-      byT = viewH - 150;
-    } else {
-      u = Math.max(
-        poolHole(),
-        n === 1 ? 1 : Math.sqrt((k + 0.6) / (n + 0.6)),   // 内圈 → 边缘/最老
-      );
-      const rad = rmax * u, ang = k * GOLDEN + poolRot;
-      bxT = cx + rad * Math.cos(ang);
-      byT = cy + rad * Math.sin(ang) * RY - u * 46;
-    }
+    const tgt = poolSlotTarget(k, n, poolRot, g);
+    const u = tgt.u, bxT = tgt.bx, byT = tgt.by;
+    t.tx = bxT; t.ty = byT; t.tu = u;
     // 槽位（目标）与**显示位置**分开：池序一变，k 就变，槽位是瞬移的；
     // 让显示位置追着槽位走，卡片才是"滑"过去的，而不是跳过去。
     // 缓动的只有槽位 —— 呼吸（drift）照旧即时叠加，它是活着的证据，不该被平滑掉。
@@ -338,11 +463,9 @@ function layoutPool(dt = 0.016) {
     // 挂在 k 上等于让全场的抖动同时跳一下。
     const amp = ((1 - t.bu) * 0.022 * Math.min(w, viewH)) + 5;
     const motion = 1 - anyHover;
-    const s = t.seed;
-    const drx = (Math.sin(poolPhase * .7 + s * .9) * .7 + Math.sin(poolPhase * 1.9 + s * 2.3) * .3) * amp * motion;
-    const dry = (Math.cos(poolPhase * .6 + s * .7) * .7 + Math.cos(poolPhase * 1.7 + s * 1.9) * .3) * amp * .6 * motion;
-    const x = t.bx + drx;
-    const y = t.by + dry;
+    const drift = poolDrift(poolPhase, t.seed, amp);
+    const x = t.bx + drift.x * motion;
+    const y = t.by + drift.y * motion;
 
     const hk = t.hk || 0;
     // 状态也点亮：在跑 = 绿圈、等审批 = 黄边，亮度和悬停同级（黄色优先）。
@@ -357,8 +480,10 @@ function layoutPool(dt = 0.016) {
 
     const sc2 = sc * (1 + 0.26 * lift);
     // 写前比较：opacity / zIndex / filter / class 大多数帧都不变，别每帧重写一遍样式
-    // （每写一次都是一次样式失效）。transform 每帧在变（漂移），省不掉.
-    el.style.transform = `translate(-50%,-50%) translate3d(${x}px, ${y}px, 0) scale(${sc2})`;
+    // （每写一次都是一次样式失效）。位移用独立的 translate 属性写 —— 空闲时它在
+    // WAAPI 动画手里（合成器跑），JS 只管 transform 的 scale，两者正交.
+    el.style.translate = `${x.toFixed(2)}px ${y.toFixed(2)}px`;
+    el.style.transform = `translate(-50%,-50%) scale(${sc2})`;
     const op = (1 - t.bu * 0.28) * (1 - 0.20 * anyHover * (1 - lift));
     if (t.op !== op) { el.style.opacity = op; t.op = op; }
     const z = 200 - k + Math.round(lift * 400);
@@ -373,6 +498,8 @@ function layoutPool(dt = 0.016) {
 }
 
 function syncPool() {
+  if (poolIdleActive) exitPoolIdle();   // 池序/在场变了：先回到 JS 手里再改
+  poolMarkMotion();
   const keep = new Set(poolOrder().slice(0, POOL_MAX));
   [...tiles.keys()].forEach((id) => { if (!keep.has(id)) { retreatSlot(id); dropTile(id); } });
   keep.forEach((id) => {
@@ -396,8 +523,17 @@ let poolLayoutAt = 0;
 function stepPool(dt) {
   if (!frameActive()) return false;
   if (!poolEl.classList.contains('on')) return false;
-  // 缓动用的 dt 按"实际过了多久"算：布局可能被节流到 ~30fps，而 bg 在 60fps 跑.
   const now = performance.now();
+  // CSS 空闲动画在跑：主线程不用做事 —— 只有"需要 JS 介入"时才退出 idle
+  // （悬停、活页预览、转速意图变了）。
+  if (poolIdleActive) {
+    if (!poolHover && !awakeIds.length && (poolSpinWant > 0) === poolIdleRotating) {
+      return false;
+    }
+    exitPoolIdle();
+    poolLayoutAt = 0;                 // 接管后立刻排一帧 JS 布局
+  }
+  // 缓动用的 dt 按"实际过了多久"算：布局可能被节流到 ~30fps，而 bg 在 60fps 跑.
   const gap = poolHover ? 0 : 30;
   if (now - poolLayoutAt < gap) {
     return Math.max(1, gap - (now - poolLayoutAt));
@@ -420,6 +556,19 @@ function stepPool(dt) {
     else if (now > awakeLeaveAt) { hideAwake(); awakeLeaveAt = 0; }
   }
   if (awakeIds.length) syncAwakeRects();   // 活页跟着砖走（砖在漂、hover 放大也在缓动）
+  // 收敛了就把运动交回 CSS（主线程停帧）：没人悬停、没有活页、缓动/转速稳定.
+  let settled = !poolHover && !awakeIds.length
+    && Math.abs(poolSpin - poolSpinWant) < 0.004
+    && now - poolMotionAt > 500;
+  if (settled) {
+    for (const t of tiles.values()) {
+      if (Math.abs(t.hk || 0) > 0.01) { settled = false; break; }
+      if (t.tu !== undefined && Math.abs(t.bu - t.tu) > 0.002) { settled = false; break; }
+      if (poolSpinWant === 0 && t.tx !== undefined
+          && (Math.abs(t.bx - t.tx) > 0.6 || Math.abs(t.by - t.ty) > 0.6)) { settled = false; break; }
+    }
+  }
+  if (settled) { enterPoolIdle(); return false; }
   // 漂移/自转是慢动作：没人悬停时让调度器 24ms 后再来（≈30fps 有效帧率），
   // 指针在场时回每帧（hover 的缓动要跟手）.
   return poolHover ? true : 24;
@@ -429,7 +578,8 @@ function stepPool(dt) {
 // 同时累计"在砖上走了多远" —— "停稳"要的是"没在走"，不只是"待够时间"。
 addEventListener('pointermove', (e) => {
   if (typeof requestFrame === 'function') requestFrame();
-  poolSpinWant = (e.clientX > railWidth()) ? 0 : POOL_SPIN;
+  const want = (e.clientX > railWidth()) ? 0 : POOL_SPIN;
+  if (want !== poolSpinWant) { poolSpinWant = want; poolMarkMotion(); }
   if (ptrX >= 0) hoverTravel += Math.abs(e.clientX - ptrX) + Math.abs(e.clientY - ptrY);
   ptrX = e.clientX; ptrY = e.clientY;
   if (hoverTravel > AWAKE_TRAVEL) { hoverSince = performance.now(); hoverTravel = 0; }

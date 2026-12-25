@@ -1,5 +1,40 @@
 // web/js/stage.js — stage — window slots (an iframe is never reparented), focus overlay, presence
 
+// ---- iframe 生命周期：只在被看见时加载 ----
+// display:none 不会让 iframe 里的页面停下来 —— 定时器、rAF、WebSocket 照跑。
+// 所以把 iframe 的加载绑到"这个 item 现在真的在屏上"（舞台 / 焦点 / 站立 / 池子唤醒
+// 预览）：需要时挂 src，藏起来后留一小段宽限再换成 about:blank（页面文档被销毁，
+// 后台不再消耗 CPU）。宽限是为了来回切组时不反复重载。
+const IFRAME_UNLOAD_GRACE_MS = 8000;
+function iframeNeeded(it) {
+  if (!it) return false;
+  if (focusId && String(it.id) === String(focusId)) return true;
+  if (overlayId !== null && String(it.id) === String(overlayId)) return true;
+  if (stageIds.includes(it.id)) return true;
+  if (awakeIds.includes(it.id)) return true;
+  return false;
+}
+function loadIframe(it) {
+  if (!it || !it.iframe) return;
+  if (it.iframeUnloadTimer) { clearTimeout(it.iframeUnloadTimer); it.iframeUnloadTimer = 0; }
+  if (it.iframeLoaded) return;
+  it.iframe.src = it.url;
+  it.iframeLoaded = true;
+}
+function scheduleIframeUnload(it) {
+  if (!it || !it.iframe || !it.iframeLoaded || it.iframeUnloadTimer) return;
+  it.iframeUnloadTimer = setTimeout(() => {
+    it.iframeUnloadTimer = 0;
+    if (iframeNeeded(it)) return;          // 又需要了：留着
+    it.iframe.src = 'about:blank';
+    it.iframeLoaded = false;
+  }, IFRAME_UNLOAD_GRACE_MS);
+}
+function syncIframe(it) {
+  if (iframeNeeded(it)) loadIframe(it);
+  else scheduleIframeUnload(it);
+}
+
 function makeSlot(it) {
   const slot = document.createElement('div');
   slot.className = 'slot hidden'; slot.dataset.id = it.id;
@@ -24,11 +59,12 @@ function makeSlot(it) {
   });
   bar.append(name, status, sp, btn);
   const fr = document.createElement('iframe');
-  fr.src = it.url;
+  // 不在这里挂 src：等 renderStage / awake 判定它真的被看见时再 loadIframe.
   slot.append(bar, fr);
   stage.appendChild(slot);
   it.slot = slot; it.iframe = fr; it.barName = name; it.barBtn = btn;
   it.barStatus = status;
+  it.iframeLoaded = false; it.iframeUnloadTimer = 0;
   // 窗口悬停：和瓷砖一样，在底部提示条上亮出它的 description / 状态。
   // 只有 home（桌面池）里悬停才出 description：已经摆上舞台的窗口是"正在看的"，
   // 再弹一遍说明只会挡视线。
@@ -45,6 +81,7 @@ function makeSlot(it) {
 function destroySlot(id) {
   const it = items.get(id); if (!it) return;
   if (awakeIds.includes(id)) awakeIds = awakeIds.filter((x) => x !== id);   // 砖没了，亮着的那块不留在屏幕上
+  if (it.iframeUnloadTimer) { clearTimeout(it.iframeUnloadTimer); it.iframeUnloadTimer = 0; }
   it.slot.remove();
   if (focusId === id) focusId = null;
 }
@@ -95,6 +132,7 @@ function renderStage(ids, layout) {
     const willHide = !awaking && !stood && !ids.includes(it.id) && !focused;
     const wasHidden = it.slot.classList.contains('hidden');
     it.slot.classList.toggle('hidden', willHide);
+    syncIframe(it);          // 在台上才加载 iframe；藏起来的卸掉（宽限后）
     if (wasHidden && !willHide) {
       it.slot.classList.remove('enter');
       void it.slot.offsetWidth;

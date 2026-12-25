@@ -208,7 +208,7 @@ function route(f) {
         // navigate：已存在的 item 换 url，iframe 原地重载（不 reparent）。
         const cur = items.get(it.id);
         cur.url = it.url;
-        if (cur.iframe) cur.iframe.src = it.url;
+        if (cur.iframe && cur.iframeLoaded) cur.iframe.src = it.url;
       }
       syncPool();
       break;

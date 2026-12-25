@@ -375,11 +375,6 @@ class ScreenSurface:
             return
         await self.broadcast(P.activate_frame(self._model, by_model=False))
 
-    async def _set_watch(self, on: bool) -> None:
-        """The human flipped the watch widget — auto-follow on or off."""
-        if self._model.set_watch(on):
-            self._model.note_view_by("human")
-            await self.broadcast(P.state_frame(self._model))
 
     async def _focus(self, item_id: str) -> None:
         """The human looked at one item alone (or left it).
@@ -1104,8 +1099,6 @@ class ScreenSurface:
                     await self._switch_view(str(frame.get("group", "")))
                 elif kind == "focus":
                     await self._focus(str(frame.get("id", "")))
-                elif kind == "watch":
-                    await self._set_watch(bool(frame.get("on")))
                 elif kind == "dismiss":
                     await self._dismiss(str(frame.get("id", "")))
                 elif kind == "tap":
