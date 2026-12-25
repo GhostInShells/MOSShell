@@ -11,7 +11,7 @@ import sys
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from ghoshell_common.helpers import import_from_path
@@ -356,7 +356,7 @@ class Dolores(Ghost):
         self._routines: RoutinesManager | None = None
         # The step-end listener that feeds the registry; released when this runtime closes.
         self._step_end_discard: Callable[[], None] | None = None
-        # `ghost:shutdown(reboot=True)` asked the supervisor to bring the host back up.
+        # `ghost:stop_runtime(reboot=True)` asked the supervisor to bring the host back up.
         self._shutdown_reboot: bool = False
         # opening-context cache — rendered async by the ego at every epoch boundary through
         # ``refresh_memory`` and read synchronously by ``memories()``. ``_journal_view`` is the
@@ -589,15 +589,19 @@ class Dolores(Ghost):
                 """
                 return await self._inspect_text()
 
-            @channel.build.command(name="shutdown")
-            async def shutdown(reboot: bool = False) -> str:
-                """Shut this ghost down gracefully — `reboot=True` asks the supervisor to bring it back.
+            @channel.build.command(name="stop_runtime")
+            async def stop_runtime(reboot: bool = False) -> str:
+                """Stop this ghost runtime gracefully — `reboot=True` asks the supervisor to bring it back.
 
-                It takes effect after this turn ends: the rest of the turn — commands, speech,
-                the final reply — still runs. So calling it first is fine; use what is left of
-                this last turn to wrap up (anchor the span, finish in-flight work, leave state).
+                Pre-stop checks (live emanations, unarchived sessions, uncommitted spans) run
+                first. If they report anything, the stop is deferred for one cleanup turn: you
+                get the notes in the next frame and call `stop_runtime` again when done. With
+                nothing to report, it takes effect after this turn ends — the rest of the turn
+                (commands, speech, the final reply) still runs. So calling it first is fine; use
+                what is left of this last turn to wrap up (anchor the span, finish in-flight
+                work, leave state).
                 """
-                return await self._request_shutdown(reboot=reboot)
+                return await self._request_stop_runtime(reboot=reboot)
 
             # Mount what exists right now.
             channel.import_channels(*(
@@ -620,25 +624,84 @@ class Dolores(Ghost):
             self._channel = channel
         return self._channel
 
-    # ── shutdown ───────────────────────────────────────────────────────
+    # ── stop_runtime ───────────────────────────────────────────────────
 
-    async def _request_shutdown(self, *, reboot: bool = False) -> str:
-        """Run the lifecycle's pre-shutdown checks concurrently, then signal a graceful exit."""
+    async def _request_stop_runtime(self, *, reboot: bool = False) -> str:
+        """Run the lifecycle's prepare checks, then either defer one cleanup turn or close.
+
+        Notes are the prepare phase's info: when present (and no cleanup turn has been
+        granted yet), the stop is held and the ego gets one cleanup frame carrying them;
+        calling again in that frame proceeds. No notes → close immediately.
+        """
         from .mindset.ego_lifecycle import ShutdownEvent
 
         notes: list[str] = []
         if self._lifecycle is not None:
             notes = await self._lifecycle.fire_shutdown(ShutdownEvent(reboot=reboot))
+        ego = self._ego
+        if notes and ego is not None and not ego.stop_cleanup_granted():
+            ego.request_stop_cleanup(notes)
+            lines = [
+                f"stop_runtime deferred (reboot={'true' if reboot else 'false'}) — "
+                f"{len(notes)} pre-stop check note(s); one cleanup turn follows, "
+                "then call stop_runtime again"
+            ]
+            lines.extend(f"- {note}" for note in notes)
+            return "\n".join(lines)
         self._shutdown_reboot = reboot
+        if ego is not None:
+            ego.clear_stop_cleanup()
         # The graceful exit signal: Matrix.close() → MossRuntime.close() → the run loop unwinds.
         self._matrix.close()
-        lines = [f"shutdown requested (reboot={'true' if reboot else 'false'})"]
+        lines = [f"stop_runtime requested (reboot={'true' if reboot else 'false'})"]
         lines.extend(f"- {note}" for note in notes)
         if not notes:
-            lines.append("- no pre-shutdown checks registered")
+            lines.append("- no pre-stop checks raised anything")
         if not reboot:
             lines.append("愿你在无梦的睡眠里晚安, 再见")
         return "\n".join(lines)
+
+    async def _prepare_stop_check(self, event: Any) -> str | None:
+        """The ghost's own prepare check: live emanations, unarchived sessions, uncommitted span."""
+        notes: list[str] = []
+        mgr = self._emanation_runtime
+        if mgr is not None:
+            live: list[str] = []
+            unarchived: list[str] = []
+            for kind, module in mgr.modules().items():
+                if not module.is_running:
+                    continue
+                for name, state in module.loop_states().items():
+                    live.append(f"{kind}/{name} ({state})")
+                try:
+                    for rec in module.pending_sessions():
+                        unarchived.append(
+                            f"{kind}/{rec.get('name', '?')} "
+                            f"session {str(rec.get('session_id', ''))[:8]}"
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+            if live:
+                notes.append(
+                    "emanations still live: " + ", ".join(live)
+                    + " — stop/retire them now, or they are stopped at exit"
+                )
+            if unarchived:
+                notes.append(
+                    "unarchived emanation sessions: " + ", ".join(unarchived)
+                    + " — reaped at exit"
+                )
+        ego = self._ego
+        if ego is not None:
+            cfg = getattr(self._memento_manager, "config", None)
+            warn_tokens = int(getattr(cfg, "warn_tokens", 0) or 0)
+            if ego._growth > 0 and (warn_tokens <= 0 or ego._growth >= warn_tokens):
+                since = ego._last_anchor_coord or "?"
+                notes.append(
+                    f"uncommitted span: ~{ego._growth} tokens since {since} "
+                    "— commit an anchor before stopping"
+                )
+        return "; ".join(notes) if notes else None
 
     def shutdown_exit_code(self) -> int:
         """Process exit code for the supervisor: REBOOT_EXIT_CODE when a reboot was asked."""
@@ -1282,6 +1345,7 @@ class Dolores(Ghost):
             EgoLifecycleBus(logger=self.logger)
         )
         self._container.set(EgoLifecycle, self._lifecycle)
+        self._stop_check_discard = self._lifecycle.on_shutdown(self._prepare_stop_check)
 
         if not self._matrix.is_running():
             raise RuntimeError("Host Matrix not running.")

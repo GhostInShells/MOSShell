@@ -121,3 +121,27 @@ phases stay deferred):
   worker on exit code 42; other codes pass through (no crash auto-restart yet).
 - Not implemented from the table above: `on_sleep`/dreamers, grace window, veto
   (`ShutdownVote`), forced-exit threshold, dsh orphan process record.
+
+
+## 2026-12-25 — stop_runtime + prepare cleanup turn + emanation session ledger
+
+- **rename**: `ghost:shutdown(reboot)` → **`ghost:stop_runtime(reboot)`** (no alias; user-facing
+  half of the mechanism was later renamed to `stop_runtime`; internal lifecycle names
+  `on_shutdown` / `ShutdownEvent` kept). Why not `dreamless_sleep`: dream is a future real phase,
+  not the meaning of the technical stop; `reboot` must stay compatible.
+- **prepare check → cleanup turn**: `fire_shutdown` notes now defer the stop for **one cleanup
+  turn**: notes ride the next frame as a `stop_runtime_prepare` notice (the run exit declares
+  `need_observe`), the receipt says one cleanup turn follows; calling `stop_runtime` in that
+  cleanup frame closes regardless of remaining notes (one-shot, no loop). No notes → closes
+  immediately as before.
+- **first registered check** (`Dolores._prepare_stop_check`, registered on `EgoLifecycle.on_shutdown`):
+  live/queued emanation instances, unarchived emanation sessions from the ledger, and an
+  uncommitted memento span when growth ≥ `warn_tokens`.
+- **emanation session ledger + Ω**: every emanation session is recorded as
+  `{ghost_home}/.memento/{kind}/sessions/{session_id}.json` at open, marked closed at `__aexit__`,
+  marked archived at `archive()`. `EmanationSession.archive()` renames the dsh session to its
+  **Ω title** (`Ω <kind>/<name> · yy-mm-dd HH:MM`) before archiving; module `__aenter__` and
+  `__aexit__` reconcile pending ledger sessions against dsh and reap leftovers the same way
+  (rename Ω + archive stop=True). Fixes the cancelled-mid-turn busy-skip orphan; the live
+  leftover `commune/dolores-kernel` session `1a83ec90` was renamed `Ω commune/dolores-kernel ·
+  26-12-25 21:23` and archived.

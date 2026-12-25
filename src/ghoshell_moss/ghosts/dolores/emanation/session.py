@@ -45,6 +45,7 @@ from ghoshell_moss.deepseek_harness.v0_2_0 import (
     model_from_event,
 )
 from ghoshell_moss.ghosts.dolores import DoloresContext
+from .sessions import omega_title
 from ghoshell_moss.ghosts.dolores.position import SessionPosition
 from ghoshell_moss.message import Message
 
@@ -188,6 +189,7 @@ class _Body:
             epoch_context: dict[str, Callable[[], list[Message]]] | None = None,
             parent_container: object | None = None,
             logger: logging.Logger | None = None,
+            session_ledger: object | None = None,
     ) -> None:
         self._name = name
         self._main_channel = main_channel
@@ -558,6 +560,7 @@ class DshEmanationSession(EmanationSession):
             # (messagebox, memento, ground) resolve the same services the ego does.
             parent_container: object | None = None,
             logger: logging.Logger | None = None,
+            session_ledger: object | None = None,
     ) -> None:
         """
         :param connection: the connection this emanation lives on.
@@ -645,6 +648,8 @@ class DshEmanationSession(EmanationSession):
         self._workspace_ground: list[Message] = []
         self._workspace_ground_template = workspace_ground_template
         self._parent_container = parent_container
+        self._session_ledger = session_ledger
+        self._archived = False
         # Idle message-box hint: the box's thread-safe callback sets this loop's event; the
         # loop's park consumes it. `archive` rooms never set it.
         self._messagebox_box: object | None = None
@@ -834,6 +839,17 @@ class DshEmanationSession(EmanationSession):
             self._session_id = str(result["sessionId"])
             self._position.session_id = self._session_id
             self._token = result.get("thinkingToken")
+            if self._session_ledger is not None:
+                try:
+                    self._session_ledger.record_open(
+                        session_id=self._session_id,
+                        kind=self._info.kind,
+                        name=self._info.name,
+                        title=self.title,
+                        cwd=str(self._cwd),
+                    )
+                except Exception:
+                    self._logger.warning("emanation session ledger: record_open failed", exc_info=True)
             self._session = self._connection.attach_session(self._session_id, self._logger)
             await self._stack.enter_async_context(self._session)
             # Model identity: ``request/header`` is the observed truth (provider / model / effort)
@@ -901,6 +917,11 @@ class DshEmanationSession(EmanationSession):
             # step takes the plugin's bypass branch (read-only, stamped). Archiving is a separate
             # act, and whether to take it is the loop's business — not this bracket's.
             await self._revoke(session_id, token)
+            if self._session_ledger is not None and not self._archived:
+                try:
+                    self._session_ledger.mark_closed(session_id)
+                except Exception:
+                    pass
             self._logger.info("emanation session %s closed", self._info.unique_name)
 
     async def _revoke(self, session_id: str, token: str | None) -> None:
@@ -923,9 +944,24 @@ class DshEmanationSession(EmanationSession):
             with contextlib.suppress(Exception):
                 await self._pump.stop()
             self._pump = None
+        omega = omega_title(self.title)
+        rename = getattr(self._connection, "rename_session", None)
+        if callable(rename):
+            try:
+                await rename(self._session_id, omega)
+            except Exception:
+                self._logger.warning(
+                    "emanation session %s: Ω rename failed", self._session_id, exc_info=True,
+                )
         await self._connection.call(
             _ARCHIVE_ROUTE, {"sessionId": self._session_id, "thinkingToken": self._token},
         )
+        self._archived = True
+        if self._session_ledger is not None:
+            try:
+                self._session_ledger.mark_archived(self._session_id, omega=omega)
+            except Exception:
+                pass
 
     def open_messagebox(self) -> None:
         """Subscribe to this account's message-box updates for the idle hint.

@@ -23,8 +23,11 @@ from ghoshell_moss import new_prime_channel
 from ghoshell_moss.core.blueprint.states_channel import PrimeChannel
 from ghoshell_moss.core.concepts.channel import Channel
 from ghoshell_moss.deepseek_harness.v0_2_0 import DshConnection, DshSessionAnchor
+from ghoshell_moss.ghosts.dolores.constants import NIRMANAKAYA_SESSION_SYMBOL
 from ghoshell_moss.ghosts.dolores.context import DoloresContext
 from ghoshell_moss.message import Message
+
+from .sessions import EmanationSessionLedger, omega_title
 
 from .blueprint import (
     LOOP,
@@ -91,6 +94,11 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         self._ego_session_id: str | None = None
         self._last_anchor: DshSessionAnchor | None = None
         self._stop_grace = stop_grace
+        ghost_home = getattr(context, "ghost_home", None)
+        ledger_root: Path | None = None
+        if ghost_home:
+            ledger_root = Path(ghost_home) / ".memento" / meta.kind() / "sessions"
+        self._session_ledger = EmanationSessionLedger(ledger_root)
 
     # ── identity and registry ────────────────────────────────────────────────
 
@@ -156,6 +164,9 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
         if self._running:
             return self
         await self._open()
+        # 上次进程留下的未归档 session: 开机对账并收掉 (Ω title + archive).
+        with contextlib.suppress(Exception):
+            await self._reconcile_sessions()
         self._running = True
         return self
 
@@ -188,6 +199,65 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
                 await self._close()
             except Exception:
                 self._logger.exception("emanation module %r failed to close", self._meta.kind())
+            # 关机时被 cancel 的 loop 可能没来得及归档 (is_busy 跳过); 这里收尾一次.
+            with contextlib.suppress(Exception):
+                await self._reconcile_sessions()
+
+    # ── session ledger (durable record + reap) ────────────────────────────────
+
+    def pending_sessions(self) -> list[dict[str, Any]]:
+        """Sessions this kind minted that were never archived (read from the ledger)."""
+        return self._session_ledger.pending()
+
+    async def _reconcile_sessions(self) -> int:
+        """Reap leftover sessions from this ledger: rename to Ω title, then archive.
+
+        Runs at module enter and exit, so a session whose loop was cancelled mid-turn (and
+        whose ``settle_session`` skipped the archive because the agent was still busy) does
+        not survive as an unmarked dsh conversation.
+        """
+        pending = self._session_ledger.pending()
+        if not pending or self._connection is None:
+            return 0
+        try:
+            archived = set(await self._connection.archived_session_ids())
+        except Exception:
+            archived = set()
+        reaped = 0
+        for rec in pending:
+            sid = str(rec.get("session_id") or "")
+            if not sid:
+                continue
+            if sid in archived:
+                self._session_ledger.mark_archived(sid, omega=str(rec.get("omega_title") or ""))
+                continue
+            try:
+                stored_title = str(
+                    rec.get("title")
+                    or f"{NIRMANAKAYA_SESSION_SYMBOL} {self._meta.kind()}/{rec.get('name', '')}"
+                )
+                omega = omega_title(stored_title)
+                rename = getattr(self._connection, "rename_session", None)
+                if callable(rename):
+                    try:
+                        await rename(sid, omega)
+                    except Exception:
+                        self._logger.warning(
+                            "emanation session %s: Ω rename failed", sid, exc_info=True,
+                        )
+                archive = getattr(self._connection, "archive_session", None)
+                if not callable(archive):
+                    continue
+                await archive(sid, stop=True)
+                self._session_ledger.mark_archived(sid, omega=omega)
+                reaped += 1
+            except Exception:
+                self._logger.warning("emanation session %s: reap failed", sid, exc_info=True)
+        if reaped:
+            self._logger.info(
+                "emanation kind %r: reaped %d leftover session(s)", self._meta.kind(), reaped,
+            )
+        return reaped
 
     # ── starting ─────────────────────────────────────────────────────────────
 
@@ -448,6 +518,7 @@ class AbsEmanationModule(Generic[LOOP], EmanationModule[LOOP], ABC):
             "minimal": minimal,
             "parent_container": self._container,
             "logger": self._logger,
+            "session_ledger": self._session_ledger,
         }
 
         return DshEmanationSession(

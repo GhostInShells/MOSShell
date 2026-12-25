@@ -483,6 +483,10 @@ class DoloresEgo:
         # 进程级自省计数 (ghost:inspect): 本 session 落锚次数 / 压缩次数.
         self._session_commits: int = 0
         self._session_compactions: int = 0
+        # stop_runtime 的 prepare 清理轮: 检查有 note → 推迟关机, 下一帧带清理提示自开一轮.
+        self._stop_cleanup_notes: list[str] = []
+        self._stop_cleanup_pending: bool = False
+        self._stop_cleanup_active: bool = False
         # compact 已发往 plugin、epoch 尚未开启时的 outcome 暂存. 取消可能落在 RPC 中间:
         # 插件可能已经换了 surface, 而调用方还没拿到返回值 —— 由下一帧取走并补开 epoch.
         self._compact_outcome: CompactOutcome | None = None
@@ -1209,6 +1213,24 @@ class DoloresEgo:
         """ghost named notice `context` — the last line composed at the frame boundary."""
         return self._context_notice_line
 
+    def request_stop_cleanup(self, notes: list[str]) -> None:
+        """Hold the stop for one cleanup turn — the notes ride the next frame's notices."""
+        self._stop_cleanup_notes = list(notes)
+        self._stop_cleanup_pending = True
+
+    def stop_cleanup_granted(self) -> bool:
+        """Whether a stop_runtime call in this turn may close (cleanup already granted)."""
+        return self._stop_cleanup_pending or self._stop_cleanup_active
+
+    def stop_cleanup_wants_next_frame(self) -> bool:
+        """Whether the deferred stop needs the next frame opened for its cleanup turn."""
+        return self._stop_cleanup_pending
+
+    def clear_stop_cleanup(self) -> None:
+        self._stop_cleanup_notes = []
+        self._stop_cleanup_pending = False
+        self._stop_cleanup_active = False
+
     def _compose_context_notice(self) -> str | None:
         """Recompute the `context` notice line (called once per frame at thinking enter).
 
@@ -1595,6 +1617,7 @@ class DoloresEgo:
             if not self._compact_hard:
                 self._pending_compact = False
                 self._compact_no_tail = False
+            self._stop_cleanup_active = False
             return
         manager = self._memento_manager
         if self._compact_no_tail:
@@ -1603,6 +1626,7 @@ class DoloresEgo:
             return
         if self._window_size >= manager.config.compact_tokens and await manager.compact_cut_turn() is not None:
             self._pending_compact = True
+        self._stop_cleanup_active = False
 
     async def compact_if_pending(self) -> CompactOutcome | None:
         """run 启动前调用：有 pending 就原地 compact，无则 no-op.
@@ -1871,6 +1895,17 @@ class DoloresEgo:
         self._cancel_idle_ping()
         self._idle_pings = 0
         self._idle_replan_sent = False
+        if self._stop_cleanup_pending:
+            self._stop_cleanup_active = True
+            self._stop_cleanup_pending = False
+            notes = list(self._stop_cleanup_notes)
+            body = "\n".join(f"- {n}" for n in notes) or "- (no notes)"
+            self._notices.append(Message.new(tag="stop_runtime_prepare").with_content(
+                "Your stop_runtime was deferred for one cleanup turn. Pre-stop checks reported:\n"
+                f"{body}\n"
+                "Do what is needed, then call stop_runtime again — with nothing left to report "
+                "it stops at once."
+            ))
         self._context_notice_line = self._compose_context_notice()
         await self._lifecycle.fire_thinking_start(
             ThinkingStartEvent(seq=thinking_seq, turn=self._last_turn, effort=effort)

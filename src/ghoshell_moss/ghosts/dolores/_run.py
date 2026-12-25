@@ -489,6 +489,13 @@ class DoloresRun:
                 len(list(moment.inputs_messages())),
                 len(list(moment.percepts_messages())),
             )
+        elif callable(getattr(self._ego, "stop_cleanup_wants_next_frame", None)) \
+                and self._ego.stop_cleanup_wants_next_frame():
+            # stop_runtime 被 prepare 检查推迟: 开下一帧送那一轮清理提示.
+            self._logger.info(
+                "run exit: stop_runtime deferred — declaring need_observe for the cleanup frame"
+            )
+            self._thinking.observer.add_echoes([], need_observe=True)
         elif self._ego.fold_wants_next_frame():
             # 自驱 fold 自己开下一帧: 落锚之后人可能不再说话, 而新 epoch 已经就绪.
             # 必须写在 thinking 退出之前 (echo-loop 契约); 不走 signal ——
