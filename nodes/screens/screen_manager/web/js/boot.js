@@ -5,9 +5,16 @@
 // 在它们初始化之前调用会撞上暂时性死区（TDZ）。此刻所有 const 已就位。
 syncViewport();
 connect();
-requestAnimationFrame(desktopLoop);
-requestAnimationFrame(veilLoop);
-requestAnimationFrame(bgLoop);
+// 帧调度器（core.js）按需唤醒：这里只点第一把火，之后由事件与各 step 的返回值续帧.
+requestFrame();
+
+// 标签页回来时接着画（hidden 时调度器停下，不空转）.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (typeof lastB !== 'undefined') lastB = performance.now();
+  if (typeof lastT !== 'undefined') lastT = performance.now();
+  requestFrame();
+});
 
 // 视口变化的监听也放在这里：ResizeObserver 的第一个回调可能在后面的模块解析完
 // 之前就触发 —— 那时 fitMossText / initRainCols 还没定义，syncViewport 会抛

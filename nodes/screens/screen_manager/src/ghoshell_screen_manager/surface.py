@@ -173,6 +173,9 @@ class ScreenSurface:
         """
         self._clients: set[ServerConnection] = set()
         self._last_debug: dict | None = None
+        # _page_ver 的 stat 签名缓存：没变的文件不必读盘算哈希（见 _page_ver）.
+        self._ver_sig: tuple | None = None
+        self._ver: str = ""
         self._input_state = "idle"
         """The human's live input posture — ptt-holding / typing / idle."""
         """The newest client self-report (isCurrent page only) — read via probe_audio."""
@@ -784,18 +787,44 @@ class ScreenSurface:
         headers["Content-Length"] = str(len(body))
         return Response(status, "OK" if status == 200 else "Partial Content", headers, body)
 
+    def _ver_signature(self) -> tuple | None:
+        """Cheap change signal — (path, mtime_ns, size) for index.html + web/**.
+
+        ``_page_ver`` used to read and sha1 every asset on every call; with the watcher
+        ticking at 1.5s that was a full disk read of the page twice a second. A stat
+        signature answers "has anything changed" without reading the files.
+        """
+        entries: list[tuple[str, int, int]] = []
+        try:
+            st = self._html_path.stat()
+        except OSError:
+            return None
+        entries.append(("index.html", st.st_mtime_ns, st.st_size))
+        root = self._html_path.parent / _STATIC_DIR
+        try:
+            files = sorted(p for p in root.rglob("*") if p.is_file())
+        except OSError:
+            files = []
+        for f in files:
+            try:
+                st = f.stat()
+                entries.append((str(f.relative_to(root)), st.st_mtime_ns, st.st_size))
+            except OSError:
+                continue
+        return tuple(entries)
+
     def _page_ver(self) -> str:
         """The page's fingerprint — so an open window can tell it runs old code.
 
         A window left open across an edit keeps reporting the old world: we spent a
-        round reading stale ``[client]`` lines that came from an old tab. Pull-based
-        and cheap: the client asks, the server hashes the file, nobody has to
-        remember to hit refresh.
-
-        The page is split into ``index.html`` + ``web/**``; the fingerprint covers
-        all of it, so editing one JS module bumps the version just like editing the
-        HTML did.
+        round reading stale ``[client]`` lines that came from an old tab. The watcher
+        broadcasts a reload when this changes; the fingerprint still covers
+        ``index.html`` + ``web/**`` so any JS module edit bumps it. The stat signature
+        short-circuits unchanged reads: no change → no file content read/hash.
         """
+        sig = self._ver_signature()
+        if sig is not None and sig == self._ver_sig and self._ver:
+            return self._ver
         digest = hashlib.sha1()
         try:
             digest.update(self._html_path.read_bytes())
@@ -812,7 +841,10 @@ class ScreenSurface:
                 digest.update(f.read_bytes())
             except OSError:
                 continue
-        return digest.hexdigest()[:10]
+        ver = digest.hexdigest()[:10]
+        self._ver_sig = sig
+        self._ver = ver
+        return ver
 
     async def speech_audio(self, data: bytes, mime: str = "audio/wav", speech_id: str = "") -> None:
         """Push one synthesized speech clip to the screen page for playback."""

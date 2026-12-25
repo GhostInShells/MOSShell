@@ -62,7 +62,10 @@ function setMasked(on, reason) {
   const line = $('#mask-line');
   if (line) line.textContent = reason || 'another window is the screen';
   // 拿到屏幕的那一刻就报一次画幅：节点那边是"人换了屏"，我这边是"我该按哪个尺寸画"。
-  if (isCurrent) reportViewport();
+  if (isCurrent) {
+    reportViewport();
+    if (typeof requestFrame === 'function') requestFrame();   // 从遮罩里醒过来
+  }
 }
 
 // 栏宽的唯一源在这里，CSS 变量由它推出来（两边各写一个 188 迟早会漂）。
@@ -109,6 +112,8 @@ function syncViewport() {
   sizeCanvas(bg, bctx); sizeCanvas(desktop, dctx); sizeCanvas(veil, vctx);
   fitMossText(); initRainCols(); layoutDesktop();
   layoutPresence();          // 字宽刚量出来，人的位置才能定
+  if (typeof syncListenThreshold === 'function') syncListenThreshold();
+  if (typeof requestFrame === 'function') requestFrame();
   reportViewport();
 }
 
@@ -203,7 +208,7 @@ function reportViewport() {
 // 目的只有一个 —— 让模型能自己读到客户端的真相，不必让人去念控制台。
 // 分屏不可见那种问题，根因在客户端，服务端够不着；人也不该当那只眼睛。
 let debugTimer = null;
-const PAGE_REV = '2026-12-24-split-page';
+const PAGE_REV = '2026-12-25-perf';
 function debugPayload() {
   const riseMax = (typeof riseHeights !== 'undefined' && riseHeights.length)
     ? Math.round(Math.max(...riseHeights) * 100) / 100 : -1;
@@ -278,23 +283,50 @@ function debugPayload() {
     })(),
   };
 }
-// 版本指纹：开发期页面一直在改，而开着的旧窗口会在"旧世界"里继续跑（我们为此白查过一轮
-// stdout 里的旧字段）。客户端每 3 秒问一次服务端；版本一变就自己刷新 —— 不需要任何人记得按刷新。
-let pageVer = null;
-setInterval(async () => {
-  try {
-    const d = await (await fetch('/__ver', { cache: 'no-store' })).json();
-    if (!d.ver) return;
-    if (pageVer === null) { pageVer = d.ver; return; }
-    if (d.ver !== pageVer) location.reload();
-  } catch (e) { /* 服务还没起来：下一拍再问 */ }
-}, 3000);
+// 版本指纹不再由页面轮询：服务端 _watch_rev 发现文件变了会直接广播 reload.
+// 旧的 3 秒 /__ver fetch 与服务端那套重复，且每次都要读盘算哈希 —— 已删除.
+
+// 这一页此刻是不是"正在被看的那块屏”，而且标签页可见。被遮罩（另一块屏被认领）
+// 或切到后台时，所有帧循环都跳过绘制 —— 非当前页不消耗 CPU.
+function frameActive() { return isCurrent && !document.hidden; }
+
+// ---- 帧调度：没有东西要动的时候，一帧都不跑 ----
+// 三个自续 rAF 循环（bg / veil / desktop）合并成一个按需调度器：每个 step 函数返回
+//   false — 这一刻没有要画的；true — 下一帧还要；number(ms) — 过这么久再来.
+// 事件（音频帧、veil 手势、状态变化、可见性回来）负责调用 requestFrame() 把它唤醒.
+let _rafPending = false;
+let _delayTimer = 0;
+function requestFrame(delayMs = 0) {
+  if (delayMs > 0) {
+    if (_rafPending || _delayTimer) return;
+    _delayTimer = setTimeout(() => { _delayTimer = 0; requestFrame(); }, delayMs);
+    return;
+  }
+  if (_rafPending) return;
+  if (_delayTimer) { clearTimeout(_delayTimer); _delayTimer = 0; }
+  _rafPending = true;
+  requestAnimationFrame(_runFrame);
+}
+function _runFrame(now) {
+  _rafPending = false;
+  if (!frameActive()) return;   // 隐藏/被遮罩：停下；回来时由 visibilitychange / claim 唤醒
+  let immediate = false, minDelay = 0;
+  const take = (r) => {
+    if (r === true) immediate = true;
+    else if (typeof r === 'number' && r > 0) minDelay = minDelay ? Math.min(minDelay, r) : r;
+  };
+  if (typeof stepDesktopFrame === 'function') take(stepDesktopFrame(now));
+  if (typeof stepVeilFrame === 'function') take(stepVeilFrame(now));
+  if (typeof stepBgFrame === 'function') take(stepBgFrame(now));
+  if (immediate) requestFrame();
+  else if (minDelay) requestFrame(minDelay);
+}
 
 function startDebugReport() {
   if (debugTimer) return;
   // 只报"当前屏"：被遮罩的页面没在画，它的几何不是屏幕的几何 —— 报上去只会
   // 让我在 stdout 里读到两块屏的数、分不清哪块算。
-  const tick = () => { if (isCurrent) send({ type: 'debug', payload: debugPayload() }); };
+  const tick = () => { if (frameActive()) send({ type: 'debug', payload: debugPayload() }); };
   tick();
   debugTimer = setInterval(tick, 2000);
 }

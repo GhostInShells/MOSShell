@@ -143,6 +143,7 @@ function makeTile(it) {
     hoverSince = performance.now();      // 每进一块砖，重新起算"停"了多久
     hoverTravel = 0;
     hintShow(items.get(it.id), ev);
+    if (typeof requestFrame === 'function') requestFrame();
   });
   el.addEventListener('pointermove', (ev) => {
     if (poolHover === it.id) hintPlace(ev.clientX, ev.clientY);
@@ -150,6 +151,7 @@ function makeTile(it) {
   el.addEventListener('pointerleave', () => {
     if (poolHover === it.id) poolHover = null;
     hintShow(null);
+    if (typeof requestFrame === 'function') requestFrame();
   });
   // 一下点击 = 看它整屏。这是一次**视图动作**：服务端回广播，并把 view_by 写进
   // notice 的状态面 —— 不再走 aside（旁路会丢，见 FEATURE「呈现模型」）。
@@ -278,6 +280,9 @@ function layoutPool(dt = 0.016) {
   tileW = 264 * ts; tileH = 164 * ts;
   const ids = poolOrder().slice(0, POOL_MAX);
   const n = Math.max(1, ids.length);
+  // 这两个状态整帧不变：提到循环外，别在每块砖里各查一次 body.classList.
+  const standing = document.body.classList.contains('presence-on')
+    && !document.body.classList.contains('compact');
   // hover 系数逐帧缓动（不用 CSS transition：位置本来每帧都在写，两套动画会打架）。
   // 缓动让"升起来"是呼吸，不是抽搐。
   ids.forEach((id) => {
@@ -295,8 +300,6 @@ function layoutPool(dt = 0.016) {
     // 台上真站着人的时候，回旋让位给"泊位"：瓷砖沿底边排成一条，中间的画布
     // 整个留给那个人和他的名字。围着他转好看，但两张砖就能把他糊住 ——
     // 所以有人在场时，规则从"围着家"改成"排在家的下面"，两条都要能读。
-    const standing = document.body.classList.contains('presence-on')
-      && !document.body.classList.contains('compact');
     let u, bxT, byT;
     if (standing) {
       u = 0.55;
@@ -341,7 +344,6 @@ function layoutPool(dt = 0.016) {
     const x = t.bx + drx;
     const y = t.by + dry;
 
-    const sel = false;
     const hk = t.hk || 0;
     // 状态也点亮：在跑 = 绿圈、等审批 = 黄边，亮度和悬停同级（黄色优先）。
     // 悬停仍只是"人正看着"——两种亮共存，各说各的。
@@ -354,15 +356,19 @@ function layoutPool(dt = 0.016) {
     // 邻居不让位，只降一点亮度："退到后面"用明暗说，不用位移说。
 
     const sc2 = sc * (1 + 0.26 * lift);
-    el.style.transform = `translate(-50%,-50%) translate3d(${x}px, ${y}px, 0) scale(${sel ? sc2 * 1.16 : sc2})`;
-    el.style.opacity = (sel ? 1 : (1 - t.bu * 0.28)) * (1 - 0.20 * anyHover * (1 - lift));
-    el.style.zIndex = String(200 - k + (sel ? 50 : 0) + Math.round(lift * 400));
+    // 写前比较：opacity / zIndex / filter / class 大多数帧都不变，别每帧重写一遍样式
+    // （每写一次都是一次样式失效）。transform 每帧在变（漂移），省不掉.
+    el.style.transform = `translate(-50%,-50%) translate3d(${x}px, ${y}px, 0) scale(${sc2})`;
+    const op = (1 - t.bu * 0.28) * (1 - 0.20 * anyHover * (1 - lift));
+    if (t.op !== op) { el.style.opacity = op; t.op = op; }
+    const z = 200 - k + Math.round(lift * 400);
+    if (t.z !== z) { el.style.zIndex = String(z); t.z = z; }
     // 模糊只做"一点点霜"：瓷砖是**可点的目标**，糊到认不出字就等于没做交互。
     // 远近的感觉主要交给缩放、压暗和漂移幅度，不是交给失焦。
-    const bl = +((sel ? 0 : t.bu * 1.1) * (1 - lift)).toFixed(2);
+    const bl = +(t.bu * 1.1 * (1 - lift)).toFixed(2);
     if (t.bl !== bl) { el.style.filter = bl ? `blur(${bl}px)` : ''; t.bl = bl; }
-    el.classList.toggle('sel', sel);
-    el.classList.toggle('lit', lift > 0.4);
+    const lit = lift > 0.4;
+    if (t.lit !== lit) { t.lit = lit; el.classList.toggle('lit', lit); }
   });
 }
 
@@ -383,31 +389,46 @@ function syncPool() {
   document.body.classList.toggle('pool-on', on);
   desktop.style.display = on ? 'none' : '';   // 圆盘那一套退役：它的职责搬到池子
   if (on) layoutPool();
+  if (typeof requestFrame === 'function') requestFrame();
 }
 
+let poolLayoutAt = 0;
 function stepPool(dt) {
-  if (!poolEl.classList.contains('on')) return;
-  poolPhase += dt;                                   // 漂移一直在走：它不打扰任何人
+  if (!frameActive()) return false;
+  if (!poolEl.classList.contains('on')) return false;
+  // 缓动用的 dt 按"实际过了多久"算：布局可能被节流到 ~30fps，而 bg 在 60fps 跑.
+  const now = performance.now();
+  const gap = poolHover ? 0 : 30;
+  if (now - poolLayoutAt < gap) {
+    return Math.max(1, gap - (now - poolLayoutAt));
+  }
+  const stepDt = poolLayoutAt ? Math.min(0.1, (now - poolLayoutAt) / 1000) : dt;
+  poolLayoutAt = now;
+  poolPhase += stepDt;                               // 漂移一直在走：它不打扰任何人
   // 自转只在"没人"的时候走，而且**缓动到停**，不是开关 —— 指针进来时它是"回头看你"，
   // 不是"啪地刹住"。这也是唯一允许整体移动的时刻：没人正瞄着某一张。
-  poolSpin += (poolSpinWant - poolSpin) * Math.min(1, dt * 2.5);
-  poolRot += poolSpin * dt;
-  layoutPool(dt);
+  poolSpin += (poolSpinWant - poolSpin) * Math.min(1, stepDt * 2.5);
+  poolRot += poolSpin * stepDt;
+  layoutPool(stepDt);
   // 醒：**停稳**才亮（悬停判据 = AWAKE_DWELL 时间 + AWAKE_TRAVEL 位移），离场延迟收回。
   // 一次切换驱动全部活页，不是十块各自计时。
   if (poolHover) {
     awakeLeaveAt = 0;
-    if (awakeIds.length || performance.now() - hoverSince > AWAKE_DWELL) awakeOn();
+    if (awakeIds.length || now - hoverSince > AWAKE_DWELL) awakeOn();
   } else if (awakeIds.length) {
-    if (!awakeLeaveAt) awakeLeaveAt = performance.now() + AWAKE_LEAVE_MS;
-    else if (performance.now() > awakeLeaveAt) { hideAwake(); awakeLeaveAt = 0; }
+    if (!awakeLeaveAt) awakeLeaveAt = now + AWAKE_LEAVE_MS;
+    else if (now > awakeLeaveAt) { hideAwake(); awakeLeaveAt = 0; }
   }
   if (awakeIds.length) syncAwakeRects();   // 活页跟着砖走（砖在漂、hover 放大也在缓动）
+  // 漂移/自转是慢动作：没人悬停时让调度器 24ms 后再来（≈30fps 有效帧率），
+  // 指针在场时回每帧（hover 的缓动要跟手）.
+  return poolHover ? true : 24;
 }
 
 // 指针进屏 = 注意状态：停转。出屏 = 回到呼吸。
 // 同时累计"在砖上走了多远" —— "停稳"要的是"没在走"，不只是"待够时间"。
 addEventListener('pointermove', (e) => {
+  if (typeof requestFrame === 'function') requestFrame();
   poolSpinWant = (e.clientX > railWidth()) ? 0 : POOL_SPIN;
   if (ptrX >= 0) hoverTravel += Math.abs(e.clientX - ptrX) + Math.abs(e.clientY - ptrY);
   ptrX = e.clientX; ptrY = e.clientY;

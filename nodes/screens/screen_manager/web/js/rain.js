@@ -69,10 +69,12 @@ let loudSmooth = 0;                // 平滑后的"呼吸量"：直接用它会�
 
 // 逐频带 AGC：每个频带按**它自己的**历史区间归一，所以"能量天然堆在低频"这件事
 // 不再把整屏压到左边。返回每个频带 0..1 的能量。
+let agcOut = [];   // 复用输出数组：每帧新建一次小数组没必要
 function agcEnergies(bins, dt) {
   const nb = bins.length;
   if (bmax.length !== nb) { bmax = bins.slice(); bmin = bins.slice(); }
-  const out = new Array(nb);
+  if (agcOut.length !== nb) agcOut = new Array(nb);
+  const out = agcOut;
   for (let k = 0; k < nb; k++) {
     const db = bins[k];
     bmax[k] = Math.max(db, bmax[k] - AGC_DECAY_DB * dt);
@@ -214,6 +216,7 @@ function stepRainColumns(dt, now, loud, gateOpen) {
   const nb = bins.length;
   const colE = nb ? agcEnergies(bins, dt) : [];
   const n = cols.length;
+  const rainFloorY = Math.max(0, BAR_FLOOR_Y());   // 整帧不变，别每列算一遍
   for (let i = 0; i < n; i++) {
     const c = cols[i];
     const t = n > 1 ? i / (n - 1) : 0;
@@ -247,7 +250,7 @@ function stepRainColumns(dt, now, loud, gateOpen) {
     }
 
     for (const p of c.parts) p.y += fall;
-    const rainFloor = Math.max(0, BAR_FLOOR_Y());
+    const rainFloor = rainFloorY;
     let alive = 0;
     for (let k = 0; k < c.parts.length; k++) {          // 淘汰过底线的（最老的在前）
       if (c.parts[k].y <= rainFloor) break;
@@ -342,6 +345,7 @@ function resampleBins(bins) {
 const RISE_COLS = 28;              // 升字列数 —— 比雨的 60 列疏，浪才看得出形状
 const RISE_SMOOTH = 0.35;          // 相邻列的能量平滑：锯齿来自频带跳变，不是声音本身
 const RISE_BELL = 0.62;            // 钟形包络强度：0 = 平坦，1 = 完全按正态分布压
+let riseColV = [], riseColS = [];
 
 function drawListenerRise(dt, now) {
   const bins = userFeed.spectrum_bins || [];
@@ -359,6 +363,7 @@ function drawListenerRise(dt, now) {
   if (RISE_ROWS !== needRows) {
     RISE_ROWS = needRows;
     riseHeights = []; riseFilled = []; riseGlyphs = [];
+    syncListenThreshold();
   }
   if (riseHeights.length !== RISE_COLS) {
     riseHeights = new Array(RISE_COLS).fill(0);
@@ -369,13 +374,14 @@ function drawListenerRise(dt, now) {
 
   // 把 48 格的 barSrc 再抽到 RISE_COLS 列，并做一次横向平滑 —— 浪要连成起伏，
   // 不是一排各自独立的钉子。
-  const colV = [];
+  if (riseColV.length !== RISE_COLS) { riseColV = new Array(RISE_COLS); riseColS = new Array(RISE_COLS); }
+  const colV = riseColV, colS = riseColS;
   for (let i = 0; i < RISE_COLS; i++) {
     const pos = (i / (RISE_COLS - 1)) * (BAR_CELLS - 1);
     const lo = Math.floor(pos), hi = Math.min(lo + 1, BAR_CELLS - 1), fr = pos - lo;
-    colV.push(barSrc[lo] + (barSrc[hi] - barSrc[lo]) * fr);
+    colV[i] = barSrc[lo] + (barSrc[hi] - barSrc[lo]) * fr;
   }
-  const colS = colV.slice();
+  for (let i = 0; i < RISE_COLS; i++) colS[i] = colV[i];
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 1; i < RISE_COLS - 1; i++) {
       colS[i] += (colV[i - 1] + colV[i + 1] - 2 * colV[i]) * RISE_SMOOTH;
@@ -444,31 +450,44 @@ function drawListenerRise(dt, now) {
 }
 
 // 自由聆听的"安全线"：把 GATE (-45dB) 画在听侧升字区里的同一个高度上。
-// 字长过这条线 = 人声已经进入 VAD 的安全区间；线自己慢慢呼吸，表示它在听。
-function drawListenThreshold(now) {
-  if (typeof micMode === 'undefined' || micMode !== 'free_auto' || !micOn) return;
+// 现在是一个极轻的 DOM 虚线（CSS 呼吸，合成器上完成）—— 不再每帧 canvas 重画.
+function syncListenThreshold() {
+  const el = document.getElementById('listen-threshold');
+  if (!el) return;
   const tGate = Math.max(0, Math.min(1, (GATE - BAR_DB_FLOOR) / (BAR_DB_CEIL - BAR_DB_FLOOR)));
-  const baseY = viewH - 2;
-  const y = baseY - RISE_ROWS * GH * tGate - GH / 2;
-  const breath = 0.5 + 0.5 * Math.sin(now / 900);
-  bctx.save();
-  bctx.globalAlpha = 0.10 + 0.10 * breath;
-  bctx.strokeStyle = cssVar('--rain-head', '#e7e2ff');
-  bctx.lineWidth = 1;
-  bctx.setLineDash([5, 9]);
-  bctx.beginPath();
-  bctx.moveTo(0, y);
-  bctx.lineTo(viewW, y);
-  bctx.stroke();
-  bctx.restore();
+  const y = (viewH - 2) - RISE_ROWS * GH * tGate - GH / 2;
+  el.style.bottom = Math.max(0, Math.round(viewH - y)) + 'px';
+}
+
+// ---- 空闲判定：没有任何东西要动时不画 ----
+// 「最近约十秒的录音带」只在有声音时成立；静下来后，等余波（空中的字、正在衰减的
+// 能量/高度）归零，画布清一次，bg 循环进入空转 —— 等下一帧音频到达再醒。
+function rainBusy() {
+  // 注意：不是"收到音频帧就算忙"——静音帧也在 5Hz 地来（topic 是常推的）。
+  // 只有真的越过门限（有声音），或者还有余波（在空中的字 / 正在衰减的能量）才画.
+  const fresh = feed.role === 'ghost' && feedFresh();
+  const gateFloor = Math.max(RMS_FLOOR, rmsPeak - GATE_DROP_DB);
+  if (fresh && feed.rms_db > gateFloor) return true;
+  for (let i = 0; i < cols.length; i++) {
+    const c = cols[i];
+    if (c.parts.length || c.e > 0.002) return true;
+  }
+  return loudSmooth > 0.004;
+}
+function userBusy() {
+  if (userAt && performance.now() - userAt <= FEED_STALE_MS && userFeed.rms_db > BAR_DB_FLOOR) return true;
+  if (riseRef > 0.02) return true;
+  for (let i = 0; i < riseHeights.length; i++) if (riseHeights[i] > 0.01) return true;
+  for (let i = 0; i < riseEnv.length; i++) if (riseEnv[i] > 0.01) return true;
+  return false;
 }
 
 let lastB = performance.now();
 let fpsFrames = 0, fpsAt = performance.now();
-function bgLoop() {
-  requestAnimationFrame(bgLoop);   // 自续帧：boot.js 只负责点火一次
-  const now = performance.now();
-  const dt = (now - lastB) / 1000; lastB = now;
+let bgDrawn = false;           // 画布上是否留有上一帧的内容（静下来时清一次）
+let mossAlive = false;
+function stepBgFrame(now) {
+  const dt = Math.min(0.1, (now - lastB) / 1000); lastB = now;
 
   fpsFrames++;
   if (now - fpsAt >= 500) {
@@ -477,20 +496,31 @@ function bgLoop() {
     renderLink();
   }
 
-  bctx.clearRect(0, 0, viewW, viewH);
-  // 灯：只由"最近一次心跳有多新"决定，与有没有收到 state 帧无关。
-  if (thinkEl) {
-    thinkEl.classList.toggle('on', ghostBeatAt > 0 && now - ghostBeatAt < GHOST_KEEP_MS);
-  }
-  const speaking = feed.rms_db > GATE && feedFresh();
   // MOSS 文字吃断线判定：链路死了它就不该继续发光（传导，不是恢复）
-  mossEl.classList.toggle('alive', speaking && feed.role === 'ghost');
-  // 雨永远在画：它是"最近约十秒的录音带"，静音只是让空白行把旧内容顶出去，
-  // 而不是让画面停住或当场清空。
-  stepRain(dt, now);
-  // 听侧常画：静音时只剩一格底痕，但那一层始终在 —— 人不需要先出声才发现自己被听着。
-  drawListenerRise(dt, now);
-  drawListenThreshold(now);
+  const alive = feed.role === 'ghost' && feed.rms_db > GATE && feedFresh();
+  if (alive !== mossAlive) { mossAlive = alive; mossEl.classList.toggle('alive', alive); }
+
+  const rBusy = rainBusy();
+  const uBusy = userBusy();
+  let bgWants = false;
+  if (rBusy || uBusy) {
+    bctx.clearRect(0, 0, viewW, viewH);
+    if (rBusy) stepRain(dt, now);
+    if (uBusy) drawListenerRise(dt, now);
+    bgDrawn = true;
+    bgWants = true;
+  } else if (bgDrawn) {
+    bctx.clearRect(0, 0, viewW, viewH);
+    bgDrawn = false;
+    // 睡下：把残留的衰减态归零，下一次声音进来是干净的起点
+    rmsPeak = feed.rms_db; loudSmooth = 0; riseRef = 0;
+  }
   // 池子：home 空闲时，所有 item 的那片场（缓慢漂移，视差分档）
-  stepPool(dt);
+  const poolNext = stepPool(dt);
+  // 声音的雨/浪本身是慢动作：封顶 ~30fps（延迟 26ms 再排 rAF ≈ 每 30ms 一帧）——
+  // 省一半 canvas 栅格化；悬停时由 stepPool 的 true 拉回每帧.
+  if (bgWants) return 26;
+  return poolNext;
 }
+
+syncListenThreshold();

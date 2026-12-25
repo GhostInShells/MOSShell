@@ -129,7 +129,6 @@
     box-sizing: border-box;
     background: linear-gradient(180deg, rgba(16, 14, 30, .88), rgba(16, 14, 30, .66));
     border-bottom: 1px solid var(--rail-border);
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     font-size: 11.5px; color: #9fb0c0; user-select: none;
   }
   #navbar .sp { flex: 1; }
@@ -314,6 +313,7 @@
   #voice-checkpoint, #voice-home, #voice-ghost-icon { position: relative; top: -10px; }
   #voice-ghost-icon { position: relative; top: -14px; }
   #voice-big {
+    position: relative;
     width: 58px; height: 58px; border-radius: 50%; cursor: pointer; padding: 0;
     background: rgba(20, 18, 38, .94); color: #93a4b5;
     border: 1px solid rgba(150, 140, 255, .38);
@@ -321,22 +321,24 @@
     display: flex; align-items: center; justify-content: center;
     transition: background .16s, color .16s, box-shadow .16s, transform .12s;
   }
+  /* 聆听呼吸 = 预着色的光晕只动 opacity/transform（合成器），不再 animate box-shadow
+     —— 每帧重绘大半径模糊 shadow 太贵，自由聆听常开时一直在烧. */
+  #voice-big::after {
+    content: ''; position: absolute; inset: -1px; border-radius: 50%;
+    pointer-events: none; opacity: 0;
+    box-shadow: 0 0 26px rgba(120, 200, 255, .55);
+    transition: opacity .2s ease;
+  }
   #voice-big:hover { color: #e9f1f8; transform: scale(1.05); }
   #voice-big:active { transform: scale(.97); }
   #voice-big.listening {
     color: #8fd0ff; border-color: rgba(120, 200, 255, .6); background: rgba(60, 130, 190, .22);
     box-shadow: 0 0 20px rgba(120, 200, 255, .38), 0 8px 24px rgba(0, 0, 0, .5);
-    animation: voice-listen-breathe 2.6s ease-in-out infinite;
   }
+  #voice-big.listening::after { opacity: 1; animation: voice-listen-breathe 2.6s ease-in-out infinite; }
   @keyframes voice-listen-breathe {
-    0%, 100% {
-      box-shadow: 0 0 0 0 rgba(120, 200, 255, 0), 0 0 16px rgba(120, 200, 255, .28),
-                  0 8px 24px rgba(0, 0, 0, .5);
-    }
-    50% {
-      box-shadow: 0 0 0 7px rgba(120, 200, 255, .07), 0 0 30px rgba(120, 200, 255, .6),
-                  0 8px 24px rgba(0, 0, 0, .5);
-    }
+    0%, 100% { opacity: .45; transform: scale(1); }
+    50% { opacity: 1; transform: scale(1.16); }
   }
   /* 按住说话的空格键帽：和鼠标按下是同一个动作，只是给键盘一个看得见的形状。 */
   .ptt-keycap {
@@ -524,21 +526,8 @@
      edge by a hair, and carrying its own dark bed — the light has to be readable
      against whatever happens to be underneath, and it has to survive being
      cropped by the top of the window. */
-  #think {
-    position: fixed; left: 0; right: 0; top: 0; height: 5px; z-index: 9;
-    pointer-events: none; opacity: 0; transition: opacity .35s ease;
-    background-color: rgba(0,0,0,.55);
-    box-shadow: 0 1px 6px rgba(0,0,0,.55);
-    background-image: linear-gradient(90deg, transparent, var(--think-a) 30%, var(--think-b) 50%, var(--think-a) 70%, transparent);
-    background-size: 40% 100%; background-repeat: no-repeat;
-    background-position: -40% 0;
-  }
-  #think.on { opacity: 1; animation: think-sweep 1.4s linear infinite; }
-  @keyframes think-sweep {
-    from { background-position: -40% 0; }
-    to   { background-position: 140% 0; }
-  }
-  body.think-dim #think { opacity: .5; }
+  /* 顶部光条 (#think) 已删除：纯装饰、对判断没有影响，还挂着一条 60fps 的
+     background-position 重绘。「在思考」这件事由 ghost 图标 / 气泡 / 小人表达就够了. */
   /* The conversation, legibly: one line per clause, newest at the bottom, pushed
      up by the next. Reading order is the whole point — a line that flies across
      shows its tail first, which is fine for a comment feed and wrong for a
@@ -572,6 +561,17 @@
   }
   @keyframes talk-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; } }
   #veil     { position: fixed; inset: 0; z-index: 7; pointer-events: none; }
+  /* 自由聆听的安全线：VAD 门限的位置，一条很轻的虚线（CSS 呼吸，合成器完成）。
+     以前是 bg canvas 里每帧重画的一条虚线，现在不用 canvas 了. */
+  #listen-threshold {
+    position: fixed; left: 0; right: 0; height: 0; z-index: 1;
+    border-top: 1px dashed var(--rain-head, #e7e2ff);
+    opacity: 0; pointer-events: none; transition: opacity .3s ease;
+  }
+  body.listening-free #listen-threshold {
+    opacity: .14; animation: listen-threshold-breathe 1.8s ease-in-out infinite;
+  }
+  @keyframes listen-threshold-breathe { 0%, 100% { opacity: .08 } 50% { opacity: .2 } }
   /* 遮罩：不是当前屏的页面留在这一层 —— 它仍连着线，但只有一句话和一个按钮。
      为什么需要它：同一个 url 可以开在很多标签里，而每个标签的窗口尺寸不同；
      "谁在画、画在哪一块"必须只有一个答案，否则模型画的手势会落在人没看的那块。 */
@@ -663,8 +663,6 @@
     background: linear-gradient(180deg, var(--rail-bg-a), var(--rail-bg-b));
     border-right: 1px solid var(--rail-border);
     box-shadow: inset -1px 0 0 var(--sheen), 14px 0 44px rgba(0, 0, 0, .45);
-    backdrop-filter: blur(9px);
-    -webkit-backdrop-filter: blur(9px);
     transition: width .18s ease, opacity .35s ease;
   }
   /* 收起后**不靠悬停展开**。悬停展开在这套布局里是错的：点下"收起"的那一刻鼠标

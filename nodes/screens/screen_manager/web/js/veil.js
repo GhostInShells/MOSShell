@@ -10,8 +10,17 @@ const veilBlocks = new Map();   // id -> {draw, start, dur}
 // 下一件事发生灯就亮；而我如果卡住、停了、死了，它不需要谁来撤，自己会暗。
 let ghostBeatAt = 0;
 const GHOST_KEEP_MS = 3000;
-const thinkEl = document.getElementById('think');
-function ghostBeat() { ghostBeatAt = performance.now(); }
+let ghostBeatTimer = 0;
+function ghostBeat() {
+  ghostBeatAt = performance.now();
+  // 状态图标也吃这个心跳（thinking 状态）；熄灭靠一次性定时器，不再靠 800ms 轮询.
+  if (typeof updateGhostIcon === 'function') updateGhostIcon();
+  clearTimeout(ghostBeatTimer);
+  ghostBeatTimer = setTimeout(() => {
+    ghostBeatTimer = 0;
+    if (typeof updateGhostIcon === 'function') updateGhostIcon();
+  }, GHOST_KEEP_MS + 60);
+}
 const VEIL_DEFAULT = {
   mark: 'rgba(80,255,150,1)', box: 'rgba(80,255,150,1)',
   circle: 'rgba(80,255,150,1)', arrow: 'rgba(255,130,80,1)',
@@ -21,14 +30,22 @@ const VEIL_DEFAULT = {
 };
 function addBlock(id, draw, durMs) {
   veilBlocks.set(id, { draw, start: performance.now(), dur: durMs });
+  if (typeof requestFrame === 'function') requestFrame();   // 叫醒调度器来画
 }
 function removeBlock(id) { veilBlocks.delete(id); }
+// 一帧里多块 veil（弹幕/箭头/标记）各自调用 geometry() 的其实是同一个瞬间：
+// 缓存当帧的结果，别重复读布局.
+let _geomCache = null;
+let _geomFrame = 0;
 function geometry() {
+  if (_geomFrame === veilFrameSeq && _geomCache) return _geomCache;
   const out = {};
   items.forEach((it) => {
     const r = it.slot.getBoundingClientRect();
     out[it.id] = { x: r.x, y: r.y, w: r.width, h: r.height };
   });
+  _geomCache = out;
+  _geomFrame = veilFrameSeq;
   return out;
 }
 const REGION = {
@@ -151,9 +168,16 @@ function veilPaint(id, script, item, durMs, color) {
   }, durMs);
 }
 
-function veilLoop() {
-  requestAnimationFrame(veilLoop);   // 自续帧：boot.js 只负责点火一次
-  const now = performance.now();
+let veilDrawn = false;
+let veilFrameSeq = 0;
+function stepVeilFrame(now) {
+  if (!frameActive()) return false;
+  veilFrameSeq++;
+  if (!veilBlocks.size) {
+    // 没有手势块时不该每帧清一张全屏 canvas：只在从"有"变"无"的那一次清掉.
+    if (veilDrawn) { vctx.clearRect(0, 0, viewW, viewH); veilDrawn = false; }
+    return false;
+  }
   vctx.clearRect(0, 0, viewW, viewH);
   veilBlocks.forEach((b, id) => {
     const age = now - b.start;
@@ -163,4 +187,6 @@ function veilLoop() {
     b.draw(vctx, veilAlpha(b, now), age);
   });
   vctx.globalAlpha = 1;
+  veilDrawn = true;
+  return true;
 }

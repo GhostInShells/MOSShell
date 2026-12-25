@@ -40,17 +40,23 @@ function _placeBubbles() {
   el.style.right = (window.innerWidth - r.left + 16) + 'px';
 }
 
+let _activeBubble = '';
 function _showBubble(id) {
+  if (_activeBubble === id) return;      // 同一个气泡还在屏上：delta 再来也不必碰 DOM
   const el = document.getElementById(id);
   if (!el) return;
+  // 几何只在气泡从无到有那一刻量一次；流式 delta 每 token 都来查布局是纯浪费
+  // （窗口变化由 resize / ResizeObserver / MutationObserver 负责重新锚定）.
   _placeBubbles();
   // 位置只有一个：新的 thinking/answer/tool 气泡接管，其余立刻退场，绝不同时叠着。
   for (const other of ['bubble-thinking', 'bubble-answer', 'bubble-tool', 'bubble-expect']) {
     if (other !== id) document.getElementById(other)?.classList.remove('on');
   }
   el.classList.add('on');
+  _activeBubble = id;
 }
 function _hideBubble(id) {
+  if (_activeBubble === id) _activeBubble = '';
   const el = document.getElementById(id);
   if (el) el.classList.remove('on');
 }
@@ -70,31 +76,47 @@ function setToolBubble(text) {
   const el = document.getElementById('bubble-tool');
   if (!el) return;
   const label = (text || '').trim();
-  if (!label) { _hideBubble('bubble-tool'); return; }
+  if (!label) {
+    if (el.classList.contains('on')) _hideBubble('bubble-tool');
+    return;
+  }
   const t = el.querySelector('.bubble-text');
   if (t) t.textContent = label;
   _showBubble('bubble-tool');
 }
 
-function _paintBubbles() {
-  const thinkEl = document.getElementById('bubble-thinking');
-  const answerEl = document.getElementById('bubble-answer');
-  if (thinkEl) {
-    const text = _reasonBlockText('reasoning');
-    const t = thinkEl.querySelector('.bubble-text');
-    if (t && t.textContent !== text) { t.textContent = text; t.scrollTop = t.scrollHeight; }
+// 气泡的文本节点缓存起来：流式 delta 一 token 一次，别每次都 querySelector.
+const _bubbleTextEls = {};
+function _bubbleTextEl(id) {
+  let t = _bubbleTextEls[id];
+  if (!t || !t.isConnected) {
+    const box = document.getElementById(id);
+    t = box ? box.querySelector('.bubble-text') : null;
+    if (t) _bubbleTextEls[id] = t;
   }
-  if (answerEl) {
+  return t;
+}
+function _paintBubbles() {
+  const t1 = _bubbleTextEl('bubble-thinking');
+  if (t1) {
+    const text = _reasonBlockText('reasoning');
+    if (t1.textContent !== text) { t1.textContent = text; t1.scrollTop = t1.scrollHeight; }
+  }
+  const t2 = _bubbleTextEl('bubble-answer');
+  if (t2) {
     const text = _reasonBlockText('content');
-    const t = answerEl.querySelector('.bubble-text');
-    if (t && t.textContent !== text) { t.textContent = text; t.scrollTop = t.scrollHeight; }
+    if (t2.textContent !== text) { t2.textContent = text; t2.scrollTop = t2.scrollHeight; }
   }
 }
 
+let _reasonIconState = null;
 function syncReasoningIcon() {
   const b = document.getElementById('nav-reasoning');
   if (!b) return;
   const active = reasonSource === 'reasoning';
+  const key = (active ? 1 : 0) + '|' + (drawerKind === 'reasoning' ? 1 : 0);
+  if (_reasonIconState === key) return;      // 没变就别每 token 重写一遍
+  _reasonIconState = key;
   b.classList.toggle('on', active || drawerKind === 'reasoning');
   b.classList.toggle('streaming', active);
   b.dataset.hint = active
@@ -122,9 +144,20 @@ function onStreamDelta(f) {
   _clearHideTimer(stream);
   if (stream === 'reasoning') _showBubble('bubble-thinking');
   else _showBubble('bubble-answer');
-  _paintBubbles();
+  // 一个 token 一次 textContent + scrollTop 会让布局每 token 抖一次：合并到每帧画一次.
+  _scheduleStreamPaint();
   syncReasoningIcon();
-  if (drawerKind === 'reasoning') liveUpdateReasoningDrawer();
+}
+
+let _streamPaintQueued = false;
+function _scheduleStreamPaint() {
+  if (_streamPaintQueued) return;
+  _streamPaintQueued = true;
+  requestAnimationFrame(() => {
+    _streamPaintQueued = false;
+    _paintBubbles();
+    if (drawerKind === 'reasoning') liveUpdateReasoningDrawer();
+  });
 }
 
 function onStreamEnd(f) {
@@ -136,6 +169,7 @@ function onStreamEnd(f) {
   }
   // answer lingers longer than thinking: it is what someone looked up to read.
   _scheduleHide(stream, stream === 'content' ? 9000 : 1600);
+  _paintBubbles();           // 最后一段文字立刻落上（不等下一帧）
   if (drawerKind === 'reasoning' || drawerKind === 'notes') renderDrawer();
   syncReasoningIcon();
 }

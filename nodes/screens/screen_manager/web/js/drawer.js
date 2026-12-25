@@ -130,6 +130,14 @@ function applyJournal(f) {
       askItems.push(e);
     }
   }
+  // 回填也必须受实时路径的同一套上限约束 —— 服务端 journal 很长时，重连/刷新
+  // 不能一次性把几千条灌进内存.
+  if (talkLog.length > 300) talkLog.splice(0, talkLog.length - 300);
+  if (eventLog.length > 300) eventLog.splice(0, eventLog.length - 300);
+  if (askItems.length > 200) askItems.splice(0, askItems.length - 200);
+  if (typeof REASON_KEEP_BLOCKS === 'number' && reasonBlocks.length > REASON_KEEP_BLOCKS) {
+    reasonBlocks.splice(0, reasonBlocks.length - REASON_KEEP_BLOCKS);
+  }
   if (f.ask) applyQa(f.ask); else clearQa();
   if (typeof syncReasoningIcon === 'function') syncReasoningIcon();
   if (drawerKind === 'notes' || drawerKind === 'talk' || drawerKind === 'reasoning') renderDrawer();

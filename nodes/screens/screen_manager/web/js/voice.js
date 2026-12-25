@@ -144,9 +144,12 @@ function syncVoiceUI() {
   voiceModesEl?.classList.toggle('open', voiceModesOpen);
 
   const speaking = speechPlaying;
+  const listening = !speaking && micMode === 'free_auto' && micOn;
   voiceBig.classList.toggle('speaking', speaking);
-  voiceBig.classList.toggle('listening', !speaking && micMode === 'free_auto' && micOn);
+  voiceBig.classList.toggle('listening', listening);
   voiceBig.classList.toggle('holding', !speaking && micMode === 'ptt' && micOn);
+  // 自由聆听时底部那条虚线安全线（DOM/CSS，合成器呼吸）也由同一个状态管.
+  document.body.classList.toggle('listening-free', listening);
 
   if (speaking) {
     voiceBig.innerHTML = ICON_STOP;
@@ -167,6 +170,8 @@ function syncVoiceUI() {
     voicePttKey.classList.toggle('on', micMode === 'ptt' && pttHolding && !speaking);
     voicePttKey.classList.toggle('hidden', micMode !== 'ptt' || speaking);
   }
+  // 图标的状态跟着同一个 sync 走：说话/听/思考/空闲 都在这里切换，不再靠 800ms 轮询.
+  if (typeof updateGhostIcon === 'function') updateGhostIcon();
 }
 
 function isEditableTarget(t) {
@@ -440,12 +445,17 @@ function applyContext(c) {
 
 function updateGhostIcon() {
   if (!voiceGhostIcon) return;
+  // 写前比较：同一个值重写 dataset 也会让样式失效；没变就不碰 DOM.
+  let pct = '';
+  let soon = '';
   if (ghostContext && ghostContext.window > 0 && ghostContext.percent != null) {
-    voiceGhostIcon.dataset.pct = Math.round(ghostContext.percent) + '%';
-    voiceGhostIcon.dataset.soon = ghostContext.soon ? '1' : '0';
-  } else {
-    voiceGhostIcon.dataset.pct = '';
-    delete voiceGhostIcon.dataset.soon;
+    pct = Math.round(ghostContext.percent) + '%';
+    soon = ghostContext.soon ? '1' : '0';
+  }
+  if (voiceGhostIcon.dataset.pct !== pct) voiceGhostIcon.dataset.pct = pct;
+  if ((voiceGhostIcon.dataset.soon || '') !== soon) {
+    if (soon) voiceGhostIcon.dataset.soon = soon;
+    else delete voiceGhostIcon.dataset.soon;
   }
   let st = 'idle';
   if (speechPlaying) st = 'speaking';
@@ -459,8 +469,8 @@ function updateGhostIcon() {
     voiceGhostIcon.innerHTML = GHOST_ICONS[st];
   }
 }
-// 状态图标: 按 说话/听/思考/空闲 在 Ghost SVG 之间切换.
-setInterval(updateGhostIcon, 800);
+// 状态图标: 按 说话/听/思考/空闲 在 Ghost SVG 之间切换 —— 事件驱动：speech/mic 变化走
+// syncVoiceUI，思考心跳走 ghostBeat() 自己排的熄灭定时器，context 走 applyContext.
 updateGhostIcon();
 // 展开/收起时保住 Ghost 图标在屏幕上的位置: 面板以右下角锚定, 变高时正常会整体往上顶
 // (图标在最上面就会弹起来). 这里量一下图标 before/after 的 top, 把 bottom 补偿掉 ——

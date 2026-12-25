@@ -24,6 +24,7 @@ function layoutDesktop() {
 }
 
 function syncDiscs() {
+  if (typeof requestFrame === 'function') requestFrame();
   discs.length = 0;
   // 最近的靠中心：desktopIds 是老在前，倒序让 k=0 = 最近出现的那个。
   [...desktopIds].reverse().forEach((id) => {
@@ -111,16 +112,22 @@ desktop.addEventListener('click', (e) => {
   }
 });
 
-// ---- 物理循环（desktop 与 bg 共享一个 rAF） ----
+// ---- 物理步进（由 core.js 的按需帧调度器驱动） ----
 let lastT = performance.now();
-function desktopLoop() {
-  requestAnimationFrame(desktopLoop);   // 自续帧：boot.js 只负责点火一次
-  const now = performance.now();
+let desktopDrawn = false;
+function stepDesktopFrame(now) {
+  if (!frameActive()) { lastT = now; return false; }
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   if (discs.length && !poolEl.classList.contains('on')) {
     stepDiscs(dt);
     drawDiscs();
-  } else {
-    dctx.clearRect(0, 0, viewW, viewH);
+    desktopDrawn = true;
+    return true;
   }
+  if (desktopDrawn) {
+    // 没有圆盘（或者池子在场、desktop 本身 display:none）时只清一次，不再每帧 clear.
+    dctx.clearRect(0, 0, viewW, viewH);
+    desktopDrawn = false;
+  }
+  return false;
 }

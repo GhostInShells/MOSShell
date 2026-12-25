@@ -22,7 +22,10 @@ function route(f) {
     case 'state': {
       if ('thinking' in f) {
         if (f.thinking) { ghostBeat(); setExpect(''); }
-        else ghostBeatAt = 0;          // an explicit idle: off now, not in K seconds
+        else {
+          ghostBeatAt = 0;             // an explicit idle: off now, not in K seconds
+          if (typeof updateGhostIcon === 'function') updateGhostIcon();
+        }
         // 屏幕顶上那条灯是给人的第一眼；站在桌面上的那一个也要有这个状态：
         // 想事情的时候挠挠头、冒个问号。同一份事实，两处表达。
         presencePost({ type: 'moss:think', on: !!f.thinking });
@@ -273,6 +276,7 @@ function route(f) {
         });
       }
       st.textContent = `#${arena || 'desktop'} · ${f.sample.role} ${f.sample.rms_db.toFixed(0)}dB`;
+      if (typeof requestFrame === 'function') requestFrame();   // 新音频帧：把 bg 唤醒
       break;
     }
     case 'notice': {
