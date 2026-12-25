@@ -526,6 +526,31 @@ class TestDoloresRun:
         assert collected[3].content == "the answer text"
 
     @pytest.mark.asyncio
+    async def test_hard_abort_stops_the_run_at_the_next_safe_boundary(self):
+        """硬阈值: ego 请求收线后, logos 在下一个事件边界就返回, 不再消费后续事件."""
+        import asyncio
+
+        session = FakeRunSession()
+        ego = FakeRunEgo(session)
+        run = self._run(session=session, ego=ego, thinking=FakeRunThinking())
+        calls = {"n": 0}
+
+        def _hard() -> bool:
+            calls["n"] += 1
+            return calls["n"] >= 3
+
+        ego.hard_abort_requested = _hard
+        async with run:
+            await session.emit(dsh_event("turn/start", {"turn": 1}, seq=1))
+            await session.emit(self._text_chunk("never reached", seq=2))
+
+            async def _drain():
+                return [e async for e in run.logos()]
+
+            collected = await asyncio.wait_for(_drain(), 1.0)
+        assert [e.event for e in collected] == ["ghost/lifecycle/thinking"]
+
+    @pytest.mark.asyncio
     async def test_logos_emits_reasoning_delta_then_content_delta(self):
         """reasoning-delta 与 text-delta 各自成为原生 ghost event, 顺序按到达."""
         session = FakeRunSession()

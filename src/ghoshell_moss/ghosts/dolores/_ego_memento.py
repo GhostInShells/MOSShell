@@ -198,18 +198,32 @@ class EgoMementoConfig(BaseModel):
         description="T: 达此值强制建锚点. 置 0 = 每 turn commit (验证期用).",
     )
     compact_tokens: int = Field(
-        default=600_000,
+        default=800_000,
         description=(
-            "C: 上下文**绝对**窗口上限 (最近一次调用的 prompt 大小). 达此值且上一 run 有效时, "
-            "下一个 run 启动前做 compact (原地 surface replace, 替换内容 = memory 视图). "
-            "应设成实际模型 context window 的某比例 (架构师量级 400k-800k, 取中位). 0 = 关闭自动 compact."
+            "C: 上下文**硬**上限 (最近一次调用的 prompt 大小) 与百分比分母. 达此值: run 边界做 "
+            "compact (原地 surface replace, 替内容 = memory 视图); turn 中到达则强制结束当前 "
+            "turn 并在下一帧 compact (硬阈值). 0 = 关闭自动 compact."
         ),
     )
-    compact_warn_ratio: float = Field(
-        default=0.85,
+    compact_warn_tokens: int = Field(
+        default=450_000,
         description=(
-            "上下文用到 compact_tokens 的这个比例即视为 'compact soon' (GhostContext.soon 与 "
-            "context named notice 共用). 不触发压缩本身, 只提前告警一次."
+            "软阈值: prompt 到的 token 数, 跨过时 `context` named notice 提示 "
+            "memento:commit(op=\"replan\") (模型自行选择, 不强制压缩). 0 = 不提示."
+        ),
+    )
+    idle_ping_seconds: float = Field(
+        default=270.0,
+        description=(
+            "idle warm ping: thinking 结束后静默这么多秒就做一次 off-record ping 预热前缀缓存; "
+            "thinking 开始即取消计时. 4.5 分钟 = provider 前缀缓存窗口. 0 = 关闭."
+        ),
+    )
+    idle_replan_pings: int = Field(
+        default=2,
+        description=(
+            "超过软阈值且连续 idle warm ping 达到此次数时, 给自己发一条 notify signal 提醒 "
+            "主动 replan 后 wait. 0 = 不提醒."
         ),
     )
     note_max_tokens: int = Field(

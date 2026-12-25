@@ -362,6 +362,7 @@ class DoloresEgo:
             logger: logging.Logger | None = None,
             default_thinking_effort: str = "",
             quick_replies: Iterable[QuickReply] = (),
+            ping_tasks: Any = None,
     ) -> None:
         """Construct before the ghost enters its lifecycle; side-effect free (no httpx / session / matrix.processes).
 
@@ -380,8 +381,11 @@ class DoloresEgo:
         :param default_thinking_effort: boot-time thinking depth declaration (from startup doc). Empty =
             declare nothing — the depth stays whatever dsh/UI holds.
         :param quick_replies: preset quick replies (from startup doc) for moss_reply_first(quick=KEY).
+        :param ping_tasks: optional ``EmanationTasks`` used for the idle warm ping (the runtime
+            injects its shared instance; tests pass a fake or None).
         """
         self._launcher = launcher
+        self._ping_tasks = ping_tasks
         self._ctx = ctx
         self._facade = facade
         self._config = config
@@ -470,6 +474,12 @@ class DoloresEgo:
         # 这次 compact 是否整段不留 tail (replan). 只在 compact 判定那一瞬间有效, 用完即清 ——
         # 否则一次 replan 会给后面的阈值压缩留下一个错误的切点.
         self._compact_no_tail: bool = False
+        # 硬阈值触发: turn 中窗口撞到 compact_tokens → 当前 run 收线, 下一帧强制 compact (保留 tail).
+        self._compact_hard: bool = False
+        # idle warm ping: thinking 结束后静默计时器. 每次 thinking start 取消并清零计数.
+        self._idle_ping_task: asyncio.Task[None] | None = None
+        self._idle_pings: int = 0
+        self._idle_replan_sent: bool = False
         # compact 已发往 plugin、epoch 尚未开启时的 outcome 暂存. 取消可能落在 RPC 中间:
         # 插件可能已经换了 surface, 而调用方还没拿到返回值 —— 由下一帧取走并补开 epoch.
         self._compact_outcome: CompactOutcome | None = None
@@ -652,6 +662,7 @@ class DoloresEgo:
         answer。区间为空 (上一锚点就落在最后一个 turn) 时不落锚点 —— 不造空 commit。
         """
         self.cancel_wait_timeout()
+        self._cancel_idle_ping()
         if exc_type is None:
             try:
                 note = (
@@ -1008,6 +1019,80 @@ class DoloresEgo:
 
     # ── commit (锚点; 慢的 message 生产归 manager 的 sidecar) ──────────
 
+    # ── idle warm ping (prefix cache) ─────────────────────────────────
+
+    def _cancel_idle_ping(self) -> None:
+        task, self._idle_ping_task = self._idle_ping_task, None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _arm_idle_ping(self) -> None:
+        """Arm the idle timer after thinking ends; thinking start cancels it."""
+        self._cancel_idle_ping()
+        seconds = self._idle_ping_seconds()
+        if seconds <= 0 or self._ego_session_id is None:
+            return
+        try:
+            self._idle_ping_task = asyncio.create_task(self._idle_ping_loop(seconds))
+        except RuntimeError:  # no running loop (sync test helpers / shutdown)
+            self._idle_ping_task = None
+
+    async def _idle_ping_loop(self, seconds: float) -> None:
+        try:
+            while True:
+                await asyncio.sleep(seconds)
+                if self._thinking_event.is_set():
+                    return
+                await self._warm_ping()
+                self._idle_pings += 1
+                self._maybe_signal_idle_replan()
+        except asyncio.CancelledError:
+            pass
+
+    async def _warm_ping(self) -> None:
+        """One minimal off-record ping — keeps the ego session's prefix cache warm."""
+        tasks = self._ping_tasks
+        if tasks is None or self._ego_session_id is None:
+            return
+        try:
+            from ghoshell_moss.deepseek_harness.v0_2_0 import DshSessionAnchor
+
+            anchor = DshSessionAnchor(
+                session_id=self._ego_session_id,
+                turn=self._last_turn or None,
+                seq=self._last_turn_seq,
+            )
+            await tasks.ping(anchor)
+        except Exception:  # noqa: BLE001 — a warm ping never breaks the ghost
+            self._logger.info("ego idle warm ping failed", exc_info=True)
+
+    def _maybe_signal_idle_replan(self) -> None:
+        """Over soft limit after enough idle pings → notify self to replan and wait."""
+        if self._idle_replan_sent or self._signal_broadcast is None:
+            return
+        limit = self._idle_replan_pings()
+        if limit <= 0 or self._idle_pings < limit or not self._over_soft_limit():
+            return
+        self._idle_replan_sent = True
+        soft = self._compact_warn_tokens()
+        content = (
+            f"Context is over the soft limit ({_fmt_token_count(self._window_size)} tokens, "
+            f"soft {_fmt_token_count(soft)}) and {self._idle_pings} idle warm pings have passed. "
+            f"This is a quiet moment: commit a replan anchor now (memento:commit(op=\"replan\")) "
+            f"and then wait_next — folding while idle is cheaper than waking into a heavy, cold context."
+        )
+        from ghoshell_moss.signals import NotifySignalMeta
+
+        signal = NotifySignalMeta().to_signal(
+            Message.new(tag="ego_notice").with_content(content),
+            description="[ego] idle over soft context limit — replan and wait",
+        )
+        try:
+            self._signal_broadcast(signal)
+        except Exception:  # noqa: BLE001
+            self._idle_replan_sent = False
+            self._logger.exception("idle replan signal broadcast failed")
+
     async def _on_assistant_message(self, event: SessionEvent) -> None:
         """assistant/message 回调 — 缓存最后一轮文本, 并用 usage 累加增量 token.
 
@@ -1046,6 +1131,17 @@ class DoloresEgo:
             self._growth += max(0, window - self._last_window)
             self._last_window = window
         self._usage_missing_count = 0
+        # 硬阈值: turn 中撞到 compact_tokens → 让当前 run 在下一个安全边界收线, 下一帧强制
+        # compact (保留 tail). 这是系统兜底, 没有命令面: 软阈值已经提醒过, 这里不再给选择.
+        cfg = getattr(self._memento_manager, "config", None)
+        hard = int(getattr(cfg, "compact_tokens", 0) or 0)
+        if hard > 0 and window >= hard and not self._pending_compact:
+            self._pending_compact = True
+            self._compact_hard = True
+            self._logger.warning(
+                "context hit hard limit %s (window=%s) — cutting this turn after the current safe boundary",
+                hard, window,
+            )
 
     # ── ghost/context (window accounting → GhostContext) ─────────────
 
@@ -1054,13 +1150,35 @@ class DoloresEgo:
         cfg = getattr(self._memento_manager, "config", None)
         return int(getattr(cfg, "compact_tokens", 0) or 0)
 
-    def _compact_warn_ratio(self) -> float:
-        """上下文用到窗口的多少即视为 compact soon (默认 0.85)."""
+    def _compact_warn_tokens(self) -> int:
+        """软阈值 (绝对 token): 跨过时 `context` notice 提醒 replan; 0 = 不提示."""
         cfg = getattr(self._memento_manager, "config", None)
         try:
-            return float(getattr(cfg, "compact_warn_ratio", 0.85) or 0.85)
+            return int(getattr(cfg, "compact_warn_tokens", 450_000) or 0)
         except (TypeError, ValueError):
-            return 0.85
+            return 450_000
+
+    def _idle_ping_seconds(self) -> float:
+        cfg = getattr(self._memento_manager, "config", None)
+        try:
+            return float(getattr(cfg, "idle_ping_seconds", 270.0) or 0.0)
+        except (TypeError, ValueError):
+            return 270.0
+
+    def _idle_replan_pings(self) -> int:
+        cfg = getattr(self._memento_manager, "config", None)
+        try:
+            return int(getattr(cfg, "idle_replan_pings", 2) or 0)
+        except (TypeError, ValueError):
+            return 2
+
+    def hard_abort_requested(self) -> bool:
+        """Whether the current run must stop at the next safe boundary (hard window cap)."""
+        return self._compact_hard
+
+    def _over_soft_limit(self) -> bool:
+        soft = self._compact_warn_tokens()
+        return bool(soft > 0 and self._window_size >= soft)
 
     async def refresh_anchor_coord(self) -> None:
         """Read the last anchor coordinate from memento — not from git, and not only from
@@ -1111,8 +1229,10 @@ class DoloresEgo:
         used = int(getattr(usage, "inputTokens", 0) or 0) + int(
             getattr(usage, "cacheReadTokens", 0) or 0
         )
+        soft = self._compact_warn_tokens()
         soon = bool(
-            (window > 0 and used >= self._compact_warn_ratio() * window)
+            (window > 0 and soft > 0 and used >= soft)
+            or (window > 0 and soft <= 0 and used >= window)
             or self._pending_compact
         )
         if soon:
@@ -1153,14 +1273,16 @@ class DoloresEgo:
         output = int(getattr(usage, "outputTokens", 0) or 0)
         used = int(getattr(usage, "inputTokens", 0) or 0) + cache_read
         percent = (used / window * 100.0) if window > 0 else 0.0
+        soft = self._compact_warn_tokens()
         soon = bool(
-            (window > 0 and used >= self._compact_warn_ratio() * window)
+            (window > 0 and soft > 0 and used >= soft)
+            or (window > 0 and soft <= 0 and used >= window)
             or self._pending_compact
         )
         if window > 0:
             left = max(window - used, 0)
             tail = (
-                f"compact soon, {_fmt_token_count(left)} left"
+                f"over soft limit, {_fmt_token_count(left)} left to hard limit"
                 if soon else
                 f"compact at {_fmt_token_count(compact_at)}, {_fmt_token_count(left)} left"
             )
@@ -1456,7 +1578,7 @@ class DoloresEgo:
         Threshold compaction stays out: it is a system decision, and the next frame it would
         open has no owner waiting for it.
         """
-        return self._pending_compact and self._compact_no_tail
+        return self._pending_compact and (self._compact_no_tail or self._compact_hard)
 
     async def on_run_exit(self, valid: bool) -> None:
         """run 边界回调 —— 只在**有效** run (无异常 / 无中断 abort) 之后确认是否要 compact.
@@ -1466,8 +1588,9 @@ class DoloresEgo:
         达标且存在 SCS（至少两个 commit）→ 置位，交给下一个 run 启动时执行。
         """
         if not valid:
-            self._pending_compact = False
-            self._compact_no_tail = False
+            if not self._compact_hard:
+                self._pending_compact = False
+                self._compact_no_tail = False
             return
         manager = self._memento_manager
         if self._compact_no_tail:
@@ -1491,6 +1614,8 @@ class DoloresEgo:
         if not self._pending_compact:
             return None
         self._pending_compact = False
+        hard = self._compact_hard
+        self._compact_hard = False
         keep_tail = not self._compact_no_tail
         self._compact_no_tail = False
         # 这一帧的 notice 用完即清: 折叠只发生一次, 上一句不能漏进后面的阈值压缩.
@@ -1516,11 +1641,14 @@ class DoloresEgo:
                 # A supplement failure must not block the cut: the epoch opens without it.
                 self._logger.exception("dolores compact: supplement unavailable — opening without it")
                 supplement = []
+        reason = "hard" if hard else ("threshold" if keep_tail else "replan")
         notice = self._compact_notice(
-            reason="threshold" if keep_tail else "replan", coord=tip_coord, last=fold_last,
+            reason=reason, coord=tip_coord, last=fold_last,
         )
         self._last_compact_coord = tip_coord or ""
-        self._last_compact_kind = "auto" if keep_tail else "manual"
+        self._last_compact_kind = (
+            "auto·hard" if hard else ("auto" if keep_tail else "manual")
+        )
         outcome = CompactOutcome(memento=memento, supplement=supplement)
         # 请求发出前先暂存: 取消落在 RPC 中间时, 插件可能已经换了 surface, 而调用方还没拿到返回值.
         self._compact_outcome = outcome
@@ -1572,6 +1700,17 @@ class DoloresEgo:
             attrs += f' at="{coord}"'
         if reason == "replan":
             lead = f"You released your attention into {coord}; the conversation up to it is gone."
+            if last:
+                lead += f' Your last line: "{html.escape(last, quote=False)}"'
+        elif reason == "hard":
+            lead = (
+                f"Your context hit the hard limit mid-turn; the turn was cut before the next step. "
+                f"The conversation before {coord} is folded away and {coord} stays as the live tail. "
+                f"Check whether your last action finished before continuing."
+                if coord else
+                "Your context hit the hard limit mid-turn; the turn was cut before the next step. "
+                "Check whether your last action finished before continuing."
+            )
             if last:
                 lead += f' Your last line: "{html.escape(last, quote=False)}"'
         else:
@@ -1724,6 +1863,9 @@ class DoloresEgo:
             effort = ""
         self._state.thinking = True
         self._state.thinking_since = time.monotonic()
+        self._cancel_idle_ping()
+        self._idle_pings = 0
+        self._idle_replan_sent = False
         self._context_notice_line = self._compose_context_notice()
         await self._lifecycle.fire_thinking_start(
             ThinkingStartEvent(seq=thinking_seq, turn=self._last_turn, effort=effort)
@@ -1803,6 +1945,7 @@ class DoloresEgo:
             self._lifecycle.fire_thinking_exit(
                 ThinkingExitEvent(seq=thinking_seq, ok=ok)
             )
+            self._arm_idle_ping()
 
     def _context_message(self, moment: Moment, moment_id: str) -> Message | None:
         """context slot — as_moment_message excluding percept/hint (echoes/dynamic/executing).

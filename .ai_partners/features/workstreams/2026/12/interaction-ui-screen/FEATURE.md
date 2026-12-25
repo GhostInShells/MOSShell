@@ -217,8 +217,11 @@ thirdgerb 定，moss 排版：
   `memento` 状态机（无 / `warn: … since <coord>` / `commit queued` / `committed at <coord>`），
   阈值默认提到 `warn_tokens=150k` / `force_tokens=250k`；last coord 从 memento `branch_stats()`
   读（`refresh_anchor_coord`），折叠/重启后不依赖本 session 记忆。`context` cadence：thinking
-  enter 基线（带 last compact）/ 跨 `compact_warn_ratio=0.85` 的 soon 行 / 刚压缩后的 compacted 行；
-  `GhostContext.soon = used >= ratio*window or pending_compact`，content 写 `compact soon, Nk left`。
+  enter 基线（带 last compact）/ 跨软阈值 `compact_warn_tokens=450k` 的 soon 行 / 刚压缩后的
+  compacted 行；`GhostContext.soon = used >= 软阈值 or pending_compact`。
+  硬上限 `compact_tokens=800k`：turn 中撞到就在安全边界收线当前 turn 并强制 compact（保留
+  tail，fold notice 标 `auto·hard`）；idle warm ping（`idle_ping_seconds=270`，thinking end
+  起算、start 取消）+ 超软阈值 ping 达 `idle_replan_pings=2` 发 notify signal 提醒 replan 后 wait。
   旧的 `warn_notice` / `committed_notice` 消息型 notice 退役，`_frame_notices` 保留其余用途。
 - **GhostToolCall**：wire event 回到 `ghost/tool/call`，`protocol` 默认 `dsh/tool/call`，新增 `raw`
   保留 dsh 原始 payload；`_PUBLISHED_EVENT_NAMES` 与 screen 消费者同步（兼容旧 `dsh/tool/call`）。

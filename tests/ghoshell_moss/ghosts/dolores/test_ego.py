@@ -959,6 +959,18 @@ class TestDoloresEgoCommit:
         assert line is not None and line.startswith("warn: 150k tokens uncommitted since 1-1"), line
 
     @pytest.mark.asyncio
+    async def test_hard_limit_requests_turn_cut_and_compacts_with_tail(self, tmp_path: Path):
+        """turn 中窗口撞到 compact_tokens → 标 hard abort + pending compact + 下一帧自开."""
+        ego, memento = self._set_up(tmp_path, force_tokens=10 ** 9)
+        ego._memento_manager.config.compact_tokens = 800_000
+        ego._memento_manager.config.compact_warn_tokens = 450_000
+        await ego._on_assistant_message(self._assistant_message(1, input_tokens=100))
+        await ego._on_assistant_message(self._assistant_message(2, input_tokens=800_000))
+        assert ego.hard_abort_requested() is True
+        assert ego._pending_compact is True and ego._compact_hard is True
+        assert ego.fold_wants_next_frame() is True
+
+    @pytest.mark.asyncio
     async def test_usage_drives_force_commit_and_resets_window(self, tmp_path: Path):
         """增量达 T 强制落锚; 提交后增量归零, 下一笔从零重新预算 (不是按绝对窗口)."""
         ego, memento = self._set_up(tmp_path, force_tokens=200, warn_tokens=100)
@@ -1448,30 +1460,30 @@ class TestGhostContextSnapshot:
         assert ctx is not None and "compacted" in ctx.content and ctx.used == 0
         assert ego.take_compacted_context() is None
 
-    def test_context_soon_uses_compact_warn_ratio(self):
+    def test_context_soon_uses_compact_warn_tokens(self):
         ego = self._ego()
         ego._memento_manager.config = SimpleNamespace(
-            compact_tokens=600_000, compact_warn_ratio=0.85)
-        ego._last_usage = SimpleNamespace(inputTokens=509_000, cacheReadTokens=0)
+            compact_tokens=800_000, compact_warn_tokens=450_000)
+        ego._last_usage = SimpleNamespace(inputTokens=449_000, cacheReadTokens=0)
         assert ego.context_snapshot().soon is False
-        ego._last_usage = SimpleNamespace(inputTokens=510_000, cacheReadTokens=0)
+        ego._last_usage = SimpleNamespace(inputTokens=450_000, cacheReadTokens=0)
         assert ego.context_snapshot().soon is True
-        assert "compact soon, 90k left" in ego.context_snapshot().content
+        assert "over soft limit, 350k left to hard limit" in ego.context_snapshot().content
 
     def test_context_notice_baseline_soon_and_compacted(self):
         ego = self._ego()
         ego._memento_manager.config = SimpleNamespace(
-            compact_tokens=600_000, compact_warn_ratio=0.85)
+            compact_tokens=800_000, compact_warn_tokens=450_000)
         ego._last_usage = SimpleNamespace(inputTokens=42_000, cacheReadTokens=0)
-        assert ego._compose_context_notice() == "context: 42k / 600k (7%)"
+        assert ego._compose_context_notice() == "context: 42k / 800k (5%)"
         # baseline names the last compact when one happened before
         ego._last_compact_coord = "1-1211"
         ego._last_compact_kind = "auto"
         assert "last compact at 1-1211 (auto)" in ego._compose_context_notice()
-        # crossing the warn ratio writes the one-line hint
-        ego._last_usage = SimpleNamespace(inputTokens=510_000, cacheReadTokens=0)
+        # crossing the soft threshold writes the one-line hint (no forced compaction)
+        ego._last_usage = SimpleNamespace(inputTokens=450_000, cacheReadTokens=0)
         line = ego._compose_context_notice()
-        assert "510k / 600k (85%)" in line and "compact soon" in line
+        assert "450k / 800k (56%)" in line and "compact soon" in line
         assert 'memento:commit(op="replan")' in line
         # right after a compact the new epoch opens with the compacted line
         ego._last_compact_kind = "manual"
@@ -1479,3 +1491,45 @@ class TestGhostContextSnapshot:
         line = ego._compose_context_notice()
         assert line.startswith("context: compacted at 1-1211 (manual)")
         assert "reread the fold" in line
+
+    @pytest.mark.asyncio
+    async def test_idle_warm_ping_calls_the_injected_tasks(self):
+        from types import SimpleNamespace
+
+        ego = _make_ego()
+        ego._ego_session_id = "s1"
+        ego._last_turn = 3
+        ego._last_turn_seq = 42
+        seen = []
+
+        class _Tasks:
+            async def ping(self, anchor):
+                seen.append(anchor)
+                return ""
+
+        ego._ping_tasks = _Tasks()
+        await ego._warm_ping()
+        assert len(seen) == 1
+        assert seen[0].session_id == "s1" and seen[0].seq == 42
+
+    def test_idle_replan_signal_requires_over_soft_and_enough_pings(self):
+        sent = []
+        ego = _make_ego()
+        ego._memento_manager.config = SimpleNamespace(
+            compact_tokens=800_000, compact_warn_tokens=450_000, idle_replan_pings=2)
+        ego.bind_signal_broadcast(sent.append)
+        ego._window_size = 450_000
+        ego._idle_pings = 1
+        ego._maybe_signal_idle_replan()
+        assert sent == []
+        ego._idle_pings = 2
+        ego._maybe_signal_idle_replan()
+        assert len(sent) == 1
+        assert "replan" in sent[0].messages[0].contents[0]["text"]
+        # only once per idle stretch
+        ego._maybe_signal_idle_replan()
+        assert len(sent) == 1
+        ego._window_size = 100_000
+        ego._idle_replan_sent = False
+        ego._maybe_signal_idle_replan()
+        assert len(sent) == 1

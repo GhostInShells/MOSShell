@@ -1034,13 +1034,31 @@ class DoloresRun:
                 out.extend(flush_deltas())
             return out
 
+        def _hard_aborted() -> bool:
+            hook = getattr(self._ego, "hard_abort_requested", None)
+            return bool(callable(hook) and hook())
+
         try:
             while True:
                 # 消费一个 dsh turn 的事件, 直到 turn/end.
                 self._turn_end_noted = False
                 turn_aborted = False
                 while True:
+                    if _hard_aborted():
+                        # 硬阈值: 窗口撞到 compact_tokens → 在下一个安全边界收线, 不消费更多
+                        # dsh 事件; 下一帧由 fold_wants_next_frame 带 need_observe 打开并压缩.
+                        for delta in flush_deltas():
+                            yield delta
+                        for ev in context_events():
+                            yield ev
+                        return
                     event = await anext(events)
+                    if _hard_aborted():
+                        for delta in flush_deltas():
+                            yield delta
+                        for ev in context_events():
+                            yield ev
+                        return
                     # 转发先于 turn/end 判定: 那个判定会 break 内层循环, turn/end 必须在它之前 yield 出去.
                     if event.meta.type in _FORWARDED_DSH_EVENTS and not _is_own_tool_call(event):
                         for delta in flush_deltas():

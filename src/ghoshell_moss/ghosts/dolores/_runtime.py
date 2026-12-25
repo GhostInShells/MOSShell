@@ -1265,6 +1265,7 @@ class Dolores(Ghost):
                         self._startup_doc.quick_replies.items() if self._startup_doc is not None else ()
                     )
                 ),
+                ping_tasks=emanation_tasks,
             )
         )
         # bind the self-wake signal outlet to the MOSS session — matrix.session.add_signal routes to mindflow.

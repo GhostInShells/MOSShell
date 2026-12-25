@@ -16,12 +16,16 @@ memento:
   # 调试锚点数据时可临时置 force_tokens=0 (每 turn commit) —— 那只是本地临时开关, 不随仓库发布.
   force_tokens: 250000
   warn_tokens: 150000
-  # 上下文**绝对**窗口上限 (最近一次调用的 prompt 大小). 达此值且上一 run 有效时, 下一个 run
-  # 启动前原地 compact (surface replace 成 memory 视图), 保留最新一个 commit 的 span 作原文 tail.
-  # deepseek-flash 窗口 1M, 取 ~60% 留输出/思维余量. 0 = 关闭自动 compact.
-  compact_tokens: 600000
-  # 上下文用到 compact_tokens 的比例即视为 compact soon (告警一次; 不触发压缩).
-  compact_warn_ratio: 0.85
+  # 上下文**硬**上限 / 百分比分母 (最近一次调用的 prompt 大小). run 边界达此值做 compact;
+  # turn 中达此值强制收线当前 turn 并在下一帧 compact (系统兜底, 无命令面). 800k ≈ 1M 窗口的 80%.
+  # 0 = 关闭自动 compact.
+  compact_tokens: 800000
+  # 软阈值 (绝对 token): 跨过时 ghost named notice `context` 提醒主动 replan (不强制压缩).
+  compact_warn_tokens: 450000
+  # thinking 结束后静默多少秒做一次 off-record warm ping 预热前缀缓存 (4.5 分钟 = 缓存窗口); 0 关.
+  idle_ping_seconds: 270
+  # 超过软阈值且 idle warm ping 达到此次数 → 给自己发 notify signal 提醒 replan 后 wait; 0 关.
+  idle_replan_pings: 2
   # note 请求的输出上限 (thinking + title + body). 旁路用 low 思考档 — off 会换一条前缀缓存族.
   note_max_tokens: 4096
   # note 正文预算 —— 写进 commit note 规则, 给模型看的约束. title 另计.

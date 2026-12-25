@@ -29,17 +29,24 @@ commit 状态的单行状态机（状态 0 返回 None = 不出现）：
 
 - **thinking enter**（一个 frame，可含多个 turn）：基线一行
   `context: 42k / 600k (7%)`（有上次压缩则带 `· last compact at 1-1211 (auto)`）；
-- **跨过 warn 阈值**（`compact_warn_ratio = 0.85`，每 frame 一次）：
-  `context: 510k / 600k (85%) · compact soon — consider memento:commit(op="replan") at a boundary`；
+- **跨过软阈值**（`compact_warn_tokens`，默认 450k；每 frame 一次，不强制压缩）：
+  `context: 450k / 800k (56%) · compact soon — consider memento:commit(op="replan") at a boundary`；
 - **刚压缩后**（新 epoch 开场）：
   `context: compacted at 1-1211 (auto|manual) — earlier turns folded; reread the fold if you need details`
   （之后基线行带着 last compact 的坐标）。
 
 联动：
 
-- `GhostContext.soon` = `used >= ratio * window or pending_compact`；`content` 写到
-  `compact soon, Nk left`。屏上的百分比/悬停与模型的 named notice 说同一件事。
-- 新配置项 `compact_warn_ratio`（默认 0.85）；`compact_tokens` 仍是硬兜底。
+- `GhostContext.soon` = `used >= compact_warn_tokens or pending_compact`；`content` 写到
+  `over soft limit, Nk left to hard limit`。屏上的百分比/悬停与模型的 named notice 说同一件事。
+- 新配置项 `compact_warn_tokens`（默认 450k）、`compact_tokens`（硬上限，默认 800k = 1M 窗口的 80%）。
+- **硬阈值**：turn 中 `assistant/message.usage` 的 window 撞到 `compact_tokens` 时，系统在下一个
+  安全边界收线当前 turn（无命令面），下一帧强制 compact（保留 tail），`context`/fold notice 标
+  `(auto·hard)` 并提醒「turn 被强断，先检查最后一步是否完成」。
+- **idle warm ping**：thinking end 后启动 asyncio 计时器（`idle_ping_seconds` 默认 270s，thinking
+  start 取消）；到点做一次 off-record ping 预热前缀缓存，并计数。超过软阈值且 ping 次数达
+  `idle_replan_pings`（默认 2）→ 发一条 notify signal 提醒自己主动 replan 后 `wait_next`。
+  这些机制启动时不自省，触发时由 named notice / signal 自解释。
 
 ## 状态
 
@@ -51,6 +58,7 @@ commit 状态的单行状态机（状态 0 返回 None = 不出现）：
 
 - `ghost` named notices `memento` / `context` 已由 `_runtime._named_notices` 从 ego 派生；
   last coord 读 memento `branch_stats()`，不依赖本 session 的 commit 记忆。
-- 阈值默认 `warn_tokens=150k` / `force_tokens=250k`，新配置 `compact_warn_ratio=0.85`；
-  `GhostContext.soon` 与 `content` 同步为 compact soon。
+- 阈值默认 `warn_tokens=150k` / `force_tokens=250k`；soft `compact_warn_tokens=450k`、
+  hard `compact_tokens=800k`；`GhostContext.soon` 与 `content` 同步为软阈值提示。
+- 硬阈值 mid-turn 收线、idle warm ping（270s）与 idle replan signal（2 次）已实现。
 - 旧的 `warn_notice` / `committed_notice` 消息型 notice 退役，`_frame_notices` 保留其余用途。
