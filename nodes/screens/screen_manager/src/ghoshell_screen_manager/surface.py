@@ -958,6 +958,7 @@ class ScreenSurface:
                     await self._send(connection, {
                         "type": "journal", "journal": self._model.journal(),
                         "ask": pending_ask,
+                        "inbox": self._model.inbox(),
                     })
                 elif kind == "ask_select":
                     # 点选只同步到服务端 (高亮在页面本地), 不唤醒 ghost; 等人类下一次发送
@@ -968,6 +969,15 @@ class ScreenSurface:
                     except (TypeError, ValueError):
                         continue
                     self._model.set_ask_selected(seq, sel)
+                elif kind == "inbox_read":
+                    # 铃铛抽屉里鼠标扫过一条 = 读过；纯界面未读，没有"已处理"账.
+                    try:
+                        raw_ids = frame.get("ids")
+                        ids = [int(i) for i in raw_ids] if isinstance(raw_ids, list) else None
+                    except (TypeError, ValueError):
+                        ids = []
+                    if self._model.mark_inbox_read(ids):
+                        await self.broadcast({"type": "inbox", "entries": self._model.inbox()})
                 elif kind == "ask_dismiss":
                     # 人一有输入动作 (打字/按住) 就 ignore 掉当前 pending 的 ask.
                     pending_ask = self._model.pending_ask()

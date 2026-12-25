@@ -375,8 +375,6 @@ function sendVoiceText() {
   if (voiceComposing) return;   // 中文输入法选词的确认 Enter 不算发送
   const text = (voiceText?.value || '').trim();
   if (!text && !voiceAttachments.length) return;
-  clearGhostBubbles();          // 发送才是人的输入动作: 旧的 ghost 气泡让位
-  if (speechPlaying) stopSpeech(); // 正在播的 ghost 语音先断
   const frame = { type: 'say', text };
   if (voiceAttachments.length) {
     frame.attachments = voiceAttachments.map((a) =>
@@ -384,7 +382,13 @@ function sendVoiceText() {
         ? { kind: 'image', name: a.name, mime: a.mime, data: a.data }
         : { kind: 'path', path: a.path });
   }
-  send(frame);
+  // 没连上就别清输入框：静默丢帧 + 清空 = 人写了很久的东西直接消失。
+  if (!send(frame)) {
+    if (typeof setHeard === 'function') setHeard('还没连上 — 这条没发出去，文字还在');
+    return;
+  }
+  clearGhostBubbles();          // 发送才是人的输入动作: 旧的 ghost 气泡让位
+  if (speechPlaying) stopSpeech(); // 正在播的 ghost 语音先断
   pulseSent();
   voiceText.value = '';
   voiceAttachments = [];

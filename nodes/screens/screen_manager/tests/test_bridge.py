@@ -213,14 +213,19 @@ async def test_action_and_awaiting_ride_a_face_frame_and_clear_again():
                                            url="http://x/terminal"),
     )
     await client.fire()
-    assert rec.frames[-1]["action"] is None
-    assert rec.frames[-1]["awaiting"] == {
+    face = rec.of("face")[-1]
+    assert face["action"] is None
+    assert face["awaiting"] == {
         "description": "card #12 awaiting approval", "url": "http://x/terminal",
     }
+    # awaiting entering raises one unread inbox note for the human's bell.
+    inbox = rec.of("inbox")[-1]
+    assert inbox["entries"][0]["kind"] == "awaiting"
+    assert inbox["entries"][0]["title"] == "card #12 awaiting approval"
 
     item.state = FakeState()
     await client.fire()
-    assert rec.frames[-1]["awaiting"] is None
+    assert rec.of("face")[-1]["awaiting"] is None
 
 
 

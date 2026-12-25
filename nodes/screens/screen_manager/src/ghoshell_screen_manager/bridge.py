@@ -96,6 +96,7 @@ class WebViewBridge:
 
     async def _on_change(self) -> None:
 
+        inbox_before = self._model.inbox_rev
         live = {item.address: item for item in self._client.items()}
         changed = False
         status_changed = False
@@ -145,6 +146,8 @@ class WebViewBridge:
                 changed = True
 
 
+        if self._model.inbox_rev != inbox_before:
+            await self._emit({"type": "inbox", "entries": self._model.inbox()})
         if changed or (self._model.watch_on() and status_changed):
             await self._emit(P.state_frame(self._model))
             if self._model.watch_on():

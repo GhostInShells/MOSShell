@@ -20,6 +20,25 @@ let drawerKind = null;  // null | 'notes' | 'talk' | 'danmaku' | 'vision' | 'gro
 let askItems = [];     // ask history (from server journal + live frames) — the checkpoints
 let qaPending = null;  // the pending ask shown in the prompt above the input
 let qaSelected = new Set();  // 1-based option indices selected locally
+let inboxEntries = []; // bell inbox: unread notes, newest first (server-ordered)
+
+function updateInboxBadge() {
+  const b = document.getElementById('nav-inbox-count');
+  if (!b) return;
+  const n = inboxEntries.filter((e) => !e.read).length;
+  b.textContent = n > 0 ? String(n) : '';
+  b.classList.toggle('on', n > 0);
+}
+function applyInbox(entries) {
+  inboxEntries = Array.isArray(entries) ? entries : [];
+  updateInboxBadge();
+  if (drawerKind === 'inbox') renderDrawer();
+}
+function markInboxRead(ids) {
+  let changed = false;
+  inboxEntries.forEach((e) => { if (ids.includes(e.id) && !e.read) { e.read = true; changed = true; } });
+  if (changed) { updateInboxBadge(); send({ type: 'inbox_read', ids }); }
+}
 
 function applyQa(entry) {
   qaPending = entry || null;
@@ -219,7 +238,7 @@ function renderDrawer() {
   dr.setAttribute('aria-hidden', drawerKind ? 'false' : 'true');
   if (!drawerKind) return;
   body.textContent = '';
-  document.getElementById('nav-notes')?.classList.toggle('on', drawerKind === 'notes');
+  document.getElementById('nav-inbox')?.classList.toggle('on', drawerKind === 'inbox');
   if (drawerKind === 'notes') {
     title.textContent = '记录';
     const entries = [];
@@ -255,6 +274,34 @@ function renderDrawer() {
       } else body.appendChild(_entryCard(e.cls, e.tag, e.text));
     });
     body.scrollTop = body.scrollHeight;
+  } else if (drawerKind === 'inbox') {
+    title.textContent = '未读';
+    if (!inboxEntries.length) body.appendChild(drawerLine('', '没有未读'));
+    inboxEntries.forEach((e) => {
+      const d = document.createElement('div');
+      d.className = 'drawer-inbox' + (e.read ? ' read' : '');
+      const tag = document.createElement('div');
+      tag.className = 'ib-tag';
+      tag.textContent = (e.kind || 'note') + ' · ' + new Date((e.at || 0) * 1000).toLocaleTimeString();
+      const ttl = document.createElement('div');
+      ttl.className = 'ib-title';
+      ttl.textContent = e.title || '';
+      d.append(tag, ttl);
+      if (e.text) {
+        const tx = document.createElement('div');
+        tx.className = 'ib-text';
+        tx.textContent = e.text;
+        d.append(tx);
+      }
+      // 扫过就当读过（只改未读，不代表「已处理」）。
+      d.addEventListener('mouseenter', () => markInboxRead([e.id]));
+      d.addEventListener('click', () => {
+        markInboxRead([e.id]);
+        if (e.item_id) send({ type: 'focus', id: e.item_id });
+        else if (e.url) window.open(e.url, '_blank', 'noopener');
+      });
+      body.appendChild(d);
+    });
   } else if (drawerKind === 'reasoning') {
     if (typeof renderReasoningDrawer === 'function') renderReasoningDrawer(body, title);
   } else if (drawerKind === 'talk') {
@@ -350,7 +397,7 @@ window.addEventListener('blur', () => {
   }, 0);
 });
 
-document.getElementById('nav-notes')?.addEventListener('click', () => toggleDrawer('notes'));
+document.getElementById('nav-inbox')?.addEventListener('click', () => toggleDrawer('inbox'));
 document.getElementById('voice-checkpoint')?.addEventListener('click', (e) => {
   e.stopPropagation();   // 否则 document 的"点别处收起抽屉"会立刻把刚打开的抽屉关掉
   toggleDrawer('notes');
@@ -378,7 +425,7 @@ function scheduleDrawerClose() {
     if (drawerKind) { drawerKind = null; renderDrawer(); }
   }, 300);
 }
-[['nav-notes', 'notes'], ['nav-talk', 'talk'], ['nav-danmaku', 'danmaku'], ['nav-vision', 'vision']].forEach(([id, kind]) => {
+[['nav-inbox', 'inbox'], ['nav-talk', 'talk'], ['nav-danmaku', 'danmaku'], ['nav-vision', 'vision']].forEach(([id, kind]) => {
   const b = document.getElementById(id);
   if (!b) return;
   b.addEventListener('mouseenter', () => openDrawerHover(kind));

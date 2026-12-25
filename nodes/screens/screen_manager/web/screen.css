@@ -156,6 +156,24 @@
     border-color: rgba(74, 222, 128, .45);
     box-shadow: 0 0 16px rgba(74, 222, 128, .32);
   }
+  /* 铃铛: 未读数小徽标 */
+  #nav-inbox { position: relative; }
+  .nav-widget .badge {
+    display: none; position: absolute; top: -3px; right: -3px;
+    min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box;
+    border-radius: 999px; background: #ff5c6b; color: #fff;
+    font: 700 9px/14px -apple-system, "PingFang SC", sans-serif; text-align: center;
+  }
+  .nav-widget .badge.on { display: block; }
+  /* 铃铛抽屉里的未读条目: 新在上, 扫过即读 (read 的变淡) */
+  .drawer-inbox {
+    padding: 7px 8px; margin-bottom: 6px; border-radius: 8px; cursor: pointer;
+    background: rgba(120, 200, 255, .06); border: 1px solid rgba(120, 200, 255, .32);
+  }
+  .drawer-inbox.read { opacity: .45; border-color: rgba(150, 140, 255, .14); }
+  .drawer-inbox .ib-tag { font-size: 10px; color: #7f8fb5; letter-spacing: .04em; }
+  .drawer-inbox .ib-title { font-size: 12px; color: #dce6f2; margin-top: 2px; word-break: break-word; }
+  .drawer-inbox .ib-text { font-size: 11px; color: #9aa4c0; margin-top: 2px; word-break: break-word; }
   /* 喇叭: 默认关(语音开着)是正常灰; 关掉语音后压暗并划一道斜线 */
   #nav-mute { position: relative; }
   #nav-mute.off { color: #55606f; }

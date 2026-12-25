@@ -1121,3 +1121,30 @@ async def test_tool_state_carries_the_tool_name_and_clears_on_the_next_event():
         await feed.cb(SimpleNamespace(event=GHOST_CONTENT_DELTA, content="done"))
         states = [f for f in rec.of("state") if "tool" in f]
         assert states[-1]["tool"] == ""
+
+
+@pytest.mark.asyncio
+async def test_inbox_collects_ask_and_can_be_marked_read():
+    """铃铛收件箱: ask 会投一条未读, 最新在上; 标読只改未读状态, 无「已处理」."""
+    rec = Recorder()
+    chan = build_screen_channel(ScreenModel(), surface=rec, audio=MockAudioSource())
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        await runtime.execute_command("ask", args=("选哪个", ["甲", "乙"]))
+        frame = rec.of("inbox")[-1]
+        entries = frame["entries"]
+        assert entries and entries[0]["kind"] == "ask"
+        assert entries[0]["title"] == "选哪个" and entries[0]["read"] is False
+
+
+def test_model_inbox_keeps_last_n_and_marks_read():
+    model = ScreenModel()
+    for i in range(25):
+        model.add_inbox("ask", f"q{i}")
+    entries = model.inbox()
+    assert len(entries) == model.INBOX_LIMIT
+    assert entries[0]["title"] == "q24"  # newest first, oldest dropped
+    assert model.unread_inbox() == model.INBOX_LIMIT
+    assert model.mark_inbox_read([entries[0]["id"]]) is True
+    assert model.mark_inbox_read([entries[0]["id"]]) is False
+    assert model.unread_inbox() == model.INBOX_LIMIT - 1

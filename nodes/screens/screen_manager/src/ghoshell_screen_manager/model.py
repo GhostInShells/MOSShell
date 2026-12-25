@@ -301,6 +301,13 @@ class ScreenModel:
         self._journal: list[dict] = []
         self._journal_limit = 200
         self._ask_seq: int = 0
+        # -- inbox: the human's bell (unread notes; purely UI-facing) ----------
+        # Not a ledger: each entry is read/unread only, hover marks read, the
+        # oldest beyond INBOX_LIMIT drops. No "handled" state to reconcile.
+        self._inbox: list[dict] = []
+        self._inbox_seq: int = 0
+        self._inbox_rev: int = 0
+        self.INBOX_LIMIT = 20
 
     # -- journal / checkpoints ------------------------------------------------
 
@@ -334,6 +341,46 @@ class ScreenModel:
     def journal(self) -> list[dict]:
         return list(self._journal)
 
+    # -- inbox (the human's bell) ---------------------------------------------
+
+    def add_inbox(self, kind: str, title: str, text: str = "", url: str = "",
+                  item_id: str = "") -> dict:
+        """Add one unread note. Newest last internally; ``inbox()`` returns newest first."""
+        self._inbox_seq += 1
+        entry = {
+            "id": self._inbox_seq, "kind": kind, "title": str(title),
+            "text": str(text or ""), "url": str(url or ""),
+            "item_id": str(item_id or ""), "at": time.time(), "read": False,
+        }
+        self._inbox.append(entry)
+        if len(self._inbox) > self.INBOX_LIMIT:
+            del self._inbox[: len(self._inbox) - self.INBOX_LIMIT]
+        self._inbox_rev += 1
+        return entry
+
+    @property
+    def inbox_rev(self) -> int:
+        """Bumped on every inbox change — cheap comparison for who needs to broadcast."""
+        return self._inbox_rev
+
+    def inbox(self) -> list[dict]:
+        """Newest first — the order the bell drawer shows."""
+        return [dict(e) for e in reversed(self._inbox)]
+
+    def unread_inbox(self) -> int:
+        return sum(1 for e in self._inbox if not e.get("read"))
+
+    def mark_inbox_read(self, ids: list[int] | None = None) -> bool:
+        """Mark one entry (or all when ids is None) as seen. True when anything changed."""
+        changed = False
+        for e in self._inbox:
+            if (ids is None or e["id"] in ids) and not e.get("read"):
+                e["read"] = True
+                changed = True
+        if changed:
+            self._inbox_rev += 1
+        return changed
+
     # -- ask (a question with options; its history is the checkpoint list) -----
 
     def add_ask(self, question: str, options: list[str], n: int = 1) -> dict:
@@ -347,6 +394,7 @@ class ScreenModel:
         self._journal.append({"kind": "ask", **entry})
         if len(self._journal) > self._journal_limit:
             del self._journal[: len(self._journal) - self._journal_limit]
+        self.add_inbox("ask", entry["question"], " | ".join(entry["options"]))
         return entry
 
     def _ask_entry(self, seq: int) -> dict | None:
@@ -790,9 +838,17 @@ class ScreenModel:
 
         if item.action == action and item.awaiting == awaiting:
             return None
+        was_awaiting = item.awaiting
         item.action = action
         item.awaiting = awaiting
         item.status_at = time.time()
+        if awaiting is not None and was_awaiting is None:
+            self.add_inbox(
+                "awaiting",
+                awaiting.description or item.label or item.url,
+                url=awaiting.url or item.url,
+                item_id=item.id,
+            )
         if action is not None or awaiting is not None:
             self._note_watch(item_id)
         return item

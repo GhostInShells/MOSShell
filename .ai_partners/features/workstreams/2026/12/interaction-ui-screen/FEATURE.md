@@ -188,3 +188,25 @@ thirdgerb 定，moss 排版：
 - `_mic_loop` 曾在 `tail` 时把整段 accumulated text 又 say 一次，导致重复，已修
   （clause 已发则 tail 不兜底）。
 - 需要重新设计时：真要做 clause topic 广播，看 `TopicClauseFeed` 的用法（clauses.py）。
+
+## Decisions log（2026-12-25）
+
+- **screen 不做 todo / 便签机制**（thirdgerb 确认）：不通用，考虑放到独立 node
+  （如 `thought/todos` 或别的），配合 CAP 使用，在特殊 mode 下自动开启。
+  设计稿留在 `design/memo-board.md`（已标搁置）。
+- **用户身份纽**：顶栏最左的用户名 chip，浏览器存储，`user` named notice，修改发
+  notify signal；不读 whoami（未来这个值可能是 ghost 自己）。见
+  `design/user-identity-chip.md`。
+- **screen 音频播放**：与 resources 解耦，服务端队列为源，named notice `audio`
+  （不要 status 命令），`loop`/`shuffle` 合并为 `settings`，与 speech 共用 WebAudio
+  并 duck 语音，mute 同管。见 `design/screen-audio.md`。
+- **语音自身**：ASR 的 `end_window_size=500ms` 不是问题（正确机制）；说的是 TTS——
+  DeepSeek 不给 clause，假切（clause_text_bridge 按标点预切）要换成**按句发多个 TTS
+  请求、真实播放对齐的 clause**（work/speech-clause 完成，待合）。
+- **输入框文件附件：不要了**（thirdgerb 17:53 决定移除；等下一次 screen 改动删掉 paste
+  入口与服务端 attachments）。跨设备的上传/下载归 dialogue-node 的 `upload`/`file` 块。
+- **LAN：独立 `lan` node**（owner moss）：不是 screen 自带、不是每个 node 支持 0.0.0.0。
+  默认开箱 node；唯一对外 listener；路由显式（name → localhost URL，默认 deny）；端口/子域
+  路由（不用路径前缀）；全模式登录（名字 + 登录码，不是密码）；创建的提权由本机人确认；
+  instruction 写明最佳实践（别自己 0.0.0.0，走我）。设计见 `design/lan-node.md`。
+  历史：screen-manager 10-24 LAN 命题（W17/W18/W19，open）。

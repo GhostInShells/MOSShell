@@ -120,6 +120,7 @@ def snapshot(model: ScreenModel) -> dict:
         "type": "snapshot",
         **_state(model),
         "items": [item_view(i) for i in model.items()],
+        "inbox": model.inbox(),
     }
 
 

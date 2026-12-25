@@ -35,7 +35,8 @@ function route(f) {
       setExpect(f.expect || '');
       break;
     }
-    case 'journal': applyJournal(f); break;
+    case 'journal': applyJournal(f); if (f.inbox) applyInbox(f.inbox); break;
+    case 'inbox': applyInbox(f.entries || []); break;
     case 'qa': {
       if (!askItems.some((a) => a.seq === f.seq)) askItems.push(f);
       applyQa(f);
@@ -178,6 +179,7 @@ function route(f) {
       });
       [...items.keys()].filter((id) => !seen.has(id)).forEach(destroySlot);
       applyState(f);
+      if (f.inbox) applyInbox(f.inbox);
       break;
     }
     case 'open': {

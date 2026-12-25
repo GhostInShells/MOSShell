@@ -1517,8 +1517,11 @@ def build_screen_channel(
         :param options: option texts, in display order.
         :param n: how many options may be selected at most (default 1).
         """
+        before = model.inbox_rev
         entry = model.add_ask(str(question), list(options or []), n)
         await _emit({"type": "qa", **entry})
+        if model.inbox_rev != before:
+            await _emit({"type": "inbox", "entries": model.inbox()})
         return (f"[screen] ask #{entry['seq']} — {entry['question'][:28]} "
                 f"[{' | '.join(entry['options'][:6])}]")
 

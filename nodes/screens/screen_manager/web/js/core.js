@@ -177,8 +177,9 @@ function connect() {
 // 太早连上时第一帧会落在 route 还没定义的时候。
 
 function send(f) {
-  if (!wsOpen) return;            // 未连接就丢弃，别让一次点击把整个脚本抛死
+  if (!wsOpen) return false;      // 未连接就丢弃，别让一次点击把整个脚本抛死；调用方据此决定要不要清状态
   ws.send(JSON.stringify(f));
+  return true;
 }
 
 // 遮罩上的那颗按钮：人在这一页按一下，就是在说"屏幕是这块"。
