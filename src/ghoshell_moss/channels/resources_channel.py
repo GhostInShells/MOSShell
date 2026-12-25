@@ -5,10 +5,10 @@ addressed storages), and this channel is its *view* for the ghost — self-descr
 queryable, readable. It is not a new storage layer; a node that wants the same face
 for its own registry instance can call ``new_resources_channel(registry)`` directly.
 
-Layout: every registered scheme gets a child channel (``resources.<name>``) with the
-same four verbs — ``list`` / ``query`` (alias of list with a text query) / ``read`` /
-``help``. Read-only: writes (adding files, indexing) are the storage's own business
-and are described in its ``help`` / ``usage`` text, never as CTML commands.
+One flat surface, four verbs: ``list`` (browse / search; empty scheme = the scheme
+index), ``read`` (a locator → its Message), ``query`` (the storage's read-only SQL
+index, when it has one) and ``help`` (the storage's manual). Read-only: writes are the
+storage's own business and are described in its help/usage text, never as CTML commands.
 
 Mount: root-level, sibling to ``matrix`` — ``new_moss_main_channel`` imports
 ``build_resources_channel()``, which resolves ``ResourceRegistry`` from the IoC container
@@ -25,6 +25,7 @@ from ghoshell_moss.contracts.resource import ResourceInfo, ResourceRegistry
 from ghoshell_moss.core.blueprint.channel_builder import (
     ChannelFactory, CommandUtil, MutableChannel, new_channel,
 )
+from ghoshell_moss.core.concepts.command import Observe
 from ghoshell_moss.message import Message
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -48,7 +49,7 @@ _SAFE = re.compile(r"[^0-9A-Za-z_]")
 
 
 def scheme_child_name(scheme: str) -> str:
-    """A scheme's channel-safe child name (scheme names are URL-ish, child names are Python-ish)."""
+    """Deprecated: schemes are no longer child channels. Kept for old imports."""
     name = _SAFE.sub("_", scheme or "")
     if not name or name[0].isdigit():
         name = "s_" + name
@@ -64,9 +65,25 @@ def _render_infos(infos, scheme: str, host: str = "") -> str:
     return "\n".join(lines)
 
 
-def _read_message(locator: str, info: ResourceInfo) -> Message:
-    """One resource read → a Message the model can read (meta + locator)."""
-    return Message.new(tag="resource").with_content(f"{locator}\n{info.as_content()}")
+def _scheme_lines(reg: ResourceRegistry) -> list[str]:
+    """``name: description`` per scheme — the notice's one-line self-explanation."""
+    lines: list[str] = []
+    for scheme in reg.schemes():
+        hosts = list(reg.hosts(scheme) or [])
+        desc = ""
+        for host in hosts:
+            storage = reg.get_storage(scheme, host)
+            if storage is not None:
+                try:
+                    desc = storage.scheme_description()
+                except Exception:  # noqa: BLE001 — a broken description must not hide the scheme
+                    desc = ""
+                break
+        name = scheme
+        if len(hosts) > 1:
+            name = f"{scheme} ({', '.join(hosts)})"
+        lines.append(f"{name}: {desc}" if desc else name)
+    return lines
 
 
 def new_resources_channel(
@@ -85,9 +102,8 @@ def new_resources_channel(
     """
     if description == "":
         description = (
-            "Resources — read-only discovery over the host's resource registry: each "
-            "scheme is a child face with list / query / read / help. Writes are not "
-            "CTML commands; each scheme's help says how its files are added."
+            "Resources — read-only discovery over the host's resource registry: "
+            "list / read / query / help over scheme://host/path."
         )
 
     if not uid and registry is not None:
@@ -100,6 +116,16 @@ def new_resources_channel(
             CommandUtil.raise_observe("[resources] no ResourceRegistry in this runtime")
         return reg
 
+    @chan.build.instruction
+    def _instruction() -> str:
+        return (
+            "Resources — read-only discovery over the host's resource registry at "
+            "scheme://host/path: list finds, read fetches, query runs the storage's read-only "
+            "SQL index, help opens its manual. Mechanism and metadata types live in "
+            "`ghoshell_moss.contracts.resource` (storages: `ghoshell_moss.resources`); "
+            "registrations: `moss manifests resources`."
+        )
+
     @chan.build.named_notices
     def notices() -> dict[str, str]:
         try:
@@ -108,25 +134,20 @@ def new_resources_channel(
             return {}
         if reg is None:
             return {"schemes": "(none)"}
-        rows = []
         try:
-            for scheme in reg.schemes():
-                hosts = ", ".join(reg.hosts(scheme) or [])
-                rows.append(f"{scheme}({hosts or '?'}) -> {scheme_child_name(scheme)}")
+            return {"schemes": "\n".join(_scheme_lines(reg)) or "(none)"}
         except Exception:  # noqa: BLE001
             return {}
-        return {"schemes": " ".join(rows) or "(none)"}
 
-    @chan.build.command(name="list")
+    @chan.build.command(name="list", always_observe=True)
     async def list_resources(
             scheme: str = "", host: str = "", query: str = "", limit: int = 20,
     ) -> str:
         """Browse or search resources.
 
-        Empty ``scheme`` lists the registered schemes (scheme → child channel) and their
-        hosts. With a scheme, returns matching ResourceInfo (locator included). Each
-        scheme also has its own child channel with the same verbs (``resources.<name>``).
-        :param scheme: scheme name, e.g. ``audio``; empty = scheme index
+        Empty ``scheme`` lists the registered schemes (``name: description``). With a
+        scheme, returns matching ResourceInfo (locator included).
+        :param scheme: scheme name, e.g. ``assets``; empty = scheme index
         :param host: narrow to one host; empty = all hosts
         :param query: keyword query (syntax is the storage's — read its ``help``)
         :param limit: max results (20)
@@ -134,19 +155,20 @@ def new_resources_channel(
         reg = _registry()
         if not scheme:
             lines = ["[resources] registered schemes:"]
-            for s in reg.schemes():
-                hosts = ", ".join(reg.hosts(s) or [])
-                lines.append(f"  {s}  hosts: {hosts or '(none)'}  child: {scheme_child_name(s)}")
+            lines.extend(f"  {line}" for line in _scheme_lines(reg))
             if len(lines) == 1:
                 lines.append("  (none)")
             return "\n".join(lines)
         infos = await reg.list_infos(scheme, host or None, query or None, limit)
         return _render_infos(infos, scheme, host)
 
-    @chan.build.command(name="read")
-    async def read_resource(locator: str) -> str:
-        """Read one resource by locator (``scheme://host/path``) — returns a Message with
-        its metadata (and whatever handle the storage exposes, e.g. an audio file path)."""
+    @chan.build.command(name="read", always_observe=True)
+    async def read_resource(locator: str):
+        """Read one resource by locator (``scheme://host/path``).
+
+        Returns its metadata (ResourceInfo JSON) and, when the storage exposes the content,
+        the content itself as Message content blocks (text / image / file block).
+        """
         reg = _registry()
         locator = (locator or "").strip()
         if not locator:
@@ -154,86 +176,81 @@ def new_resources_channel(
         item = await reg.get(locator)
         if item is None:
             CommandUtil.raise_observe(f"[resources] no such resource: {locator}")
-        return _read_message(locator, item.info)
+        info: ResourceInfo = item.info
+        meta_text = info.as_content()
+        try:
+            value = await item.get()
+        except Exception as error:  # noqa: BLE001 — report as text, not an exception
+            return f"{meta_text}\n[read error] {error}"
+        if isinstance(value, Message):
+            return Observe(messages=[
+                Message.new(tag="resource").with_content(meta_text),
+                value,
+            ])
+        if isinstance(value, str):
+            return f"{meta_text}\n\n{value}"
+        return meta_text
 
-    @chan.build.command(name="help")
+    @chan.build.command(name="query", always_observe=True)
+    async def query_resources(sql: str, scheme: str = "", host: str = "") -> str:
+        """Run one read-only SQL statement against a storage's index.
+
+        The dialect and tables belong to the storage — read its ``help`` (for ``assets``:
+        the ``assets`` table, plus ``PRAGMA table_info(assets)``).
+        :param sql: one SELECT / WITH / EXPLAIN / PRAGMA statement
+        :param scheme: target scheme; empty = the only registered scheme
+        :param host: target host; empty = the scheme's only host
+        """
+        reg = _registry()
+        target_scheme = (scheme or "").strip()
+        if not target_scheme:
+            schemes = list(reg.schemes())
+            if len(schemes) == 1:
+                target_scheme = schemes[0]
+            else:
+                CommandUtil.raise_observe(
+                    "[resources] query needs a scheme (registered: "
+                    + (", ".join(schemes) or "none") + ")"
+                )
+        hosts = list(reg.hosts(target_scheme) or [])
+        target_host = (host or "").strip()
+        if not target_host:
+            if len(hosts) == 1:
+                target_host = hosts[0]
+            else:
+                CommandUtil.raise_observe(
+                    f"[resources] query needs a host for {target_scheme} (hosts: "
+                    + (", ".join(hosts) or "none") + ")"
+                )
+        storage = reg.get_storage(target_scheme, target_host)
+        if storage is None:
+            CommandUtil.raise_observe(f"[resources] no storage for {target_scheme}/{target_host}")
+        try:
+            return await storage.query(sql)
+        except NotImplementedError:
+            CommandUtil.raise_observe(
+                f"[resources] storage {target_scheme}/{target_host} has no query index"
+            )
+        except Exception as error:  # noqa: BLE001
+            CommandUtil.raise_observe(f"[resources] query failed: {error}")
+
+    @chan.build.command(name="help", always_observe=True)
     async def help_resources(scheme: str = "", host: str = "", question: str = "") -> str:
-        """Read the storage's usage/help text (how to query it, how its files are added)."""
+        """Read a storage's manual: the mechanism, how to query it, how files are added.
+
+        Empty ``scheme`` returns the scheme index.
+        """
         reg = _registry()
         if not scheme:
-            return await list_resources("", "", "", 20)
-        return await reg.help(scheme, host or None, question or None)
+            lines = ["[resources] registered schemes:"]
+            lines.extend(f"  {line}" for line in _scheme_lines(reg))
+            if len(lines) == 1:
+                lines.append("  (none)")
+            return "\n".join(lines)
+        hosts = list(reg.hosts(scheme) or [])
+        target_host = host or (hosts[0] if len(hosts) == 1 else None)
+        return await reg.help(scheme, target_host, question or None)
 
-    # -- per-scheme child faces ------------------------------------------------
-
-    def _build_child(scheme: str) -> MutableChannel:
-        child = new_channel(
-            name=scheme_child_name(scheme),
-            description=f"resources.{scheme_child_name(scheme)} — read face of scheme `{scheme}`",
-        )
-
-        @child.build.instruction
-        def _instruction() -> str:
-            return (
-                f"Scheme `{scheme}` (read-only view over the resource registry). "
-                "`list` browses/searches; `read` takes a full locator scheme://host/path "
-                "and returns the resource as a Message; `usage` / `help` explain the "
-                "scheme's query syntax and how its files are added (not through CTML)."
-            )
-
-        @child.build.command(name="list")
-        async def _list(query: str = "", host: str = "", limit: int = 20) -> str:
-            """Browse or search this scheme's resources (read the scheme's help for the
-            query syntax)."""
-            reg = _registry()
-            infos = await reg.list_infos(scheme, host or None, query or None, limit)
-            return _render_infos(infos, scheme, host)
-
-        @child.build.command(name="query")
-        async def _query(text: str = "", host: str = "", limit: int = 20) -> str:
-            """Search this scheme by a keyword / natural query (alias of list with query)."""
-            reg = _registry()
-            infos = await reg.list_infos(scheme, host or None, text or None, limit)
-            return _render_infos(infos, scheme, host)
-
-        @child.build.command(name="read")
-        async def _read(locator: str) -> str:
-            """Read one resource by full locator (scheme://host/path)."""
-            reg = _registry()
-            item = await reg.get((locator or "").strip())
-            if item is None:
-                CommandUtil.raise_observe(f"[resources] no such resource: {locator}")
-            return _read_message((locator or "").strip(), item.info)
-
-        @child.build.command(name="usage")
-        async def _usage(host: str = "") -> str:
-            """The storage's usage text: what it is, how to query it, how to add files."""
-            return await _registry().usage(scheme, host or None)
-
-        @child.build.command(name="help")
-        async def _help(question: str = "", host: str = "") -> str:
-            """Read the storage's help; empty question = overview."""
-            return await _registry().help(scheme, host or None, question or None)
-
-        return child
-
-    def _children() -> dict[str, MutableChannel]:
-        try:
-            reg = registry if registry is not None else CommandUtil.get_contract(ResourceRegistry)
-        except Exception:  # noqa: BLE001
-            return {}
-        if reg is None:
-            return {}
-        out: dict[str, MutableChannel] = {}
-        try:
-            schemes = list(reg.schemes())
-        except Exception:  # noqa: BLE001
-            return {}
-        for scheme in schemes:
-            out[scheme_child_name(scheme)] = _build_child(scheme)
-        return out
-
-    chan.build.virtual_children(_children)
     return chan
 
 

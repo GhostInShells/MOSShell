@@ -65,6 +65,9 @@ class InMemoryResourcesRegistry(ResourceRegistry):
     def hosts(self, scheme: str) -> Sequence[str]:
         return [k[1] for k in self._storages if k[0] == scheme]
 
+    def get_storage(self, scheme: str, host: str) -> ResourceStorage | None:
+        return self._storages.get(self._key(scheme, host))
+
     async def get(self, locator: str) -> ResourceItem | None:
         scheme, host, path = _parse_locator(locator)
         storage = self._storages.get(self._key(scheme, host))

@@ -1,60 +1,81 @@
-"""resources channel — one channel over one ResourceRegistry, read-only discovery."""
+"""resources channel — one flat read-only face over one ResourceRegistry."""
+
+from __future__ import annotations
+
+import json
 
 import pytest
 
-from ghoshell_moss.channels.resources_channel import new_resources_channel, scheme_child_name
-from ghoshell_moss.resources.local_audio import AudioAssetStorage
+from ghoshell_moss.channels.resources_channel import new_resources_channel
+from ghoshell_moss.core.concepts.command import Observe
+from ghoshell_moss.resources.assets import AssetsStorage
 from ghoshell_moss.resources.memory_registry import InMemoryResourcesRegistry
 
 
 @pytest.fixture
 def registry(tmp_path):
-    (tmp_path / "music").mkdir()
-    (tmp_path / "music" / "battle.mp3").write_bytes(b"ID3fake")
-    (tmp_path / "music" / "battle.mp3.json").write_text('{"title":"Battle","description":"boss"}')
+    root = tmp_path / "assets"
+    (root / "audio" / "musics").mkdir(parents=True)
+    (root / "audio" / "musics" / "theme.wav").write_bytes(b"RIFF....WAVEfmt ")
+    (root / "audio" / "musics" / "theme.wav.json").write_text(
+        json.dumps({"description": "theme music", "tags": ["music"]})
+    )
+    (root / "notes.txt").write_text("hello world")
+    (root / "notes.txt.json").write_text(json.dumps({"description": "plain notes"}))
+    (root / "AGENTS.md").write_text("assets mechanism manual")
     reg = InMemoryResourcesRegistry()
-    reg.register(AudioAssetStorage(tmp_path, host="workspace-assets"))
+    reg.register(AssetsStorage(root, host="workspace"))
     return reg
 
 
 @pytest.mark.asyncio
-async def test_list_reads_the_scheme_index_and_scheme_child_lists(registry):
+async def test_list_reads_the_scheme_index_and_attached_items(registry):
     chan = new_resources_channel(registry)
-    assert scheme_child_name("pil-image") == "pil_image"
     async with chan.bootstrap() as runtime:
         await runtime.refresh_metas()
         out = await runtime.execute_command("list")
-        assert "audio" in out and "workspace-assets" in out
-        listed = await runtime.execute_command("list", kwargs={"scheme": "audio"})
-        assert "Battle" in listed
-        # the per-scheme child exists and does the same without the scheme arg
-        child = runtime.fetch_sub_runtime("audio")
-        await child.refresh_metas()
-        out2 = await child.execute_command("list")
-        assert "Battle" in out2
+        assert "assets:" in out and "文件资产" in out
+        listed = await runtime.execute_command("list", kwargs={"scheme": "assets"})
+        assert "theme music" in listed
+        assert "assets://workspace/audio/musics/theme.wav" in listed
 
 
 @pytest.mark.asyncio
-async def test_read_returns_a_message_with_the_locator(registry):
+async def test_read_returns_meta_and_content_as_messages(registry):
     chan = new_resources_channel(registry)
     async with chan.bootstrap() as runtime:
         await runtime.refresh_metas()
         res = await runtime.execute_command(
-            "read", kwargs={"locator": "audio://workspace-assets/music/battle.mp3"}
+            "read", kwargs={"locator": "assets://workspace/notes.txt"}
         )
-        assert "audio://workspace-assets/music/battle.mp3" in str(res)
-        assert "Battle" in str(res)
+        assert isinstance(res, Observe)
+        texts = "\n".join(m.to_content_string() for m in res.messages)
+        assert "assets://workspace/notes.txt" in texts
+        assert "plain notes" in texts
+        assert "hello world" in texts
 
 
 @pytest.mark.asyncio
-async def test_help_explains_how_files_are_added(registry):
+async def test_help_reads_the_storage_manual(registry):
     chan = new_resources_channel(registry)
     async with chan.bootstrap() as runtime:
         await runtime.refresh_metas()
-        child = runtime.fetch_sub_runtime("audio")
-        await child.refresh_metas()
-        usage = await child.execute_command("usage")
-        assert "放" in usage
+        help_text = await runtime.execute_command(
+            "help", kwargs={"scheme": "assets"}
+        )
+        assert "assets mechanism manual" in help_text
+
+
+@pytest.mark.asyncio
+async def test_query_runs_against_the_storage_index(registry):
+    chan = new_resources_channel(registry)
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        out = await runtime.execute_command(
+            "query", kwargs={"sql": "SELECT path FROM assets ORDER BY path"}
+        )
+        assert "audio/musics/theme.wav" in out
+        assert "notes.txt" in out
 
 
 def test_build_resources_channel_resolves_the_registry_from_the_container(registry):

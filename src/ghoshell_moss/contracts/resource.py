@@ -267,6 +267,13 @@ class ResourceStorage(Generic[RESOURCE_INFO, RESOURCE_TYPE], ABC):
         """
         raise NotImplementedError(f"resource storage {type(self)} does not implement recall")
 
+    async def query(self, sql: str) -> str:
+        """
+        可选: 对 storage 自己的索引执行只读查询 (方言由 storage 声明).
+        默认不支持; 支持 SQL 的 storage (例如 assets) 覆写它.
+        """
+        raise NotImplementedError(f"resource storage {type(self).__name__} does not support query")
+
     @abstractmethod
     async def get(
             self, path: str
@@ -378,6 +385,13 @@ class ResourceRegistry(ABC):
         列出指定 scheme 下的所有 host.
         """
         pass
+
+    def get_storage(self, scheme: str, host: str) -> ResourceStorage | None:
+        """
+        可选: 取出 (scheme, host) 对应的 storage 实例; 不支持的实现返回 None.
+        用于需要 storage 自身能力 (query / scheme_description) 的调用方.
+        """
+        return None
 
     @abstractmethod
     async def get(
