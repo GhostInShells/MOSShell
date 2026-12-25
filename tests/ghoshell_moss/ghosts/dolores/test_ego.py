@@ -902,32 +902,61 @@ class TestDoloresEgoCommit:
 
     @pytest.mark.asyncio
     async def test_usage_drives_warn_notice_once_per_window(self, tmp_path: Path):
-        """增量达 K 排一次 warn notice (每窗口一次); 首条只建立基线, 不计入增长."""
+        """增量达 K 写一次 ghost named notice `memento`; 首条只建立基线, 不计入增长."""
         ego, memento = self._set_up(tmp_path, force_tokens=10 ** 9, warn_tokens=100)
         await ego._on_assistant_message(self._assistant_message(1, input_tokens=80, cache_read=70))
         assert ego._growth == 0  # seed 基线
         await ego._on_turn_end(self._turn_end(1))
         assert memento.get_branch("main").commits() == []  # 未到 T, 不落锚点
-        warns = [n for n in ego._notices if n.meta.attributes.get("kind") == "warn"]
-        assert warns == []
+        assert ego.memento_notice() is None
 
         # 窗口 200 → 增量 50, 未到 K.
         await ego._on_assistant_message(self._assistant_message(2, input_tokens=200))
         await ego._on_turn_end(self._turn_end(2))
         assert ego._growth == 50
-        warns = [n for n in ego._notices if n.meta.attributes.get("kind") == "warn"]
-        assert warns == []
+        assert ego.memento_notice() is None
 
-        # 窗口 300 → 增量 150 ≥ K → 排一次; 同窗口再涨也只提醒一次.
+        # 窗口 300 → 增量 150 ≥ K → 写一次; 同窗口再涨也只写一次 (状态已经在那).
         await ego._on_assistant_message(self._assistant_message(3, input_tokens=300))
         await ego._on_turn_end(self._turn_end(3))
-        warns = [n for n in ego._notices if n.meta.attributes.get("kind") == "warn"]
-        assert len(warns) == 1
+        warn = ego.memento_notice()
+        assert warn is not None and warn.startswith("warn: 150 tokens uncommitted"), warn
+        assert "commit at a natural boundary" in warn
 
         await ego._on_assistant_message(self._assistant_message(4, input_tokens=400))
         await ego._on_turn_end(self._turn_end(4))
-        warns = [n for n in ego._notices if n.meta.attributes.get("kind") == "warn"]
-        assert len(warns) == 1
+        assert ego.memento_notice() == warn
+
+    @pytest.mark.asyncio
+    async def test_commit_writes_committed_named_notice(self, tmp_path: Path):
+        """落锚后 named notice `memento` 给出 committed at <coord> (含 turn 与时间)."""
+        ego, memento = self._set_up(tmp_path, force_tokens=10 ** 9)
+        await ego._on_assistant_message(self._assistant_message(1, input_tokens=10_000))
+        await ego._on_turn_end(self._turn_end(1))
+        await ego.commit_anchor(note="a span")
+        assert ego.memento_notice() is None  # queued model commit shows in its receipt only
+        await ego._on_turn_end(self._turn_end(2))
+        line = ego.memento_notice()
+        assert line is not None and line.startswith("committed at 1-1 (turn 2, "), line
+        assert ego._last_anchor_coord == "1-1"
+
+    @pytest.mark.asyncio
+    async def test_warn_notice_names_the_last_anchor_read_from_memento(self, tmp_path: Path):
+        """warn 的 `since <coord>` 来自 memento branch tip, 不是只靠本 session 的记忆."""
+        ego, memento = self._set_up(tmp_path, force_tokens=100, warn_tokens=150_000)
+        await ego._on_assistant_message(self._assistant_message(1, input_tokens=10))
+        await ego._on_assistant_message(self._assistant_message(2, input_tokens=260))
+        await ego._on_turn_end(self._turn_end(2))
+        assert len(memento.get_branch("main").commits()) == 1
+        # a fresh session: it has committed nothing yet, but the tip is still on memento
+        ego._memento_manager.config.force_tokens = 10 ** 9
+        ego._last_anchor_coord = ""
+        ego._memento_notice_line = None
+        ego._growth = 150_000
+        ego._warned = False
+        await ego._on_turn_end(self._turn_end(3))
+        line = ego.memento_notice()
+        assert line is not None and line.startswith("warn: 150k tokens uncommitted since 1-1"), line
 
     @pytest.mark.asyncio
     async def test_usage_drives_force_commit_and_resets_window(self, tmp_path: Path):
@@ -1418,3 +1447,35 @@ class TestGhostContextSnapshot:
         ctx = ego.take_compacted_context()
         assert ctx is not None and "compacted" in ctx.content and ctx.used == 0
         assert ego.take_compacted_context() is None
+
+    def test_context_soon_uses_compact_warn_ratio(self):
+        ego = self._ego()
+        ego._memento_manager.config = SimpleNamespace(
+            compact_tokens=600_000, compact_warn_ratio=0.85)
+        ego._last_usage = SimpleNamespace(inputTokens=509_000, cacheReadTokens=0)
+        assert ego.context_snapshot().soon is False
+        ego._last_usage = SimpleNamespace(inputTokens=510_000, cacheReadTokens=0)
+        assert ego.context_snapshot().soon is True
+        assert "compact soon, 90k left" in ego.context_snapshot().content
+
+    def test_context_notice_baseline_soon_and_compacted(self):
+        ego = self._ego()
+        ego._memento_manager.config = SimpleNamespace(
+            compact_tokens=600_000, compact_warn_ratio=0.85)
+        ego._last_usage = SimpleNamespace(inputTokens=42_000, cacheReadTokens=0)
+        assert ego._compose_context_notice() == "context: 42k / 600k (7%)"
+        # baseline names the last compact when one happened before
+        ego._last_compact_coord = "1-1211"
+        ego._last_compact_kind = "auto"
+        assert "last compact at 1-1211 (auto)" in ego._compose_context_notice()
+        # crossing the warn ratio writes the one-line hint
+        ego._last_usage = SimpleNamespace(inputTokens=510_000, cacheReadTokens=0)
+        line = ego._compose_context_notice()
+        assert "510k / 600k (85%)" in line and "compact soon" in line
+        assert 'memento:commit(op="replan")' in line
+        # right after a compact the new epoch opens with the compacted line
+        ego._last_compact_kind = "manual"
+        ego._compacted_context = ego._compacted_context_event()
+        line = ego._compose_context_notice()
+        assert line.startswith("context: compacted at 1-1211 (manual)")
+        assert "reread the fold" in line

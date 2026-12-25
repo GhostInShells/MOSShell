@@ -440,6 +440,15 @@ class DoloresEgo:
         self._compacted_context: GhostContext | None = None
         self._growth: int = 0  # 自上次 commit 以来的新增 token
         self._warned: bool = False
+        # ghost named notice `memento`: 一行状态机 (warn / commit queued / committed);
+        # None = 不出现. 落锚后保留到下一次状态变化 —— 它同时是"当前锚点坐标"的读面.
+        self._memento_notice_line: str | None = None
+        self._last_anchor_coord: str = ""
+        # ghost named notice `context`: cadence 由 enter_thinking 重算 (基线 / soon / compacted),
+        # 不随每次 usage 变动刷成热数据. `_last_compact_*` 供基线与 compacted 行引用.
+        self._context_notice_line: str | None = None
+        self._last_compact_coord: str = ""
+        self._last_compact_kind: str = ""
         # 待落锚: commit 是请求, 不是写 —— 轮中登记, turn/end 才落地 (边界不切在脚下).
         self._pending_commit: bool = False
         self._pending_note: str = ""
@@ -810,6 +819,7 @@ class DoloresEgo:
         (context, memento manager, facade). The run calls this before its first frame, so the
         epoch, the memory snapshot and the opening are strictly ordered.
         """
+        await self.refresh_anchor_coord()
         outcome = self.take_compact_outcome()
         if outcome is None:
             outcome = await self.compact_if_pending()
@@ -1044,6 +1054,93 @@ class DoloresEgo:
         cfg = getattr(self._memento_manager, "config", None)
         return int(getattr(cfg, "compact_tokens", 0) or 0)
 
+    def _compact_warn_ratio(self) -> float:
+        """上下文用到窗口的多少即视为 compact soon (默认 0.85)."""
+        cfg = getattr(self._memento_manager, "config", None)
+        try:
+            return float(getattr(cfg, "compact_warn_ratio", 0.85) or 0.85)
+        except (TypeError, ValueError):
+            return 0.85
+
+    async def refresh_anchor_coord(self) -> None:
+        """Read the last anchor coordinate from memento — not from git, and not only from
+        commits made in this session.
+
+        After a fold/restart this session has committed nothing yet, but the warn line
+        ("since 1-1211") still has to name where the last anchor sits; the branch tip is
+        that truth. A manager without branch_stats (tests) is simply not refreshed.
+        """
+        stats = getattr(self._memento_manager, "branch_stats", None)
+        if not callable(stats):
+            return
+        try:
+            _, coord = await stats()
+        except Exception:  # noqa: BLE001 — an unreadable memento never breaks the frame
+            return
+        if coord:
+            self._last_anchor_coord = coord
+
+    def memento_notice(self) -> str | None:
+        """ghost named notice `memento` — the anchor state machine's current line."""
+        return self._memento_notice_line
+
+    def context_notice(self) -> str | None:
+        """ghost named notice `context` — the last line composed at the frame boundary."""
+        return self._context_notice_line
+
+    def _compose_context_notice(self) -> str | None:
+        """Recompute the `context` notice line (called once per frame at thinking enter).
+
+        Three cadences only: the baseline, the soon warning (used >= ratio*window or a
+        pending compact), and the post-compact line. Everything else is hot data that
+        would not change any decision and is left to the GhostContext event on the bus.
+        """
+        if self._compacted_context is not None:
+            coord = self._last_compact_coord
+            kind = self._last_compact_kind or "auto"
+            if coord:
+                return (
+                    f"context: compacted at {coord} ({kind}) — earlier turns folded; "
+                    f"reread the fold if you need details"
+                )
+            return "context: compacted — earlier turns folded; reread the fold if you need details"
+        usage = self._last_usage
+        if usage is None:
+            return None
+        window = self._compact_threshold()
+        used = int(getattr(usage, "inputTokens", 0) or 0) + int(
+            getattr(usage, "cacheReadTokens", 0) or 0
+        )
+        soon = bool(
+            (window > 0 and used >= self._compact_warn_ratio() * window)
+            or self._pending_compact
+        )
+        if soon:
+            if window > 0:
+                pct = used / window * 100.0
+                return (
+                    f"context: {_fmt_token_count(used)} / {_fmt_token_count(window)} "
+                    f"({pct:.0f}%) · compact soon — consider "
+                    f"memento:commit(op=\"replan\") at a boundary"
+                )
+            return (
+                "context: compact soon — consider memento:commit(op=\"replan\") "
+                "at a boundary"
+            )
+        if window > 0:
+            pct = used / window * 100.0
+            line = (
+                f"context: {_fmt_token_count(used)} / {_fmt_token_count(window)} ({pct:.0f}%)"
+            )
+        else:
+            line = f"context: {_fmt_token_count(used)} tokens · compact disabled"
+        if self._last_compact_coord:
+            line += (
+                f" · last compact at {self._last_compact_coord} "
+                f"({self._last_compact_kind or 'auto'})"
+            )
+        return line
+
     def context_snapshot(self) -> GhostContext | None:
         """把最近一次 usage 翻译成 MOSS 的 GhostContext; 还没有 usage 时返回 None."""
         usage = self._last_usage
@@ -1056,14 +1153,21 @@ class DoloresEgo:
         output = int(getattr(usage, "outputTokens", 0) or 0)
         used = int(getattr(usage, "inputTokens", 0) or 0) + cache_read
         percent = (used / window * 100.0) if window > 0 else 0.0
-        soon = bool(window > 0 and (used >= window or self._pending_compact))
+        soon = bool(
+            (window > 0 and used >= self._compact_warn_ratio() * window)
+            or self._pending_compact
+        )
         if window > 0:
             left = max(window - used, 0)
+            tail = (
+                f"compact soon, {_fmt_token_count(left)} left"
+                if soon else
+                f"compact at {_fmt_token_count(compact_at)}, {_fmt_token_count(left)} left"
+            )
             content = (
                 f"Context {percent:.0f}% ({_fmt_token_count(used)} / {_fmt_token_count(window)}) · "
                 f"cache read {_fmt_token_count(cache_read)}, write {_fmt_token_count(cache_write)}, "
-                f"out {_fmt_token_count(output)} · compact at {_fmt_token_count(compact_at)}, "
-                f"{_fmt_token_count(left)} left"
+                f"out {_fmt_token_count(output)} · {tail}"
             )
         else:
             content = (
@@ -1166,14 +1270,24 @@ class DoloresEgo:
         ))
 
     async def _maybe_commit(self) -> None:
-        """阈值判定: 到 T 强制 commit (封一段), 到 K 提醒一次 (notice 排队列, 下次 enter 注入)."""
+        """阈值判定: 到 T 强制 commit (封一段), 到 K 提醒一次 (ghost named notice `memento`)."""
         manager = self._memento_manager
+        await self.refresh_anchor_coord()
         decision = manager.evaluate(self._growth, self._warned)
         if decision is CommitDecision.FORCE:
+            # 非模型直接命令的提交: 阈值强制. 状态先记为 queued, 落锚后变 committed.
+            self._memento_notice_line = (
+                f"commit queued (threshold, turn {self._last_turn})"
+            )
             await self._commit()
         elif decision is CommitDecision.WARN:
             self._warned = True
-            self._notices.append(manager.warn_notice(self._growth))
+            now = datetime.now().strftime("%H:%M")
+            since = f" since {self._last_anchor_coord}" if self._last_anchor_coord else ""
+            self._memento_notice_line = (
+                f"warn: {_fmt_token_count(self._growth)} tokens uncommitted{since} "
+                f"(turn {self._last_turn}, {now}) — commit at a natural boundary"
+            )
 
     async def _commit(self, message: str = "") -> CommitRef | None:
         """落一个锚点并排旁路 note: 区间 = (上个 commit 的 end_turn, 最后一个已完成 turn]. 无 memento 时 no-op.
@@ -1201,7 +1315,18 @@ class DoloresEgo:
             return None
         self._growth = 0
         self._warned = False
-        self._notices.append(await manager.committed_notice(anchor))
+        try:
+            coord = await manager.coord(anchor)
+        except Exception:  # noqa: BLE001 — a manager without coord still anchors
+            coord = ""
+        if coord:
+            self._last_anchor_coord = coord
+        now = datetime.now().strftime("%H:%M")
+        self._memento_notice_line = (
+            f"committed at {coord} (turn {self._last_turn}, {now})"
+            if coord else
+            f"committed (turn {self._last_turn}, {now})"
+        )
         await manager.schedule_note(anchor.id)  # 慢腿: 空 note 归旁路 sidecar (已有 note 时它自己会让开)
         return anchor
 
@@ -1394,6 +1519,8 @@ class DoloresEgo:
         notice = self._compact_notice(
             reason="threshold" if keep_tail else "replan", coord=tip_coord, last=fold_last,
         )
+        self._last_compact_coord = tip_coord or ""
+        self._last_compact_kind = "auto" if keep_tail else "manual"
         outcome = CompactOutcome(memento=memento, supplement=supplement)
         # 请求发出前先暂存: 取消落在 RPC 中间时, 插件可能已经换了 surface, 而调用方还没拿到返回值.
         self._compact_outcome = outcome
@@ -1597,6 +1724,7 @@ class DoloresEgo:
             effort = ""
         self._state.thinking = True
         self._state.thinking_since = time.monotonic()
+        self._context_notice_line = self._compose_context_notice()
         await self._lifecycle.fire_thinking_start(
             ThinkingStartEvent(seq=thinking_seq, turn=self._last_turn, effort=effort)
         )

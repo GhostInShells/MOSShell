@@ -24,7 +24,9 @@
   <button id="mask-claim">use this window</button>
 </div></div>
 <nav id="navbar">
+  <button id="nav-user" class="nav-chip" title="屏幕前的用户身份 — 点击编辑" aria-label="user identity"><span id="nav-user-name">未注册</span></button>
   <div class="sp"></div>
+  <button id="nav-music" class="nav-widget" data-hint="音频 — 播放队列" aria-label="audio"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="16.5" cy="16" r="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
   <button id="nav-mute" class="nav-widget" data-hint="moss 的语音 — 点一下开/关" aria-label="mute"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14.5 9a4 4 0 0 1 0 6M17 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
   <button id="nav-inbox" class="nav-widget" aria-label="inbox"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 4 1.5 5.5 2.2 6.2H3.8C4.5 15.5 6 14 6 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 19a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span id="nav-inbox-count" class="badge"></span></button>
   <button id="nav-vision" class="nav-widget" data-hint="vision — 共享当前标签页，供 ghost 截图" aria-label="vision"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
@@ -34,6 +36,16 @@
   <button id="nav-watch" class="nav-widget" data-hint="watch — 自动跟随正在活动的屏" aria-label="watch"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg></button>
 </nav>
 <div id="nav-hint"></div>
+<div id="user-editor" aria-hidden="true">
+  <input id="user-input" type="text" maxlength="64" placeholder="你的名字" autocomplete="off">
+  <div id="user-history"></div>
+  <div class="ue-actions">
+    <button id="user-save" type="button">保存</button>
+    <button id="user-clear" type="button">清除</button>
+  </div>
+</div>
+<div id="ghost-context-tip"></div>
+<div id="slash-menu"></div>
 <img id="shot-flash" alt="">
 <div id="vision-prompt">
   <div class="prompt-card">
@@ -61,13 +73,11 @@
   </div>
   <div id="mic-heard"></div>
   <form id="voice-input" autocomplete="off">
-    <div id="voice-attachments" aria-label="attachments"></div>
     <textarea id="voice-text" rows="1" placeholder="打一句话，对 moss 说…"></textarea>
     <button type="submit" aria-label="send">↑</button>
   </form>
   <div id="voice-wrap">
-    <button id="voice-ghost-icon" type="button" title="Ghost — 点击展开/收起" aria-label="ghost panel"></button>
-    <button id="voice-grip" type="button" title="拖动移动 · 双击复位" aria-label="drag the interaction panel"><svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true"><circle cx="2.5" cy="2.5" r="1.2" fill="currentColor"/><circle cx="7.5" cy="2.5" r="1.2" fill="currentColor"/><circle cx="2.5" cy="7" r="1.2" fill="currentColor"/><circle cx="7.5" cy="7" r="1.2" fill="currentColor"/><circle cx="2.5" cy="11.5" r="1.2" fill="currentColor"/><circle cx="7.5" cy="11.5" r="1.2" fill="currentColor"/></svg></button>
+    <button id="voice-ghost-icon" type="button" title="Ghost — 点击展开/收起 · 拖动移动 · 双击复位" aria-label="ghost panel"></button>
     <button id="voice-checkpoint" type="button" title="记录 — 打开抽屉" aria-label="notes"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
     <button id="voice-home" type="button" title="回 home（桌面）" aria-label="home"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.5 10.5V19h11v-8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button id="voice-interrupt" type="button" title="打断 moss — 立刻停下手上在做的事" aria-label="interrupt"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/></svg></button>
@@ -119,6 +129,7 @@
 <script src="/static/js/pool.js"></script>
 <script src="/static/js/vision.js"></script>
 <script src="/static/js/speech.js"></script>
+<script src="/static/js/audio.js"></script>
 <script src="/static/js/voice.js"></script>
 <script src="/static/js/drawer.js"></script>
 <script src="/static/js/reasoning.js"></script>

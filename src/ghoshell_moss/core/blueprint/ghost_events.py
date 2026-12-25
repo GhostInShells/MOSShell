@@ -152,17 +152,21 @@ class GhostContentDelta(GhostEventModel):
 class GhostToolCall(GhostEventModel):
     """A weakly-typed tool hint: which tool, why, and under which protocol.
 
-    ``protocol`` tells which tool vocabulary the name belongs to (e.g. ``"dsh/tool"``);
-    the wire event name stays ``dsh/tool/call`` so existing surfaces keep dispatching.
+    ``protocol`` tells which tool vocabulary the name belongs to (e.g. ``"dsh/tool/call"``);
+    ``raw`` keeps the producer's original payload for surfaces that want more than the
+    normalized hint. The wire event name is the ghost's own namespace (``ghost/tool/call``).
     """
 
     name: str = Field(default="", description="the tool name")
     description: str = Field(default="", description="the caller's one-line description, if any")
-    protocol: str = Field(default="dsh/tool", description="the tool protocol the name belongs to")
+    protocol: str = Field(
+        default="dsh/tool/call", description="the tool protocol the name belongs to"
+    )
+    raw: dict = Field(default_factory=dict, description="the producer's raw payload")
 
     @classmethod
     def event_name(cls) -> str:
-        return "dsh/tool/call"
+        return "ghost/tool/call"
 
 
 class GhostContext(GhostEventModel):

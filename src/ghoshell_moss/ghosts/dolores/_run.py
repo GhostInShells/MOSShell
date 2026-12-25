@@ -1050,7 +1050,8 @@ class DoloresRun:
                             yield GhostToolCall(
                                 name=_tool_name(payload),
                                 description=_tool_description(payload),
-                                protocol="dsh/tool",
+                                protocol="dsh/tool/call",
+                                raw=payload,
                             ).to_ghost_event(content=_event_content(event))
                         else:
                             yield GhostEvent(

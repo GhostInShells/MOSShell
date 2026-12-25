@@ -27,9 +27,11 @@ falls out.
 
 from __future__ import annotations
 
+import random
 import time
 from dataclasses import dataclass, field
 from math import ceil
+from pathlib import Path
 
 __all__ = [
     "Item",
@@ -308,6 +310,18 @@ class ScreenModel:
         self._inbox_seq: int = 0
         self._inbox_rev: int = 0
         self.INBOX_LIMIT = 20
+        # -- screen audio playback: server-side queue is the source of truth -----
+        # The page is only a player: it asks for the next track on `ended`, and the
+        # server decides what that is (repeat / shuffle / stop).
+        self._audio_queue: list[dict] = []
+        self._audio_cursor: int = -1
+        self._audio_repeat: str = "off"
+        self._audio_shuffle: bool = False
+        self._audio_playing: bool = False
+        self._audio_played: set[int] = set()
+        self._audio_seq: int = 0
+        # -- latest ghost context (ghost/context event) -------------------------
+        self._context: dict | None = None
 
     # -- journal / checkpoints ------------------------------------------------
 
@@ -973,6 +987,228 @@ class ScreenModel:
         self._prune_empty_groups()
         self._arena = self.DESKTOP
         return freed
+
+    # -- screen audio playback ------------------------------------------------
+
+    AUDIO_REPEAT = ("off", "all", "one")
+
+    def audio_state(self) -> dict:
+        """The player state the page draws and the `audio` notice reports."""
+        return {
+            "queue": [dict(e) for e in self._audio_queue],
+            "cursor": self._audio_cursor,
+            "repeat": self._audio_repeat,
+            "shuffle": self._audio_shuffle,
+            "playing": self._audio_playing,
+        }
+
+    def audio_current(self) -> dict | None:
+        if 0 <= self._audio_cursor < len(self._audio_queue):
+            return self._audio_queue[self._audio_cursor]
+        return None
+
+    def _audio_entry(self, file: str, url: str, title: str = "", description: str = "") -> dict:
+        self._audio_seq += 1
+        return {
+            "id": self._audio_seq,
+            "file": file,
+            "url": url,
+            "title": (title or "").strip() or Path(file).name or file,
+            "description": description or "",
+        }
+
+    def audio_play(self, file: str, url: str, title: str = "", description: str = "") -> dict:
+        """Insert at the cursor and play now — the queue doubles as history + upcoming."""
+        entry = self._audio_entry(file, url, title, description)
+        at = max(0, min(self._audio_cursor + 1, len(self._audio_queue)))
+        self._audio_queue.insert(at, entry)
+        self._audio_cursor = at
+        self._audio_playing = True
+        self._audio_played.add(entry["id"])
+        return entry
+
+    def audio_enqueue(self, file: str, url: str, title: str = "", description: str = "") -> tuple[dict, bool]:
+        """Append to the queue; returns ``(entry, started)`` — idle starts playing."""
+        entry = self._audio_entry(file, url, title, description)
+        self._audio_queue.append(entry)
+        started = False
+        if self._audio_cursor < 0:
+            self._audio_cursor = 0
+            self._audio_playing = True
+            started = True
+            self._audio_played.add(entry["id"])
+        return entry, started
+
+    def audio_stop(self) -> None:
+        """Stop playback; the queue and cursor stay (clear is a separate move)."""
+        self._audio_playing = False
+
+    def audio_resume(self) -> dict | None:
+        """Resume the current entry (page play button); None if the queue/cursor is empty."""
+        cur = self.audio_current()
+        if cur is None:
+            return None
+        self._audio_playing = True
+        self._audio_played.add(cur["id"])
+        return cur
+
+    def audio_clear(self) -> None:
+        self._audio_queue = []
+        self._audio_cursor = -1
+        self._audio_playing = False
+        self._audio_played.clear()
+
+    def audio_jump(self, entry_id: int) -> dict | None:
+        """Play one entry of the queue by id (the drawer's click)."""
+        for i, e in enumerate(self._audio_queue):
+            if e["id"] == int(entry_id):
+                self._audio_cursor = i
+                self._audio_playing = True
+                self._audio_played.add(e["id"])
+                return e
+        return None
+
+    def audio_remove(self, entry_id: int) -> dict | None:
+        """Remove one entry; returns the current entry when playback should move to it."""
+        for i, e in enumerate(self._audio_queue):
+            if e["id"] != int(entry_id):
+                continue
+            was_current = i == self._audio_cursor
+            del self._audio_queue[i]
+            self._audio_played.discard(e["id"])
+            if not self._audio_queue:
+                self._audio_cursor = -1
+                self._audio_playing = False
+                return None
+            if i < self._audio_cursor:
+                self._audio_cursor -= 1
+            elif self._audio_cursor >= len(self._audio_queue):
+                self._audio_cursor = len(self._audio_queue) - 1
+            if was_current:
+                self._audio_played.add(self._audio_queue[self._audio_cursor]["id"])
+                return self._audio_queue[self._audio_cursor]
+            return self.audio_current()
+        return self.audio_current()
+
+    def _audio_shuffle_pick(self) -> int | None:
+        ids = {e["id"] for e in self._audio_queue}
+        self._audio_played &= ids
+        remaining = [
+            i for i, e in enumerate(self._audio_queue) if e["id"] not in self._audio_played
+        ]
+        if not remaining:
+            if self._audio_repeat == "off":
+                return None
+            self._audio_played.clear()
+            remaining = [i for i in range(len(self._audio_queue)) if i != self._audio_cursor]
+        if not remaining:
+            remaining = list(range(len(self._audio_queue)))
+        return random.choice(remaining) if remaining else None
+
+    def audio_next(self, *, automatic: bool = False) -> dict | None:
+        """Advance per repeat/shuffle. ``automatic`` is the track-ended path."""
+        n = len(self._audio_queue)
+        if n == 0:
+            self._audio_cursor = -1
+            self._audio_playing = False
+            return None
+        if automatic and self._audio_repeat == "one":
+            cur = self.audio_current()
+            self._audio_playing = cur is not None
+            return cur
+        if self._audio_shuffle:
+            idx = self._audio_shuffle_pick()
+            if idx is None:
+                self._audio_playing = False
+                return None
+        else:
+            idx = self._audio_cursor + 1
+            if idx >= n:
+                if self._audio_repeat == "all":
+                    idx = 0
+                else:
+                    self._audio_playing = False
+                    return None
+        self._audio_cursor = idx
+        self._audio_playing = True
+        entry = self._audio_queue[idx]
+        self._audio_played.add(entry["id"])
+        return entry
+
+    def audio_ended(self) -> dict | None:
+        """The page reports the current track finished — pick the next (or stop)."""
+        return self.audio_next(automatic=True)
+
+    def audio_settings(self, repeat: str = "", shuffle: bool | None = None) -> dict:
+        if repeat:
+            if repeat not in self.AUDIO_REPEAT:
+                raise ValueError(f"repeat must be one of {self.AUDIO_REPEAT}, got {repeat!r}")
+            self._audio_repeat = repeat
+        if shuffle is not None:
+            self._audio_shuffle = bool(shuffle)
+        return {"repeat": self._audio_repeat, "shuffle": self._audio_shuffle}
+
+    def audio_load(self, data: object) -> None:
+        """Replace the queue from a saved list (dict with queue/repeat/shuffle, or a bare list)."""
+        if isinstance(data, dict):
+            entries = data.get("queue") or []
+            repeat = data.get("repeat")
+            shuffle = data.get("shuffle")
+        elif isinstance(data, list):
+            entries = data
+            repeat = None
+            shuffle = None
+        else:
+            entries = []
+            repeat = shuffle = None
+        self._audio_queue = []
+        self._audio_played.clear()
+        self._audio_seq = 0
+        for e in entries:
+            if not isinstance(e, dict) or not e.get("file"):
+                continue
+            self._audio_queue.append(self._audio_entry(
+                str(e.get("file", "")), str(e.get("url", "")),
+                str(e.get("title", "")), str(e.get("description", "")),
+            ))
+        self._audio_cursor = 0 if self._audio_queue else -1
+        self._audio_playing = bool(self._audio_queue)
+        if self._audio_queue:
+            self._audio_played.add(self._audio_queue[0]["id"])
+        if isinstance(repeat, str) and repeat in self.AUDIO_REPEAT:
+            self._audio_repeat = repeat
+        if shuffle is not None:
+            self._audio_shuffle = bool(shuffle)
+
+    def audio_notice(self, *, muted: bool = False) -> str | None:
+        """The `audio` named notice — one line of player state, None when idle/empty."""
+        n = len(self._audio_queue)
+        if n == 0:
+            return None
+        cur = self.audio_current()
+        idx = f"{self._audio_cursor + 1}/{n}" if cur is not None else f"-/{n}"
+        if self._audio_playing:
+            if muted:
+                return f"paused (muted) · {cur['title']} ({idx})" if cur else "paused (muted)"
+            if cur is not None:
+                return (
+                    f"playing: {cur['title']} ({idx}) · loop {self._audio_repeat} · "
+                    f"shuffle {'on' if self._audio_shuffle else 'off'}"
+                )
+        if cur is not None:
+            return (
+                f"stopped: {cur['title']} ({idx}) · loop {self._audio_repeat} · "
+                f"shuffle {'on' if self._audio_shuffle else 'off'}"
+            )
+        return f"idle ({n} in queue)"
+
+    # -- ghost context (window accounting) ------------------------------------
+
+    def set_context(self, data: dict | None) -> None:
+        self._context = dict(data) if data else None
+
+    def context(self) -> dict | None:
+        return dict(self._context) if self._context else None
 
     # -- internals ---------------------------------------------------------
 

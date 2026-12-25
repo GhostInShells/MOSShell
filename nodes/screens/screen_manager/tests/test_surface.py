@@ -184,38 +184,20 @@ def test_page_fingerprint_covers_web_assets(tmp_path: Path):
     assert surface._page_ver() != v1
 
 
-# -- input-box attachments: images become image contents, paths become text lines --
+# -- typed input: plain text only (attachments were removed; upload belongs to dialogue-node) --
 
 
-def test_say_with_image_attachment_carries_image_content():
+def test_say_sends_plain_text_message():
     sent = []
     surface = ScreenSurface(
         ScreenModel(), MockAudioSource(), send_signal=sent.append,
         self_identity="test", html_path=Path("."),
     )
-    surface._say("看这张", [
-        {"kind": "image", "mime": "image/png", "data": "iVBORw0KGgo="},
-        {"kind": "path", "path": "/tmp/a.log"},
-    ])
+    surface._say("看这张")
     assert len(sent) == 1
     msg = sent[0].messages[0]
-    kinds = [c["type"] for c in msg.contents]
-    assert kinds == ["text", "image"]
+    assert [c["type"] for c in msg.contents] == ["text"]
     assert "看这张" in msg.contents[0]["text"]
-    assert "/tmp/a.log" in msg.contents[0]["text"]
-    assert msg.contents[1]["source"]["media_type"] == "image/png"
-    assert msg.contents[1]["source"]["data"] == "iVBORw0KGgo="
-
-
-def test_say_with_only_attachment_is_still_a_message():
-    sent = []
-    surface = ScreenSurface(
-        ScreenModel(), MockAudioSource(), send_signal=sent.append,
-        self_identity="test", html_path=Path("."),
-    )
-    surface._say("", [{"kind": "path", "path": "/tmp/x.txt"}])
-    assert len(sent) == 1
-    assert "/tmp/x.txt" in sent[0].messages[0].contents[0]["text"]
 
 
 def test_say_with_nothing_is_not_sent():
@@ -224,7 +206,7 @@ def test_say_with_nothing_is_not_sent():
         ScreenModel(), MockAudioSource(), send_signal=sent.append,
         self_identity="test", html_path=Path("."),
     )
-    surface._say("   ", [])
+    surface._say("   ")
     assert sent == []
 
 
@@ -249,3 +231,89 @@ async def test_mic_partial_carries_clause_text_for_stacked_display():
         ("clause", "你好", "你好"),
         ("tail", "你好", ""),
     ]
+
+
+# -- user identity chip / prompts / audio file serving --------------------------
+
+
+class _Resp:
+    def __init__(self, code, body):
+        self.status_code = code
+        self.body = body if isinstance(body, bytes) else str(body).encode("utf-8")
+        self.headers = {"Content-Type": "text/plain"}
+
+
+class _Conn:
+    def respond(self, code, text):
+        return _Resp(code, text)
+
+
+@pytest.mark.asyncio
+async def test_user_identity_sets_state_broadcasts_and_notifies_once():
+    sent = []
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=sent.append,
+        self_identity="test", html_path=Path("."),
+    )
+    frames = []
+
+    async def _send(conn, frame):
+        frames.append(frame)
+
+    surface._send = _send
+    await surface._set_user("  thirdgerb  ")
+    assert surface.user_state() == "thirdgerb"
+    assert frames and frames[0] == {"type": "user", "name": "thirdgerb"}
+    assert len(sent) == 1 and "thirdgerb" in sent[0].description
+    # same name again is a no-op
+    await surface._set_user("thirdgerb")
+    assert len(sent) == 1
+    # clearing is a change and notifies
+    await surface._set_user("")
+    assert surface.user_state() == "" and len(sent) == 2
+
+
+def test_prompts_endpoint_lists_and_serves_per_ghost_prompts(tmp_path: Path):
+    import json as _json
+
+    html = _site(tmp_path)
+    pdir = tmp_path / "runtime" / "prompts" / "ghost"
+    pdir.mkdir(parents=True)
+    (pdir / "review.md").write_text(
+        "---\ndescription: 请做一次代码 review\n---\n\n请看这一段改动。\n", encoding="utf-8")
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=lambda _m: None,
+        self_identity="test", html_path=html, brand="ghost",
+    )
+    listing = _json.loads(surface._serve_prompts(_Conn(), "").body)
+    assert listing["prompts"] == [{"name": "review", "description": "请做一次代码 review"}]
+    one = _json.loads(surface._serve_prompts(_Conn(), "review").body)
+    assert one["description"] == "请做一次代码 review"
+    assert one["body"] == "请看这一段改动。\n"
+    assert surface._serve_prompts(_Conn(), "../etc").status_code == 404
+
+
+def test_audio_serving_registers_and_supports_ranges(tmp_path: Path):
+    html = _site(tmp_path)
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"RIFF0123456789")
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=lambda _m: None,
+        self_identity="test", html_path=html,
+    )
+    url = surface.add_audio("a.wav")
+    assert url.startswith("/audio/") and url.endswith(".wav")
+    full = surface._serve_audio(_Conn(), url, "")
+    assert full.status_code == 200 and full.body == b"RIFF0123456789"
+    assert full.headers["Accept-Ranges"] == "bytes"
+    part = surface._serve_audio(_Conn(), url, "bytes=4-7")
+    assert part.status_code == 206 and part.body == b"0123"
+    assert part.headers["Content-Range"] == "bytes 4-7/14"
+    # paths outside the node/workspace and non-audio extensions are refused
+    import pytest
+    with pytest.raises(ValueError):
+        surface.add_audio("/etc/passwd")
+    bad = tmp_path / "note.txt"
+    bad.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError):
+        surface.add_audio(str(bad))

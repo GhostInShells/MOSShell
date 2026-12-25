@@ -210,3 +210,28 @@ thirdgerb 定，moss 排版：
   路由（不用路径前缀）；全模式登录（名字 + 登录码，不是密码）；创建的提权由本机人确认；
   instruction 写明最佳实践（别自己 0.0.0.0，走我）。设计见 `design/lan-node.md`。
   历史：screen-manager 10-24 LAN 命题（W17/W18/W19，open）。
+
+### 12-25 晚：interaction-ui 收尾（moss 独自完成）
+
+- **ghost named notices `memento` / `context`**（`_runtime._named_notices` 从 ego 派生）：
+  `memento` 状态机（无 / `warn: … since <coord>` / `commit queued` / `committed at <coord>`），
+  阈值默认提到 `warn_tokens=150k` / `force_tokens=250k`；last coord 从 memento `branch_stats()`
+  读（`refresh_anchor_coord`），折叠/重启后不依赖本 session 记忆。`context` cadence：thinking
+  enter 基线（带 last compact）/ 跨 `compact_warn_ratio=0.85` 的 soon 行 / 刚压缩后的 compacted 行；
+  `GhostContext.soon = used >= ratio*window or pending_compact`，content 写 `compact soon, Nk left`。
+  旧的 `warn_notice` / `committed_notice` 消息型 notice 退役，`_frame_notices` 保留其余用途。
+- **GhostToolCall**：wire event 回到 `ghost/tool/call`，`protocol` 默认 `dsh/tool/call`，新增 `raw`
+  保留 dsh 原始 payload；`_PUBLISHED_EVENT_NAMES` 与 screen 消费者同步（兼容旧 `dsh/tool/call`）。
+- **screen 后端**：`user` named notice + 页面 `{type:"user"}`（变化发 NotifySignal）；
+  per-ghost prompts `/prompts` / `/prompts/<name>`（`runtime/prompts/{ghost}/*.md`）；
+  audio 服务端队列（play/queue/stop/next/settings/clear/load_list/export_list）+ `audio` named
+  notice + `/audio/<token>`（Range 支持）+ `audio_ended/error/jump/remove/pause/next/settings`
+  上行帧；`ghost/context` 在 `talk=off` 之前处理并持久化进 snapshot/pull；
+  输入框 attachments 从服务端 `_say` 移除；typed input 与 tool call 进统一 notes journal。
+- **screen 页面**：用户身份 chip + 历史编辑；`/` prompt 菜单（填正文进输入框）；ghost 图标
+  常显（home 同样）、context 百分比徽标 + 0.7s 悬停小窗、拖拽阈值/拖完不触发展开/单击
+  `e.detail==1`/双击复位、删 `#voice-grip`；audio.js（共享 AudioContext、speech duck 0.25、
+  喇叭 mute 同管、音乐抽屉与 `#nav-music`）；notes 抽屉统一消息列表（talk / reasoning /
+  content / ask / tool）；移除附件 UI 与 paste 入口。
+- **真机验证**：用 `moss audio speak --save` 生成临时 WAV，重启 screen 节点后经
+  `audio.play` 播完 2.3s 自动 `audio_ended` → notice 从 `playing` 变 `stopped`。

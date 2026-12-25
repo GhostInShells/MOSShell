@@ -43,8 +43,10 @@ _SAMPLES = [
      {"expect": "waiting", "timeout": 10.0, "prepared": True}),
     (GhostReasoningDelta(text="hmm"), "ghost/reasoning/delta", "hmm", {"text": "hmm"}),
     (GhostContentDelta(text="hi"), "ghost/content/delta", "hi", {"text": "hi"}),
-    (GhostToolCall(name="bash", description="run tests", protocol="dsh/tool"), "dsh/tool/call",
-     "bash: run tests", {"name": "bash", "description": "run tests", "protocol": "dsh/tool"}),
+    (GhostToolCall(name="bash", description="run tests", protocol="dsh/tool/call",
+                   raw={"toolName": "bash"}), "ghost/tool/call",
+     "bash: run tests", {"name": "bash", "description": "run tests",
+                         "protocol": "dsh/tool/call", "raw": {"toolName": "bash"}}),
 ]
 
 

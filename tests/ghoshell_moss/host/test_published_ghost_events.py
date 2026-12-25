@@ -24,7 +24,7 @@ def test_context_accounting_is_on_the_bus():
 
 
 def test_actions_are_on_the_bus():
-    assert "dsh/tool/call" in PUBLISHED
+    assert "ghost/tool/call" in PUBLISHED
 
 
 def test_the_rest_of_the_session_stream_is_not():

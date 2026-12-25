@@ -514,12 +514,12 @@ class TestDoloresRun:
         assert [e.event for e in collected] == [
             "ghost/lifecycle/thinking",
             "dsh/assistant/message",
-            "dsh/tool/call",
+            "ghost/tool/call",
             "ghost/content/delta",
         ]
         # tool/call 走 GhostToolCall 的弱类型 payload: name / description / protocol.
         assert collected[2].payload["name"] == "mystery_tool"
-        assert collected[2].payload["protocol"] == "dsh/tool"
+        assert collected[2].payload["protocol"] == "dsh/tool/call"
         # content 是给表面的那一行: 摘要由我们自己拼, 不指望 dsh 给.
         assert collected[0].content == "thinking"
         assert collected[2].content == "mystery_tool"
@@ -572,7 +572,7 @@ class TestDoloresRun:
         assert names == [
             "ghost/lifecycle/thinking",
             "ghost/content/delta",
-            "dsh/tool/call",
+            "ghost/tool/call",
         ]
         assert collected[1].content == long_text
 

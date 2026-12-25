@@ -748,6 +748,12 @@ class Dolores(Ghost):
         }
         if self._ego is not None:
             notices["quick_replies"] = self._ego.quick_replies.notice()
+            # anchor / window state as named notices (state 0 = None = absent). Both are
+            # derived from ego state, not from the channel: the channel is only the face.
+            for key in ("memento", "context"):
+                read = getattr(self._ego, f"{key}_notice", None)
+                if callable(read):
+                    notices[key] = read()
         return notices
 
     # ── the idle hook ────────────────────────────────────────────────────

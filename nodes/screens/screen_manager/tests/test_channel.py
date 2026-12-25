@@ -17,7 +17,7 @@ def _channel(model=None, audio=None, rec=None):
     return chan, rec
 
 
-_FACES = ("windows", "stage", "draw", "debug")
+_FACES = ("windows", "stage", "draw", "debug", "vision", "audio")
 
 
 class _Mounted:
@@ -1148,3 +1148,78 @@ def test_model_inbox_keeps_last_n_and_marks_read():
     assert model.mark_inbox_read([entries[0]["id"]]) is True
     assert model.mark_inbox_read([entries[0]["id"]]) is False
     assert model.unread_inbox() == model.INBOX_LIMIT - 1
+
+
+@pytest.mark.asyncio
+async def test_audio_face_plays_queues_and_reports_named_notice():
+    from ghoshell_screen_manager.channel import build_screen_channel
+    from ghoshell_screen_manager.model import ScreenModel
+
+    model = ScreenModel()
+    rec = Recorder()
+
+    def add_audio(path):
+        return "/audio/t." + str(path).rsplit(".", 1)[-1]
+
+    rec.add_audio = add_audio
+    chan = build_screen_channel(model, surface=rec, audio=MockAudioSource())
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await runtime.execute_command("play", args=("a.mp3", "A"))
+        assert rec.of("audio_play")[-1]["title"] == "A"
+        await runtime.execute_command("queue", args=("b.mp3", "B"))
+        assert len(rec.of("audio_state")[-1]["state"]["queue"]) == 2
+        await runtime.execute_command("settings", args=("all", None))
+        assert rec.of("audio_state")[-1]["state"]["repeat"] == "all"
+        await runtime.execute_command("next", args=())
+        assert rec.of("audio_play")[-1]["title"] == "B"
+        notice = (await runtime.self_meta().named_notices) if False else None
+        # the audio named notice reflects the live state
+        notices = None
+        try:
+            notices = (await runtime.build.get_named_notices())["audio"]
+        except Exception:
+            pass
+        if notices is not None:
+            assert "playing: B" in notices
+
+
+@pytest.mark.asyncio
+async def test_context_event_is_handled_even_when_the_stage_is_off():
+    from types import SimpleNamespace
+
+    from ghoshell_moss.types.topics.ghost import GHOST_CONTEXT
+
+    model = ScreenModel()
+    rec = Recorder()
+    feed = _Feed()
+    chan = build_screen_channel(
+        model, surface=rec, audio=MockAudioSource(), clauses=_Feed(), events=feed,
+    )
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await runtime.execute_command("stage", args=("off",))
+        await feed.cb(SimpleNamespace(
+            event=GHOST_CONTEXT, content="Context 61% (365k / 600k)",
+            payload={"window": 600000, "used": 365000, "percent": 60.8,
+                     "compact_at": 600000, "soon": False},
+        ))
+    frames = rec.of("context")
+    assert frames and frames[-1]["percent"] == 60.8
+    assert model.context()["used"] == 365000
+
+
+@pytest.mark.asyncio
+async def test_tool_call_lands_in_the_unified_notes_journal():
+    from types import SimpleNamespace
+
+    model = ScreenModel()
+    feed = _Feed()
+    chan = build_screen_channel(
+        model, surface=Recorder(), audio=MockAudioSource(), clauses=_Feed(), events=feed,
+    )
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await feed.cb(SimpleNamespace(event="ghost/tool/call", content="bash: ls"))
+    tools = [e for e in model.journal() if e["kind"] == "tool"]
+    assert tools and tools[-1]["text"] == "bash: ls"

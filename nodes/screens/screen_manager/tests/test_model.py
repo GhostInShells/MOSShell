@@ -569,3 +569,98 @@ def test_watch_retires_a_long_quiet_item():
     item.status_at = time.time() - WATCH_QUIET_SECONDS - 1
     assert m.arena_items() != [a.id], "a long-quiet tile retires on its own"
     assert m.arena() != WATCH_ARENA
+
+
+# -- screen audio queue: server-side player state ---------------------------
+
+
+def test_audio_play_inserts_at_cursor_and_queue_appends():
+    from ghoshell_screen_manager.model import ScreenModel
+
+    m = ScreenModel()
+    a = m.audio_play("a.mp3", "/audio/a.mp3", "A")
+    assert m.audio_state()["queue"][0]["id"] == a["id"]
+    assert m.audio_state()["cursor"] == 0 and m.audio_state()["playing"] is True
+    # play inserts after the cursor (history stays in front of it)
+    b = m.audio_play("b.mp3", "/audio/b.mp3", "B")
+    assert [e["title"] for e in m.audio_state()["queue"]] == ["A", "B"]
+    assert m.audio_state()["cursor"] == 1
+    # queue appends without changing the cursor
+    c, started = m.audio_enqueue("c.mp3", "/audio/c.mp3", "C")
+    assert started is False and m.audio_state()["cursor"] == 1
+    assert [e["title"] for e in m.audio_state()["queue"]] == ["A", "B", "C"]
+
+
+def test_audio_queue_starts_when_idle():
+    from ghoshell_screen_manager.model import ScreenModel
+
+    m = ScreenModel()
+    entry, started = m.audio_enqueue("a.wav", "/audio/a.wav", "A")
+    assert started is True and m.audio_state()["playing"] is True and m.audio_state()["cursor"] == 0
+
+
+def test_audio_next_respects_repeat_and_stops_at_the_end():
+    from ghoshell_screen_manager.model import ScreenModel
+
+    m = ScreenModel()
+    m.audio_play("a.wav", "/u/a", "A")
+    m.audio_play("b.wav", "/u/b", "B")
+    # cursor at B (last); repeat off -> next stops
+    assert m.audio_next() is None
+    assert m.audio_state()["playing"] is False
+    # repeat all wraps to A
+    m.audio_settings(repeat="all")
+    nxt = m.audio_next()
+    assert nxt is not None and nxt["title"] == "A"
+    # repeat one on automatic repeat stays on the same track
+    m.audio_settings(repeat="one")
+    cur = m.audio_current()
+    assert m.audio_ended()["id"] == cur["id"]
+
+
+def test_audio_shuffle_picks_unseen_then_restarts_round():
+    from ghoshell_screen_manager.model import ScreenModel
+
+    m = ScreenModel()
+    for name in ("A", "B", "C"):
+        m.audio_enqueue(f"{name}.wav", f"/u/{name}", name)
+    m.audio_settings(shuffle=True, repeat="all")
+    seen = {m.audio_current()["title"]}
+    for _ in range(2):
+        seen.add(m.audio_next()["title"])
+    assert seen == {"A", "B", "C"}
+    # round exhausted with repeat all -> a fresh round still returns a track
+    assert m.audio_next() is not None
+
+
+def test_audio_remove_and_jump_adjust_cursor():
+    from ghoshell_screen_manager.model import ScreenModel
+
+    m = ScreenModel()
+    a = m.audio_play("a.wav", "/u/a", "A")
+    b = m.audio_play("b.wav", "/u/b", "B")
+    c = m.audio_play("c.wav", "/u/c", "C")
+    assert m.audio_jump(a["id"])["title"] == "A"
+    m.audio_remove(a["id"])
+    assert m.audio_current()["title"] == "B"
+    m.audio_remove(c["id"])
+    assert [e["title"] for e in m.audio_state()["queue"]] == ["B"]
+    assert m.audio_current()["title"] == "B"
+    m.audio_clear()
+    assert m.audio_state()["queue"] == [] and m.audio_state()["cursor"] == -1
+
+
+def test_audio_settings_validates_and_notice_reports_state():
+    from ghoshell_screen_manager.model import ScreenModel
+
+    m = ScreenModel()
+    assert m.audio_notice() is None
+    m.audio_play("a.wav", "/u/a", "A")
+    m.audio_enqueue("b.wav", "/u/b", "B")
+    assert m.audio_notice() == "playing: A (1/2) · loop off · shuffle off"
+    assert "paused (muted)" in m.audio_notice(muted=True)
+    m.audio_settings(repeat="all", shuffle=True)
+    assert "loop all" in m.audio_notice() and "shuffle on" in m.audio_notice()
+    import pytest
+    with pytest.raises(ValueError):
+        m.audio_settings(repeat="nope")

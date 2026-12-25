@@ -206,7 +206,7 @@
   /* 不在 home 时整组控件收成一个 Ghost 图标（可拖、大一点、点击展开/收起）.
      home 时照旧是展开的控件列. */
   #voice-ghost-icon {
-    display: none; align-items: center; justify-content: center;
+    display: flex; align-items: center; justify-content: center;
     width: 46px; height: 46px; padding: 0; cursor: grab; touch-action: none; user-select: none;
     border-radius: 50%; background: rgba(22, 20, 42, .94); color: #c9c6ff;
     border: 1px solid rgba(150, 140, 255, .55);
@@ -223,7 +223,7 @@
   #voice-ghost-icon[data-state="thinking"] { animation: ghost-breathe 1.8s ease-in-out infinite; }
   #voice-ghost-icon.dragging { cursor: grabbing; }
   body.not-home #voice-ghost-icon {
-    display: flex; background: rgba(62, 54, 130, .95); color: #f1f0ff;
+    background: rgba(62, 54, 130, .95); color: #f1f0ff;
     border-color: rgba(175, 165, 255, .75);
     box-shadow: 0 0 0 1px rgba(175, 165, 255, .25), 0 0 24px rgba(150, 140, 255, .55);
   }
@@ -311,7 +311,7 @@
   /* ===== voice-bar: 右下角统一交互 —— 大按钮 + 模式选择 ===== */
   #voice-bar { position: fixed; right: 20px; bottom: 24px; z-index: 46; display: flex; align-items: flex-end; gap: 10px; }
   #voice-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-  #voice-grip, #voice-checkpoint, #voice-home, #voice-ghost-icon { position: relative; top: -10px; }
+  #voice-checkpoint, #voice-home, #voice-ghost-icon { position: relative; top: -10px; }
   #voice-ghost-icon { position: relative; top: -14px; }
   #voice-big {
     width: 58px; height: 58px; border-radius: 50%; cursor: pointer; padding: 0;
@@ -1243,3 +1243,114 @@
   .reason-block[open] summary { margin-bottom: 6px; color: #c3d1e2; }
   .reason-block .rb-text { white-space: pre-wrap; word-break: break-word; color: #c3d1e2; }
   .reason-block.kind-reasoning .rb-text { color: #9fb4c8; }
+
+
+  /* ===== user identity chip (topbar left) ===== */
+  .nav-chip {
+    display: inline-flex; align-items: center; gap: 5px; height: 24px;
+    padding: 0 9px; border-radius: 999px; cursor: pointer;
+    border: 1px solid rgba(150, 140, 255, .28); background: rgba(60, 54, 120, .22);
+    color: #c3cada; font: inherit; font-size: 11.5px; line-height: 1;
+    max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .nav-chip:hover { background: rgba(120, 110, 255, .2); color: #f0f2ff; }
+  .nav-chip.unregistered { color: #7f8b9c; background: transparent; border-color: rgba(150, 140, 255, .16); font-style: italic; }
+  #user-editor {
+    position: fixed; left: calc(var(--rail-w) + 10px); top: calc(var(--nav-h) + 6px);
+    z-index: 30; display: none; flex-direction: column; gap: 6px; width: 220px;
+    padding: 9px; border-radius: 10px; box-sizing: border-box;
+    background: rgba(16, 14, 30, .97); border: 1px solid rgba(150, 140, 255, .4);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
+  }
+  #user-editor.on { display: flex; }
+  #user-input {
+    width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 7px;
+    background: rgba(255, 255, 255, .06); color: #edf2fa;
+    border: 1px solid rgba(150, 140, 255, .35); font: inherit; font-size: 12px;
+  }
+  #user-input:focus { outline: none; border-color: rgba(160, 150, 255, .8); }
+  #user-history { display: flex; flex-wrap: wrap; gap: 4px; }
+  #user-history button {
+    padding: 2px 7px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 10.5px;
+    background: rgba(120, 110, 255, .12); color: #b9c2d8; border: 1px solid rgba(150, 140, 255, .22);
+  }
+  #user-history button:hover { background: rgba(120, 110, 255, .26); color: #fff; }
+  .ue-actions { display: flex; gap: 6px; justify-content: flex-end; }
+  .ue-actions button {
+    padding: 3px 9px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 11px;
+    background: rgba(80, 200, 140, .14); color: #7fe0b0; border: 1px solid rgba(80, 200, 140, .35);
+  }
+  .ue-actions button:hover { background: rgba(80, 200, 140, .26); }
+  #user-clear { background: rgba(255, 92, 107, .1); color: #ff9aa4; border-color: rgba(255, 92, 107, .35); }
+
+  /* ===== ghost icon context badge + hover tip ===== */
+  #voice-ghost-icon::after {
+    content: attr(data-pct);
+    position: absolute; top: -5px; right: -8px; display: none;
+    min-width: 22px; height: 16px; padding: 0 4px; box-sizing: border-box;
+    border-radius: 999px; background: rgba(16, 14, 30, .94);
+    border: 1px solid rgba(150, 140, 255, .42); color: #b8c4da;
+    font: 700 9px/14px -apple-system, "PingFang SC", sans-serif; text-align: center;
+    pointer-events: none;
+  }
+  #voice-ghost-icon[data-pct]:not([data-pct=""])::after { display: block; }
+  #voice-ghost-icon[data-soon="1"]::after {
+    color: #ffcf6b; border-color: rgba(255, 190, 90, .65);
+    animation: pct-breathe 1.7s ease-in-out infinite;
+  }
+  @keyframes pct-breathe { 0%, 100% { opacity: .72; } 50% { opacity: 1; } }
+  #ghost-context-tip {
+    position: fixed; z-index: 60; display: none; max-width: 340px;
+    padding: 6px 9px; border-radius: 8px; background: rgba(14, 12, 28, .97);
+    border: 1px solid rgba(150, 140, 255, .35); color: #b9c5d6;
+    font-size: 11px; line-height: 1.45; box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+    pointer-events: none; white-space: normal;
+  }
+  #ghost-context-tip.on { display: block; }
+
+  /* ===== slash prompts menu (above the input box) ===== */
+  #slash-menu {
+    position: fixed; z-index: 55; display: none; flex-direction: column; gap: 2px;
+    max-height: 240px; overflow-y: auto; min-width: 240px; max-width: 360px;
+    padding: 5px; border-radius: 10px; box-sizing: border-box;
+    background: rgba(14, 12, 28, .97); border: 1px solid rgba(150, 140, 255, .4);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .55);
+  }
+  #slash-menu.on { display: flex; }
+  .slash-item { padding: 5px 8px; border-radius: 7px; cursor: pointer; }
+  .slash-item:hover, .slash-item.sel { background: rgba(120, 200, 255, .14); }
+  .slash-item .sl-name { font-size: 12px; color: #dce6f2; font-weight: 600; }
+  .slash-item .sl-desc { font-size: 10.5px; color: #8f9cb8; margin-top: 1px; }
+  .slash-empty { padding: 6px 8px; font-size: 11px; color: #7f8ba0; }
+
+  /* ===== audio drawer ===== */
+  .audio-now { padding: 8px; border-radius: 9px; background: rgba(120, 200, 255, .06);
+    border: 1px solid rgba(120, 200, 255, .22); margin-bottom: 8px; }
+  .audio-now .an-title { font-size: 12.5px; color: #e3edf8; font-weight: 600; word-break: break-word; }
+  .audio-now .an-desc { font-size: 10.5px; color: #8f9cb8; margin-top: 2px; }
+  .audio-now .an-ctrl { display: flex; align-items: center; gap: 7px; margin-top: 7px; }
+  .audio-now .an-ctrl button {
+    width: 26px; height: 26px; border-radius: 50%; cursor: pointer; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(20, 18, 38, .9); color: #b8c4da;
+    border: 1px solid rgba(150, 140, 255, .32); font: inherit; font-size: 12px;
+  }
+  .audio-now .an-ctrl button:hover { color: #fff; border-color: rgba(150, 140, 255, .65); }
+  .audio-prog { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+  .audio-prog > i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .audio-row { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 7px; cursor: pointer; }
+  .audio-row:hover { background: rgba(255, 255, 255, .05); }
+  .audio-row.cur { background: rgba(120, 200, 255, .12); }
+  .audio-row .ar-idx { font-size: 10px; color: #7f8ba0; width: 16px; flex: none; }
+  .audio-row .ar-main { flex: 1; min-width: 0; }
+  .audio-row .ar-title { font-size: 11.5px; color: #d7e1ec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audio-row .ar-desc { font-size: 10px; color: #8a96ac; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audio-row .ar-x { flex: none; border: none; background: transparent; color: #6f7a8c; cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 4px; }
+  .audio-row .ar-x:hover { color: #ff8893; }
+  .audio-foot { display: flex; gap: 6px; margin-top: 8px; }
+  .audio-foot button {
+    flex: 1; padding: 4px 6px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 10.5px;
+    background: rgba(120, 110, 255, .12); color: #b9c2d8; border: 1px solid rgba(150, 140, 255, .24);
+  }
+  .audio-foot button.on { background: rgba(74, 222, 128, .14); color: #8fe5b0; border-color: rgba(74, 222, 128, .45); }
+  #nav-music.on { color: var(--accent); border-color: rgba(74, 222, 128, .45); box-shadow: 0 0 16px rgba(74, 222, 128, .28); }

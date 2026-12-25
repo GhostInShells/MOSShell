@@ -1,4 +1,4 @@
-// web/js/voice.js — voice — bottom-right interaction panel: mic, mode, input attachments, drag, home
+// web/js/voice.js — voice — bottom-right interaction panel: mic, mode, input, slash prompts, drag, home, user chip
 
 // ===== mic: browser mic -> PCM16 16k mono -> WS -> node ASR =====
 function b64FromU8(u8) {
@@ -374,16 +374,9 @@ function pulseSent() {
 function sendVoiceText() {
   if (voiceComposing) return;   // 中文输入法选词的确认 Enter 不算发送
   const text = (voiceText?.value || '').trim();
-  if (!text && !voiceAttachments.length) return;
-  const frame = { type: 'say', text };
-  if (voiceAttachments.length) {
-    frame.attachments = voiceAttachments.map((a) =>
-      a.kind === 'image'
-        ? { kind: 'image', name: a.name, mime: a.mime, data: a.data }
-        : { kind: 'path', path: a.path });
-  }
+  if (!text) return;
   // 没连上就别清输入框：静默丢帧 + 清空 = 人写了很久的东西直接消失。
-  if (!send(frame)) {
+  if (!send({ type: 'say', text })) {
     if (typeof setHeard === 'function') setHeard('还没连上 — 这条没发出去，文字还在');
     return;
   }
@@ -391,17 +384,18 @@ function sendVoiceText() {
   if (speechPlaying) stopSpeech(); // 正在播的 ghost 语音先断
   pulseSent();
   voiceText.value = '';
-  voiceAttachments = [];
-  renderVoiceAttachments();
   autoGrowVoice();
+  hideSlash();
   voiceText.focus();
 }
 
 voiceText?.addEventListener('input', autoGrowVoice);
+voiceText?.addEventListener('input', () => { maybeShowSlash(); });
 voiceText?.addEventListener('focus', reportInput);
-voiceText?.addEventListener('blur', reportInput);
+voiceText?.addEventListener('blur', () => { reportInput(); setTimeout(hideSlash, 120); });
 voiceText?.addEventListener('input', reportInput);
 voiceText?.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { hideSlash(); return; }
   if (e.key !== 'Enter') return;
   if (e.shiftKey) return;                        // Shift+Enter 换行
   if (e.isComposing || voiceComposing) return;  // 输入法选词的 Enter 不发送
@@ -417,112 +411,8 @@ voiceInput?.addEventListener('submit', (e) => {
   sendVoiceText();
 });
 
-// ===== input box attachments (paste) =====
-// ctrl+v / cmd+v on the textarea: an image in the clipboard becomes an image
-// attachment (sent as an image content block — the model really sees it); a
-// copied file path (Finder's file:// URI or a single-line absolute path) becomes
-// a path chip (sent as a `[file] <path>` line). Ordinary text pastes normally.
-let voiceAttachments = [];
-const voiceAttachmentsEl = document.getElementById('voice-attachments');
-const PATH_LIKE = /^(?:\/|~\/|[A-Za-z]:[\\/])[^\n]*$/;
-
-function attachmentFromDataUrl(dataUrl, name) {
-  const m = /^data:([^;,]+);base64,(.*)$/.exec(dataUrl || '');
-  if (!m) return null;
-  return { kind: 'image', name: name || 'pasted-image', mime: m[1], data: m[2] };
-}
-
-function renderVoiceAttachments() {
-  if (!voiceAttachmentsEl) return;
-  voiceAttachmentsEl.replaceChildren();
-  voiceAttachmentsEl.classList.toggle('on', voiceAttachments.length > 0);
-  voiceAttachments.forEach((att, i) => {
-    const chip = document.createElement('span');
-    chip.className = 'att-chip';
-    if (att.kind === 'image') {
-      const img = document.createElement('img');
-      img.src = `data:${att.mime};base64,${att.data}`;
-      img.alt = att.name;
-      chip.appendChild(img);
-    }
-    const name = document.createElement('span');
-    name.className = 'att-name';
-    name.textContent = att.kind === 'image' ? att.name : att.path;
-    name.title = name.textContent;
-    chip.appendChild(name);
-    const x = document.createElement('button');
-    x.type = 'button'; x.className = 'att-x'; x.textContent = '×';
-    x.title = '移除附件';
-    x.addEventListener('click', (e) => {
-      e.stopPropagation();
-      voiceAttachments.splice(i, 1);
-      renderVoiceAttachments();
-    });
-    chip.appendChild(x);
-    voiceAttachmentsEl.appendChild(chip);
-  });
-}
-
-function addAttachment(att) {
-  if (!att) return;
-  if (att.kind === 'path' && voiceAttachments.some((a) => a.kind === 'path' && a.path === att.path)) return;
-  voiceAttachments.push(att);
-  renderVoiceAttachments();
-}
-
-function readClipboardImage(item) {
-  return new Promise((resolve) => {
-    const file = item.getAsFile();
-    if (!file) return resolve(null);
-    const reader = new FileReader();
-    reader.onload = () => resolve(attachmentFromDataUrl(String(reader.result || ''), file.name));
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
-}
-
-function pathsFromClipboard(ev) {
-  const out = [];
-  const uriList = (ev.clipboardData?.getData('text/uri-list') || '')
-    .split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
-  for (const uri of uriList) {
-    let p = uri;
-    if (p.startsWith('file://')) {
-      try { p = decodeURIComponent(new URL(p).pathname); } catch (e) { /* keep raw */ }
-    }
-    if (p) out.push(p);
-  }
-  return out;
-}
-
-voiceText?.addEventListener('paste', (ev) => {
-  const data = ev.clipboardData;
-  if (!data) return;
-  const imageItems = [];
-  for (const it of data.items || []) {
-    if (it.kind === 'file' && it.type && it.type.startsWith('image/')) imageItems.push(it);
-  }
-  if (imageItems.length) {
-    ev.preventDefault();
-    Promise.all(imageItems.map(readClipboardImage)).then((items) => {
-      items.forEach(addAttachment);
-    });
-    return;
-  }
-  let paths = pathsFromClipboard(ev);
-  if (!paths.length) {
-    const text = (data.getData('text/plain') || '').trim();
-    if (text && !text.includes('\n') && PATH_LIKE.test(text)) paths = [text];
-  }
-  if (paths.length) {
-    ev.preventDefault();
-    paths.forEach((p) => addAttachment({ kind: 'path', path: p }));
-  }
-});
-
 // ===== home 快捷 / 整组拖拽复位 / 顶栏显隐开关 =====
 const voiceHome = document.getElementById('voice-home');
-const voiceGrip = document.getElementById('voice-grip');
 const voiceGhostIcon = document.getElementById('voice-ghost-icon');
 const voiceBarEl = document.getElementById('voice-bar');
 const GHOST_ICONS = {
@@ -541,8 +431,22 @@ function applyVoiceCollapsed() {
   document.body.classList.toggle('voice-collapsed', voiceCollapsed);
 }
 
+let ghostContext = null;
+function applyContext(c) {
+  ghostContext = c || null;
+  updateGhostIcon();
+  if (drawerKind === 'audio') renderDrawer();
+}
+
 function updateGhostIcon() {
   if (!voiceGhostIcon) return;
+  if (ghostContext && ghostContext.window > 0 && ghostContext.percent != null) {
+    voiceGhostIcon.dataset.pct = Math.round(ghostContext.percent) + '%';
+    voiceGhostIcon.dataset.soon = ghostContext.soon ? '1' : '0';
+  } else {
+    voiceGhostIcon.dataset.pct = '';
+    delete voiceGhostIcon.dataset.soon;
+  }
   let st = 'idle';
   if (speechPlaying) st = 'speaking';
   else if (micOn) st = 'listening';
@@ -579,6 +483,8 @@ function setVoiceCollapsed(v) {
 }
 voiceGhostIcon?.addEventListener('click', (e) => {
   e.stopPropagation();
+  if (suppressClick) return;
+  if (e.detail !== 1) return;     // double-click is reset, not a toggle
   setVoiceCollapsed(!voiceCollapsed);
 });
 
@@ -645,22 +551,27 @@ function restoreVoiceBarPos() {
 
 if (voiceBarEl) {
   let drag = null;
-  let dragEl = null;
-  for (const handle of [voiceGrip, voiceGhostIcon]) {
-    if (!handle) continue;
+  const DRAG_THRESHOLD = 4;
+  const handle = voiceGhostIcon;
+  if (handle) {
     handle.addEventListener('pointerdown', (e) => {
       if (e.button !== undefined && e.button !== 0) return;
-      // 不 preventDefault：那会吞掉同一次手势的 dblclick（复位靠它）。
       e.stopPropagation();
       const r = voiceBarEl.getBoundingClientRect();
-      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false };
-      dragEl = handle;
-      handle.classList.add('dragging');
+      drag = {
+        dx: e.clientX - r.left, dy: e.clientY - r.top,
+        sx: e.clientX, sy: e.clientY, moved: false, pid: e.pointerId,
+      };
       try { handle.setPointerCapture(e.pointerId); } catch (_) {}
     });
     handle.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      drag.moved = true;
+      if (!drag.moved) {
+        const dist = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy);
+        if (dist < DRAG_THRESHOLD) return;
+        drag.moved = true;
+        handle.classList.add('dragging');
+      }
       const r = voiceBarEl.getBoundingClientRect();
       const left = e.clientX - drag.dx, top = e.clientY - drag.dy;
       const [right, bottom] = clampVoiceBar(
@@ -673,11 +584,16 @@ if (voiceBarEl) {
     const endDrag = (e) => {
       if (!drag) return;
       const moved = drag.moved;
+      const pid = drag.pid;
       drag = null;
-      dragEl?.classList.remove('dragging');
-      try { handle.releasePointerCapture(e.pointerId); } catch (_) {}
-      if (dragEl === handle) dragEl = null;
-      if (moved) saveVoiceBarPos();
+      handle.classList.remove('dragging');
+      try { handle.releasePointerCapture(pid); } catch (_) {}
+      if (moved) {
+        saveVoiceBarPos();
+        // A drag must not read as a click: remember it for the click handler.
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 0);
+      }
     };
     handle.addEventListener('pointerup', endDrag);
     handle.addEventListener('pointercancel', endDrag);
@@ -711,7 +627,204 @@ navVoiceBtn?.addEventListener('click', () => {
   setVoiceBarVisible(!on);
 });
 
-renderVoiceAttachments();
+// ===== context hover tip (ghost icon, ~0.7s) =====
+const ghostContextTip = document.getElementById('ghost-context-tip');
+let ghostTipTimer = null;
+function placeGhostTip() {
+  if (!ghostContextTip || !voiceGhostIcon) return;
+  const r = voiceGhostIcon.getBoundingClientRect();
+  ghostContextTip.style.left = '0px';
+  ghostContextTip.style.top = '0px';
+  const w = ghostContextTip.offsetWidth, h = ghostContextTip.offsetHeight;
+  let left = r.left + r.width / 2 - w / 2;
+  left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
+  let top = r.top - h - 8;
+  if (top < 8) top = r.bottom + 8;
+  ghostContextTip.style.left = left + 'px';
+  ghostContextTip.style.top = top + 'px';
+}
+voiceGhostIcon?.addEventListener('mouseenter', () => {
+  if (!ghostContext || !ghostContext.content) return;
+  clearTimeout(ghostTipTimer);
+  ghostTipTimer = setTimeout(() => {
+    if (!ghostContext || !ghostContextTip) return;
+    ghostContextTip.textContent = ghostContext.content;
+    ghostContextTip.classList.add('on');
+    placeGhostTip();
+  }, 700);
+});
+voiceGhostIcon?.addEventListener('mouseleave', () => {
+  clearTimeout(ghostTipTimer);
+  ghostContextTip?.classList.remove('on');
+});
+
+// ===== user identity chip (topbar left) =====
+const USER_KEY = 'moss:user';
+const USER_HISTORY_KEY = 'moss:user-history';
+let currentUser = '';
+const navUserName = document.getElementById('nav-user-name');
+const navUser = document.getElementById('nav-user');
+const userEditor = document.getElementById('user-editor');
+const userInput = document.getElementById('user-input');
+const userHistoryEl = document.getElementById('user-history');
+
+function readUserHistory() {
+  try { const v = JSON.parse(localStorage.getItem(USER_HISTORY_KEY) || '[]'); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+function applyUser(name) {
+  currentUser = String(name || '').trim();
+  if (navUserName) navUserName.textContent = currentUser || '未注册';
+  navUser?.classList.toggle('unregistered', !currentUser);
+  navUser?.setAttribute('title', currentUser ? '屏幕前的用户身份：' + currentUser + ' — 点击编辑' : '屏幕前的用户身份未注册 — 点击设置');
+}
+function renderUserHistory() {
+  if (!userHistoryEl) return;
+  userHistoryEl.replaceChildren();
+  readUserHistory().forEach((n) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = n;
+    b.addEventListener('click', (e) => { e.stopPropagation(); if (userInput) userInput.value = n; });
+    userHistoryEl.appendChild(b);
+  });
+}
+function closeUserEditor() {
+  userEditor?.classList.remove('on');
+  userEditor?.setAttribute('aria-hidden', 'true');
+}
+function saveUser(name) {
+  const value = String(name || '').trim();
+  try {
+    localStorage.setItem(USER_KEY, value);
+    if (value) {
+      const h = readUserHistory().filter((x) => x !== value);
+      h.unshift(value);
+      localStorage.setItem(USER_HISTORY_KEY, JSON.stringify(h.slice(0, 8)));
+    }
+  } catch (e) { /* private mode: still report this session */ }
+  applyUser(value);
+  renderUserHistory();
+  closeUserEditor();
+  send({ type: 'user', name: value });
+}
+function initUser() {
+  let v = '';
+  try { v = localStorage.getItem(USER_KEY) || ''; } catch (e) { /* ignore */ }
+  applyUser(v);
+  renderUserHistory();
+}
+navUser?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!userEditor) return;
+  const open = !userEditor.classList.contains('on');
+  if (open) {
+    if (userInput) userInput.value = currentUser;
+    renderUserHistory();
+    userEditor.classList.add('on');
+    userEditor.setAttribute('aria-hidden', 'false');
+    setTimeout(() => userInput?.focus(), 0);
+  } else closeUserEditor();
+});
+document.getElementById('user-save')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  saveUser(userInput ? userInput.value : '');
+});
+document.getElementById('user-clear')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (userInput) userInput.value = '';
+  saveUser('');
+});
+userInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveUser(userInput.value); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeUserEditor(); }
+});
+document.addEventListener('click', (e) => {
+  if (!userEditor?.classList.contains('on')) return;
+  if (userEditor.contains(e.target) || navUser?.contains(e.target)) return;
+  closeUserEditor();
+});
+
+// ===== slash prompts: `/` menu fills a per-ghost human prompt into the input =====
+const slashMenu = document.getElementById('slash-menu');
+let promptCache = null;
+let promptFetchedAt = 0;
+async function fetchPrompts() {
+  if (promptCache && Date.now() - promptFetchedAt < 5000) return promptCache;
+  try {
+    const d = await (await fetch('/prompts', { cache: 'no-store' })).json();
+    promptCache = d.prompts || [];
+    promptFetchedAt = Date.now();
+    return promptCache;
+  } catch (e) { return []; }
+}
+function hideSlash() {
+  slashMenu?.classList.remove('on');
+  if (slashMenu) slashMenu.dataset.open = '0';
+}
+function placeSlashMenu() {
+  if (!slashMenu || !voiceText) return;
+  const r = voiceText.getBoundingClientRect();
+  slashMenu.style.left = 'auto';
+  slashMenu.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+  slashMenu.style.bottom = (window.innerHeight - r.top + 8) + 'px';
+}
+function renderSlash(items, query) {
+  if (!slashMenu) return;
+  slashMenu.replaceChildren();
+  if (!items.length) {
+    const d = document.createElement('div');
+    d.className = 'slash-empty';
+    d.textContent = '没有匹配的 prompt';
+    slashMenu.appendChild(d);
+  }
+  items.forEach((p) => {
+    const row = document.createElement('div');
+    row.className = 'slash-item';
+    const n = document.createElement('div');
+    n.className = 'sl-name';
+    n.textContent = '/' + p.name;
+    const d = document.createElement('div');
+    d.className = 'sl-desc';
+    d.textContent = p.description || '';
+    row.append(n, d);
+    row.addEventListener('mousedown', (e) => e.preventDefault());
+    row.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        const r = await fetch('/prompts/' + encodeURIComponent(p.name), { cache: 'no-store' });
+        const d = await r.json();
+        if (voiceText) {
+          voiceText.value = (d.body || '').replace(/\s+$/, '');
+          autoGrowVoice();
+          voiceText.focus();
+          const len = voiceText.value.length;
+          try { voiceText.setSelectionRange(len, len); } catch (_) {}
+        }
+      } catch (_) { /* leave the typed slash text as is */ }
+      hideSlash();
+      reportInput();
+    });
+    slashMenu.appendChild(row);
+  });
+  placeSlashMenu();
+  slashMenu.classList.add('on');
+  slashMenu.dataset.open = '1';
+}
+async function maybeShowSlash() {
+  if (!voiceText) return;
+  const v = voiceText.value;
+  if (!v.startsWith('/') || v.includes('\n') || v.slice(1).includes(' ')) {
+    hideSlash();
+    return;
+  }
+  const q = v.slice(1).toLowerCase();
+  const items = (await fetchPrompts()).filter((p) => p.name.toLowerCase().includes(q));
+  if (!voiceText.value.startsWith('/')) return;   // typed away meanwhile
+  renderSlash(items, q);
+}
+
+initUser();
 syncHomeButton();
 syncVoiceUI();
 

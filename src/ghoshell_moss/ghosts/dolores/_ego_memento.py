@@ -190,11 +190,11 @@ class EgoMementoConfig(BaseModel):
         ),
     )
     warn_tokens: int = Field(
-        default=50_000,
+        default=150_000,
         description="K: 距上次 commit 的窗口增量 token 达此值, 插**一次** commit 提醒 (每窗口).",
     )
     force_tokens: int = Field(
-        default=100_000,
+        default=250_000,
         description="T: 达此值强制建锚点. 置 0 = 每 turn commit (验证期用).",
     )
     compact_tokens: int = Field(
@@ -203,6 +203,13 @@ class EgoMementoConfig(BaseModel):
             "C: 上下文**绝对**窗口上限 (最近一次调用的 prompt 大小). 达此值且上一 run 有效时, "
             "下一个 run 启动前做 compact (原地 surface replace, 替换内容 = memory 视图). "
             "应设成实际模型 context window 的某比例 (架构师量级 400k-800k, 取中位). 0 = 关闭自动 compact."
+        ),
+    )
+    compact_warn_ratio: float = Field(
+        default=0.85,
+        description=(
+            "上下文用到 compact_tokens 的这个比例即视为 'compact soon' (GhostContext.soon 与 "
+            "context named notice 共用). 不触发压缩本身, 只提前告警一次."
         ),
     )
     note_max_tokens: int = Field(

@@ -352,7 +352,7 @@ def _print_output_item(item: OutputItem) -> None:
             name = payload.get("event") or "ghost-event"
             content = payload.get("content") or ""
             envelope = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
-            if name in ("dsh/tool/call", "dsh/tool/result") and ":" not in content:
+            if name in ("ghost/tool/call", "dsh/tool/call", "ghost/tool/result", "dsh/tool/result") and ":" not in content:
                 data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
                 detail = _dsh_tool_detail(data)
                 if detail:

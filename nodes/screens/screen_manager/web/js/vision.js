@@ -17,6 +17,8 @@ function setMuted(on) {
   muteBtn.title = on ? 'moss 的语音：已关闭（点一下打开）' : 'moss 的语音：开着（点一下关闭）';
   // 人的偏好是人的: 存在浏览器里, 换一个 node / ghost 也不跟着丢.
   try { localStorage.setItem(MUTE_KEY, on ? '1' : '0'); } catch (_) {}
+  // Music shares the same mute gate: pause / resume (audio.js).
+  if (typeof onMuteChanged === 'function') onMuteChanged(!!on);
 }
 function savedMuted() {
   try { return localStorage.getItem(MUTE_KEY) === '1'; } catch (_) { return false; }

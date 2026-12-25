@@ -163,6 +163,8 @@ function connect() {
     send({ type: 'camera_state', on: (typeof camStream !== 'undefined') && !!camStream });
     // 语音开关是用户的偏好（浏览器 localStorage）; 节点/ghost 换了也把人的选择带过去.
     if (savedMuted()) send({ type: 'mute', on: true });
+    // 屏幕用户身份也补报一次: 节点重启后 ghost 仍能知道屏前是谁.
+    if (typeof currentUser !== 'undefined') send({ type: 'user', name: currentUser });
   };
   ws.onmessage = (e) => { const f = JSON.parse(e.data); route(f); };
   ws.onerror = () => { try { ws.close(); } catch (_) {} };
@@ -254,6 +256,14 @@ function debugPayload() {
     scratch: !!(document.querySelector('#presence iframe')?.contentDocument
                 ?.getElementById('art')?.classList.contains('scratch')),
     presence: presenceUrl ? 1 : 0,
+    // 音频播放器自查: 服务端说在播 != 页面真的在出声; 这几个数让模型不靠耳朵也能判.
+    audioTitle: (typeof musicCurrent !== 'undefined' && musicCurrent) ? musicCurrent.title : null,
+    audioPaused: (typeof musicEl !== 'undefined' && musicEl) ? musicEl.paused : null,
+    audioTime: (typeof musicEl !== 'undefined' && musicEl) ? Math.round(musicEl.currentTime * 10) / 10 : null,
+    audioDur: (typeof musicEl !== 'undefined' && musicEl && isFinite(musicEl.duration))
+      ? Math.round(musicEl.duration * 10) / 10 : null,
+    audioStatePlaying: (typeof audioState !== 'undefined') ? audioState.playing : null,
+    audioMuted: (typeof musicMuted !== 'undefined') ? musicMuted : null,
     // 页面自己的版本号：改过什么就写在这里，读回来一眼知道屏上跑的是不是这一版。
     rev: PAGE_REV,
     // 背景的漆：1 = 空桌的绿，0.62 = 住户在场时那身蓝紫压暗过的。这一条只回答

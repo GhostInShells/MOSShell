@@ -34,7 +34,12 @@ from typing import Any, Protocol
 from ghoshell_moss.core.blueprint.channel_builder import CommandUtil, new_channel
 from ghoshell_moss.core.blueprint.states_channel import new_prime_channel
 from ghoshell_moss.core.concepts.channel import Channel
-from ghoshell_moss.types.topics.ghost import GHOST_CONTENT_DELTA, GHOST_REASONING_DELTA
+from ghoshell_moss.types.topics.ghost import (
+    GHOST_CONTENT_DELTA,
+    GHOST_CONTEXT,
+    GHOST_REASONING_DELTA,
+    GHOST_TOOL_CALL,
+)
 
 from . import projection as P
 from .audio import AudioSource
@@ -87,6 +92,8 @@ class _Surface(Protocol):
     async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None: ...
     async def request_camera(self) -> None: ...
     def camera_state(self) -> str: ...
+    def user_state(self) -> str: ...
+    def add_audio(self, path: str) -> str: ...
 
     def input_state(self) -> str:
         """The human's input posture — ``ptt-holding`` / ``typing`` / ``idle``."""
@@ -301,6 +308,15 @@ def build_screen_channel(
             "还没开共享/摄像头时先 ask 让页面弹出授权让人类点一下"
         ),
     )
+    audio_chan = new_channel(
+        name="audio",
+        description=(
+            "screen audio playback — play audio files on the screen page: play / queue / "
+            "stop / next / settings / clear / load_list / export_list; the queue and "
+            "player state are the server's, the page only plays. Discovery is not a "
+            "command: look at `{screen node}/runtime/audio/` with the shell."
+        ),
+    )
 
     @chan.build.instruction
     def instruction() -> str:
@@ -319,7 +335,14 @@ def build_screen_channel(
             "`input` notice tells you which (ptt-holding / typing / idle), so while "
             "he is talking you can simply wait_next. He hears your `say`; the `answer` "
             "stream in the notes drawer is longer — keep say short and put detail in "
-            "content / checkpoints."
+            "content / checkpoints. "
+            "The `user` notice names who the human declared is at the screen (a chip "
+            "they edit on the page; never read from the OS account). "
+            "Per-ghost human prompts live under `{screen node}/runtime/prompts/{ghost}/` "
+            "as markdown files with a frontmatter description; the human summons them "
+            "by typing `/` in the input box — write or edit them with file tools. "
+            "For audio playback, look for files under `{screen node}/runtime/audio/` "
+            "(or anywhere readable by the shell); the gated `audio` face plays them."
         )
 
     # -- materialization ---------------------------------------------------
@@ -889,11 +912,26 @@ def build_screen_channel(
         stream is closed with ``stream_end`` when any other event arrives.
         """
         nonlocal _delta_stream, _current_tool
+        kind = str(getattr(event, "event", "") or "")
+        content = str(getattr(event, "content", "") or "")
+        # context is state, not conversation — it survives talk=off (a screen that
+        # mirrors nothing still shows the ghost's window).
+        if kind == GHOST_CONTEXT:
+            payload = dict(getattr(event, "payload", {}) or {})
+            data = {
+                "content": content,
+                "percent": payload.get("percent", 0.0),
+                "used": payload.get("used", 0),
+                "window": payload.get("window", 0),
+                "compact_at": payload.get("compact_at", 0),
+                "soon": bool(payload.get("soon", False)),
+            }
+            model.set_context(data)
+            await _emit({"type": "context", **data})
+            return
         mode = stage_flags["talk"]
         if mode == "off":
             return
-        kind = str(getattr(event, "event", "") or "")
-        content = str(getattr(event, "content", "") or "")
         if kind in (GHOST_REASONING_DELTA, GHOST_CONTENT_DELTA):
             if _current_tool:
                 _current_tool = ""
@@ -924,7 +962,7 @@ def build_screen_channel(
             return
         # ``ghost`` mode is the audience-facing one: my own speech only. My actions
         # are mine to show — they are what I am doing on the stage's behalf.
-        if kind != "dsh/tool/call":
+        if kind not in (GHOST_TOOL_CALL, "dsh/tool/call"):
             return
         # 这条链上"我在思考"没有独立的事件：ghost/lifecycle/thinking 是旧脑那一路发的，
         # DSH 的大脑只在收尾时发 idle。所以一次工具调用就是"我正在做事"的心跳 ——
@@ -934,6 +972,9 @@ def build_screen_channel(
         await _emit({"type": "state", "thinking": True, "tool": _current_tool})
         if not text:
             return
+        # unified notes timeline: tool calls land beside clauses and typed input.
+        model.add_journal("tool", text)
+        await _emit({"type": "journal_entry", "entry": {"kind": "tool", "text": text, "at": time.time()}})
         # 颜色分工：我说的话是紫的，我做的事是冰蓝的 —— 一行字是"说"还是"做"，
         # 一眼该分得出来。这里递的是**角色**（tool），不是某一串十六进制：
         # 颜色归主题，页面拿着角色去查 --accent-2。上一版这里写着 "#7ad7ff"，
@@ -1366,6 +1407,15 @@ def build_screen_channel(
         camera = getattr(surface, "camera_state", lambda: "")() if surface is not None else ""
         if camera:
             out["camera"] = camera
+        # 人声明的身份: 顶栏最左的 chip, 人自己填; 不读系统账户 —— 未声明时省略 key.
+        user = getattr(surface, "user_state", lambda: "")() if surface is not None else ""
+        if user:
+            out["user"] = user
+        # 屏幕音频播放器: 状态是命名 notice, 命令面只留动作 (没有 status 命令).
+        muted = (getattr(surface, "muted_state", lambda: "")() == "on") if surface is not None else False
+        audio_notice = model.audio_notice(muted=muted)
+        if audio_notice:
+            out["audio"] = audio_notice
         # checkpoint 未读数: 屏幕上的小圆点数字 + notice 是同一份事实.
         latest_ask = model.latest_ask()
         if latest_ask:
@@ -1542,6 +1592,143 @@ def build_screen_channel(
                 rows.append(f"{kind}: {str(e.get('text', ''))[:80]}")
         return "\n".join(rows)
 
+    # -- audio face (gated virtual child) ----------------------------------
+
+    async def _audio_state() -> None:
+        await _emit({"type": "audio_state", "state": model.audio_state()})
+
+    async def _audio_play_entry(entry: dict) -> None:
+        await _emit({
+            "type": "audio_play",
+            "id": entry["id"], "url": entry["url"],
+            "title": entry["title"], "description": entry["description"],
+        })
+        await _audio_state()
+
+    def _audio_url(file: str) -> str:
+        add = getattr(surface, "add_audio", None)
+        if not callable(add):
+            return file
+        return add(file)
+
+    def _audio_file(path: str) -> Path:
+        resolve = getattr(surface, "resolve_audio_file", None)
+        if callable(resolve):
+            return resolve(path)
+        return Path(path)
+
+    @audio_chan.build.command(name="play")
+    async def audio_play(file: str, title: str = "", description: str = "") -> str:
+        """Play an audio file now — inserted at the cursor, the queue stays as history/upcoming.
+
+        Discovery is not a command: look under `{screen node}/runtime/audio/`.
+        """
+        try:
+            url = _audio_url(file)
+        except Exception as exc:  # noqa: BLE001
+            CommandUtil.raise_observe(f"audio file rejected: {exc}")
+        entry = model.audio_play(file, url, title, description)
+        await _audio_play_entry(entry)
+        return f"[screen] playing {entry['title']} (#{entry['id']})"
+
+    @audio_chan.build.command(name="queue")
+    async def audio_queue(file: str, title: str = "", description: str = "") -> str:
+        """Append an audio file to the queue; starts playing when the player is idle."""
+        try:
+            url = _audio_url(file)
+        except Exception as exc:  # noqa: BLE001
+            CommandUtil.raise_observe(f"audio file rejected: {exc}")
+        entry, started = model.audio_enqueue(file, url, title, description)
+        if started:
+            await _audio_play_entry(entry)
+        else:
+            await _audio_state()
+        return f"[screen] queued {entry['title']} (#{entry['id']})" + (" — playing" if started else "")
+
+    @audio_chan.build.command(name="stop")
+    async def audio_stop() -> str:
+        """Stop playback; the queue and cursor stay (clear removes the queue)."""
+        model.audio_stop()
+        await _emit({"type": "audio_stop"})
+        await _audio_state()
+        return "[screen] audio stopped"
+
+    @audio_chan.build.command(name="next")
+    async def audio_next() -> str:
+        """Skip to the next track by the current repeat/shuffle rules."""
+        entry = model.audio_next()
+        if entry is None:
+            await _emit({"type": "audio_stop"})
+            await _audio_state()
+            return "[screen] audio idle — no next track"
+        await _audio_play_entry(entry)
+        return f"[screen] playing {entry['title']} (#{entry['id']})"
+
+    @audio_chan.build.command(name="settings")
+    async def audio_settings(repeat: str = "", shuffle: bool | None = None) -> str:
+        """Read or set player settings: repeat `off|all|one`, shuffle on/off.
+
+        Empty arguments read the current settings back.
+        """
+        try:
+            settings = model.audio_settings(repeat, shuffle)
+        except ValueError as exc:
+            CommandUtil.raise_observe(str(exc))
+        await _audio_state()
+        return f"[screen] audio repeat={settings['repeat']} shuffle={'on' if settings['shuffle'] else 'off'}"
+
+    @audio_chan.build.command(name="clear")
+    async def audio_clear() -> str:
+        """Clear the queue and stop playback."""
+        model.audio_clear()
+        await _emit({"type": "audio_stop"})
+        await _audio_state()
+        return "[screen] audio queue cleared"
+
+    @audio_chan.build.command(name="load_list")
+    async def audio_load_list(path: str) -> str:
+        """Replace the queue from a JSON playlist exported by `export_list`."""
+        try:
+            target = _audio_file(path)
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            CommandUtil.raise_observe(f"audio playlist unreadable: {exc}")
+        if isinstance(data, dict):
+            for e in data.get("queue") or []:
+                if isinstance(e, dict) and e.get("file"):
+                    try:
+                        e["url"] = _audio_url(str(e["file"]))
+                    except Exception as exc:  # noqa: BLE001
+                        CommandUtil.raise_observe(f"audio file rejected: {exc}")
+        model.audio_load(data)
+        cur = model.audio_current()
+        if cur is not None:
+            await _audio_play_entry(cur)
+        else:
+            await _emit({"type": "audio_stop"})
+            await _audio_state()
+        return f"[screen] audio queue loaded ({len(model.audio_state()['queue'])} tracks)"
+
+    @audio_chan.build.command(name="export_list")
+    async def audio_export_list(path: str) -> str:
+        """Write the current queue (titles/descriptions/files + repeat/shuffle) as JSON."""
+        try:
+            target = _audio_file(path)
+            state = model.audio_state()
+            payload = {
+                "repeat": state["repeat"],
+                "shuffle": state["shuffle"],
+                "queue": [
+                    {"file": e["file"], "title": e["title"], "description": e.get("description", "")}
+                    for e in state["queue"]
+                ],
+            }
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            CommandUtil.raise_observe(f"audio playlist not written: {exc}")
+        return f"[screen] audio playlist written to {target}"
+
     chan.build.virtual_children(
         lambda: {
             "windows": windows,
@@ -1549,6 +1736,7 @@ def build_screen_channel(
             "draw": draw,
             "debug": debug,
             "vision": vision,
+            "audio": audio_chan,
         }
     )
 

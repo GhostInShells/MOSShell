@@ -31,6 +31,7 @@ import contextlib
 import hashlib
 import json
 import re
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -47,7 +48,7 @@ from ghoshell_moss.contracts.audio import (
 )
 from ghoshell_moss.core.mindflow.interrupt_nucleus import new_interrupt_signal
 from ghoshell_moss.message import Message
-from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta
+from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta, NotifySignalMeta
 from ghoshell_moss.types.topics.audio import AudioSampleTopic, ClauseTopic
 
 from . import projection as P
@@ -98,6 +99,32 @@ _STATIC_TYPES = {
     "woff2": "font/woff2",
 }
 _STATIC_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+_LOCAL_AUDIO_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_AUDIO_TOKEN_PATH = re.compile(r"^/audio/([A-Za-z0-9]{6,32})\.([A-Za-z0-9]{2,5})$")
+_AUDIO_TYPES = {
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "ogg": "audio/ogg",
+    "m4a": "audio/mp4",
+    "flac": "audio/flac",
+    "webm": "audio/webm",
+    "aac": "audio/aac",
+}
+
+
+def _parse_prompt(text: str) -> tuple[str, str]:
+    """(description, body) from a prompt markdown file with optional frontmatter."""
+    body = text
+    description = ""
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            meta, body = parts[1], parts[2]
+            for line in meta.splitlines():
+                key, sep, value = line.partition(":")
+                if sep and key.strip().lower() == "description":
+                    description = value.strip().strip('"').strip("'")
+    return description, body.lstrip("\n")
 
 
 class ScreenSurface:
@@ -156,6 +183,13 @@ class ScreenSurface:
         self._camera_on = False
         """Whether the page's camera window is open — the page reports it, the channel
         turns it into a notice and gates ``vision.camera_screenshot`` on it."""
+        self._user = ""
+        """The human's declared identity (the top-bar chip). Browser storage, not the OS
+        account: the screen is a shared surface and the identity is a statement."""
+        self._audio_files: dict[str, Path] = {}
+        """token -> audio file the playback queue may serve. Registered by
+        ``add_audio`` only; the url alone never reads a path off disk."""
+        self._prompts_dir = self._html_path.parent / "runtime" / "prompts" / (self._brand or "")
         self._muted = False
         """The speech mute flag, mirrored from the speech module (or set by the page
         when no speech module is wired). The page's speaker button is the other view
@@ -257,6 +291,26 @@ class ScreenSurface:
         """The page camera window: ``on`` / ``off``. Gates ``vision.camera_screenshot``."""
         return "on" if self._camera_on else "off"
 
+    def user_state(self) -> str:
+        """The declared screen user (empty = unregistered)."""
+        return self._user
+
+    async def _set_user(self, name: str) -> None:
+        name = " ".join(str(name or "").split())[:64]
+        if name == self._user:
+            return
+        self._user = name
+        await self.broadcast({"type": "user", "name": name})
+        if self._send_signal is not None:
+            content = (
+                f"Screen user identity: {name}"
+                if name else "Screen user identity cleared (unregistered)"
+            )
+            self._send_signal(NotifySignalMeta().to_signal(
+                Message.new(tag="webview_screen", name=self._identity).with_content(content),
+                description=f"[screen] user identity: {name or 'unregistered'}",
+            ))
+
     def bind_mute(self, setter: Any) -> None:
         """Wire the speech module's mute setter — the page button goes through it so
         the notice and the fast-fail gate share one flag with the ghost's own ``mute``."""
@@ -354,20 +408,13 @@ class ScreenSurface:
         """
         self._aside(f"human tapped #{item_id} on the desktop")
 
-    def _say(self, text: str, attachments: list | None = None) -> None:
+    def _say(self, text: str) -> None:
         """A human typed a line on the screen — the same thing as speaking it.
 
         Goes in as an ordinary input signal (NOTICE): the ghost turns toward it
         like any message from outside, and it is not an interruption of an
         ongoing thought — input queues while the ghost is busy.
-
-        ``attachments`` come from the input box's paste handler: a pasted image
-        becomes an image content block (the model actually sees it), a pasted
-        file path becomes a plain line in the message text. Both are additive —
-        an attachment without text is still a message.
         """
-        from ghoshell_moss.message import Base64Image
-
         text = (text or "").strip()
         # 若有一个 pending 的 ask: 有选择就把它随这条输入带上（选中的是 1-based 展示序号），
         # 没选择就是「人直接打字/说话 = ignore」. 不发提前唤醒, 答案只随这次发送走.
@@ -391,41 +438,11 @@ class ScreenSurface:
                 _asyncio.ensure_future(self.broadcast({"type": "qa_clear"}))
             except Exception:
                 pass
-        images: list = []
-        paths: list[str] = []
-        for item in attachments or []:
-            if not isinstance(item, dict):
-                continue
-            kind = item.get("kind")
-            if kind == "image":
-                data = str(item.get("data") or "")
-                mime = str(item.get("mime") or "image/png")
-                if data.startswith("data:"):
-                    head, _, data = data.partition(",")
-                    mime = head[5:].split(";", 1)[0] or mime
-                if data:
-                    images.append(Base64Image.from_base64(mime, data))
-            elif kind == "path":
-                path = str(item.get("path") or "").strip()
-                if path:
-                    paths.append(path)
-        if not text and not images and not paths:
+        if not text or self._send_signal is None:
             return
-        if self._send_signal is None:
-            return
-        lines = []
-        if text:
-            lines.append(text)
-        lines.extend(f"[file] {p}" for p in paths)
-        message = Message.new(tag="webview_screen", name=self._identity)
-        if lines:
-            message.with_content("\n".join(lines))
-        for image in images:
-            message.with_content(image)
-        preview = text or (paths[0] if paths else "attachment")
         signal = InputSignalMeta().to_signal(
-            message,
-            description=f"[screen] {preview[:120]}",
+            Message.new(tag="webview_screen", name=self._identity).with_content(text),
+            description=f"[screen] {text[:120]}",
         )
         self._send_signal(signal)
 
@@ -501,6 +518,10 @@ class ScreenSurface:
             return self._serve_asset(connection, path[len("/asset/"):])
         if path.startswith("/static/"):
             return self._serve_static(connection, path[len("/static/"):])
+        if path == "/prompts" or path.startswith("/prompts/"):
+            return self._serve_prompts(connection, path[len("/prompts"):].lstrip("/"))
+        if path.startswith("/audio/"):
+            return self._serve_audio(connection, path, request.headers.get("Range", ""))
         return connection.respond(404, "not found")
 
     def themes(self) -> list[str]:
@@ -636,6 +657,130 @@ class ScreenSurface:
         headers["Content-Length"] = str(len(body))
         headers["Cache-Control"] = "no-store, max-age=0"
         return Response(200, "OK", headers, body)
+
+    def _serve_prompts(self, connection: ServerConnection, rel: str):
+        """Per-ghost human prompts: list (``/prompts``) or one file (``/prompts/<name>``).
+
+        Plain markdown with a frontmatter description; the page's `/` menu lists them
+        and fills the body into the input. Ghost-owned, local, gitignored.
+        """
+        rel = (rel or "").split("?", 1)[0]
+        try:
+            if not self._prompts_dir.is_dir():
+                payload = {"prompts": []} if not rel else {"name": rel, "description": "", "body": ""}
+            elif not rel:
+                rows = []
+                for f in sorted(self._prompts_dir.glob("*.md")):
+                    try:
+                        desc, _ = _parse_prompt(f.read_text(encoding="utf-8"))
+                    except OSError:
+                        desc = ""
+                    rows.append({"name": f.stem, "description": desc})
+                payload = {"prompts": rows}
+            else:
+                name = rel[:-3] if rel.endswith(".md") else rel
+                if not _LOCAL_AUDIO_NAME.match(name):
+                    return connection.respond(404, "not found")
+                target = self._prompts_dir / f"{name}.md"
+                if not target.is_file():
+                    return connection.respond(404, "not found")
+                desc, body = _parse_prompt(target.read_text(encoding="utf-8"))
+                payload = {"name": name, "description": desc, "body": body}
+        except OSError:
+            return connection.respond(404, "not found")
+        response = connection.respond(200, json.dumps(payload, ensure_ascii=False))
+        del response.headers["Content-Type"]
+        response.headers["Content-Type"] = "application/json; charset=utf-8"
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
+
+    def _audio_roots(self) -> list[Path]:
+        roots = []
+        for root in (self._html_path.parent, _workspace_root(Path(__file__).resolve())):
+            try:
+                r = root.resolve()
+            except OSError:
+                continue
+            if r not in roots:
+                roots.append(r)
+        return roots
+
+    def resolve_audio_file(self, path: str) -> Path:
+        """Resolve an audio/playlist path inside the node root or the workspace."""
+        raw = Path(str(path or "")).expanduser()
+        target = raw if raw.is_absolute() else (self._html_path.parent / raw)
+        try:
+            target = target.resolve()
+        except OSError as exc:
+            raise ValueError(str(exc)) from None
+        if not target.is_file():
+            raise ValueError(f"no such file: {path}")
+        for root in self._audio_roots():
+            try:
+                target.relative_to(root)
+                break
+            except ValueError:
+                continue
+        else:
+            raise ValueError(f"outside the screen node / workspace: {path}")
+        return target
+
+    def add_audio(self, path: str) -> str:
+        """Register an audio file for playback and return a same-origin url."""
+        target = self.resolve_audio_file(path)
+        suffix = target.suffix.lower().lstrip(".")
+        if suffix not in _AUDIO_TYPES:
+            raise ValueError(f"not an audio file ({suffix or 'no extension'}): {path}")
+        for token, known in self._audio_files.items():
+            if known == target:
+                return f"/audio/{token}.{suffix}"
+        token = uuid.uuid4().hex[:12]
+        self._audio_files[token] = target
+        return f"/audio/{token}.{suffix}"
+
+    def _serve_audio(self, connection: ServerConnection, path: str, range_header: str = ""):
+        """Serve a registered audio file, with byte ranges so ``<audio>`` can seek."""
+        m = _AUDIO_TOKEN_PATH.match((path or "").split("?", 1)[0])
+        if not m:
+            return connection.respond(404, "not found")
+        token = m.group(1)
+        target = self._audio_files.get(token)
+        if target is None:
+            return connection.respond(404, "not found")
+        try:
+            data = target.read_bytes()
+        except OSError:
+            return connection.respond(404, "not found")
+        suffix = target.suffix.lower().lstrip(".")
+        ctype = _AUDIO_TYPES.get(suffix, "application/octet-stream")
+        status = 200
+        body = data
+        headers = Headers()
+        headers["Content-Type"] = ctype
+        headers["Accept-Ranges"] = "bytes"
+        headers["Cache-Control"] = "no-store, max-age=0"
+        if range_header.startswith("bytes="):
+            spec = range_header[len("bytes="):].split(",", 1)[0].strip()
+            start_s, _, end_s = spec.partition("-")
+            try:
+                if start_s == "":
+                    length = int(end_s)
+                    start = max(0, len(data) - length)
+                    end = len(data) - 1
+                else:
+                    start = int(start_s)
+                    end = int(end_s) if end_s else len(data) - 1
+            except ValueError:
+                start, end = 0, len(data) - 1
+            if start >= len(data) or end < start:
+                headers["Content-Range"] = f"bytes */{len(data)}"
+                return Response(416, "Range Not Satisfiable", headers, b"")
+            end = min(end, len(data) - 1)
+            body = data[start:end + 1]
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+        headers["Content-Length"] = str(len(body))
+        return Response(status, "OK" if status == 200 else "Partial Content", headers, body)
 
     def _page_ver(self) -> str:
         """The page's fingerprint — so an open window can tell it runs old code.
@@ -881,6 +1026,13 @@ class ScreenSurface:
         finally:
             self._camera_captures.pop(cid, None)
 
+    async def _send_audio_play(self, entry: dict) -> None:
+        await self.broadcast({
+            "type": "audio_play",
+            "id": entry["id"], "url": entry["url"],
+            "title": entry["title"], "description": entry.get("description", ""),
+        })
+
     async def _handler(self, connection: ServerConnection) -> None:
         self._clients.add(connection)
         try:
@@ -903,6 +1055,11 @@ class ScreenSurface:
                     # is the masked one asking to become the screen.
                     await self._set_current(connection)
                     continue
+                if kind == "user":
+                    # Identity is a statement by the page, not a screen move: accept it
+                    # from any window before the masked-page guard.
+                    await self._set_user(str(frame.get("name", "")))
+                    continue
                 if connection is not self._current:
                     # A masked page keeps talking — its moves must not land. Answer
                     # with the mask again so it settles back where it belongs.
@@ -919,7 +1076,15 @@ class ScreenSurface:
                 elif kind == "tap":
                     await self._tap(str(frame.get("id", "")))
                 elif kind == "say":
-                    self._say(str(frame.get("text", "")), frame.get("attachments"))
+                    text = str(frame.get("text", "")).strip()
+                    if text:
+                        # unified notes timeline: typed input lands beside clause topics
+                        # and ghost events in the same journal.
+                        self._model.add_journal("talk", text, role="user")
+                        await self.broadcast({"type": "journal_entry", "entry": {
+                            "kind": "talk", "role": "user", "text": text, "at": time.time(),
+                        }})
+                    self._say(text)
                 elif kind == "interrupt":
                     self._interrupt()
                 elif kind == "rail":
@@ -959,6 +1124,8 @@ class ScreenSurface:
                         "type": "journal", "journal": self._model.journal(),
                         "ask": pending_ask,
                         "inbox": self._model.inbox(),
+                        "audio": self._model.audio_state(),
+                        "context": self._model.context(),
                     })
                 elif kind == "ask_select":
                     # 点选只同步到服务端 (高亮在页面本地), 不唤醒 ghost; 等人类下一次发送
@@ -992,6 +1159,63 @@ class ScreenSurface:
                         self._input_state = "typing"
                     else:
                         self._input_state = "idle"
+                elif kind == "audio_ended":
+                    entry = self._model.audio_ended()
+                    if entry is not None:
+                        await self._send_audio_play(entry)
+                    else:
+                        await self.broadcast({"type": "audio_stop"})
+                    await self.broadcast({"type": "audio_state", "state": self._model.audio_state()})
+                elif kind == "audio_error":
+                    print(f"[audio] page error: {frame.get('message', '')}", flush=True)
+                    self._model.audio_stop()
+                    await self.broadcast({"type": "audio_stop"})
+                    await self.broadcast({"type": "audio_state", "state": self._model.audio_state()})
+                elif kind == "audio_next":
+                    entry = self._model.audio_next()
+                    if entry is not None:
+                        await self._send_audio_play(entry)
+                    else:
+                        await self.broadcast({"type": "audio_stop"})
+                    await self.broadcast({"type": "audio_state", "state": self._model.audio_state()})
+                elif kind == "audio_pause":
+                    if bool(frame.get("paused")):
+                        self._model.audio_stop()
+                        await self.broadcast({"type": "audio_stop"})
+                    else:
+                        entry = self._model.audio_resume()
+                        if entry is not None:
+                            await self._send_audio_play(entry)
+                        else:
+                            await self.broadcast({"type": "audio_stop"})
+                    await self.broadcast({"type": "audio_state", "state": self._model.audio_state()})
+                elif kind == "audio_settings":
+                    try:
+                        self._model.audio_settings(
+                            str(frame.get("repeat", "") or ""),
+                            frame.get("shuffle") if "shuffle" in frame else None,
+                        )
+                    except ValueError:
+                        continue
+                    await self.broadcast({"type": "audio_state", "state": self._model.audio_state()})
+                elif kind == "audio_jump":
+                    try:
+                        entry = self._model.audio_jump(int(frame.get("id", 0)))
+                    except (TypeError, ValueError):
+                        continue
+                    if entry is not None:
+                        await self._send_audio_play(entry)
+                    await self.broadcast({"type": "audio_state", "state": self._model.audio_state()})
+                elif kind == "audio_remove":
+                    try:
+                        entry = self._model.audio_remove(int(frame.get("id", 0)))
+                    except (TypeError, ValueError):
+                        continue
+                    if entry is not None and self._model.audio_state()["playing"]:
+                        await self._send_audio_play(entry)
+                    else:
+                        await self.broadcast({"type": "audio_stop"})
+                    await self.broadcast({"type": "audio_state", "state": self._model.audio_state()})
                 elif kind == "debug":
                     # 前端自报几何与画法状态。
                     # 动机：分屏下"贴底那层看不见"这类问题，根因在客户端，而服务端够不着

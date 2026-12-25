@@ -35,8 +35,17 @@ function route(f) {
       setExpect(f.expect || '');
       break;
     }
-    case 'journal': applyJournal(f); if (f.inbox) applyInbox(f.inbox); break;
+    case 'journal': applyJournal(f); if (f.inbox) applyInbox(f.inbox);
+      if (f.audio) applyAudioState(f.audio);
+      if (f.context) applyContext(f.context);
+      break;
+    case 'journal_entry': if (typeof applyJournalEntry === 'function') applyJournalEntry(f.entry); break;
     case 'inbox': applyInbox(f.entries || []); break;
+    case 'context': applyContext(f); break;
+    case 'user': if (typeof applyUser === 'function') applyUser(f.name || ''); break;
+    case 'audio_state': applyAudioState(f.state); break;
+    case 'audio_play': onAudioPlay(f); break;
+    case 'audio_stop': onAudioStop(); break;
     case 'qa': {
       if (!askItems.some((a) => a.seq === f.seq)) askItems.push(f);
       applyQa(f);
@@ -180,6 +189,8 @@ function route(f) {
       [...items.keys()].filter((id) => !seen.has(id)).forEach(destroySlot);
       applyState(f);
       if (f.inbox) applyInbox(f.inbox);
+      if (f.audio) applyAudioState(f.audio);
+      if (f.context) applyContext(f.context);
       break;
     }
     case 'open': {

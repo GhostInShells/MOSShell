@@ -15,6 +15,7 @@ document.getElementById('nav-watch')?.addEventListener('click', () => {
 });
 // ===== drawer：右上角图标 -> 右侧抽屉 =====
 let talkLog = [];       // 屏上收到过的对话（服务端 journal 回填 + 实时追加）
+let eventLog = [];      // 非对话的 ghost 事件（工具调用等），与对话同列进统一消息列表
 let danmakuLog = [];    // 飞过的弹幕（最近的在最后），点一条可重发
 let drawerKind = null;  // null | 'notes' | 'talk' | 'danmaku' | 'vision' | 'groups'
 let askItems = [];     // ask history (from server journal + live frames) — the checkpoints
@@ -117,9 +118,12 @@ function applyJournal(f) {
   talkLog = [];
   reasonBlocks.length = 0;
   askItems = [];
+  eventLog = [];
   for (const e of j) {
     if (e.kind === 'talk') {
       talkLog.push({ role: e.role || 'user', text: e.text || '', at: e.at || 0 });
+    } else if (e.kind === 'tool') {
+      eventLog.push({ text: e.text || '', at: e.at || 0 });
     } else if (e.kind === 'reasoning' || e.kind === 'content') {
       reasonBlocks.push({ kind: e.kind, text: e.text || '', at: (e.at || 0) * 1000, done: true });
     } else if (e.kind === 'ask') {
@@ -129,6 +133,21 @@ function applyJournal(f) {
   if (f.ask) applyQa(f.ask); else clearQa();
   if (typeof syncReasoningIcon === 'function') syncReasoningIcon();
   if (drawerKind === 'notes' || drawerKind === 'talk' || drawerKind === 'reasoning') renderDrawer();
+}
+
+// One live entry arriving after the page connected (typed input, tool call, ...).
+function applyJournalEntry(e) {
+  if (!e) return;
+  if (e.kind === 'talk') {
+    talkLog.push({ role: e.role || 'user', text: e.text || '', at: e.at || 0 });
+    if (talkLog.length > 300) talkLog.splice(0, talkLog.length - 300);
+  } else if (e.kind === 'tool') {
+    eventLog.push({ text: e.text || '', at: e.at || 0 });
+    if (eventLog.length > 300) eventLog.splice(0, eventLog.length - 300);
+  } else {
+    return;
+  }
+  if (drawerKind === 'notes' || drawerKind === 'talk') renderDrawer();
 }
 
 function _entryCard(cls, tag, text) {
@@ -254,6 +273,14 @@ function renderDrawer() {
       tag: (b.kind === 'content' ? 'answer' : 'thinking') + ' · ' + new Date(b.at || 0).toLocaleTimeString(),
       text: b.text,
     }));
+    eventLog.forEach((e) => {
+      const ms = (e.at || 0) < 1e12 ? (e.at || 0) * 1000 : (e.at || 0);
+      entries.push({
+        at: ms, kind: 'event', cls: 'tool',
+        tag: 'tool · ' + new Date(ms).toLocaleTimeString(),
+        text: e.text,
+      });
+    });
     askItems.forEach((a) => {
       const selected = (a.selected || []).join(',');
       const status = a.status || 'pending';
@@ -302,6 +329,8 @@ function renderDrawer() {
       });
       body.appendChild(d);
     });
+  } else if (drawerKind === 'audio') {
+    if (typeof renderAudioDrawer === 'function') renderAudioDrawer(body, title);
   } else if (drawerKind === 'reasoning') {
     if (typeof renderReasoningDrawer === 'function') renderReasoningDrawer(body, title);
   } else if (drawerKind === 'talk') {
