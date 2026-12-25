@@ -10,7 +10,7 @@ milestone: null
 priority: P1
 status: draft
 title: Matrix Resources
-updated: '2026-09-20'
+updated: '2026-12-25'
 ---
 
 # Matrix Resources
@@ -319,3 +319,28 @@ bootstrapper 与 inspector 零改动），新增认知入口 `async get_messages
 4. 读侧解析器 + `provide_resource`
 5. 金丝雀：跨 cell text get（双 ZenohOperator 单 session）
 6. milestone 1 = text resource
+
+## Revision 2026-12-25 — 本地化重启：先做「每个 host 一个 resources channel」
+
+**背景**：原设计围绕跨 cell / 跨 OS 的传输协议（operator、queryable、host=cell 身份）。
+2026-12-25 与 thirdgerb 重新对齐：**现在不需要传输协议，不做跨 OS 共享**。跨网络传输不是当下
+价值；关键是「环境可集成、面向 ghost 的发现机制」——每个 moss host 实例里默认挂 resources
+channel，组网时能拿到；node 上挂领域 resources channel，ghost 就能看到。
+
+**修订后的形状**：
+- 一个 resources registry 只对应一个 channel；registry 是存储真相，channel 是它的视图
+  （自解释 / query / read 出 Message）。宿主默认在 ghost 侧挂一个 `resources` channel。
+- 类型经 manifests 的 `ResourceStorageMeta` 注册（openbox 放默认类型），默认根
+  `.moss/assets`；storage 的 factory 可从 IoC 拿 env / project / Workspace 自己治理。
+- per node 可自定义实现：matrix 实例化时可重绑 IoC，或直接用源码
+  `new_resources_channel(registry)` 实例化；node 实现不依赖 IoC。
+- 默认实现的共性：**OS 本地文件 + 可重建 sqlite 索引**（搜索 / 查找 / 标记 / 分类），
+  面向海量资源（后续 skills 管理 / MCP 下载等 node）；不是 doc / skills 这类有限资源。
+- 控制面不走 CTML：channel 只读；写/入库（把文件放到目录、sidecar 元数据）写在
+  help/usage 里说明。
+- 首个落地：openbox `audio` resource（`AudioAssetStorage`, `.moss/assets/audio` +
+  sidecar json）+ `resources` channel；screen 的音频输出（`screen.audio.play/stop/list`、
+  音符 widget、与 speech 共用喇叭 mute / duck）作为第一个消费者。
+
+**保留**：原 KD 里的 get(uri) 为主路径、Message 为交换物、全局 list/query 归 channel 治理
+—— 在本地化形状里仍成立；只是 host 不再绑定 cell 身份，zenoh 跨 cell 解析推迟到需要时再加。
