@@ -1,0 +1,6 @@
+# Instance tree seeded from ghoshell_moss/stubs/workspace/assets (default topology).
+# Local asset data is ignored; topology docs (*.md) and this file stay tracked.
+*
+!*/
+!*.md
+!.gitignore
