@@ -56,6 +56,7 @@ const voicePttKey = document.getElementById('voice-ptt-key');
 const ICON_MIC = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
 const ICON_STOP = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>';
 const ICON_KEYBOARD = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M6 13.5h1M9.5 13.5h1M13 13.5h1M6 16h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const ICON_DRAFT = '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8.5 12.5h7M8.5 16h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const MODE_ICONS = { free_auto: ICON_EAR, ptt: ICON_MIC, silent: ICON_KEYBOARD };
 
 // 在听气泡: 状态提示 (在听… / 错误 / 没听清) 或 已识别的文本.
@@ -158,8 +159,8 @@ function syncVoiceUI() {
     voiceBig.innerHTML = ICON_MIC;
     voiceBig.title = micOn ? '聆听中（点击停止）' : '自由聆听（点击开始）';
   } else if (micMode === 'silent') {
-    voiceBig.innerHTML = ICON_KEYBOARD;
-    voiceBig.title = '打字输入';
+    _draftUiKey = '';           // force updateDraftUI to rewrite the icon
+    updateDraftUI();
   } else {
     voiceBig.innerHTML = ICON_MIC;
     voiceBig.title = micOn ? '在听…松开结束' : '按住说话';
@@ -173,6 +174,38 @@ function syncVoiceUI() {
   }
   // 图标的状态跟着同一个 sync 走：说话/听/思考/空闲 都在这里切换，不再靠 800ms 轮询.
   if (typeof updateGhostIcon === 'function') updateGhostIcon();
+}
+
+// 键盘图标随状态变：输入框有字 → 「存草稿」；空但有草稿 → 键盘 + 条数徽标；
+// 都没有 → 普通键盘。按 key 去重，别每个 keystroke 都写一次 DOM。
+let _draftUiKey = '';
+function updateDraftUI() {
+  if (!voiceBig) return;
+  const n = voiceDrafts.length;
+  const hasContent = !!String(voiceText?.value || '').trim() || voiceAttachments.length > 0;
+  const cur = _currentDraft();
+  const key = micMode + '|' + (hasContent ? 1 : 0) + '|' + n + '|' + (cur ? cur.seq : 0);
+  if (key !== _draftUiKey) {
+    _draftUiKey = key;
+    if (micMode === 'silent' && !speechPlaying) {
+      if (hasContent) {
+        voiceBig.innerHTML = ICON_DRAFT;
+        voiceBig.title = cur ? `存为草稿（#${cur.seq} 留在列表里）` : '存为草稿（收起输入框，草稿留在列表里）';
+      } else {
+        voiceBig.innerHTML = ICON_KEYBOARD + (n ? `<span class="vb-badge">${n}</span>` : '');
+        voiceBig.title = n ? `草稿：${n} 条未发 — 点击查看` : '打字输入';
+      }
+    }
+  }
+  // 正在编辑一条草稿时，输入框左上角的 #序号 角标（跟草稿抽屉里是同一个号）。
+  if (draftTag) {
+    draftTag.classList.toggle('on', !!cur);
+    if (cur) draftTag.textContent = '#' + cur.seq;
+  }
+  if (voiceText && micMode === 'silent') {
+    const want = n ? `打一句话，对 moss 说…（${n} 条草稿）` : '打一句话，对 moss 说…';
+    if (voiceText.placeholder !== want) voiceText.placeholder = want;
+  }
 }
 
 function isEditableTarget(t) {
@@ -351,7 +384,10 @@ voiceBig?.addEventListener('click', () => {
   if (micMode === 'free_auto') {
     if (micOn) stopMic(); else startMic();
   } else if (micMode === 'silent') {
-    voiceText?.focus();
+    const hasText = !!String(voiceText?.value || '').trim();
+    if (hasText) stashVoiceDraft();
+    else if (voiceDrafts.length) openDraftDrawer();
+    else voiceText?.focus();
   }
 });
 voiceBig?.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -377,31 +413,218 @@ function pulseSent() {
   setTimeout(() => el.classList.remove('sent'), 480);
 }
 
-// ===== input draft cache =====
-// 还没发出去的文字存在 localStorage：页面热重载 / 刷新 / 重连都不该把
-// 人正在写的那句话吃掉。发送成功才清掉；发送失败（没连上）保留。
-const VOICE_DRAFT_KEY = 'moss-voice-draft';
+// ===== input drafts =====
+// 输入框永远在编辑一条 draft：`voiceDrafts` 是未发草稿的列表，`editingDraftId`
+// 指着输入框里正在编辑的那条。一条 draft = 输入框的全部内容（文字 + 附件），
+// 用 seq 编号（#1、#2…，进草稿抽屉看到的是同一个号）。
+// 打字 debounce 自动存；空白且无附件不落库。
+// 输入框有字/附件时键盘图标变「存草稿」——点一下把当前草稿收进列表并清空输入框；
+// 输入框空时点键盘图标打开草稿抽屉（点一条载入输入框 / × 删除）。
+// 发送成功 → 那条出队（sent 不存，历史在 ghost 那边）。
+const VOICE_DRAFTS_KEY = 'moss-voice-drafts';
+const VOICE_EDITING_KEY = 'moss-voice-editing';
+const VOICE_LEGACY_DRAFT_KEY = 'moss-voice-draft';
+let voiceDrafts = [];          // [{id, seq, text, attachments, created_at, updated_at}]
+let editingDraftId = null;
 let voiceDraftTimer = null;
+const draftTag = document.getElementById('draft-tag');
+
+function _newDraftId() {
+  return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function _nextDraftSeq() {
+  return voiceDrafts.reduce((m, d) => Math.max(m, d.seq || 0), 0) + 1;
+}
+function _currentDraft() {
+  return voiceDrafts.find((d) => d.id === editingDraftId) || null;
+}
+function _cloneAttachments(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((a) => a && typeof a === 'object')
+    .map((a) => (a.kind === 'image'
+      ? { kind: 'image', name: a.name || 'pasted-image', mime: a.mime || 'image/png', data: a.data || '' }
+      : { kind: 'path', path: a.path || '' }))
+    .filter((a) => (a.kind === 'image' ? !!a.data : !!a.path));
+}
+function persistVoiceDrafts() {
+  try {
+    localStorage.setItem(VOICE_DRAFTS_KEY, JSON.stringify(voiceDrafts));
+    if (editingDraftId) localStorage.setItem(VOICE_EDITING_KEY, editingDraftId);
+    else localStorage.removeItem(VOICE_EDITING_KEY);
+  } catch (e) { /* private mode / quota: keep in memory */ }
+}
+
 function saveVoiceDraft() {
   if (!voiceText) return;
-  try {
-    const v = voiceText.value || '';
-    if (v) localStorage.setItem(VOICE_DRAFT_KEY, v);
-    else localStorage.removeItem(VOICE_DRAFT_KEY);
-  } catch (e) { /* private mode: nothing to persist */ }
+  const text = voiceText.value || '';
+  const atts = _cloneAttachments(voiceAttachments);
+  if (text.trim() || atts.length) {
+    const d = _currentDraft();
+    if (!d) {
+      // 输入框里的内容还没登记成草稿：登记一条（下一个 seq），并让它成为正在编辑的那条。
+      voiceDrafts.push({
+        id: _newDraftId(), seq: _nextDraftSeq(), text,
+        attachments: atts, created_at: Date.now(), updated_at: Date.now(),
+      });
+      editingDraftId = voiceDrafts[voiceDrafts.length - 1].id;
+    } else {
+      d.text = text;
+      d.attachments = atts;
+      d.updated_at = Date.now();
+    }
+  } else if (editingDraftId) {
+    // 输入框被清空（且没附件）→ 这条草稿删掉（空白草稿不落库）。
+    voiceDrafts = voiceDrafts.filter((d) => d.id !== editingDraftId);
+    editingDraftId = null;
+  }
+  persistVoiceDrafts();
+  updateDraftUI();
 }
+
 function scheduleVoiceDraftSave() {
   clearTimeout(voiceDraftTimer);
   voiceDraftTimer = setTimeout(saveVoiceDraft, 250);
 }
-function restoreVoiceDraft() {
-  if (!voiceText || voiceText.value) return;
-  let v = '';
-  try { v = localStorage.getItem(VOICE_DRAFT_KEY) || ''; } catch (e) { /* ignore */ }
-  if (!v) return;
-  voiceText.value = v;
+
+function restoreVoiceDrafts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(VOICE_DRAFTS_KEY) || '[]');
+    voiceDrafts = Array.isArray(raw)
+      ? raw.filter((d) => d && typeof d.id === 'string' && typeof d.text === 'string')
+      : [];
+  } catch (e) { voiceDrafts = []; }
+  // 旧数据没有 seq / attachments 的补上（seq 按原顺序给号）。
+  let maxSeq = 0;
+  voiceDrafts.forEach((d) => {
+    if (!d.seq) d.seq = (_nextDraftSeq());
+    d.attachments = _cloneAttachments(d.attachments);
+    maxSeq = Math.max(maxSeq, d.seq);
+  });
+  try { editingDraftId = localStorage.getItem(VOICE_EDITING_KEY) || null; } catch (e) { editingDraftId = null; }
+  if (editingDraftId && !voiceDrafts.some((d) => d.id === editingDraftId)) editingDraftId = null;
+  // 旧版单条草稿缓存（moss-voice-draft）迁移成一条草稿，载入输入框。
+  if (!editingDraftId && voiceText && !voiceText.value) {
+    let legacy = '';
+    try { legacy = localStorage.getItem(VOICE_LEGACY_DRAFT_KEY) || ''; } catch (e) { legacy = ''; }
+    if (legacy) {
+      const d = {
+        id: _newDraftId(), seq: _nextDraftSeq(), text: legacy,
+        attachments: [], created_at: Date.now(), updated_at: Date.now(),
+      };
+      voiceDrafts.push(d);
+      editingDraftId = d.id;
+      try { localStorage.removeItem(VOICE_LEGACY_DRAFT_KEY); } catch (e) { /* ignore */ }
+      persistVoiceDrafts();
+    }
+  }
+  const d = _currentDraft();
+  if (d && voiceText && !voiceText.value) {
+    voiceText.value = d.text || '';
+    voiceAttachments = _cloneAttachments(d.attachments);
+    if (typeof renderVoiceAttachments === 'function') renderVoiceAttachments();
+    autoGrowVoice();
+    reportInput();
+  }
+  updateDraftUI();
+}
+
+// 键盘图标的「存为草稿」：把当前这条草稿留在列表里，输入框清空并结束编辑。
+function stashVoiceDraft() {
+  if (!voiceText) return;
+  clearTimeout(voiceDraftTimer);
+  saveVoiceDraft();                 // 先把最新的字/附件存进当前草稿
+  voiceText.value = '';
+  voiceAttachments = [];
+  if (typeof renderVoiceAttachments === 'function') renderVoiceAttachments();
+  editingDraftId = null;
+  persistVoiceDrafts();
   autoGrowVoice();
+  hideSlash();
+  updateDraftUI();
   reportInput();
+  voiceText.focus();
+}
+
+// 草稿视图 = 「记录」抽屉的一个 kind（'drafts'）。抽掉面板，跟其它抽屉同构。
+function openDraftDrawer() {
+  if (!voiceDrafts.length) return;
+  drawerKind = 'drafts';
+  renderDrawer();
+}
+function closeDraftDrawer() {
+  if (typeof drawerKind !== 'undefined' && drawerKind === 'drafts') {
+    drawerKind = null;
+    renderDrawer();
+  }
+}
+function renderDraftDrawer(body) {
+  body.replaceChildren();
+  if (!voiceDrafts.length) {
+    const e = document.createElement('div');
+    e.className = 'draft-empty';
+    e.textContent = '没有未发送的草稿';
+    body.appendChild(e);
+    return;
+  }
+  // 最新在上（seq 大的在前）；#序号 = draft.seq，载入输入框后角标显示同一个号。
+  voiceDrafts.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).forEach((d) => {
+    const row = document.createElement('div');
+    row.className = 'draft-item';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'draft-pick';
+    const num = document.createElement('span');
+    num.className = 'draft-num';
+    num.textContent = '#' + d.seq;
+    const txt = document.createElement('span');
+    txt.className = 'draft-text';
+    txt.textContent = d.text || '';
+    pick.append(num, txt);
+    const atts = d.attachments || [];
+    if (atts.length) {
+      const att = document.createElement('span');
+      att.className = 'draft-att';
+      att.textContent = '附件 ×' + atts.length;
+      pick.append(att);
+    }
+    pick.title = d.text || '';
+    pick.addEventListener('click', () => loadDraft(d.id));
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'draft-del';
+    del.textContent = '×';
+    del.title = '删除草稿';
+    del.addEventListener('click', (e) => { e.stopPropagation(); deleteDraft(d.id); });
+    row.append(pick, del);
+    body.appendChild(row);
+  });
+}
+function loadDraft(id) {
+  const d = voiceDrafts.find((x) => x.id === id);
+  if (!d || !voiceText) return;
+  clearTimeout(voiceDraftTimer);
+  editingDraftId = d.id;
+  voiceText.value = d.text || '';
+  voiceAttachments = _cloneAttachments(d.attachments);
+  if (typeof renderVoiceAttachments === 'function') renderVoiceAttachments();
+  persistVoiceDrafts();
+  autoGrowVoice();
+  closeDraftDrawer();
+  updateDraftUI();
+  reportInput();
+  voiceText.focus();
+}
+function deleteDraft(id) {
+  voiceDrafts = voiceDrafts.filter((d) => d.id !== id);
+  if (editingDraftId === id) {
+    editingDraftId = null;
+    if (voiceText) { voiceText.value = ''; autoGrowVoice(); reportInput(); }
+    voiceAttachments = [];
+    if (typeof renderVoiceAttachments === 'function') renderVoiceAttachments();
+  }
+  persistVoiceDrafts();
+  updateDraftUI();
+  if (typeof drawerKind !== 'undefined' && drawerKind === 'drafts') renderDrawer();
 }
 
 function sendVoiceText() {
@@ -428,7 +651,8 @@ function sendVoiceText() {
   renderVoiceAttachments();
   autoGrowVoice();
   clearTimeout(voiceDraftTimer);
-  saveVoiceDraft();             // 发送成功 → 草稿清掉
+  saveVoiceDraft();             // 输入框已清空 → 正在编辑的那条草稿出队
+  closeDraftDrawer();
   hideSlash();
   voiceText.focus();
 }
@@ -436,6 +660,7 @@ function sendVoiceText() {
 voiceText?.addEventListener('input', autoGrowVoice);
 voiceText?.addEventListener('input', () => { maybeShowSlash(); });
 voiceText?.addEventListener('input', scheduleVoiceDraftSave);
+voiceText?.addEventListener('input', updateDraftUI);
 window.addEventListener('beforeunload', saveVoiceDraft);
 voiceText?.addEventListener('focus', reportInput);
 voiceText?.addEventListener('blur', () => { reportInput(); setTimeout(hideSlash, 120); });
@@ -497,6 +722,7 @@ function renderVoiceAttachments() {
       e.stopPropagation();
       voiceAttachments.splice(i, 1);
       renderVoiceAttachments();
+      saveVoiceDraft();
     });
     chip.appendChild(x);
     voiceAttachmentsEl.appendChild(chip);
@@ -508,6 +734,7 @@ function addAttachment(att) {
   if (att.kind === 'path' && voiceAttachments.some((a) => a.kind === 'path' && a.path === att.path)) return;
   voiceAttachments.push(att);
   renderVoiceAttachments();
+  saveVoiceDraft();           // 附件也是草稿的一部分（输入框里的全部内容都是）
 }
 
 function readClipboardImage(item) {
@@ -997,7 +1224,7 @@ async function maybeShowSlash() {
 }
 
 initUser();
-restoreVoiceDraft();
+restoreVoiceDrafts();
 syncHomeButton();
 syncVoiceUI();
 

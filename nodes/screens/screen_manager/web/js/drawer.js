@@ -4,7 +4,7 @@
 let talkLog = [];       // 屏上收到过的对话（服务端 journal 回填 + 实时追加）
 let eventLog = [];      // 非对话的 ghost 事件（工具调用等），与对话同列进统一消息列表
 let danmakuLog = [];    // 飞过的弹幕（最近的在最后），点一条可重发
-let drawerKind = null;  // null | 'notes' | 'talk' | 'danmaku' | 'vision' | 'groups'
+let drawerKind = null;  // null | 'notes' | 'drafts' | 'talk' | 'danmaku' | 'vision' | 'groups'
 let askItems = [];     // ask history (from server journal + live frames) — the checkpoints
 let qaPending = null;  // the pending ask shown in the prompt above the input
 let qaSelected = new Set();  // 1-based option indices selected locally
@@ -335,6 +335,9 @@ function renderDrawer() {
     if (typeof renderAudioDrawer === 'function') renderAudioDrawer(body, title);
   } else if (drawerKind === 'reasoning') {
     if (typeof renderReasoningDrawer === 'function') renderReasoningDrawer(body, title);
+  } else if (drawerKind === 'drafts') {
+    title.textContent = '草稿';
+    if (typeof renderDraftDrawer === 'function') renderDraftDrawer(body);
   } else if (drawerKind === 'talk') {
     title.textContent = '对话';
     talkLog.forEach((ln) => body.appendChild(drawerLine(ln.role === 'ghost' ? 'ghost' : 'user', ln.text)));
@@ -407,7 +410,7 @@ function toggleDrawer(kind) {
 document.addEventListener('click', (e) => {
   if (!drawerKind) return;
   if (e.target.closest('#drawer') || e.target.closest('#navbar')
-      || e.target.closest('#voice-checkpoint')) return;
+      || e.target.closest('#voice-checkpoint') || e.target.closest('#voice-big')) return;
   drawerKind = null;
   renderDrawer();
 });
