@@ -22,6 +22,7 @@ from ghoshell_moss.core.blueprint.mindflow import *
 from ghoshell_moss.core.mindflow._mindflow import (
     BaseMindflow, AbsMindflow, new_default_mindflow, DirectImpulseNucleus
 )
+from ghoshell_moss.core.mindflow._log import MindflowLog
 from ghoshell_moss.core.mindflow._attention import AbsAttention, BaseAttention
 from ghoshell_moss.core.mindflow._think import BaseThinking
 from ghoshell_moss.core.mindflow._action import BaseArticulator, BaseAction

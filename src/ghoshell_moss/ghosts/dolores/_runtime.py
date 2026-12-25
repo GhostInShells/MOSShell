@@ -1199,10 +1199,26 @@ class Dolores(Ghost):
         (InputSignalNucleus) is preserved; the runtime start is left to MOSS.
         """
         if self._mindflow is None:
-            from ghoshell_moss.core.mindflow import new_default_mindflow
+            from ghoshell_moss.core.mindflow import MindflowLog, new_default_mindflow
 
-            self._mindflow = new_default_mindflow(logger=self.logger)
+            log = self._mindflow_log()
+            self._mindflow = new_default_mindflow(logger=self.logger, log=log)
         return self._mindflow
+
+    def _mindflow_log(self) -> "MindflowLog | None":
+        """The optional mindflow jsonl log — only built when ``mindflow_log.enabled`` is on."""
+        cfg = self._load_config().mindflow_log
+        if not cfg.enabled:
+            return None
+        from ghoshell_moss.core.mindflow import MindflowLog
+
+        env = self._matrix.env
+        return MindflowLog(
+            env.workspace_path / "runtime" / "logs" / (env.ghost_name or "default"),
+            retention_days=cfg.retention_days,
+            max_queue=cfg.max_queue,
+            logger=self.logger,
+        )
 
     async def think(self, thinking: Thinking) -> AsyncIterator[Logos | GhostEvent]:
         """Delegate to ego.run_thinking() to drive dsh reasoning.

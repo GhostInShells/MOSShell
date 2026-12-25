@@ -74,7 +74,10 @@ if TYPE_CHECKING:
     from ._run import DoloresRun
     from ghoshell_moss.core.blueprint.shell_trajectory import MShellContextFacade
 
-__all__ = ["DoloresConfig", "DoloresEgo", "DoloresEgoConfig", "DoloresContext", "EgoState", "CompactOutcome"]
+__all__ = [
+    "DoloresConfig", "DoloresEgo", "DoloresEgoConfig", "DoloresContext",
+    "EgoState", "CompactOutcome", "MindflowLogConfig",
+]
 
 # Route constants — cross-language contract with the dsh plugin.
 _DOLORES_EGO_CREATE = "/moss-api/ghost/dolores/ego/create"
@@ -284,6 +287,27 @@ class DoloresEgoConfig(BaseModel):
     )
 
 
+class MindflowLogConfig(BaseModel):
+    """``.dolores.yml`` 的 ``mindflow_log:`` 段 — mindflow 的 signal / impulse 追加日志.
+
+    默认关闭; 打开后每条 signal / impulse 写进 ``<workspace>/runtime/logs/<ghost_name>/``
+    下按天分文件的 jsonl (子线程写盘, 队列有界).
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description="record every mindflow signal and impulse as dated jsonl files; off by default.",
+    )
+    retention_days: int = Field(
+        default=5,
+        description="how many days of jsonl files stay; older files are pruned once at start.",
+    )
+    max_queue: int = Field(
+        default=4096,
+        description="bounded queue between callers and the writer thread; overflow is dropped and counted.",
+    )
+
+
 class DoloresConfig(BaseModel):
     """Top-level .dolores.yml config. Field defaults are the fallback."""
 
@@ -308,6 +332,10 @@ class DoloresConfig(BaseModel):
     memento: EgoMementoConfig = Field(
         default_factory=EgoMementoConfig,
         description="memento 旁路服务配置 (branch / view 边界 / K·T 阈值).",
+    )
+    mindflow_log: MindflowLogConfig = Field(
+        default_factory=MindflowLogConfig,
+        description="mindflow signal / impulse jsonl log (optional, off by default).",
     )
     """The wire key is ``memento`` — it is what every ghost home's ``.dolores.yml`` already
     says, and the config is read-then-rewritten on a version bump. Renaming the field would

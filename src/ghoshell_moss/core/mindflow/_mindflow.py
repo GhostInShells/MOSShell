@@ -21,6 +21,7 @@ from ghoshell_moss.core.blueprint.channel_builder import MutableChannel, Channel
 from ghoshell_moss.contracts import LoggerItf, get_moss_logger
 from ghoshell_moss.core.helpers import ThreadSafeEvent
 from ._channel import build_mindflow_channel
+from ._log import MindflowLog
 from ._attention import BaseAttention
 from ._think import BaseThinking
 import asyncio
@@ -209,9 +210,12 @@ class AbsMindflow(Mindflow, ABC):
             raise_nucleus_start_error: bool = True,
             max_moments_size: int = 100,
             gate: bool = True,
+            log: "MindflowLog | None" = None,
     ):
         # Nucleus 可能只是一个接口. 内部有别的技术实现.
         self._description = description
+        # 内部观测日志: 非空时把每一条 signal / impulse 追加到 jsonl (子线程写盘).
+        self._log = log
         self._nuclei: dict[_NucleusName, Nucleus] = {}
         self._input_signal_name_routes: dict[_SignalName, dict[_NucleusName, Nucleus]] = {}
         self._logger = logger or get_moss_logger()
@@ -417,6 +421,14 @@ class AbsMindflow(Mindflow, ABC):
         return name in self._nuclei
 
     def add_signal(self, signal: Signal) -> None:
+        """接受signal — 总线入口, 顺带记一条 mindflow log."""
+        try:
+            self._accept_signal(signal)
+        finally:
+            if self._log is not None:
+                self._log.signal(signal)
+
+    def _accept_signal(self, signal: Signal) -> None:
         """接受signal"""
         # 这个函数很可能是接受跨线程的回调, 比如 zenoh session 的回调.
         # 所以它的核心目标是卸载 signal 到当前线程 (loop).
@@ -550,6 +562,8 @@ class AbsMindflow(Mindflow, ABC):
         Note: 注意 ``on_signal / _nucleus_has_impulse`` 作为总线提供给 Nucleus 时,
         要防止信号成环无限传播. 暂无系统机制百分之百预防.
         """
+        if self._log is not None:
+            self._log.impulse(impulse)
         if self._paused:
             self._logger.info("%s drop impulse cause paused: %r", self._log_prefix, impulse)
             return None
@@ -1358,6 +1372,8 @@ class AbsMindflow(Mindflow, ABC):
             raise RuntimeError("Mindflow is already entered")
         self._starting = True
         self._event_loop = asyncio.get_running_loop()
+        if self._log is not None:
+            self._log.start()
         await self._async_exit_stack.__aenter__()
         # 退出顺序很重要:
         # 开关 faculties
@@ -1378,6 +1394,8 @@ class AbsMindflow(Mindflow, ABC):
         # 走到这一步时, 就不会有信号输入了.
         self._clear()
         await self._async_exit_stack.__aexit__(exc_type, exc_val, exc_tb)
+        if self._log is not None:
+            self._log.close()
         # 简单处理下异常. 未来再考虑 error handler
         if isinstance(exc_val, Exception):
             expecting = [asyncio.CancelledError, asyncio.TimeoutError, SystemExit, KeyboardInterrupt]
@@ -1404,8 +1422,12 @@ class BaseMindflow(AbsMindflow):
             source_escalation: float = 1.1,
             max_protection_time: float = 10.0,
             gate: bool = True,
+            log: "MindflowLog | None" = None,
     ):
-        super().__init__(*nuclei, logger=logger, raise_nucleus_start_error=raise_nucleus_start_error, gate=gate)
+        super().__init__(
+            *nuclei, logger=logger, raise_nucleus_start_error=raise_nucleus_start_error,
+            gate=gate, log=log,
+        )
         self._system_floor_strength = system_floor_strength
         self._max_protection_time = max_protection_time
         self._source_escalation = source_escalation
@@ -1428,6 +1450,7 @@ def new_default_mindflow(
         *nuclei: Nucleus,
         logger: logging.Logger | None = None,
         gate: bool = True,
+        log: MindflowLog | None = None,
 ) -> BaseMindflow:
     """Assemble an empty default mindflow; nucleus registration belongs to manifests.
 
@@ -1439,4 +1462,4 @@ def new_default_mindflow(
     # manifests 继承它); 项目级 nucleus 走项目自己的 manifests, 用
     # `moss manifests nuclei` 查注册位置. 这里写死等于绕过 manifest 发现 —— 项目换了
     # manifest 也看不到它, 且会让"开箱能力"出现第二份真源.
-    return BaseMindflow(*nuclei, logger=logger, gate=gate)
+    return BaseMindflow(*nuclei, logger=logger, gate=gate, log=log)
