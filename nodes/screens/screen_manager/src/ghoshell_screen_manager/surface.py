@@ -475,7 +475,7 @@ class ScreenSurface:
         if text:
             lines.append(text)
         lines.extend(f"[file] {p}" for p in paths)
-        message = Message.new(tag="webview_screen", name=self._identity)
+        message = Message.new(tag="webview_screen", timestamp=True)
         if lines:
             message.with_content("\n".join(lines))
         for image in images:
@@ -492,7 +492,7 @@ class ScreenSurface:
         if self._send_signal is None:
             return
         signal = AsideSignalMeta().to_signal(
-            Message.new(tag="webview_screen", name=self._identity).with_content(
+            Message.new(tag="webview_screen", timestamp=True).with_content(
                 f"[webview_screen] {text}"
             ),
             description=text[:120],
