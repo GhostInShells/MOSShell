@@ -1,5 +1,9 @@
 """AudioAssetStorage — local audio assets: files on disk + a rebuildable sqlite index.
 
+Deprecated (2026-12-26): superseded by the generic file assets storage
+(``ghoshell_moss.resources.assets``); no longer exported by the openbox resource
+manifest. Kept for older projects.
+
 The files are the truth; the sqlite index (``.assets.sqlite``) is a cache built by
 scanning ``root`` and can be deleted at any time. Each audio file may carry a sidecar
 ``<file name>.json`` with ``title`` / ``description`` / ``tags`` — that is how a

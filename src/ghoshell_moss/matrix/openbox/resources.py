@@ -8,17 +8,16 @@
 # --
 # Openbox Resource 清单 — 开箱默认资源存储（canonical 基线）。
 # 声明可寻址的资源数据集，Matrix 扫描自动发现。
+#
+# The old per-type defaults (LocalImageResourceMeta / AudioAssetResourceMeta in
+# ghoshell_moss.resources.local_image / local_audio) are deprecated and no longer
+# exported here; their source stays for older projects.
 
-from ghoshell_moss.resources.local_image import LocalImageResourceMeta
-from ghoshell_moss.resources.local_audio import AudioAssetResourceMeta
+from ghoshell_moss.resources.assets import AssetsResourceMeta
 
 __all__ = [
-    'local_image_storage_meta',
-    'audio_storage_meta',
+    'assets_storage_meta',
 ]
 
-# local image resource storage
-local_image_storage_meta = LocalImageResourceMeta()
-
-# local audio assets — files under .moss/assets/audio + rebuildable sqlite index
-audio_storage_meta = AudioAssetResourceMeta()
+# generic file assets — the workspace's .moss/assets tree (sidecar metadata + sqlite cache)
+assets_storage_meta = AssetsResourceMeta()

@@ -3,6 +3,10 @@ LocalImageStorage — JSONL + 文件系统的本地图片资源存储.
 
 最小实现, 证明 contracts/resource.py 的抽象可行.
 JSONL 适合百级数据量, 量大了替换为 SQLite 或其他后端即可.
+
+Deprecated (2026-12-26): superseded by the generic file assets storage
+(``ghoshell_moss.resources.assets``); no longer exported by the openbox resource
+manifest. Kept for older projects.
 """
 
 import asyncio
