@@ -190,6 +190,29 @@ async def test_muted_say_is_refused_with_not_available():
         assert "mute(on=false)" in str(exc.value)
 
 
+@pytest.mark.asyncio
+async def test_external_mute_setter_shares_the_same_flag_and_notifies():
+    """页面按钮也走同一个 mute 闸: set_muted 改同一个标志, notice 跟着变, 只在变化时通知."""
+    seen = []
+    module = SpeechChannelModule(on_mute=seen.append)
+    main = new_shell_main_channel()
+    main.with_module(module)
+    main.build.with_binding(Speech, _FakeTTSSpeech(_FakeTTS()))
+    async with main.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        assert runtime.self_meta().named_notices["mute"] == "off"
+        await module.set_muted(True)
+        await runtime.refresh_metas()
+        assert runtime.self_meta().named_notices["mute"].startswith("on")
+        assert seen == [True]
+        await module.set_muted(True)
+        assert seen == [True]
+        await module.set_muted(False)
+        await runtime.refresh_metas()
+        assert runtime.self_meta().named_notices["mute"] == "off"
+        assert seen == [True, False]
+
+
 class _ToggleSpeech(_FakeTTSSpeech):
     """可切换运行状态的 speech, 用来验证可用性是持续谓词而非启动时的一次性分叉."""
 

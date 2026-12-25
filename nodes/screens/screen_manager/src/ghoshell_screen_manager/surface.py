@@ -151,6 +151,16 @@ class ScreenSurface:
         self._captures: dict[str, asyncio.Future] = {}
         self._speech_waiters: dict[str, list[asyncio.Event]] = {}
         self._capture_seq = 0
+        self._camera_captures: dict[str, asyncio.Future] = {}
+        self._camera_capture_seq = 0
+        self._camera_on = False
+        """Whether the page's camera window is open — the page reports it, the channel
+        turns it into a notice and gates ``vision.camera_screenshot`` on it."""
+        self._muted = False
+        """The speech mute flag, mirrored from the speech module (or set by the page
+        when no speech module is wired). The page's speaker button is the other view
+        of it."""
+        self._mute_setter: Any = None
         self._asr = asr
         self._topics = topics
         """The conversation bus, so free-listening sentences can enter ClauseTopic
@@ -219,6 +229,9 @@ class ScreenSurface:
         await self._send(connection, {"type": "current"})
         # The winner needs the whole world, not the delta it never saw.
         await self._send(connection, P.snapshot(self._model))
+        # The speaker button's state is server-held (the ghost can mute too), so a
+        # freshly elected page cannot know it from local state alone.
+        await self._send(connection, {"type": "mute", "on": self._muted})
         if previous is not None and previous is not connection:
             await self._mask(previous, "another window took over as the screen")
 
@@ -235,6 +248,31 @@ class ScreenSurface:
     def input_state(self) -> str:
         """The human's input posture as a channel notice: ptt-holding / typing / idle."""
         return self._input_state
+
+    def muted_state(self) -> str:
+        """Speech mute as a notice fragment: ``on`` (muted) / ``off`` (speaking allowed)."""
+        return "on" if self._muted else "off"
+
+    def camera_state(self) -> str:
+        """The page camera window: ``on`` / ``off``. Gates ``vision.camera_screenshot``."""
+        return "on" if self._camera_on else "off"
+
+    def bind_mute(self, setter: Any) -> None:
+        """Wire the speech module's mute setter — the page button goes through it so
+        the notice and the fast-fail gate share one flag with the ghost's own ``mute``."""
+        self._mute_setter = setter
+
+    async def on_speech_mute(self, on: bool) -> None:
+        """The speech module's mute flag changed (by the ghost's command or the
+        button) — mirror it to the page and keep the local state in step."""
+        self._muted = bool(on)
+        await self.broadcast({"type": "mute", "on": bool(on)})
+
+    async def _request_mute(self, on: bool) -> None:
+        if self._mute_setter is not None:
+            await self._mute_setter(on)
+        else:
+            await self.on_speech_mute(on)
 
     def rail_state(self) -> str:
         """How the human's sidebar stands — the channel reflects this as a notice.
@@ -823,6 +861,26 @@ class ScreenSurface:
         finally:
             self._captures.pop(cid, None)
 
+    async def capture_camera(self, timeout: float = 8.0) -> str:
+        """Ask the screen page for a frame from its camera window; returns a data URL.
+
+        Camera and screen share are two different sources: the screen is the mirror
+        (the page's own tab share), the camera is the outside world (getUserMedia in
+        a small window). Raises when no screen page is connected or none answers.
+        """
+        conn = self._current
+        if conn is None:
+            raise RuntimeError("no screen page connected")
+        self._camera_capture_seq += 1
+        cid = str(self._camera_capture_seq)
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._camera_captures[cid] = fut
+        try:
+            await self._send(conn, {"type": "capture_camera", "id": cid})
+            return await asyncio.wait_for(fut, timeout=timeout)
+        finally:
+            self._camera_captures.pop(cid, None)
+
     async def _handler(self, connection: ServerConnection) -> None:
         self._clients.add(connection)
         try:
@@ -880,6 +938,14 @@ class ScreenSurface:
                     fut = self._captures.pop(str(frame.get("id", "")), None)
                     if fut is not None and not fut.done():
                         fut.set_result(frame.get("data") or "")
+                elif kind == "camera_capture_result":
+                    fut = self._camera_captures.pop(str(frame.get("id", "")), None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(frame.get("data") or "")
+                elif kind == "camera_state":
+                    self._camera_on = bool(frame.get("on"))
+                elif kind == "mute":
+                    await self._request_mute(bool(frame.get("on")))
                 elif kind == "speech_done":
                     self._speech_done(str(frame.get("speech_id", "")))
                 elif kind == "viewport":

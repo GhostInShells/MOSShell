@@ -1044,3 +1044,80 @@ async def test_conversation_and_streams_land_in_the_server_journal():
         await feed.handler(_Clause("我在", "ghost"))
     talk = [e for e in model.journal() if e["kind"] == "talk"]
     assert [(e["text"], e["role"]) for e in talk] == [("你好", "user"), ("我在", "ghost")]
+
+
+class _CamSurface(Recorder):
+    """A surface whose camera window can be opened and can answer a capture."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.camera = "off"
+        self.captured = 0
+
+    def camera_state(self) -> str:
+        return self.camera
+
+    async def capture_camera(self, timeout: float = 8.0) -> str:
+        self.captured += 1
+        return _JPEG_URL
+
+
+def _jpeg_data_url() -> str:
+    import base64
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(buf, format="JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+_JPEG_URL = _jpeg_data_url()
+
+
+@pytest.mark.asyncio
+async def test_camera_notice_and_camera_screenshot_gated_by_the_camera_window():
+    """摄像头小窗的开关既是一条我能读到 status, 也是 camera_screenshot 的 available 开关."""
+    rec = _CamSurface()
+    chan = build_screen_channel(ScreenModel(), surface=rec, audio=MockAudioSource())
+    async with chan.bootstrap() as runtime:
+        await runtime.refresh_metas()
+        assert runtime.self_meta().named_notices["camera"] == "off"
+
+        await runtime.execute_command("mount_child", args=("vision",))
+        sub = runtime.fetch_sub_runtime("vision")
+        await sub.refresh_metas()
+        assert "camera_screenshot" not in {c.name for c in sub.self_meta().commands}
+
+        rec.camera = "on"
+        await runtime.refresh_metas()
+        await sub.refresh_metas()
+        assert runtime.self_meta().named_notices["camera"] == "on"
+        assert "camera_screenshot" in {c.name for c in sub.self_meta().commands}
+        result = await sub.execute_command("camera_screenshot")
+        assert rec.captured == 1
+        assert "camera capture" in str(result)
+
+
+@pytest.mark.asyncio
+async def test_tool_state_carries_the_tool_name_and_clears_on_the_next_event():
+    """卡在工具上时 state 帧带 tool 名字（屏上那个 tool 气泡），下一个事件到来即清掉."""
+    from types import SimpleNamespace
+
+    from ghoshell_moss.types.topics.ghost import GHOST_CONTENT_DELTA
+
+    rec = Recorder()
+    feed = _Feed()
+    chan = build_screen_channel(
+        ScreenModel(), surface=rec, audio=MockAudioSource(), clauses=_Feed(), events=feed,
+    )
+    async with chan.bootstrap() as runtime:
+        runtime = await _mounted(runtime)
+        await runtime.execute_command("stage", args=("both",))
+        await feed.cb(SimpleNamespace(event="dsh/tool/call", content="bash: ls"))
+        state = [f for f in rec.of("state") if f.get("tool")]
+        assert state and state[-1]["tool"] == "bash: ls"
+        await feed.cb(SimpleNamespace(event=GHOST_CONTENT_DELTA, content="done"))
+        states = [f for f in rec.of("state") if "tool" in f]
+        assert states[-1]["tool"] == ""

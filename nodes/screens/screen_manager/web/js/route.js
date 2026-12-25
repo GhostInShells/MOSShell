@@ -27,6 +27,7 @@ function route(f) {
         // 想事情的时候挠挠头、冒个问号。同一份事实，两处表达。
         presencePost({ type: 'moss:think', on: !!f.thinking });
       }
+      if ('tool' in f) setToolBubble(f.tool || '');
       if ('layout' in f || 'arena' in f) applyState(f);
       break;
     }
@@ -144,6 +145,12 @@ function route(f) {
       if (data) { shots.push({ data, at: Date.now() }); if (shots.length > 12) shots.shift(); flashShot(data); if (drawerKind === 'vision') renderDrawer(); }
       break;
     }
+    case 'capture_camera': {
+      const data = captureCameraFrame();
+      send({ type: 'camera_capture_result', id: f.id, data });
+      break;
+    }
+    case 'mute': setMuted(!!f.on); break;
     case 'reload': location.reload(); break;
     case 'mask': setMasked(true, f.reason); break;
     case 'snapshot': {

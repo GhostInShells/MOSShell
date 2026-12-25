@@ -156,6 +156,13 @@
     border-color: rgba(74, 222, 128, .45);
     box-shadow: 0 0 16px rgba(74, 222, 128, .32);
   }
+  /* 喇叭: 默认关(语音开着)是正常灰; 关掉语音后压暗并划一道斜线 */
+  #nav-mute { position: relative; }
+  #nav-mute.off { color: #55606f; }
+  #nav-mute.off::after {
+    content: ''; position: absolute; left: 5px; right: 5px; top: 50%;
+    height: 1.6px; background: currentColor; border-radius: 1px; transform: rotate(-42deg);
+  }
   /* 常驻打断: 不管在说还是在干活, 点一下就是 FATAL 的 interrupt signal.
      和大按钮同款圆形、同大 (58px)，放在语音区最上面并多留一点距离 —— 少误触;
      平时略暗，悬停才亮. */
@@ -432,6 +439,12 @@
   #cam-float .cam-msg { padding: 10px; display: none; line-height: 1.5; }
   #cam-float.err video { display: none; }
   #cam-float.err .cam-msg { display: block; }
+  /* 被 ghost 拍照时小窗闪一下 — 人看得见这一次快门 */
+  #cam-float.shot { animation: cam-shot .55s ease; }
+  @keyframes cam-shot {
+    0% { box-shadow: 0 0 0 2px rgba(255,255,255,.95), 0 0 30px rgba(255,255,255,.6); filter: brightness(1.9); }
+    100% { box-shadow: 0 14px 40px rgba(0,0,0,.55); filter: brightness(1); }
+  }
 
   #nav-hint {
     position: fixed; top: calc(var(--nav-h) + 12px); right: 18px;
@@ -1176,6 +1189,30 @@
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
     overflow: hidden; white-space: pre-wrap; max-height: none;
   }
+  .ghost-bubble.expect {
+    color: #e2dbff; border-color: rgba(150, 140, 255, .34); cursor: default;
+    background: rgba(20, 18, 40, .9);
+  }
+  .ghost-bubble.expect .bubble-text {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; white-space: pre-wrap;
+  }
+  .ghost-bubble.tool {
+    color: #bfe3ff; border-color: rgba(122, 215, 255, .36); cursor: default;
+  }
+  .ghost-bubble.tool .bubble-row { display: flex; align-items: baseline; gap: 6px; }
+  .ghost-bubble.tool .bubble-text {
+    flex: 1; min-width: 0; display: block; overflow: hidden;
+    white-space: nowrap; text-overflow: ellipsis;
+  }
+  .ghost-bubble.tool .tool-dots { display: inline-flex; gap: 3px; flex: none; }
+  .ghost-bubble.tool .tool-dots i {
+    width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .3;
+    animation: tool-dot 1.2s infinite ease-in-out;
+  }
+  .ghost-bubble.tool .tool-dots i:nth-child(2) { animation-delay: .18s; }
+  .ghost-bubble.tool .tool-dots i:nth-child(3) { animation-delay: .36s; }
+  @keyframes tool-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
   .nav-widget.streaming { animation: breathe 1.6s ease-in-out infinite; }
 
   /* reasoning drawer blocks（抽屉里可展开的 thinking / answer） */

@@ -82,9 +82,11 @@ class _Surface(Protocol):
         ...
 
     async def capture(self, timeout: float = 8.0) -> str: ...
+    async def capture_camera(self, timeout: float = 8.0) -> str: ...
     async def request_share(self) -> None: ...
     async def speech_audio(self, data: bytes, mime: str = "audio/wav") -> None: ...
     async def request_camera(self) -> None: ...
+    def camera_state(self) -> str: ...
 
     def input_state(self) -> str:
         """The human's input posture — ``ptt-holding`` / ``typing`` / ``idle``."""
@@ -108,6 +110,12 @@ class _NoSurface:
 
     async def capture(self, timeout: float = 8.0) -> str:
         raise RuntimeError("no screen surface (headless)")
+
+    async def capture_camera(self, timeout: float = 8.0) -> str:
+        raise RuntimeError("no screen surface (headless)")
+
+    def camera_state(self) -> str:
+        return ""
 
     async def request_share(self) -> None:
         return None
@@ -287,7 +295,11 @@ def build_screen_channel(
     )
     vision = new_channel(
         name="vision",
-        description="screen vision — 主动看屏: screenshot 取回当前屏（含 iframe）的截图; 还没开共享时先 ask 让页面弹出授权让人类点一下",
+        description=(
+            "screen vision — 主动看屏: screenshot 取回当前屏（含 iframe）的截图; "
+            "camera_screenshot 取摄像头小窗的一帧（小窗开着时才可用）; "
+            "还没开共享/摄像头时先 ask 让页面弹出授权让人类点一下"
+        ),
     )
 
     @chan.build.instruction
@@ -803,6 +815,9 @@ def build_screen_channel(
     # The delta stream currently open on the page ("" | "reasoning" | "content"), so
     # the next event of another kind can close it explicitly.
     _delta_stream: str = ""
+    # 当前卡在哪一个 tool 上（"" = 没有）. 总线只有 tool/call 没有 tool/result ——
+    # 下一个事件（新的 delta / 新的 tool / idle）就是它结束了.
+    _current_tool: str = ""
 
     async def _ghost_talk_worker() -> None:
         try:
@@ -873,13 +888,16 @@ def build_screen_channel(
         they go to the page as ``stream_delta`` frames (the bubble), and the open
         stream is closed with ``stream_end`` when any other event arrives.
         """
-        nonlocal _delta_stream
+        nonlocal _delta_stream, _current_tool
         mode = stage_flags["talk"]
         if mode == "off":
             return
         kind = str(getattr(event, "event", "") or "")
         content = str(getattr(event, "content", "") or "")
         if kind in (GHOST_REASONING_DELTA, GHOST_CONTENT_DELTA):
+            if _current_tool:
+                _current_tool = ""
+                await _emit({"type": "state", "thinking": True, "tool": ""})
             stream = "reasoning" if kind == GHOST_REASONING_DELTA else "content"
             if _delta_stream != stream:
                 if _delta_stream:
@@ -894,11 +912,15 @@ def build_screen_channel(
             await _emit({"type": "stream_end", "stream": _delta_stream})
             _delta_stream = ""
         if kind == "ghost/wait":
+            if _current_tool:
+                _current_tool = ""
+                await _emit({"type": "state", "tool": ""})
             # 思考结束、轮次交回后的期待: 顶栏左边展示的一行字 (空串 = 清掉).
             await _emit({"type": "wait", "expect": str(getattr(event, "content", "") or "")})
             return
         if kind.startswith("ghost/lifecycle/"):
-            await _emit({"type": "state", "thinking": kind.endswith("thinking")})
+            _current_tool = ""
+            await _emit({"type": "state", "thinking": kind.endswith("thinking"), "tool": ""})
             return
         # ``ghost`` mode is the audience-facing one: my own speech only. My actions
         # are mine to show — they are what I am doing on the stage's behalf.
@@ -907,8 +929,9 @@ def build_screen_channel(
         # 这条链上"我在思考"没有独立的事件：ghost/lifecycle/thinking 是旧脑那一路发的，
         # DSH 的大脑只在收尾时发 idle。所以一次工具调用就是"我正在做事"的心跳 ——
         # 灯和桌面上的那个人都靠它亮起来；它们各自带 keep 窗口，没人续就自己灭。
-        await _emit({"type": "state", "thinking": True})
         text = str(getattr(event, "content", "") or "").strip()
+        _current_tool = text or "tool"
+        await _emit({"type": "state", "thinking": True, "tool": _current_tool})
         if not text:
             return
         # 颜色分工：我说的话是紫的，我做的事是冰蓝的 —— 一行字是"说"还是"做"，
@@ -929,7 +952,7 @@ def build_screen_channel(
         Startup goes through the same code on purpose: a default that takes a
         different road than the command is a default nobody has ever exercised.
         """
-        nonlocal _delta_stream
+        nonlocal _delta_stream, _current_tool
         if clauses is not None:
             if mode != "off" and not clauses.running:
                 await clauses.start(_on_clause)
@@ -956,7 +979,8 @@ def build_screen_channel(
                 _ghost_talk_queue.get_nowait()
             await _emit({"type": "stream_reset"})
             await _emit({"type": "talk", "clear": True})
-            await _emit({"type": "state", "thinking": False})
+            _current_tool = ""
+            await _emit({"type": "state", "thinking": False, "tool": ""})
         stage_flags["talk"] = mode
 
 
@@ -1338,6 +1362,10 @@ def build_screen_channel(
         human_input = getattr(surface, "input_state", lambda: "")() if surface is not None else ""
         if human_input:
             out["input"] = human_input
+        # 摄像头小窗: 页面开着 getUserMedia 小窗才上报 on, 它也是 camera_screenshot 的开关.
+        camera = getattr(surface, "camera_state", lambda: "")() if surface is not None else ""
+        if camera:
+            out["camera"] = camera
         # checkpoint 未读数: 屏幕上的小圆点数字 + notice 是同一份事实.
         latest_ask = model.latest_ask()
         if latest_ask:
@@ -1441,6 +1469,40 @@ def build_screen_channel(
             CommandUtil.raise_observe(f"screen screenshot could not be decoded: {exc}")
         return CommandUtil.observe_image("screen capture", image, format="JPEG")
 
+    @vision.build.command(
+        name="camera_screenshot",
+        available=lambda: getattr(surface, "camera_state", lambda: "")() == "on",
+    )
+    async def vision_camera_screenshot() -> str:
+        """Ask the screen page for one frame from its camera window.
+
+        This is the outside world (the page's getUserMedia camera), unlike
+        `screenshot` which is the mirror (the shared tab). The camera window must be
+        open: press the camera button on the screen page, or call
+        `vision.ask(kind="camera")` to have the page ask the human. The camera window
+        flashes when the frame is taken, so the human sees it happen.
+        """
+        try:
+            data = await surface.capture_camera()
+        except Exception as exc:
+            CommandUtil.raise_observe(f"camera screenshot failed: {exc}")
+        if not data:
+            CommandUtil.raise_observe(
+                "camera window returned no picture — open the camera window first "
+                "(vision.ask(kind='camera'))"
+            )
+        try:
+            import base64
+            import io as _io
+            from PIL import Image
+
+            raw = base64.b64decode(data.split(",", 1)[1] if "," in data else data)
+            image = Image.open(_io.BytesIO(raw))
+            image.load()
+        except Exception as exc:
+            CommandUtil.raise_observe(f"camera screenshot could not be decoded: {exc}")
+        return CommandUtil.observe_image("camera capture", image, format="JPEG")
+
     @chan.build.command(name="ask")
     async def ask(question: str, options: list[str], n: int = 1) -> str:
         """Ask the human a question with selectable options — the answer comes back with
@@ -1493,6 +1555,15 @@ def build_screen_channel(
         # the only screen-specific part — it pushes audio to the page.
         from ghoshell_moss.core.speech import SpeechChannelModule
 
-        chan.with_module(SpeechChannelModule(speech=speech))
+        # 页面上的喇叭按钮和人共享同一个 mute 闸: 按钮点下走 set_muted, 模型自己
+        # 调 mute 也走它; 模块通知 surface 把状态广播回页面图标, notice 同步变化.
+        speech_module = SpeechChannelModule(
+            speech=speech,
+            on_mute=getattr(surface, "on_speech_mute", None),
+        )
+        bind_mute = getattr(surface, "bind_mute", None)
+        if callable(bind_mute):
+            bind_mute(speech_module.set_muted)
+        chan.with_module(speech_module)
 
     return chan

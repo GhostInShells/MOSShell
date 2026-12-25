@@ -44,8 +44,8 @@ function _showBubble(id) {
   const el = document.getElementById(id);
   if (!el) return;
   _placeBubbles();
-  // 位置只有一个：新的 thinking/answer 接管气泡，另一个立刻退场，绝不同时叠着。
-  for (const other of ['bubble-thinking', 'bubble-answer']) {
+  // 位置只有一个：新的 thinking/answer/tool 气泡接管，其余立刻退场，绝不同时叠着。
+  for (const other of ['bubble-thinking', 'bubble-answer', 'bubble-tool', 'bubble-expect']) {
     if (other !== id) document.getElementById(other)?.classList.remove('on');
   }
   el.classList.add('on');
@@ -63,6 +63,17 @@ function _scheduleHide(kind, ms) {
     bubbleHideTimers[kind] = null;
     _hideBubble(kind === 'reasoning' ? 'bubble-thinking' : 'bubble-answer');
   }, ms);
+}
+
+// 阻塞在工具上时的小提示: 工具名 + 一直在点的省略号 —— 人能看到"卡在哪一步".
+function setToolBubble(text) {
+  const el = document.getElementById('bubble-tool');
+  if (!el) return;
+  const label = (text || '').trim();
+  if (!label) { _hideBubble('bubble-tool'); return; }
+  const t = el.querySelector('.bubble-text');
+  if (t) t.textContent = label;
+  _showBubble('bubble-tool');
 }
 
 function _paintBubbles() {
@@ -106,6 +117,7 @@ function onStreamDelta(f) {
   }
   reasonActive.text += text;
   reasonSource = stream;
+  setToolBubble('');   // 模型又开始写思考/答案了, 工具那一步已经过去
   if (typeof dismissHeard === 'function') dismissHeard();
   _clearHideTimer(stream);
   if (stream === 'reasoning') _showBubble('bubble-thinking');
@@ -136,6 +148,7 @@ function onStreamReset() {
   _clearHideTimer('content');
   _hideBubble('bubble-thinking');
   _hideBubble('bubble-answer');
+  _hideBubble('bubble-tool');
   if (drawerKind === 'reasoning') renderDrawer();
   syncReasoningIcon();
 }

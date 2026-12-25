@@ -159,6 +159,10 @@ function connect() {
     // 重连（或首次连接）后补报一次人侧状态：服务端不持久化它，断线期间的面板
     // 变动不能丢。
     send({ type: 'rail', collapsed: railCollapsed() });
+    // 摄像头小窗在页面里，重连后也补报一次（页面重载会关掉摄像头，重连不会）.
+    send({ type: 'camera_state', on: (typeof camStream !== 'undefined') && !!camStream });
+    // 语音开关是用户的偏好（浏览器 localStorage）; 节点/ghost 换了也把人的选择带过去.
+    if (savedMuted()) send({ type: 'mute', on: true });
   };
   ws.onmessage = (e) => { const f = JSON.parse(e.data); route(f); };
   ws.onerror = () => { try { ws.close(); } catch (_) {} };

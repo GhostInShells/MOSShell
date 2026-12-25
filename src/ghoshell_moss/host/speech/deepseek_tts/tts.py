@@ -343,9 +343,15 @@ class DeepSeekTTS(TTS):
             except RuntimeError:
                 loop = None
         speaker_conf = self._current_speaker_conf
-        if tone is not None and tone != self._current_speaker:
+        # An explicit speaker wins over the remembered voice: the tone selects the
+        # speaker conf AND that speaker's default voice_id. `_current_voice` already
+        # carries the current speaker's voice_id, so taking it verbatim would pin
+        # every one-off `say(tone=...)` back to the current speaker (tide → stella).
+        if tone:
             speaker_conf = self._conf.speakers.get(tone, speaker_conf)
         effective_voice = dict(self._current_voice)
+        if tone and tone in self._conf.speakers:
+            effective_voice["voice_id"] = speaker_conf.voice_id
         if voice:
             effective_voice.update(voice)
         voice_id = effective_voice.get("voice_id") or speaker_conf.voice_id

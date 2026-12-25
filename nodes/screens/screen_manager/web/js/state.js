@@ -1,8 +1,16 @@
 // web/js/state.js — state — apply an incoming state frame to the page
 
 function setExpect(text) {
-  const el = document.getElementById('nav-expect');
-  if (el) { el.textContent = text || ''; el.title = text || ''; }
+  // wait_next 留下的「我在等什么」: 挂在 ghost 图标旁的气泡里（原来 answer 的位置）,
+  // 空串就收起. 顶栏左边那条小字已经拿掉.
+  const t = (text || '').trim();
+  const el = document.getElementById('bubble-expect');
+  if (!el) return;
+  if (!t) { el.classList.remove('on'); return; }
+  const body = el.querySelector('.bubble-text');
+  if (body) body.textContent = t;
+  if (typeof _showBubble === 'function') _showBubble('bubble-expect');
+  else el.classList.add('on');
 }
 
 function applyState(f) {

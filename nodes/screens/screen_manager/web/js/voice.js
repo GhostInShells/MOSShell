@@ -111,11 +111,10 @@ function clearGhostBubbles() {
 }
 
 function reportInput() {
-  const typing = !!voiceText && (document.activeElement === voiceText || !!String(voiceText.value || '').trim());
-  if (typing) {
-    clearGhostBubbles();             // 人在打字: 旧的 ghost 气泡让位给输入框
-    if (speechPlaying) stopSpeech(); // 人的输入动作一来, 正在播的 ghost 语音先断
-  }
+  // 打字不打断: 人常常是趁着 ghost 还在说话先把话打好. 打断只由发送/按住说话/自由聆听触发.
+  const focused = !!voiceText && document.activeElement === voiceText;
+  const hasText = !!String(voiceText?.value || '').trim();
+  const typing = focused || hasText;
   send({ type: 'input_state', ptt: pttHolding, typing });
 }
 
@@ -376,6 +375,8 @@ function sendVoiceText() {
   if (voiceComposing) return;   // 中文输入法选词的确认 Enter 不算发送
   const text = (voiceText?.value || '').trim();
   if (!text && !voiceAttachments.length) return;
+  clearGhostBubbles();          // 发送才是人的输入动作: 旧的 ghost 气泡让位
+  if (speechPlaying) stopSpeech(); // 正在播的 ghost 语音先断
   const frame = { type: 'say', text };
   if (voiceAttachments.length) {
     frame.attachments = voiceAttachments.map((a) =>

@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import inspect
 import json
 from typing import Callable
 
@@ -272,10 +273,12 @@ class _SpeechCommandFactory:
             if replace:
                 await self._speech.clear()
             if as_default:
-                if voice:
-                    tts.set_voice(voice)
+                # tone first: use_tone resets the voice to that speaker's default,
+                # so a voice given alongside must be applied after it to persist.
                 if tone:
                     tts.use_tone(tone)
+                if voice:
+                    tts.set_voice(voice)
             batch = tts.new_batch(voice=voice, tone=tone)
             stream = tts_speech.new_tts_stream(batch)
 
@@ -339,11 +342,21 @@ class SpeechChannelModule(ChannelModule):
     模块整体从表面下架 — 不挂 say/mute, 也不报 mute notice.
     """
 
-    def __init__(self, *, register_content_command: bool = False, speech: Speech | None = None):
+    def __init__(
+            self,
+            *,
+            register_content_command: bool = False,
+            speech: Speech | None = None,
+            on_mute: Callable[[bool], object] | None = None,
+    ):
         self._speech: Speech | None = speech
         self._own_commands = {}
         self._register_content_command = register_content_command
         self._muted = False
+        self._on_mute = on_mute
+        """A sink for mute changes made outside the command surface (a screen button).
+        One flag, two callers: both go through ``set_muted`` so the notice and the
+        fast-fail gate always agree with whoever flipped it."""
         self._dropped = 0
         """clear_speech 在 prepare 阶段清掉的流数, 由执行体报告一次后归零."""
 
@@ -433,12 +446,29 @@ class SpeechChannelModule(ChannelModule):
                 result["provider"] = f"Speech provider: `{provider_of()}`"
         return result
 
+    async def set_muted(self, on: bool) -> bool:
+        """Set the mute gate from outside the command surface (e.g. a screen button).
+
+        The same single flag the ``mute`` command flips: whoever flips it, the
+        ``mute`` notice follows and a muted ``say`` fails fast. The listener is
+        told only when the value actually changes.
+        """
+        on = bool(on)
+        if on == self._muted:
+            return on
+        self._muted = on
+        if self._on_mute is not None:
+            result = self._on_mute(on)
+            if inspect.isawaitable(result):
+                await result
+        return on
+
     async def _mute(self, on: bool = True) -> str:
         """Mute or unmute your own voice. While muted, `say` and content commands refuse to
         speak (they raise an error) — you can still think and act, just not make sound.
         Use it to stay quiet until asked (e.g. a meeting or demo where the human introduces you).
         """
-        self._muted = on
+        await self.set_muted(on)
         return "muted" if on else "unmuted"
 
     async def _clear_speech_partial(self, *args, **kwargs) -> tuple[tuple, dict]:

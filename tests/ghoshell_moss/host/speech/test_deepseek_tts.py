@@ -130,3 +130,34 @@ def test_get_info_voices():
     assert tts.current_tone() == "tide"
     with pytest.raises(LookupError):
         tts.use_tone("no-such-voice")
+
+
+def test_new_batch_tone_selects_that_speakers_voice_id():
+    """say(tone="tide") must reach the wire as voice_id=tide, not the current voice_id.
+
+    The regression: `new_batch(tone=...)` chose the speaker conf by tone but then
+    took `voice_id` from `self._current_voice` (always the current speaker's id),
+    so one-off tone switches were silently pinned to the current speaker.
+    """
+    tts = DeepSeekTTS(conf=DeepSeekTTSConf(api_key="sk-test"))
+    batch = tts.new_batch(tone="tide")
+    assert batch._voice_id == "tide"
+    assert batch._tone == "tide"
+    # a one-off tone does not become the current default
+    assert tts.current_tone() == "stella"
+
+    # explicit voice still wins over the tone's speaker default
+    batch = tts.new_batch(tone="tide", voice={"voice_id": "stella"})
+    assert batch._voice_id == "stella"
+    assert tts.new_batch(tone="tide", voice={"voice_id": "custom"})._voice_id == "custom"
+
+
+def test_new_batch_without_tone_keeps_the_current_voice():
+    tts = DeepSeekTTS(conf=DeepSeekTTSConf(api_key="sk-test"))
+    tts.use_tone("tide")
+    assert tts.current_tone() == "tide"
+    assert tts.new_batch()._voice_id == "tide"
+    assert tts.new_batch(tone="")._voice_id == "tide"
+
+    tts.set_voice({"voice_id": "stella"})
+    assert tts.new_batch()._voice_id == "stella"

@@ -4,6 +4,28 @@ let visionStream = null;
 let visionVideo = null;
 const visionBtn = document.getElementById('nav-vision');
 
+// ===== speaker: the page's mute button =====
+// The flag lives on the server (the ghost can mute through its own `mute` command),
+// so the page only sends the intent and draws whatever state comes back in a `mute` frame.
+const muteBtn = document.getElementById('nav-mute');
+const MUTE_KEY = 'moss:mute';
+function setMuted(on) {
+  if (!muteBtn) return;
+  // 开着就是亮（默认），关了压暗并划一道斜线 —— 和顶栏其它 on 状态同一套视觉语言.
+  muteBtn.classList.toggle('off', !!on);
+  muteBtn.classList.toggle('on', !on);
+  muteBtn.title = on ? 'moss 的语音：已关闭（点一下打开）' : 'moss 的语音：开着（点一下关闭）';
+  // 人的偏好是人的: 存在浏览器里, 换一个 node / ghost 也不跟着丢.
+  try { localStorage.setItem(MUTE_KEY, on ? '1' : '0'); } catch (_) {}
+}
+function savedMuted() {
+  try { return localStorage.getItem(MUTE_KEY) === '1'; } catch (_) { return false; }
+}
+muteBtn?.addEventListener('click', () => {
+  send({ type: 'mute', on: !muteBtn.classList.contains('off') });
+});
+setMuted(savedMuted());
+
 function visionStop() {
   if (visionStream) visionStream.getTracks().forEach((t) => t.stop());
   visionStream = null;
@@ -92,6 +114,7 @@ function camClose() {
   if (camStream) {
     camStream.getTracks().forEach((t) => t.stop());
     camStream = null;
+    send({ type: 'camera_state', on: false });
   }
   if (camVideo) camVideo.srcObject = null;
   if (camFloat) {
@@ -115,6 +138,7 @@ async function camOpen() {
     camStream = await navigator.mediaDevices.getUserMedia({ video: true });
     camVideo.srcObject = camStream;
     camBtn?.classList.add('on');
+    send({ type: 'camera_state', on: true });
   } catch (err) {
     camFloat.classList.add('err');
     camMsgEl.textContent = '摄像头没打开：' + (err && err.message ? err.message : err);
@@ -124,6 +148,28 @@ async function camOpen() {
 camBtn?.addEventListener('click', () => {
   if (camStream) camClose(); else camOpen();
 });
+
+// 被 ghost 拍照: 先闪一下小窗, 再从视频帧抓一张 JPEG 回去.
+function camFlash() {
+  if (!camFloat) return;
+  camFloat.classList.remove('shot');
+  void camFloat.offsetWidth;
+  camFloat.classList.add('shot');
+  setTimeout(() => camFloat.classList.remove('shot'), 600);
+}
+
+function captureCameraFrame() {
+  camFlash();
+  if (!camVideo || !camVideo.videoWidth) return '';
+  const maxW = 960;
+  const scale = Math.min(1, maxW / camVideo.videoWidth);
+  const w = Math.round(camVideo.videoWidth * scale);
+  const h = Math.round(camVideo.videoHeight * scale);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d').drawImage(camVideo, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', 0.86);
+}
 document.getElementById('cam-close')?.addEventListener('click', camClose);
 document.getElementById('cam-min')?.addEventListener('click', () => {
   camFloat?.classList.toggle('min');
