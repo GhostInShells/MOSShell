@@ -33,8 +33,9 @@ updated: 2026-12-18
 - Each field's `GROUND.md` declares its own `budget`.
 - An imported child's allowance is `min(child budget, parent's remaining)`.
 - A parent budget ≥ (sum of imported child budgets + its own body) / 0.6 — keep 40% headroom.
-- On truncation: govern until the face renders untruncated at ≤ 60% of the budget; a summary
-  must still lead back to the source material — never drop counter-evidence to make it fit.
+- On truncation: govern until the face renders untruncated at ≤ 60% of the budget; the budget
+  binds the face, not the field — move detail into a child document and index it; never drop
+  counter-evidence to make it fit. (2026-12-26)
 
 ## Writing
 

@@ -39,7 +39,8 @@ updated: 2026-12-19
 - Each field's `GROUND.md` declares its own `budget`; an imported child's allowance is
   `min(child budget, parent's remaining)`.
 - Keep a face untruncated at ≤ 60% of its budget — the parent keeps 40% headroom.
-- On truncation: compress until it fits; never drop counter-evidence to make it fit.
+- On truncation: the budget binds the **face**, not the field — move detail into a child
+  document and index it; never drop counter-evidence to make it fit.
 
 ## Writing and records
 

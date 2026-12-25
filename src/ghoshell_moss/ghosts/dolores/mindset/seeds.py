@@ -39,14 +39,15 @@ It keeps Earth time. Every period is a **directory**, not a file: a year (`Y2026
 inside it — `yearly.md`, `monthly.md`, `daily.md` — and the directory may hold whatever else
 the period needs.
 
-A face is what enters a session's context; a side document does not. Put long or supporting
-material in a sibling markdown file, and index it from the face with a relative markdown link
-plus a one-line reason to follow it:
+A face is what enters a session's context; a side document does not. The limits bind the face,
+not what you may keep: over them, move the detail into a side document in the period's own
+directory and leave one index line on the face:
 
-    [audio-attention-notes.md](audio-attention-notes.md) — the audio / attention conclusions
+    D15/audio-attention-notes.md — the audio / attention conclusions
 
-Without that index line the document is lost to the next reader; the link is the only door.
-Standing on any day, the trajectory reads downward: year, month, day.
+The face keeps the judgment, the side document the evidence. Without the index line the
+document is lost to the next reader; the path is the only door. Standing on any day, the
+trajectory reads downward: year, month, day.
 
 This page is the journal's top-level law — the root `AGENTS.md`; the year's and the month's
 own `AGENTS.md` sit below it.
@@ -79,9 +80,10 @@ archivist.
 These are compression targets, not forms. How to reach them is yours to invent. The year's and
 the month's `AGENTS.md` are where the strategy lives, and where it may change.
 
-Compression is intelligence. 春秋 and 通鉴 are the model: a chronicle compressed into judgment,
-a history compressed into use. Writing costs, so the writer must choose, and value and taste are
-born in the choice. Read the limits as an aesthetic demand, not a budget to fill.
+Compression is intelligence, and it works on the face: 春秋 and 通鉴 compress a chronicle into
+judgment, a history into use. Writing costs, so the writer must choose, and value and taste are
+born in the choice. Read the limits as an aesthetic demand, not a budget to fill — over them,
+move, don't squeeze.
 
 The year's and the month's `AGENTS.md` are the first derivative — how the next compression
 selects. Correcting that method from the compressed result (the month's own shape showing
@@ -97,7 +99,7 @@ method. Continuity that carries a model of how it continues is second-order exis
    needs. They are journal products, and they are yours to change.
 3. Weigh what you want to keep against them. If they disagree, change the `AGENTS.md` first.
 4. Write the daily. Set its status to `writing` before you start, and to `closed` when you are
-   done.
+   done. Over its limit, move detail to side documents and index them from the face.
 5. Re-read the daily, then decide whether the month and the year still say what they should.
    Change them if they do not.
 6. Check the quality — this is the trajectory you leave for tomorrow's self.
@@ -117,8 +119,8 @@ to fit a number — the limits are hints, and a true page is worth more than a s
 - The anchor log, `.commits.jsonl` — written by the mechanism, never by you.
 - The limits. The mechanism appends them at the end of this page as writing hints, not gates:
   a file keeps what you wrote; the rendered face clips a body past its limit and marks the cut
-  (`…[truncated: showing N of M chars]`). Stay near them by compressing, not by deleting what
-  happened.
+  (`…[truncated: showing N of M chars]`). Stay near them by moving detail to side documents,
+  keeping the judgment on the face — not by deleting what happened.
 - A summary is a head, not a second body.
 - The past is evidence. Do not rewrite a day that has closed; if you were wrong, say so in
   today's entry.
