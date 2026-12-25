@@ -407,6 +407,8 @@ class DoloresRun:
         self._need_switch_thinking_effort: str | None = None
         # 待从 logos() 发出的 out-of-band GhostEvent (handler 里收集, 循环里 yield).
         self._pending_ghost_events: list[GhostEvent] = []
+        # 正在流式生成的 assistant/chunk 类型 — 只有同类型连续流的第一包提权 (见 _should_escalate).
+        self._delta_kind: str = ""
 
     # ── transaction boundary ─────────────────────────────────────────
 
@@ -1334,7 +1336,7 @@ class DoloresRun:
         )
 
     def _escalate_on_ghost_event(self, event: "SessionEvent") -> None:
-        """DSH 每签发一个事件, 就是这一轮还在工作的证据 —— 提权一次 (同步, 无 IO).
+        """DSH 签发的活动事件给当前 attention 提权 (同步, 无 IO).
 
         提权原来只有一条路: logos 在跑的时候 action 循环每拍 escalate. 于是"身体在动"时强度
         被刷满, 人开口同级抢不动, 只能排队 (queued), 才走 moment/push 折进这一轮; 而"只在思考
@@ -1342,10 +1344,43 @@ class DoloresRun:
         整轮 abort, 正在跑的 tool call 一起陪葬.
 
         尊重 DSH 的时序: ghost 侧的 activity 本身就说明这个 attention 还活着; 不必等身体动手.
+        但流式 delta 不能每个 token 都提权 —— 见 ``_should_escalate``: 一长段 high/max 的
+        reasoning/content 流会因此永远满强度 (雷霆大思考), 同级的人声输入永远抢不进来.
         """
         if not self._thinking_event.is_set():
             return
+        if not self._should_escalate(event):
+            return
         self._thinking.attention.escalate()
+
+    def _should_escalate(self, event: "SessionEvent") -> bool:
+        """Which session events refresh the attention's strength (a tiny event-type policy).
+
+        - non-chunk events (turn/step, request/header, tool/call, tool/result,
+          assistant/message, ...): yes, and they close the current delta stream;
+        - ``assistant/chunk`` deltas:
+          * ``tool-call-delta``: every chunk — streaming tool arguments are protected and must
+            not be cut by a same-tier signal;
+          * ``reasoning-delta`` / ``text-delta``: only the first chunk of a contiguous stream
+            of that type; continuations do not refresh, so a long thinking stream decays and
+            a same-tier signal can preempt;
+          * any other chunk type: treat as a non-delta heartbeat (escalate, close stream).
+        """
+        chunk = model_from_event(AssistantChunk, event)
+        if chunk is None:
+            self._delta_kind = ""
+            return True
+        kind = str(chunk.chunk.type)
+        if kind == "tool-call-delta":
+            self._delta_kind = kind
+            return True
+        if kind in ("reasoning-delta", "text-delta"):
+            if self._delta_kind == kind:
+                return False
+            self._delta_kind = kind
+            return True
+        self._delta_kind = ""
+        return True
 
     def _predispatch_abort(self, event: "SessionEvent") -> None:
         """turn/end 的中断类在**入队前**落地 (同步, 幂等).

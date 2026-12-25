@@ -317,3 +317,33 @@ def test_audio_serving_registers_and_supports_ranges(tmp_path: Path):
     bad.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError):
         surface.add_audio(str(bad))
+
+
+@pytest.mark.asyncio
+async def test_free_listening_uses_info_while_typed_and_ptt_use_notice():
+    from ghoshell_moss.core.blueprint.mindflow import Priority
+
+    sent: list = []
+    surface = ScreenSurface(
+        ScreenModel(), MockAudioSource(), send_signal=sent.append,
+        self_identity="test", html_path=Path("."),
+    )
+    surface._mic_mode = "free_auto"
+    surface._publish_clause = lambda *_a, **_k: None
+    await surface._mic_loop(_astream([
+        _event("clause", "第一句", "第一句"),
+        _event("tail", "第一句"),
+    ]))
+    assert sent and sent[0].priority == Priority.INFO
+
+    sent.clear()
+    surface._mic_mode = "ptt"
+    await surface._mic_loop(_astream([
+        _event("clause", "按住说", "按住说"),
+        _event("tail", "按住说"),
+    ]))
+    assert sent and sent[0].priority == Priority.NOTICE
+
+    sent.clear()
+    surface._say("打字说")
+    assert sent and sent[0].priority == Priority.NOTICE

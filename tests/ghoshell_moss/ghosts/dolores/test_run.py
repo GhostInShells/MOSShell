@@ -261,6 +261,55 @@ class TestDoloresRun:
         await run._on_event(event)
         assert "escalate" not in log
 
+
+    @classmethod
+    def _chunk_event(cls, chunk: dict, seq: int = 1):
+        return dsh_event(
+            "assistant/chunk", {"turn": 1, "step": 1, "chunk": chunk}, seq=seq,
+        )
+
+    @pytest.mark.asyncio
+    async def test_delta_escalation_only_on_stream_first_packet_and_tool_deltas(self):
+        """thinking/content delta 只提首包; tool-call-delta 每个都提; 非 delta 事件关流并提权.
+
+        长 reasoning/content 流不再每 token 刷新强度 (雷霆大思考), 同级信号能在衰减后抢占;
+        工具参数流式生成期间仍然受保护.
+        """
+        log: list = []
+        run = self._run(thinking=FakeRunThinking(log))
+        run._thinking_event.set()
+
+        async def _see(*events):
+            log.clear()
+            for ev in events:
+                await run._on_event(ev)
+            return log.count("escalate")
+
+        # reasoning stream: first packet escalates, continuations do not
+        assert await _see(
+            self._chunk_event({"type": "reasoning-delta", "text": "a"}, seq=1),
+            self._chunk_event({"type": "reasoning-delta", "text": "b"}, seq=2),
+            self._chunk_event({"type": "reasoning-delta", "text": "c"}, seq=3),
+        ) == 1
+        # switching type: text stream's first packet escalates again, continuation does not
+        assert await _see(
+            self._chunk_event({"type": "text-delta", "text": "hi"}, seq=4),
+            self._chunk_event({"type": "text-delta", "text": "!"}, seq=5),
+        ) == 1
+        # tool-call-delta: every packet escalates (protected)
+        assert await _see(
+            self._chunk_event({"type": "tool-call-delta", "id": "c1", "name": "moss_interpret",
+                               "argumentsDelta": "<"}, seq=6),
+            self._chunk_event({"type": "tool-call-delta", "id": "c1",
+                               "argumentsDelta": "a"}, seq=7),
+        ) == 2
+        # a non-delta event escalates and closes the stream: next reasoning first packet escalates
+        assert await _see(
+            dsh_event("tool/result", {"message": {}, "error": None}, seq=8),
+            self._chunk_event({"type": "reasoning-delta", "text": "again"}, seq=9),
+            self._chunk_event({"type": "reasoning-delta", "text": "more"}, seq=10),
+        ) == 2
+
     @pytest.mark.asyncio
     async def test_assistant_message_logs_the_model_call_usage(self, caplog):
         """主路每次模型调用留下一行 usage —— 缓存账从此看得见, 不靠两笔旁路相减.

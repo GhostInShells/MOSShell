@@ -46,6 +46,7 @@ from ghoshell_moss.contracts.audio import (
     LatestAudioWindow,
     compute_spectrum,
 )
+from ghoshell_moss.core.blueprint.mindflow import Priority
 from ghoshell_moss.core.mindflow.interrupt_nucleus import new_interrupt_signal
 from ghoshell_moss.message import Message
 from ghoshell_moss.signals import AsideSignalMeta, InputSignalMeta, NotifySignalMeta
@@ -408,12 +409,12 @@ class ScreenSurface:
         """
         self._aside(f"human tapped #{item_id} on the desktop")
 
-    def _say(self, text: str) -> None:
+    def _say(self, text: str, *, priority: int | None = None) -> None:
         """A human typed a line on the screen — the same thing as speaking it.
 
-        Goes in as an ordinary input signal (NOTICE): the ghost turns toward it
-        like any message from outside, and it is not an interruption of an
-        ongoing thought — input queues while the ghost is busy.
+        Goes in as an input signal: typed input and push-to-talk are strong interaction
+        (InputSignalMeta default = NOTICE); free-listening clauses pass ``Priority.INFO`` so
+        they never claim the same tier as a deliberate address.
         """
         text = (text or "").strip()
         # 若有一个 pending 的 ask: 有选择就把它随这条输入带上（选中的是 1-based 展示序号），
@@ -443,6 +444,7 @@ class ScreenSurface:
         signal = InputSignalMeta().to_signal(
             Message.new(tag="webview_screen", name=self._identity).with_content(text),
             description=f"[screen] {text[:120]}",
+            priority=priority,
         )
         self._send_signal(signal)
 
@@ -947,7 +949,8 @@ class ScreenSurface:
                 if phase == "clause" and ev.clause is not None and ev.clause.text:
                     clause_text = (ev.clause.text or "").strip()
                     if self._mic_mode == "free_auto":
-                        self._say(clause_text)
+                        # 自由聆听是持续旁听，不是对人的一次定向发言：走 INFO，不占 NOTICE 档.
+                        self._say(clause_text, priority=Priority.INFO)
                         self._publish_clause(clause_text)
                     elif self._mic_mode in ("ptt", "free_manual"):
                         # ptt: 按住期间先攒着, 松手（tail）再整段发送;
@@ -978,7 +981,7 @@ class ScreenSurface:
                         break
                     # free_*: 一段结束, 继续听; 没发出过的整段兜底说一次。
                     if self._mic_mode == "free_auto" and text and not said:
-                        self._say(text)
+                        self._say(text, priority=Priority.INFO)
                         self._publish_clause(text)
                     await self._send(self._current, {"type": "mic_final", "text": text})
                     said = False
